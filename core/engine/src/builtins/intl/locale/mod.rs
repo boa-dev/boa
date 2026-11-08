@@ -1,8 +1,11 @@
-use crate::{builtins::options::get_option, realm::Realm, string::StaticJsStrings};
+use crate::{
+    builtins::{intl::date_time_format::HourCycle, options::get_option},
+    realm::Realm,
+    string::StaticJsStrings,
+};
 use icu_locale::{
-    extensions::unicode::Value,
-    extensions_unicode_key as key, extensions_unicode_value as value,
-    preferences::extensions::unicode::keywords::{CollationCaseFirst, HourCycle},
+    extensions::unicode::Value, extensions_unicode_key as key, extensions_unicode_value as value,
+    preferences::extensions::unicode::keywords::CollationCaseFirst,
 };
 
 #[cfg(all(test, feature = "intl_bundled"))]

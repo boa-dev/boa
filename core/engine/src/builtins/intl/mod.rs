@@ -262,3 +262,7 @@ trait Service {
     /// The set of preferences used to resolve the provided locale.
     type Preferences: ServicePreferences;
 }
+
+trait ToJsValue {
+    fn to_js_value(&self) -> JsResult<JsValue>;
+}

@@ -4,7 +4,6 @@ use crate::{TestAction, js_string, run_test_actions};
 
 // Intl.DateTimeFormat tests
 
-#[cfg(feature = "intl_bundled")]
 #[test]
 fn dtf_resolved_options_returns_fresh_object() {
     run_test_actions([
@@ -20,7 +19,6 @@ fn dtf_resolved_options_returns_fresh_object() {
     ]);
 }
 
-#[cfg(feature = "intl_bundled")]
 #[test]
 fn dtf_basic() {
     run_test_actions([
@@ -82,7 +80,6 @@ fn dtf_basic() {
     ]);
 }
 
-#[cfg(feature = "intl_bundled")]
 #[test]
 fn hour_cycle_options() {
     run_test_actions([
@@ -132,7 +129,6 @@ fn hour_cycle_options() {
     ]);
 }
 
-#[cfg(feature = "intl_bundled")]
 #[test]
 fn date_to_locale_string() {
     run_test_actions([
@@ -155,7 +151,6 @@ fn date_to_locale_string() {
     ]);
 }
 
-#[cfg(feature = "intl_bundled")]
 #[test]
 fn dtf_ctor_observable_behavior() {
     run_test_actions([

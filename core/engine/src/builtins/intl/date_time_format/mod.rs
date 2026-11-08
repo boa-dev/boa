@@ -18,9 +18,9 @@ use crate::{
             sec_from_time, time_clip, year_from_time,
         },
         intl::{
-            Service,
+            Service, ToJsValue,
             date_time_format::options::{
-                FieldStyle, FormatMatcher, FormatOptions, SubsecondDigits,
+                FieldStyle, FormatMatcher, components_bag_to_datetime_fieldbag,
             },
             locale::{canonicalize_locale_list, filter_locales, resolve_locale},
             options::{IntlOptions, coerce_options_to_object},
@@ -43,6 +43,10 @@ use boa_gc::{Finalize, Trace};
 use icu_calendar::{Iso, preferences::CalendarAlgorithm};
 use icu_datetime::{
     DateTimeFormatter, DateTimeFormatterPreferences, FormattedDateTime,
+    fieldbag::{
+        DateTimeFieldBag,
+        field::{Day, Hour, HourKind, Minute, Month, Second, Year},
+    },
     fieldsets::{builder::FieldSetBuilder, enums::CompositeFieldSet},
     input::{Date, DateTime, Time, TimeZone, UtcOffset},
     preferences::HourCycle as IcuHourCycle,
@@ -66,6 +70,7 @@ use timezone_provider::provider::TimeZoneId;
 use writeable::{PartsWrite, Writeable, adapters::CoreWriteAsPartsWrite};
 
 mod options;
+pub(crate) use options::*;
 
 #[cfg(all(test, feature = "intl_bundled"))]
 mod tests;
@@ -94,11 +99,10 @@ pub(crate) struct DateTimeFormat {
     calendar_algorithm: Option<CalendarAlgorithm>, // TODO: Potentially remove ?
     numbering_system: Option<NumberingSystem>,
     hour_cycle: Option<IcuHourCycle>,
+    time_zone: FormatTimeZone,
+    options: DateTimeFieldBag,
     date_style: Option<FieldStyle>,
     time_style: Option<FieldStyle>,
-    fractional_second_digits: Option<SubsecondDigits>,
-    time_zone: FormatTimeZone,
-    fieldset: CompositeFieldSet,
     formatter: DateTimeFormatter<CompositeFieldSet>,
     // TODO: feature request for ICU4X to expose the inner DateTimeFormatter
     range_formatter: DateRangeFormatter<CompositeFieldSet>,
@@ -487,14 +491,30 @@ impl DateTimeFormat {
                 options.property(js_string!("hour12"), hour12, Attribute::all());
             }
 
+            if let Some(weekday) = &dtf.options.weekday {
+                options.property(
+                    js_string!("weekDay"),
+                    weekday.to_js_value()?,
+                    Attribute::all(),
+                );
+            }
+
+            if let Some(era) = &dtf.options.era {
+                options.property(js_string!("era"), era.to_js_value()?, Attribute::all());
+            }
+
+            if let Some(year) = &dtf.options.year {
+                options.property(js_string!("year"), year.to_js_value()?, Attribute::all());
+            }
+
             // Per Table 15, fractionalSecondDigits is only reported when neither
             // dateStyle nor timeStyle is set; the constructor already guarantees this by
             // rejecting explicit component options alongside a style, so the value is
             // `None` whenever a style is present.
-            if let Some(fsd) = dtf.fractional_second_digits {
+            if let Some(fsd) = dtf.options.fractional_second_digits {
                 options.property(
                     js_string!("fractionalSecondDigits"),
-                    fsd.digits(),
+                    fsd.to_js_value()?,
                     Attribute::all(),
                 );
             }
@@ -602,7 +622,6 @@ pub(crate) fn create_date_time_format(
     // NOTE: We inline ResolveOptions here. (Could be worked into an abstract operation util function)
     // ResolveOptions 1. Let requestedLocales be ? CanonicalizeLocaleList(locales).
     let requested_locales = canonicalize_locale_list(locales, context)?;
-    let requested_locale_preferences = requested_locales.clone();
     // NOTE: skip ResolveOptions 2, which is based on `REQUIRE-OPTIONS` vs `COERCE-OPTIONS`
     // ResolveOptions 3. If specialBehaviours is present and contains coerce-options,
     // set options to ? CoerceOptionsToObject(options). Otherwise, set options to ? GetOptionsObject(options).
@@ -641,14 +660,11 @@ pub(crate) fn create_date_time_format(
     let hour_12 = get_option::<bool>(&options, js_string!("hour12"), context)?;
 
     // { [[Key]]: "hc", [[Property]]: "hourCycle", [[Values]]: « "h11", "h12", "h23", "h24" » }
-    preferences.hour_cycle =
-        match get_option::<options::HourCycle>(&options, js_string!("hourCycle"), context)? {
-            // Handle steps 3.a-c here
-            // c. If hour12 is not undefined, set options.[[hc]] to null.
-            _ if hour_12.is_some() => None,
-            Some(hc) => Some(IcuHourCycle::try_from(hc)?),
-            _ => None,
-        };
+    // Handle steps 3.a-c here
+    // c. If hour12 is not undefined, set options.[[hc]] to null.
+    preferences.hour_cycle = get_option::<HourCycle>(&options, js_string!("hourCycle"), context)?
+        .filter(|_| hour_12.is_none())
+        .map(IcuHourCycle::from);
 
     let mut intl_options = IntlOptions {
         matcher,
@@ -657,7 +673,7 @@ pub(crate) fn create_date_time_format(
 
     // ResolveOptions 8. Let resolution be ResolveLocale(constructor.[[AvailableLocales]], requestedLocales,
     // opt, constructor.[[RelevantExtensionKeys]], localeData).
-    let resolved_locale = resolve_locale::<DateTimeFormat>(
+    let mut resolved_locale = resolve_locale::<DateTimeFormat>(
         requested_locales,
         &mut intl_options,
         context.intl_provider(),
@@ -670,15 +686,14 @@ pub(crate) fn create_date_time_format(
     // incorrectly returns "latn" instead of "arab".
     // Tracked at: unicode-org/icu4x#5868
     if intl_options.preferences.calendar_algorithm.is_none() {
-        intl_options.preferences.calendar_algorithm = CalendarAlgorithm::try_from(
-            &Value::try_from_str("gregory").expect("'gregory' is a valid BCP 47 value"),
-        )
-        .ok();
+        intl_options.preferences.calendar_algorithm = Some(CalendarAlgorithm::Gregory);
     }
 
     if intl_options.preferences.numbering_system.is_none() {
         intl_options.preferences.numbering_system = NumberingSystem::try_from(
-            Value::try_from_str("latn").expect("'latn' is a valid BCP 47 value"),
+            Value::try_from_str("latn")
+                .map_err(|e| js_error!(RangeError: "{}", e))
+                .js_expect("'latn' is a valid BCP 47 value")?,
         )
         .ok();
     }
@@ -699,13 +714,13 @@ pub(crate) fn create_date_time_format(
     // a. Assert: hour12 is undefined.
     // b. Let hc be r.[[hc]].
     // c. If hc is null, set hc to resolvedLocaleData.[[hourCycle]].
+    // Let ICU select the locale's preferred cycle within the requested clock.
     if let Some(hour_12) = hour_12 {
-        // Let ICU select the locale's preferred cycle within the requested clock.
-        intl_options.preferences.hour_cycle = Some(if hour_12 {
-            IcuHourCycle::Clock12
+        if hour_12 {
+            intl_options.preferences.hour_cycle = Some(IcuHourCycle::Clock12);
         } else {
-            IcuHourCycle::Clock24
-        });
+            intl_options.preferences.hour_cycle = Some(IcuHourCycle::Clock24);
+        }
     }
 
     // 15. Let timeZone be ? Get(options, "timeZone").
@@ -770,7 +785,7 @@ pub(crate) fn create_date_time_format(
     //         d. Set formatOptions.[[<prop>]] to value.
     //         e. If value is not undefined, then
     //                i. Set hasExplicitFormatComponents to true.
-    let mut format_options = FormatOptions::try_init(&options, context)?;
+    let mut format_options = parse_dt_field_bag(&options, context)?;
 
     // TODO: how should formatMatcher be used?
     // 25. Let formatMatcher be ? GetOption(options, "formatMatcher", string, « "basic", "best fit" », "best fit").
@@ -797,7 +812,9 @@ pub(crate) fn create_date_time_format(
     // 30. If dateStyle is not undefined or timeStyle is not undefined, then
     let fieldset = if let Some(format_style) = format_style {
         // a. If hasExplicitFormatComponents is true, then
-        if format_options.has_explicit_format_components() {
+        let mut tester = DateTimeFieldBag::default();
+        tester.hour_kind = format_options.hour_kind;
+        if format_options != tester {
             // i. Throw a TypeError exception.
             return Err(
                 js_error!(TypeError: "cannot have explicit format components when timeStyle or dateStyle is defined"),
@@ -833,6 +850,13 @@ pub(crate) fn create_date_time_format(
         date_time_style_format(format_style)?
     // 31. Else,
     } else {
+        format_options.hour_kind = hour_12.map(|hour_12| {
+            if hour_12 {
+                HourKind::Clock12
+            } else {
+                HourKind::Clock24
+            }
+        });
         // a. Let needDefaults be true.
         // b. If required is date or any, then
         // i. For each property name prop of « "weekday", "year", "month", "day" », do
@@ -842,18 +866,22 @@ pub(crate) fn create_date_time_format(
         // i. For each property name prop of « "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits" », do
         // 1. Let value be formatOptions.[[<prop>]].
         // 2. If value is not undefined, set needDefaults to false.
-        let needs_defaults = format_options.check_dtf_type(date_time_format_type);
+        let needs_defaults = dt_field_bag_needs_defaults(&format_options, date_time_format_type);
         // d. If needDefaults is true and defaults is either date or all, then
         if needs_defaults && defaults != FormatDefaults::Time {
             // i. For each property name prop of « "year", "month", "day" », do
             // 1. Set formatOptions.[[<prop>]] to "numeric".
-            format_options.set_date_defaults();
+            format_options.year = Some(Year::Numeric);
+            format_options.month = Some(Month::Numeric);
+            format_options.day = Some(Day::Numeric);
         }
         // e. If needDefaults is true and defaults is either time or all, then
         if needs_defaults && defaults != FormatDefaults::Date {
             // i. For each property name prop of « "hour", "minute", "second" », do
             // 1. Set formatOptions.[[<prop>]] to "numeric".
-            format_options.set_time_defaults();
+            format_options.hour = Some(Hour::Numeric);
+            format_options.minute = Some(Minute::Numeric);
+            format_options.second = Some(Second::Numeric);
         }
         // TODO (nekevss): Do we have access to the localized formats via `icu_datetime`. Is there
         // a specific API by which this is accessed.
@@ -864,64 +892,72 @@ pub(crate) fn create_date_time_format(
         // h. Else,
         // i. Let bestFormat be BestFitFormatMatcher(formatOptions, formats).
         match format_matcher {
-            FormatMatcher::Basic | FormatMatcher::BestFit => {
-                best_fit_date_time_format(&format_options)?
-            }
+            FormatMatcher::Basic => basic_format_matcher(format_options),
+            FormatMatcher::BestFit => best_fit_format_matcher(format_options),
         }
     };
     // 32. Set dateTimeFormat.[[DateTimeFormat]] to bestFormat.
     // 33. If bestFormat has a field [[hour]], then
     // a. Set dateTimeFormat.[[HourCycle]] to hc.
     // 34. Return dateTimeFormat.
-    let mut formatter_preferences = DateTimeFormatterPreferences::from(&resolved_locale);
-    if hour_12.is_some()
-        && let Some(requested_locale) = requested_locale_preferences
-            .iter()
-            .find(|locale| locale.id.language == resolved_locale.id.language)
-    {
-        formatter_preferences.locale_preferences =
-            icu_locale::preferences::LocalePreferences::from(requested_locale);
-    }
-    formatter_preferences.hour_cycle = intl_options.preferences.hour_cycle;
     let formatter = DateTimeFormatter::try_new_with_buffer_provider(
         context.intl_provider().erased_provider(),
-        formatter_preferences,
+        intl_options.preferences,
         fieldset,
     )
     .map_err(|e| js_error!(RangeError: "failed to load formatter: {}", e))?;
 
     let range_formatter = DateRangeFormatter::try_new_with_buffer_provider(
         context.intl_provider().erased_provider(),
-        formatter_preferences,
+        intl_options.preferences,
         fieldset,
     )
     .map_err(|e| js_error!(RangeError: "failed to load formatter: {}", e))?;
 
-    let mut result = DateTimeFormat {
+    // Get the final options used in the formatter
+    let sample = to_local_time(&time_zone, 0, context)?;
+    let pattern = formatter.format(&sample).pattern();
+    let resolved_options = components::Bag::from(&pattern);
+    let mut format_options = components_bag_to_datetime_fieldbag(&resolved_options);
+
+    if date_style.is_some() || time_style.is_some() {
+        format_options.hour_kind = None;
+        format_options.era = None;
+        format_options.year = None;
+        format_options.month = None;
+        format_options.day = None;
+        format_options.weekday = None;
+        format_options.hour = None;
+        format_options.minute = None;
+        format_options.second = None;
+        format_options.fractional_second_digits = None;
+    }
+
+    let hour_cycle = resolved_options
+        .hour_cycle
+        .filter(|_| time_style.is_some() || format_options.hour_kind.is_some());
+
+    if hour_cycle != intl_options.preferences.hour_cycle {
+        resolved_locale
+            .extensions
+            .unicode
+            .keywords
+            .remove(key!("hc"));
+    }
+
+    Ok(DateTimeFormat {
         locale: resolved_locale,
+        time_zone,
         calendar_algorithm: intl_options.preferences.calendar_algorithm,
         numbering_system: intl_options.preferences.numbering_system,
-        hour_cycle: None,
+        hour_cycle,
         date_style,
         time_style,
-        fractional_second_digits: format_options.fractional_second_digits(),
-        time_zone,
-        fieldset,
+        options: format_options,
         formatter,
         range_formatter,
         bound_format: None,
-    };
-    // The locale's default cycle is selected by ICU when no override is present.
-    // Read the actual pattern so resolvedOptions also reflects date-only formats.
-    let sample = to_local_time(&result, 0, context)?;
-    let pattern = result.formatter.format(&sample).pattern();
-    result.hour_cycle = components::Bag::from(&pattern).hour_cycle;
-    if hour_12.is_some()
-        && DateTimeFormatterPreferences::from(&result.locale).hour_cycle != result.hour_cycle
-    {
-        result.locale.extensions.unicode.keywords.remove(key!("hc"));
-    }
-    Ok(result)
+    })
 }
 
 /// [`FormatDateTime ( dateTimeFormat, x )`][spec]
@@ -1048,7 +1084,7 @@ fn partition_date_time_pattern<'a>(
     // 8. Return result.
     Ok(dtf
         .formatter
-        .format(&to_local_time(dtf, epoch_ns, context)?))
+        .format(&to_local_time(&dtf.time_zone, epoch_ns, context)?))
 }
 
 // [`FormatDateTimeRange ( dateTimeFormat, x, y )`](https://tc39.es/ecma402/#sec-formatdatetimerange)
@@ -1097,8 +1133,8 @@ fn partition_date_time_range_pattern<'a>(
 
     // 7. Let localTime1 be ToLocalTime(xEpochNanoseconds, dateTimeFormat.[[Calendar]], dateTimeFormat.[[TimeZone]]).
     // 8. Let localTime2 be ToLocalTime(yEpochNanoseconds, dateTimeFormat.[[Calendar]], dateTimeFormat.[[TimeZone]]).
-    let local_time_1 = to_local_time(dtf, x_epoch_ns, context)?;
-    let local_time_2 = to_local_time(dtf, y_epoch_ns, context)?;
+    let local_time_1 = to_local_time(&dtf.time_zone, x_epoch_ns, context)?;
+    let local_time_2 = to_local_time(&dtf.time_zone, y_epoch_ns, context)?;
 
     // Steps 9 - 19 are handled by `format`.
     // 20. Return rangeResult.
@@ -1107,11 +1143,11 @@ fn partition_date_time_range_pattern<'a>(
 
 // [`ToLocalTime ( epochNs, calendar, timeZoneIdentifier )`]
 fn to_local_time(
-    dtf: &DateTimeFormat,
+    timezone: &FormatTimeZone,
     epoch_ns: i128,
     context: &mut Context,
 ) -> JsResult<ZonedDateTime<Iso, TimeZoneInfo<AtTime>>> {
-    let time_zone_offset_seconds = match &dtf.time_zone {
+    let time_zone_offset_seconds = match timezone {
         // 1. If IsTimeZoneOffsetString(timeZoneIdentifier) is true, then
         //    a. Let offsetNs be ParseTimeZoneOffsetString(timeZoneIdentifier).
         FormatTimeZone::UtcOffset(offset) => offset.to_seconds(),
@@ -1139,7 +1175,7 @@ fn to_local_time(
     //    The calculations should use best available information about the specified calendar.
     let fields = ToLocalTime::from_local_epoch_nanoseconds(tz);
     let dt = fields.to_formattable_datetime()?;
-    let tz_info = dtf.time_zone.to_time_zone_info();
+    let tz_info = timezone.to_time_zone_info();
     let tz_info_at_time = tz_info.at_date_time(dt);
     Ok(ZonedDateTime {
         date: dt.date,
@@ -1181,16 +1217,13 @@ fn date_time_style_format(style: FormatStyle) -> JsResult<CompositeFieldSet> {
         .map_err(|e| JsNativeError::range().with_message(e.to_string()).into())
 }
 
-fn best_fit_date_time_format(format_options: &FormatOptions) -> JsResult<CompositeFieldSet> {
-    let mut builder = FieldSetBuilder::default();
-    builder.length = format_options.to_length();
-    builder.date_fields = format_options.to_date_fields();
-    builder.year_style = format_options.to_year_style();
-    builder.time_precision = format_options.to_time_fields();
-    builder.zone_style = format_options.to_zone_style();
-    builder
-        .build_composite()
-        .map_err(|e| JsNativeError::range().with_message(e.to_string()).into())
+fn basic_format_matcher(format_options: DateTimeFieldBag) -> CompositeFieldSet {
+    // TODO: implement basic_format_matcher properly
+    best_fit_format_matcher(format_options)
+}
+
+fn best_fit_format_matcher(format_options: DateTimeFieldBag) -> CompositeFieldSet {
+    format_options.to_composite_field_set()
 }
 
 /// Identifies a specific category of date-time components.
