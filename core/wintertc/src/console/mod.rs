@@ -205,7 +205,7 @@ fn formatter(data: &[JsValue], context: &mut Context) -> JsResult<String> {
         [] => Ok(String::new()),
         [val] => Ok(to_string(val, context)),
         data => {
-            // Only strings are format strings. Otherwises do not format it.
+            // Only primitive strings are format strings. Otherwise, do not format it.
             let Some(target) = data[0].as_string() else {
                 return Ok(data
                     .iter()

@@ -429,6 +429,7 @@ fn console_log_non_string_first_argument() {
             console.log({ hello: 'world' }, 'tail');
             console.log(Symbol('test'), 'tail');
             console.log(['%s'], 'tail');
+            console.log(new String('%s'), 'tail');
             console.log(null, undefined, false, 42, 1n);
             const array = [];
             Object.defineProperty(array, 'toString', {
@@ -446,6 +447,7 @@ fn console_log_non_string_first_argument() {
             { hello: "world" } tail
             Symbol(test) tail
             [ "%s" ] tail
+            String { "%s" } tail
             null undefined false 42 1n
             [] tail
         "#}
