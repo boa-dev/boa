@@ -5,7 +5,7 @@ use super::*;
 use crate::object::internal_methods::InternalMethodPropertyContext;
 use crate::{TestAction, js_string, run_test_actions};
 
-use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 
 #[test]
@@ -119,6 +119,24 @@ fn hash_rational() {
     let value2 = JsValue::new(1.0);
     assert_eq!(value1, value2);
     assert_eq!(hash_value(&value1), hash_value(&value2));
+
+    let positive_zero = JsValue::new(0.0);
+    let negative_zero = JsValue::new(-0.0);
+    assert_eq!(positive_zero, negative_zero);
+    assert_eq!(hash_value(&positive_zero), hash_value(&negative_zero));
+
+    let integer_zero = JsValue::new(0);
+    assert_eq!(integer_zero, negative_zero);
+    assert_eq!(hash_value(&integer_zero), hash_value(&negative_zero));
+
+    let mut set = HashSet::new();
+    set.insert(JsValue::new(0.0));
+    assert!(set.contains(&JsValue::new(-0.0)));
+    assert_eq!(set.len(), 1);
+
+    let mut map = HashMap::new();
+    map.insert(JsValue::new(0.0), "zero");
+    assert_eq!(map.get(&JsValue::new(-0.0)), Some(&"zero"));
 
     let nan = JsValue::nan();
     assert_eq!(nan, nan);
