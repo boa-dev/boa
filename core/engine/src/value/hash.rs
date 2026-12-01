@@ -34,6 +34,7 @@ impl Hash for RationalHashable {
         let bits = if self.0 == 0.0 {
             0.0_f64.to_bits()
         } else if self.0.is_nan() {
+            // Ensure equal NaN values always produce the same hash.
             f64::NAN.to_bits()
         } else {
             self.0.to_bits()

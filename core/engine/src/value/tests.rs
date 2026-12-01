@@ -138,6 +138,10 @@ fn hash_rational() {
     map.insert(JsValue::new(0.0), "zero");
     assert_eq!(map.get(&JsValue::new(-0.0)), Some(&"zero"));
 
+    let mut integer_map = HashMap::new();
+    integer_map.insert(JsValue::new(0), "zero");
+    assert_eq!(integer_map.get(&JsValue::new(0.0)), Some(&"zero"));
+
     let nan = JsValue::nan();
     assert_eq!(nan, nan);
     assert_eq!(hash_value(&nan), hash_value(&nan));
