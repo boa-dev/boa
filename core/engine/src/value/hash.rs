@@ -34,7 +34,6 @@ impl Hash for RationalHashable {
         let bits = if self.0 == 0.0 {
             0.0_f64.to_bits()
         } else if self.0.is_nan() {
-            // Ensure equal NaN values always produce the same hash.
             // NaN values are canonicalized during construction, but normalize here
             // as well to preserve the Eq/Hash contract.
             f64::NAN.to_bits()
