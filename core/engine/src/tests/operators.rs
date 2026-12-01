@@ -371,6 +371,40 @@ fn delete_optional_chaining() {
 }
 
 #[test]
+fn delete_parenthesized_optional_chaining() {
+    run_test_actions([
+        // The parentheses do not change what `delete` sees: the property is removed.
+        TestAction::assert(indoc! {r#"
+            var o = { a: 1 };
+            delete (o?.a) === true
+                && Object.getOwnPropertyDescriptor(o, "a") === undefined
+        "#}),
+        // Nested parentheses.
+        TestAction::assert(indoc! {r#"
+            var o = { a: 1 };
+            delete ((o?.a)) === true
+                && Object.getOwnPropertyDescriptor(o, "a") === undefined
+        "#}),
+        // A longer chain inside the parentheses.
+        TestAction::assert(indoc! {r#"
+            var o = { a: { b: 1, c: 2 } };
+            delete (o?.a.b) === true
+                && Object.getOwnPropertyDescriptor(o.a, "b") === undefined
+                && o.a.c === 2
+        "#}),
+        // The getter is not run, because `delete` does not read the value.
+        TestAction::assert(indoc! {r#"
+            var calls = 0;
+            var o = { get a() { calls++; return 1; } };
+            delete (o?.a) === true && calls === 0 && !("a" in o)
+        "#}),
+        // A short-circuited chain still gives `true`.
+        TestAction::assert("delete (null?.a) === true"),
+        TestAction::assert("delete (undefined?.a.b) === true"),
+    ]);
+}
+
+#[test]
 fn comma_operator() {
     run_test_actions([
         TestAction::assert_eq(
