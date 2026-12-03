@@ -151,3 +151,26 @@ fn spread_with_call() {
         js_str!("message"),
     )]);
 }
+
+#[test]
+fn spread_ignores_inherited_index_accessor() {
+    // https://github.com/boa-dev/boa/issues/5707
+    run_test_actions([TestAction::assert_eq(
+        indoc! {r#"
+            let out = "";
+            function log(s) { out += s + "\n"; }
+            Object.defineProperty(Object.prototype, 1, {
+              get() { return "inherited"; },
+              configurable: true,
+            });
+
+            function h(a, b) { return a + "," + b; }
+
+            try { const copy = [...[1, 2]]; log("copy: " + copy[0] + " " + copy[1]); } catch (e) { log("copy: " + e.name + ": " + e.message); }
+            try { log("call: " + h(...[1, 2])); } catch (e) { log("call: " + e.name + ": " + e.message); }
+            try { new (function C(a, b) {})(...[1, 2]); log("new: ok"); } catch (e) { log("new: " + e.name + ": " + e.message); }
+            out;
+        "#},
+        js_str!("copy: 1 2\ncall: 1,2\nnew: ok\n"),
+    )]);
+}
