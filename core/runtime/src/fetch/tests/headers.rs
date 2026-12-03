@@ -5,6 +5,26 @@ fn register(ctx: &mut boa_engine::Context) {
     crate::fetch::register(TestFetcher::default(), None, ctx).expect("failed to register fetch");
 }
 
+#[test_case::test_case("set"; "set_existing_value")]
+#[test_case::test_case("append"; "append_is_visited")]
+#[test_case::test_case("delete"; "delete_only_header")]
+#[test_case::test_case("delete_pending"; "deleted_header_is_not_visited")]
+#[test_case::test_case("delete_current"; "deletion_updates_iteration_index")]
+#[test_case::test_case("read_only"; "read_only_callback_contract")]
+#[test_case::test_case("throw"; "callback_exception_propagates")]
+#[test_case::test_case("set_pending"; "updated_value_is_visited")]
+#[test_case::test_case("append_before"; "insertion_updates_sorted_index")]
+#[test_case::test_case("combine"; "duplicate_values_are_combined")]
+#[test_case::test_case("cookies"; "set_cookie_values_remain_separate")]
+#[test_case::test_case("nested"; "nested_callback_can_mutate")]
+fn headers_for_each_callback_mutation(case: &str) {
+    run_test_actions([
+        TestAction::inspect_context(register),
+        TestAction::run(include_str!("headers_foreach.js")),
+        TestAction::run(format!("testHeadersForEach('{case}')")),
+    ]);
+}
+
 #[test]
 fn headers_are_iterable() {
     run_test_actions([
