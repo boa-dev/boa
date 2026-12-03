@@ -560,6 +560,158 @@ fn assignmentoperator_rhs_throws_error() {
 }
 
 #[test]
+fn lexical_binding_assignment_in_tdz() {
+    run_test_actions([
+        // Simple and destructuring assignment to a local `let` in the TDZ.
+        TestAction::assert_native_error(
+            indoc! {r#"
+                function f() {
+                    x = 1;
+                    let x = 2;
+                }
+                f();
+            "#},
+            JsNativeErrorKind::Reference,
+            "access of uninitialized binding",
+        ),
+        TestAction::assert_native_error(
+            indoc! {r#"
+                function g() {
+                    [y] = [1];
+                    let y = 2;
+                }
+                g();
+            "#},
+            JsNativeErrorKind::Reference,
+            "access of uninitialized binding",
+        ),
+        TestAction::assert_native_error(
+            indoc! {r#"
+                function h() {
+                    ({z} = {z: 1});
+                    let z = 2;
+                }
+                h();
+            "#},
+            JsNativeErrorKind::Reference,
+            "access of uninitialized binding",
+        ),
+        // Class declarations are mutable lexical bindings and share the same TDZ.
+        TestAction::assert_native_error(
+            indoc! {r#"
+                function c() {
+                    C = 1;
+                    class C {}
+                }
+                c();
+            "#},
+            JsNativeErrorKind::Reference,
+            "access of uninitialized binding",
+        ),
+        // A failed assignment must not initialize the binding for a later read.
+        TestAction::assert_native_error(
+            indoc! {r#"
+                function read() {
+                    try { x = 1; } catch (e) {}
+                    return x;
+                    let x = 2;
+                }
+                read();
+            "#},
+            JsNativeErrorKind::Reference,
+            "access of uninitialized binding",
+        ),
+        TestAction::assert_native_error(
+            indoc! {r#"
+                function readCompound() {
+                    try { x += 1; } catch (e) {}
+                    return x;
+                    let x = 2;
+                }
+                readCompound();
+            "#},
+            JsNativeErrorKind::Reference,
+            "access of uninitialized binding",
+        ),
+        TestAction::assert_native_error(
+            indoc! {r#"
+                function readUpdate() {
+                    try { ++x; } catch (e) {}
+                    return x;
+                    let x = 2;
+                }
+                readUpdate();
+            "#},
+            JsNativeErrorKind::Reference,
+            "access of uninitialized binding",
+        ),
+        // The throw is on the taken path only; a skipped assignment leaves the binding uninitialized until `let`.
+        TestAction::assert_native_error(
+            indoc! {r#"
+                function taken(c) {
+                    if (c) x = 1;
+                    let x = 2;
+                    return x;
+                }
+                taken(true);
+            "#},
+            JsNativeErrorKind::Reference,
+            "access of uninitialized binding",
+        ),
+        TestAction::assert_eq(
+            indoc! {r#"
+                function skipped(c) {
+                    if (c) x = 1;
+                    let x = 2;
+                    return x;
+                }
+                skipped(false);
+            "#},
+            2,
+        ),
+        // RHS side effects still run before the TDZ check of PutValue.
+        TestAction::assert_eq(
+            indoc! {r#"
+                function sideEffect() {
+                    let seen = 0;
+                    try { x = (seen = 1); } catch (e) {}
+                    let x = 2;
+                    return seen;
+                }
+                sideEffect();
+            "#},
+            1,
+        ),
+        // Assignment after initialization is unchanged.
+        TestAction::assert_eq(
+            indoc! {r#"
+                function assignLet() {
+                    let x = 1;
+                    x = 2;
+                    [x] = [3];
+                    x += 4;
+                    ++x;
+                    return x;
+                }
+                assignLet();
+            "#},
+            8,
+        ),
+        TestAction::assert_eq(
+            indoc! {r#"
+                function assignClass() {
+                    class C {}
+                    C = 1;
+                    return C;
+                }
+                assignClass();
+            "#},
+            1,
+        ),
+    ]);
+}
+
+#[test]
 fn instanceofoperator_rhs_not_object() {
     run_test_actions([TestAction::assert_native_error(
         "let s = new String(); s instanceof 1",
