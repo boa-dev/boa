@@ -120,6 +120,11 @@ fn hash_rational() {
     assert_eq!(value1, value2);
     assert_eq!(hash_value(&value1), hash_value(&value2));
 
+    let int_one = JsValue::new(1);
+    let float_one = JsValue::new(1.0);
+    assert_eq!(int_one, float_one);
+    assert_eq!(hash_value(&int_one), hash_value(&float_one));
+
     let positive_zero = JsValue::new(0.0);
     let negative_zero = JsValue::new(-0.0);
     assert_eq!(positive_zero, negative_zero);
