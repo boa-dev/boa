@@ -387,10 +387,19 @@ where
                         .peek(0, interner)?
                         .is_some_and(|tok| tok.kind() == &TokenKind::Punctuator(Punctuator::Assign))
                     {
-                        Some(
-                            Initializer::new(true, self.allow_yield, self.allow_await)
-                                .parse(cursor, interner)?,
-                        )
+                        let mut init = Initializer::new(true, self.allow_yield, self.allow_await)
+                            .parse(cursor, interner)?;
+
+                        // A `SingleNameBinding` with an initializer performs
+                        // NamedEvaluation when the initializer is an anonymous
+                        // function definition, so the function takes the
+                        // parameter's binding identifier as its name. This
+                        // mirrors the `let`/`const`/`var` declaration paths.
+                        //
+                        // https://tc39.es/ecma262/#sec-runtime-semantics-keyedbindinginitialization
+                        init.set_anonymous_function_definition_name(&ident);
+
+                        Some(init)
                     } else {
                         None
                     };

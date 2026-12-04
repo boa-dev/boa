@@ -437,3 +437,91 @@ fn var_shadowing_parameter_with_initializer_reads_parameter_env() {
         ),
     ]);
 }
+
+#[test]
+fn anonymous_function_in_parameter_default_takes_parameter_name() {
+    run_test_actions([
+        TestAction::assert_eq(
+            indoc! {r#"
+                function f(cb = function () {}) { return cb.name; }
+                f();
+            "#},
+            js_str!("cb"),
+        ),
+        TestAction::assert_eq(
+            indoc! {r#"
+                function f(arrow = () => {}) { return arrow.name; }
+                f();
+            "#},
+            js_str!("arrow"),
+        ),
+        TestAction::assert_eq(
+            indoc! {r#"
+                function f(Cls = class {}) { return Cls.name; }
+                f();
+            "#},
+            js_str!("Cls"),
+        ),
+        TestAction::assert_eq(
+            indoc! {r#"
+                function f(gen = function* () {}) { return gen.name; }
+                f();
+            "#},
+            js_str!("gen"),
+        ),
+        TestAction::assert_eq(
+            indoc! {r#"
+                function f(asy = async function () {}) { return asy.name; }
+                f();
+            "#},
+            js_str!("asy"),
+        ),
+        // The initializer may be parenthesized.
+        TestAction::assert_eq(
+            indoc! {r#"
+                function f(cb = (function () {})) { return cb.name; }
+                f();
+            "#},
+            js_str!("cb"),
+        ),
+        // Arrow functions take defaults too.
+        TestAction::assert_eq(
+            indoc! {r#"
+                const arrowOuter = (cb = function () {}) => cb.name;
+                arrowOuter();
+            "#},
+            js_str!("cb"),
+        ),
+    ]);
+}
+
+#[test]
+fn named_function_in_parameter_default_keeps_its_own_name() {
+    run_test_actions([
+        TestAction::assert_eq(
+            indoc! {r#"
+                function f(cb = function original() {}) { return cb.name; }
+                f();
+            "#},
+            js_str!("original"),
+        ),
+        TestAction::assert_eq(
+            indoc! {r#"
+                function f(Cls = class Original {}) { return Cls.name; }
+                f();
+            "#},
+            js_str!("Original"),
+        ),
+    ]);
+}
+
+#[test]
+fn parameter_default_does_not_rename_a_supplied_argument() {
+    run_test_actions([TestAction::assert_eq(
+        indoc! {r#"
+            function f(cb = function () {}) { return cb.name; }
+            f(function supplied() {});
+        "#},
+        js_str!("supplied"),
+    )]);
+}
