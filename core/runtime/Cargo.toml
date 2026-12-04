@@ -15,14 +15,9 @@ boa_engine.workspace = true
 boa_gc.workspace = true
 boa_wintertc.workspace = true
 bus = { workspace = true, optional = true }
-either = { workspace = true, optional = true }
 futures.workspace = true
 futures-lite.workspace = true
-http = { workspace = true, optional = true }
-reqwest = { workspace = true, optional = true }
 rustc-hash = { workspace = true, features = ["std"] }
-serde_json = { workspace = true, optional = true }
-url = { workspace = true, optional = true }
 
 [dev-dependencies]
 indoc.workspace = true
@@ -48,14 +43,8 @@ default = [
 
 all = ["default", "reqwest-blocking"]
 url = ["boa_wintertc/url"]
-fetch = [
-    "dep:url",
-    "dep:either",
-    "dep:http",
-    "dep:serde_json",
-    "boa_engine/either",
-]
-reqwest-blocking = ["dep:reqwest", "reqwest/blocking"]
+fetch = ["boa_wintertc/fetch"]
+reqwest-blocking = ["boa_wintertc/reqwest-blocking"]
 process = []
 annex-b = ["boa_engine/annex-b"]
 test262 = ["dep:bus"]

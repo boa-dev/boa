@@ -16,8 +16,14 @@ boa_gc.workspace = true
 base64.workspace = true
 bytemuck.workspace = true
 comfy-table.workspace = true
+either = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
 rustc-hash = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+reqwest = { workspace = true, optional = true, features = ["blocking"] }
 
 [dev-dependencies]
 indoc.workspace = true
@@ -34,4 +40,5 @@ all-features = true
 [features]
 default = []
 url = ["dep:url"]
-fetch = []
+fetch = ["dep:either", "dep:http", "dep:serde_json", "dep:url", "boa_engine/either"]
+reqwest-blocking = ["dep:reqwest"]
