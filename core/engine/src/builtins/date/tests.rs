@@ -195,6 +195,55 @@ fn date_ctor_parse_call() {
 }
 
 #[test]
+fn date_parse_fractional_seconds() {
+    run_test_actions([
+        // Fractions shorter than three digits should be padded with zeros.
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.5Z')",
+            1_784_415_913_500_i64,
+        ),
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.12Z')",
+            1_784_415_913_120_i64,
+        ),
+        // Exactly three digits should continue working.
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.123Z')",
+            1_784_415_913_123_i64,
+        ),
+        // Extra digits should be consumed, but only the first three used.
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.1234Z')",
+            1_784_415_913_123_i64,
+        ),
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.266456Z')",
+            1_784_415_913_266_i64,
+        ),
+        // A decimal point without fractional digits is invalid.
+        TestAction::assert_eq("Date.parse('2026-07-18T23:05:13.Z')", f64::NAN),
+        // Fractional seconds with timezone offsets.
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.5+02:30')",
+            1_784_406_913_500_i64,
+        ),
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.5-07:30')",
+            1_784_442_913_500_i64,
+        ),
+        // Local date-time without an explicit timezone.
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.5') - Date.parse('2026-07-18T23:05:13')",
+            500_i64,
+        ),
+        // ISO output should reflect millisecond precision.
+        TestAction::assert(
+            "new Date('2026-07-18T23:05:13.266456Z').toISOString() === '2026-07-18T23:05:13.266Z'",
+        ),
+    ]);
+}
+
+#[test]
 fn date_ctor_utc_call() {
     run_test_actions([TestAction::assert_eq(
         "Date.UTC(2020, 6, 8, 9, 16, 15, 779)",
