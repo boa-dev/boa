@@ -53,7 +53,7 @@
 //!         boa_runtime::extensions::ConsoleExtension::default(),
 //!         // A fetcher can be added if the `fetch` feature flag is enabled.
 //!         // This fetcher uses the Reqwest blocking API to allow fetching using HTTP.
-//! #       #[cfg(feature = "reqwest-blocking")]
+//! #       #[cfg(all(feature = "fetch", feature = "reqwest-blocking", not(target_family = "wasm")))]
 //!         boa_runtime::extensions::FetchExtension(
 //!             boa_runtime::fetch::BlockingReqwestFetcher::default()
 //!         ),
@@ -97,12 +97,16 @@
 //! [`boa_wintertc`] crate. They are re-exported from `boa_runtime` so existing users keep a single,
 //! unchanged import path:
 //!
+//! - [`abort`](abort/index.html) — `AbortController` and `AbortSignal` (requires the `fetch` feature)
 //! - [`base64`] — `atob` and `btoa`
 //! - [`clone`] — `structuredClone`
 //! - [`console`] — the `console` object
-//! - [`microtask`] — `queueMicrotask`
+//! - [`fetch`](fetch/index.html) — `fetch`, `Request`, `Response`, and `Headers` (requires the `fetch` feature)
 //! - [`interval`] — the timer APIs (`setTimeout`, `clearTimeout`, `setInterval`, `clearInterval`),
 //!   kept under their historical `interval` name
+//! - [`microtask`] — `queueMicrotask`
+//! - [`text`] — `TextEncoder` and `TextDecoder`, kept under their historical `text` name
+//! - [`url`](url/index.html) — the `URL` class (requires the `url` feature)
 //!
 //! The [`store`] module holds the serialization core backing `structuredClone`. See each
 //! re-exported module for its full API documentation.
@@ -131,14 +135,16 @@ pub use boa_wintertc::base64;
 pub use console::{Console, ConsoleState, DefaultLogger, Logger, NullLogger};
 
 #[cfg(feature = "fetch")]
-pub mod abort;
+#[doc(inline)]
+pub use boa_wintertc::abort;
 
 #[doc(inline)]
 pub use boa_wintertc::clone;
 
 pub mod extensions;
 #[cfg(feature = "fetch")]
-pub mod fetch;
+#[doc(inline)]
+pub use boa_wintertc::fetch;
 #[doc(inline)]
 pub use boa_wintertc::timers as interval;
 pub mod message;
@@ -152,9 +158,11 @@ pub use boa_wintertc::store;
 /// Support for the `$262` test262 harness object.
 #[cfg(feature = "test262")]
 pub mod test262;
-pub mod text;
+#[doc(inline)]
+pub use boa_wintertc::encoding as text;
 #[cfg(feature = "url")]
-pub mod url;
+#[doc(inline)]
+pub use boa_wintertc::url;
 
 #[cfg(feature = "process")]
 use crate::extensions::ProcessExtension;
@@ -210,8 +218,6 @@ pub fn register_extensions(
 
 #[cfg(test)]
 pub(crate) mod test {
-    use crate::extensions::ConsoleExtension;
-    use crate::register;
     use boa_engine::{Context, JsError, JsResult, JsValue, Source, builtins};
     use std::borrow::Cow;
     use std::path::{Path, PathBuf};
@@ -290,19 +296,6 @@ pub(crate) mod test {
                 op: Box::new(move |ctx| Box::pin(op(ctx))),
             })
         }
-    }
-
-    /// Executes a list of test actions on a new, default context.
-    ///
-    /// Only used by feature-gated tests (`fetch`, `url`, `abort`), so it is dead code under
-    /// `--no-default-features`.
-    #[track_caller]
-    #[allow(unused)]
-    pub(crate) fn run_test_actions(actions: impl IntoIterator<Item = TestAction>) {
-        let context = &mut Context::default();
-        register(ConsoleExtension::default(), None, context)
-            .expect("failed to register WebAPI objects");
-        run_test_actions_with(actions, context);
     }
 
     /// Executes a list of test actions on the provided context.
