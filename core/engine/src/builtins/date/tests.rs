@@ -992,3 +992,24 @@ fn date_proto_to_locale_string_intl() {
         ),
     ]);
 }
+
+#[test]
+fn local_time_at_the_start_of_the_range_uses_the_local_offset() {
+    // Local time -8.64e15 is the first time value that is in range. In a timezone east of UTC the
+    // matching UTC time is before it, so the date has to be invalid. In other timezones the date
+    // is just inside the range.
+    run_test_actions([
+        TestAction::run(
+            r#"
+            const offset = -new Date(0).getTimezoneOffset();
+            const start = new Date(1970, 0, -99999999, 0, 0, 0, 0);
+            const inside = new Date(1970, 0, -99999999, 0, offset + 60, 0, 0);
+            "#,
+        ),
+        TestAction::assert(
+            "offset > 0 ? Number.isNaN(start.getTime()) : !Number.isNaN(start.getTime())",
+        ),
+        TestAction::assert("!Number.isNaN(inside.getTime())"),
+        TestAction::assert("inside.toISOString().endsWith('Z')"),
+    ]);
+}
