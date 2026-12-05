@@ -792,6 +792,33 @@ fn for_in_let_object() {
 }
 
 #[test]
+fn for_in_proxy_get_prototype_of() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run(indoc! {r#"
+            let trapCalled = false;
+
+            const proxy = new Proxy(
+                { own: 1 },
+                {
+                    getPrototypeOf() {
+                        trapCalled = true;
+                        return { inherited: 2 };
+                    }
+                }
+            );
+
+            let result = [];
+            for (const key in proxy) {
+                result.push(key);
+            }
+        "#}),
+        TestAction::assert("trapCalled"),
+        TestAction::assert("arrayEquals(result, ['own', 'inherited'])"),
+    ]);
+}
+
+#[test]
 fn for_in_const_array() {
     run_test_actions([
         TestAction::run_harness(),
