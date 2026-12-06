@@ -20,8 +20,66 @@ pub(crate) const PIC_CAPACITY: usize = 4;
 pub(crate) struct CacheEntry {
     /// A weak reference is kept to the shape to avoid the shape preventing deallocation.
     pub(crate) shape: WeakShape,
+    /// The shape's mutation revision at the time the slot was cached.
+    ///
+    /// Unique shapes can mutate their property table in place, which changes the
+    /// attributes of a slot without changing the shape's address.
+    #[unsafe_ignore_trace]
+    pub(crate) revision: u64,
     #[unsafe_ignore_trace]
     pub(crate) slot: Slot,
+}
+
+impl CacheEntry {
+    /// Returns the cached slot if this entry is still valid for `shape`.
+    #[inline]
+    fn slot_for(&self, shape: &Shape) -> Option<Slot> {
+        let cached_shape = self.shape.upgrade()?;
+        if cached_shape.to_addr_usize() == shape.to_addr_usize()
+            && self.revision == shape.revision()
+        {
+            Some(self.slot)
+        } else {
+            None
+        }
+    }
+}
+
+/// A cache of the property slot a binding resolves to in the global object.
+///
+/// Each binding of a [`CodeBlock`][crate::vm::CodeBlock] owns one of these, so
+/// looking up a global `var` does not have to go through the global object's
+/// property lookup machinery on every access. The cache is only populated with
+/// own, non-accessor data properties of the global object, so a hit can read or
+/// write the object's storage directly.
+#[derive(Clone, Debug, Trace, Finalize)]
+pub(crate) struct BindingCache {
+    entry: GcRefCell<Option<CacheEntry>>,
+}
+
+impl BindingCache {
+    pub(crate) const fn new() -> Self {
+        Self {
+            entry: GcRefCell::new(None),
+        }
+    }
+
+    /// Returns the cached slot if it is still valid for the given shape.
+    #[inline]
+    pub(crate) fn get(&self, shape: &Shape) -> Option<Slot> {
+        let entry = self.entry.borrow();
+        entry.as_ref()?.slot_for(shape)
+    }
+
+    /// Caches the slot the binding resolves to.
+    #[inline]
+    pub(crate) fn set(&self, shape: &Shape, slot: Slot) {
+        *self.entry.borrow_mut() = Some(CacheEntry {
+            shape: shape.into(),
+            revision: shape.revision(),
+            slot,
+        });
+    }
 }
 
 /// An inline cache entry for a property access.
@@ -73,6 +131,7 @@ impl InlineCache {
         if entries
             .try_push(CacheEntry {
                 shape: shape.into(),
+                revision: shape.revision(),
                 slot,
             })
             .is_err()
@@ -83,32 +142,34 @@ impl InlineCache {
         }
     }
 
-    /// Returns the cached `(Shape, Slot)` if a matching shape exists in the inline cache.
+    /// Returns the cached slot if a matching shape exists in the inline cache.
     ///
     /// Opportunistically cleans up stale weak shape references during lookup.
-    pub(crate) fn get(&self, shape: &Shape) -> Option<(Shape, Slot)> {
+    pub(crate) fn get(&self, shape: &Shape) -> Option<Slot> {
         if self.megamorphic.get() {
             return None;
         }
 
         let mut entries = self.entries.borrow_mut();
         let mut i = 0;
-        let mut result = None;
-        let shape_addr = shape.to_addr_usize();
 
         while i < entries.len() {
-            if let Some(upgraded) = entries[i].shape.upgrade() {
-                if upgraded.to_addr_usize() == shape_addr {
-                    result = Some((upgraded, entries[i].slot));
-                    break;
+            match entries[i].shape.upgrade() {
+                Some(cached_shape) => {
+                    if cached_shape.to_addr_usize() == shape.to_addr_usize()
+                        && entries[i].revision == shape.revision()
+                    {
+                        return Some(entries[i].slot);
+                    }
+                    i += 1;
                 }
-                i += 1;
-            } else {
                 // Opportunistically clean up stale weak shapes.
-                entries.swap_remove(i);
+                None => {
+                    entries.swap_remove(i);
+                }
             }
         }
 
-        result
+        None
     }
 }

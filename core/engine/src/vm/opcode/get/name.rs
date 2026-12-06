@@ -19,13 +19,16 @@ impl GetName {
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let mut binding_locator =
-            context.vm.frame().code_block.bindings[usize::from(index)].clone();
+        let code_block = context.vm.frame().code_block.clone();
+        let mut binding_locator = code_block.bindings[usize::from(index)].clone();
         context.find_runtime_binding(&mut binding_locator)?;
-        let result = context.get_binding(&binding_locator)?.ok_or_else(|| {
-            let name = binding_locator.name().to_std_string_escaped();
-            JsNativeError::reference().with_message(format!("{name} is not defined"))
-        })?;
+        let cache = &code_block.binding_caches[usize::from(index)];
+        let result = context
+            .get_binding(&binding_locator, Some(cache))?
+            .ok_or_else(|| {
+                let name = binding_locator.name().to_std_string_escaped();
+                JsNativeError::reference().with_message(format!("{name} is not defined"))
+            })?;
         context.vm.set_register(value.into(), result);
         Ok(())
     }
@@ -50,8 +53,8 @@ impl GetNameGlobal {
         (dst, index, ic_index): (RegisterOperand, IndexOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let mut binding_locator =
-            context.vm.frame().code_block.bindings[usize::from(index)].clone();
+        let code_block = context.vm.frame().code_block.clone();
+        let mut binding_locator = code_block.bindings[usize::from(index)].clone();
         context.find_runtime_binding(&mut binding_locator)?;
 
         if binding_locator.is_global() {
@@ -60,9 +63,12 @@ impl GetNameGlobal {
             let ic = &context.vm.frame().code_block().ic[usize::from(ic_index)];
 
             let object_borrowed = object.borrow();
-            if let Some((shape, slot)) = ic.get(object_borrowed.shape()) {
+            if let Some(slot) = ic.get(object_borrowed.shape()) {
                 let mut result = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
-                    let prototype = shape.prototype().js_expect("prototype should have value")?;
+                    let prototype = object_borrowed
+                        .shape()
+                        .prototype()
+                        .js_expect("prototype should have value")?;
                     let prototype = prototype.borrow();
                     prototype.properties().storage[slot.index as usize].clone()
                 } else {
@@ -105,10 +111,15 @@ impl GetNameGlobal {
             return Ok(());
         }
 
-        let result = context.get_binding(&binding_locator)?.ok_or_else(|| {
-            let name = binding_locator.name().to_std_string_escaped();
-            JsNativeError::reference().with_message(format!("{name} is not defined"))
-        })?;
+        let result = context
+            .get_binding(
+                &binding_locator,
+                Some(&code_block.binding_caches[usize::from(index)]),
+            )?
+            .ok_or_else(|| {
+                let name = binding_locator.name().to_std_string_escaped();
+                JsNativeError::reference().with_message(format!("{name} is not defined"))
+            })?;
 
         context.vm.set_register(dst.into(), result);
         Ok(())
@@ -135,7 +146,11 @@ impl GetLocator {
             context.vm.frame().code_block.bindings[usize::from(index)].clone();
         context.find_runtime_binding(&mut binding_locator)?;
 
-        context.vm.frame_mut().binding_stack.push(binding_locator);
+        context
+            .vm
+            .frame_mut()
+            .binding_stack
+            .push((binding_locator, index.into()));
 
         Ok(())
     }
@@ -161,15 +176,22 @@ impl GetNameAndLocator {
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let mut binding_locator =
-            context.vm.frame().code_block.bindings[usize::from(index)].clone();
+        let code_block = context.vm.frame().code_block.clone();
+        let mut binding_locator = code_block.bindings[usize::from(index)].clone();
         context.find_runtime_binding(&mut binding_locator)?;
-        let result = context.get_binding(&binding_locator)?.ok_or_else(|| {
-            let name = binding_locator.name().to_std_string_escaped();
-            JsNativeError::reference().with_message(format!("{name} is not defined"))
-        })?;
+        let cache = &code_block.binding_caches[usize::from(index)];
+        let result = context
+            .get_binding(&binding_locator, Some(cache))?
+            .ok_or_else(|| {
+                let name = binding_locator.name().to_std_string_escaped();
+                JsNativeError::reference().with_message(format!("{name} is not defined"))
+            })?;
 
-        context.vm.frame_mut().binding_stack.push(binding_locator);
+        context
+            .vm
+            .frame_mut()
+            .binding_stack
+            .push((binding_locator, index.into()));
         context.vm.set_register(value.into(), result);
         Ok(())
     }
@@ -194,14 +216,15 @@ impl GetNameOrUndefined {
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let mut binding_locator =
-            context.vm.frame().code_block.bindings[usize::from(index)].clone();
+        let code_block = context.vm.frame().code_block.clone();
+        let mut binding_locator = code_block.bindings[usize::from(index)].clone();
 
         let is_global = binding_locator.is_global();
 
         context.find_runtime_binding(&mut binding_locator)?;
 
-        let result = if let Some(value) = context.get_binding(&binding_locator)? {
+        let cache = &code_block.binding_caches[usize::from(index)];
+        let result = if let Some(value) = context.get_binding(&binding_locator, Some(cache))? {
             value
         } else if is_global {
             JsValue::undefined()

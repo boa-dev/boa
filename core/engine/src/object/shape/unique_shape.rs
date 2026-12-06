@@ -1,4 +1,7 @@
-use std::{cell::RefCell, fmt::Debug};
+use std::{
+    cell::{Cell, RefCell},
+    fmt::Debug,
+};
 
 use boa_gc::{Finalize, Gc, GcRefCell, Trace, WeakGc};
 
@@ -20,6 +23,13 @@ struct Inner {
 
     /// The prototype of the shape.
     prototype: GcRefCell<JsPrototype>,
+
+    /// Counter that changes whenever this shape is mutated in place.
+    ///
+    /// Caches that point into the shape's property table can use this to detect
+    /// that their cached slot may no longer be valid.
+    #[unsafe_ignore_trace]
+    revision: Cell<u64>,
 }
 
 /// Represents a [`Shape`] that is not shared with any other object.
@@ -40,6 +50,7 @@ impl UniqueShape {
             inner: Gc::new(Inner {
                 property_table: RefCell::new(property_table),
                 prototype: GcRefCell::new(prototype),
+                revision: Cell::new(0),
             }),
         }
     }
@@ -51,6 +62,21 @@ impl UniqueShape {
     ) {
         *self.inner.property_table.borrow_mut() = property_table;
         *self.inner.prototype.borrow_mut() = prototype;
+        self.bump_revision();
+    }
+
+    /// Returns the current revision of this shape.
+    #[inline]
+    pub(crate) fn revision(&self) -> u64 {
+        self.inner.revision.get()
+    }
+
+    /// Marks the shape as mutated.
+    #[inline]
+    fn bump_revision(&self) {
+        self.inner
+            .revision
+            .set(self.inner.revision.get().wrapping_add(1));
     }
 
     /// Get the prototype of the [`UniqueShape`].
@@ -67,6 +93,7 @@ impl UniqueShape {
     pub(crate) fn insert_property_transition(&self, key: TransitionKey) -> Self {
         let mut property_table = self.property_table().borrow_mut();
         property_table.insert(key.property_key, key.attributes);
+        self.bump_revision();
         self.clone()
     }
 
@@ -143,11 +170,13 @@ impl UniqueShape {
 
         let index = *index as usize;
 
-        // If property does not change type, there is no need to shift.
+        // If property does not change type, there is no need to shift, but the
+        // attributes changed in place, so invalidate any cache pointing here.
         if slot.attributes.width_match(key.attributes) {
             slot.attributes = key.attributes;
             property_table.keys[index].1.attributes = key.attributes;
-            // TODO: invalidate the pointer.
+            drop(property_table);
+            self.bump_revision();
             return ChangeTransition {
                 shape: self.clone().into(),
                 action: ChangeTransitionAction::Nothing,
