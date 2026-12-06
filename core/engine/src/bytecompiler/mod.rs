@@ -45,8 +45,8 @@ use crate::{
     builtins::function::{ThisMode, arguments::MappedArguments},
     js_string,
     vm::{
-        CodeBlock, CodeBlockFlags, Constant, GeneratorResumeKind, GlobalFunctionBinding, Handler,
-        InlineCache,
+        BindingCache, CodeBlock, CodeBlockFlags, Constant, GeneratorResumeKind,
+        GlobalFunctionBinding, Handler, InlineCache,
         bytecode::{Address, BindingOpcode, BytecodeEmitter, RegisterOperand},
         source_info::{SourceInfo, SourceMap, SourceMapBuilder, SourcePath},
     },
@@ -2983,6 +2983,13 @@ impl<'ctx> ByteCompiler<'ctx> {
 
         let source_map_entries = self.source_map_builder.build(final_bytecode_len.as_u32());
 
+        let binding_caches = self
+            .bindings
+            .iter()
+            .map(|_| BindingCache::new())
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+
         CodeBlock {
             length: self.length,
             register_count,
@@ -2992,6 +2999,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             bytecode: self.bytecode.into_bytecode(),
             constants: self.constants,
             bindings: self.bindings.into_boxed_slice(),
+            binding_caches,
             handlers: self.handlers,
             flags: Cell::new(self.code_block_flags),
             ic: self.ic.into_boxed_slice(),

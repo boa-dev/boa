@@ -18,7 +18,7 @@ use std::{cell::Cell, fmt::Display, fmt::Write as _};
 use thin_vec::ThinVec;
 
 use super::{
-    InlineCache,
+    BindingCache, InlineCache,
     bytecode::{Address, Bytecode, Instruction, InstructionIterator},
     source_info::{SourceInfo, SourceMap, SourcePath},
 };
@@ -154,6 +154,9 @@ pub struct CodeBlock {
     #[unsafe_ignore_trace]
     pub(crate) bindings: Box<[BindingLocator]>,
 
+    /// Inline caches for the bindings in `bindings`, indexed by binding index.
+    pub(crate) binding_caches: Box<[BindingCache]>,
+
     /// Exception [`Handler`]s.
     #[unsafe_ignore_trace]
     pub(crate) handlers: ThinVec<Handler>,
@@ -187,6 +190,7 @@ impl CodeBlock {
             bytecode: Bytecode::default(),
             constants: ThinVec::default(),
             bindings: Box::default(),
+            binding_caches: Box::default(),
             flags: Cell::new(flags),
             length,
             register_count: 0,

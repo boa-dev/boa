@@ -1,7 +1,12 @@
 use crate::{
     Context, JsResult, JsString, JsSymbol, JsValue,
     error::JsNativeError,
-    object::{JsObject, PrivateName},
+    object::{
+        JsObject, PrivateName, internal_methods::InternalMethodPropertyContext,
+        shape::slot::SlotAttributes,
+    },
+    property::PropertyKey,
+    vm::BindingCache,
 };
 use boa_ast::scope::{BindingLocator, BindingLocatorScope, Scope};
 use boa_gc::{Finalize, Gc, Trace};
@@ -616,12 +621,46 @@ impl Context {
     ///
     /// Panics if the environment or binding index are out of range.
     #[track_caller]
-    pub(crate) fn get_binding(&mut self, locator: &BindingLocator) -> JsResult<Option<JsValue>> {
+    pub(crate) fn get_binding(
+        &mut self,
+        locator: &BindingLocator,
+        cache: Option<&BindingCache>,
+    ) -> JsResult<Option<JsValue>> {
         match locator.scope() {
             BindingLocatorScope::GlobalObject => {
-                let key = locator.name().clone();
                 let obj = self.global_object();
-                obj.try_get(key, self)
+
+                // Fast path: read a previously resolved own data property directly
+                // from the global object's storage.
+                if let Some(cache) = cache {
+                    let object_borrowed = obj.borrow();
+                    if let Some(slot) = cache.get(object_borrowed.shape()) {
+                        let value =
+                            object_borrowed.properties().storage[slot.index as usize].clone();
+                        drop(object_borrowed);
+                        return Ok(Some(value));
+                    }
+                }
+
+                let key: PropertyKey = locator.name().clone().into();
+                let mut context = InternalMethodPropertyContext::new(self);
+                let result = obj.__try_get__(&key, obj.clone().into(), &mut context)?;
+                let slot = *context.slot();
+
+                // Only cache own data properties; inherited properties can be
+                // invalidated by mutations of the prototype's shape, which this
+                // cache does not observe.
+                if let Some(cache) = cache
+                    && result.is_some()
+                    && slot.is_cacheable()
+                    && !slot.attributes.contains(SlotAttributes::PROTOTYPE)
+                    && !slot.attributes.is_accessor_descriptor()
+                {
+                    let object_borrowed = obj.borrow();
+                    cache.set(object_borrowed.shape(), slot);
+                }
+
+                Ok(result)
             }
             BindingLocatorScope::GlobalDeclarative => {
                 let env = self.vm.frame().realm.environment();
@@ -665,12 +704,49 @@ impl Context {
         locator: &BindingLocator,
         value: JsValue,
         strict: bool,
+        cache: Option<&BindingCache>,
     ) -> JsResult<()> {
         match locator.scope() {
             BindingLocatorScope::GlobalObject => {
-                let key = locator.name().clone();
                 let obj = self.global_object();
-                obj.set(key, value, strict, self)?;
+
+                // Fast path: write a previously resolved writable own data property
+                // directly into the global object's storage. Cached entries are
+                // always own data properties.
+                if let Some(cache) = cache {
+                    let object_borrowed = obj.borrow();
+                    if let Some(slot) = cache.get(object_borrowed.shape())
+                        && slot.attributes.contains(SlotAttributes::WRITABLE)
+                    {
+                        drop(object_borrowed);
+                        let mut object = obj.borrow_mut();
+                        object.properties_mut().storage[slot.index as usize] = value;
+                        return Ok(());
+                    }
+                }
+
+                let key: PropertyKey = locator.name().clone().into();
+                let mut context = InternalMethodPropertyContext::new(self);
+                let succeeded =
+                    obj.__set__(key.clone(), value, obj.clone().into(), &mut context)?;
+
+                if !succeeded && strict {
+                    return Err(JsNativeError::typ()
+                        .with_message(format!("cannot set non-writable property: {key}"))
+                        .into());
+                }
+
+                let slot = *context.slot();
+                if let Some(cache) = cache
+                    && succeeded
+                    && slot.is_cacheable()
+                    && !slot.attributes.contains(SlotAttributes::PROTOTYPE)
+                    && !slot.attributes.is_accessor_descriptor()
+                    && slot.attributes.contains(SlotAttributes::WRITABLE)
+                {
+                    let object_borrowed = obj.borrow();
+                    cache.set(object_borrowed.shape(), slot);
+                }
             }
             BindingLocatorScope::GlobalDeclarative => {
                 let env = self.vm.frame().realm.environment();
