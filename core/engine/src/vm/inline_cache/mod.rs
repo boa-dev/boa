@@ -118,6 +118,11 @@ impl InlineCache {
                 if upgraded.to_addr_usize() == shape_addr {
                     // The slot lives in the prototype, so it is only valid while the
                     // prototype still has the shape it had when the entry was cached.
+                    //
+                    // NOTE: This is not a permanent solution. Ideally each prototype shape
+                    // would have a validity cell that we check here instead of checking the
+                    // prototype directly.
+                    // See: https://mathiasbynens.be/notes/prototypes
                     if let Some(cached) = &entries[i].prototype_shape {
                         let current = upgraded
                             .prototype()
