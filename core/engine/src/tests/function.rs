@@ -3,6 +3,20 @@ use boa_macros::js_str;
 use indoc::indoc;
 
 #[test]
+fn generator_function_constructors_inherit_from_function() {
+    run_test_actions([
+        TestAction::assert(indoc! {r#"
+            const GeneratorConstructor = Object.getPrototypeOf(function* () {}).constructor;
+            Object.getPrototypeOf(GeneratorConstructor) === Function
+        "#}),
+        TestAction::assert(indoc! {r#"
+            const AsyncGeneratorConstructor = Object.getPrototypeOf(async function* () {}).constructor;
+            Object.getPrototypeOf(AsyncGeneratorConstructor) === Function
+        "#}),
+    ]);
+}
+
+#[test]
 fn function_declaration_returns_undefined() {
     run_test_actions([TestAction::assert_eq(
         "function abc() {}",
