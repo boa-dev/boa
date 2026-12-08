@@ -100,7 +100,7 @@ impl ThisForObjectEnvironmentName {
         // to derive the `this` value (`WithBaseObject`) instead of scanning the
         // environment chain again, so `HasBinding` (and the binding object's
         // `[[HasProperty]]` trap) runs exactly once, as required by the specification.
-        let binding_locator = context
+        let (binding_locator, _) = context
             .vm
             .frame_mut()
             .binding_stack

@@ -51,15 +51,16 @@ impl SetName {
         context: &mut Context,
     ) -> JsResult<()> {
         let value = context.vm.get_register(value.into()).clone();
-        let code_block = context.vm.frame().code_block();
+        let code_block = context.vm.frame().code_block.clone();
         let mut binding_locator = code_block.bindings[usize::from(index)].clone();
         let strict = code_block.strict();
 
         context.find_runtime_binding(&mut binding_locator)?;
 
-        verify_initialized(&binding_locator, context)?;
+        verify_initialized(&binding_locator, strict, context)?;
 
-        context.set_binding(&binding_locator, value.clone(), strict)?;
+        let cache = &code_block.binding_caches[usize::from(index)];
+        context.set_binding(&binding_locator, value, strict, Some(cache))?;
 
         Ok(())
     }
@@ -83,7 +84,7 @@ impl SetNameByLocator {
     pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> JsResult<()> {
         let frame = context.vm.frame_mut();
         let strict = frame.code_block.strict();
-        let mut binding_locator = frame
+        let (mut binding_locator, binding_index) = frame
             .binding_stack
             .pop()
             .js_expect("locator should have been popped before")?;
@@ -93,9 +94,11 @@ impl SetNameByLocator {
             context.find_runtime_binding(&mut binding_locator)?;
         }
 
-        verify_initialized(&binding_locator, context)?;
+        verify_initialized(&binding_locator, strict, context)?;
 
-        context.set_binding(&binding_locator, value.clone(), strict)?;
+        let code_block = context.vm.frame().code_block.clone();
+        let cache = &code_block.binding_caches[binding_index as usize];
+        context.set_binding(&binding_locator, value, strict, Some(cache))?;
 
         Ok(())
     }
@@ -108,10 +111,19 @@ impl Operation for SetNameByLocator {
 }
 
 /// Checks that the binding pointed by `locator` exists and is initialized.
-fn verify_initialized(locator: &BindingLocator, context: &mut Context) -> JsResult<()> {
+fn verify_initialized(
+    locator: &BindingLocator,
+    strict: bool,
+    context: &mut Context,
+) -> JsResult<()> {
+    // In sloppy mode, assigning to an undeclared or deleted global simply creates
+    // the property in `[[Set]]`, so there is no initialization check to perform.
+    if !strict && locator.scope() == BindingLocatorScope::GlobalObject {
+        return Ok(());
+    }
+
     if !context.is_initialized_binding(locator)? {
         let key = locator.name();
-        let strict = context.vm.frame().code_block.strict();
 
         let message = match locator.scope() {
             BindingLocatorScope::GlobalObject if strict => Some(format!(
