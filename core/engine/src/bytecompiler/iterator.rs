@@ -95,8 +95,15 @@ impl ByteCompiler<'_> {
 
         let name_index = self.get_or_insert_string(js_string!("return"));
         self.bytecode.emit_move(temp.variable(), value.variable());
+        // Looking up `return` can run JavaScript (a getter or a proxy trap), which
+        // overrides the return register of a pending `return` completion.
+        let accumulator = self.register_allocator.alloc();
+        self.bytecode
+            .emit_set_register_from_accumulator(accumulator.variable());
         self.bytecode
             .emit_get_method(temp.variable(), name_index.into());
+        self.bytecode.emit_set_accumulator(accumulator.variable());
+        self.register_allocator.dealloc(accumulator);
         let no_return = self.jump_if_null_or_undefined(&temp);
 
         self.bytecode.emit_push_from_register(value.variable());
