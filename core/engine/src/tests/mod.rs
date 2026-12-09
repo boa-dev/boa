@@ -613,3 +613,28 @@ fn fix_index_access_in_finally_jump_table_in_function() {
         })()
     "#})]);
 }
+
+#[test]
+fn freeze_invalidates_cached_unique_shape_write() {
+    // https://github.com/boa-dev/boa/issues/5706
+    run_test_actions([TestAction::assert_eq(
+        indoc! {r#"
+            "use strict";
+            let out = "";
+            function log(s) { out += s + "\n"; }
+            var o = Object.prototype;
+            function f(v) { o.y = v; return o.y; }
+            f(0);
+            f(1);
+            Object.freeze(o);
+            try {
+              f(99);
+              log("no throw " + o.y);
+            } catch (e) {
+              log("threw " + e.constructor.name + " " + o.y);
+            }
+            out;
+        "#},
+        js_str!("threw TypeError 1\n"),
+    )]);
+}
