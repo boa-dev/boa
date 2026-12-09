@@ -54,11 +54,11 @@ impl ByteCompiler<'_> {
         let temp = self.register_allocator.alloc();
         self.bytecode.emit_store_new_array(array.variable());
 
-        let loop_ = self.next_opcode_location();
-        self.push_loop_control_info(None, loop_, false);
-
         self.bytecode.emit_iterator_done(temp.variable());
         let done = self.jump_if_true(&temp);
+
+        let loop_ = self.next_opcode_location();
+        self.push_loop_control_info(None, loop_, false);
 
         self.bytecode.emit_increment_loop_iteration();
 
