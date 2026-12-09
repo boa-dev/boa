@@ -975,3 +975,22 @@ fn match_with_overridden_exec() {
         js_str!("fake"),
     )]);
 }
+
+#[test]
+fn primitive_out_of_range_index_checks_prototype() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+                String.prototype[3] = "from String.prototype";
+                Object.prototype[4] = "from Object.prototype";
+                Object.defineProperty(String.prototype, 5, {
+                    get() { "use strict"; return typeof this + ":" + this; },
+                });
+                const s = "abc";
+            "#}),
+        TestAction::assert_eq("s[2]", js_string!("c")),
+        TestAction::assert_eq("s[3]", js_string!("from String.prototype")),
+        TestAction::assert_eq("s[4]", js_string!("from Object.prototype")),
+        TestAction::assert_eq("s[5]", js_string!("string:abc")),
+        TestAction::assert_eq("s[6]", JsValue::undefined()),
+    ]);
+}
