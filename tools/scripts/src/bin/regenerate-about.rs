@@ -3,6 +3,8 @@
 use std::{error::Error, path::Path};
 
 use log::{info, warn};
+// `serde_json` is a package dependency used only by the `v8-bench` binary.
+use serde_json as _;
 
 fn main() -> Result<(), Box<dyn Error>> {
     simple_logger::SimpleLogger::new().env().init()?;

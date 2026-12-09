@@ -3595,6 +3595,7 @@ version = "0.0.0"
 dependencies = [
  "cargo_metadata",
  "log",
+ "serde_json",
  "simple_logger",
 ]
 
