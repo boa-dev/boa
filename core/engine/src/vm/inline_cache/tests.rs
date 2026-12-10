@@ -2,7 +2,7 @@ use boa_gc::Gc;
 use boa_parser::Source;
 
 use crate::{
-    Context, JsObject, JsResult, JsValue,
+    Context, JsObject, JsResult, JsValue, TestAction,
     builtins::{OrdinaryObject, function::OrdinaryFunction},
     js_string,
     object::{
@@ -10,6 +10,7 @@ use crate::{
         shape::slot::SlotAttributes,
     },
     property::{Attribute, PropertyDescriptor, PropertyKey},
+    run_test_actions,
     vm::CodeBlock,
 };
 
@@ -464,4 +465,41 @@ fn test_megamorphic_inline_cache() -> JsResult<()> {
     assert!(code.ic[0].megamorphic.get());
 
     Ok(())
+}
+
+#[test]
+fn prototype_property_deleted_after_cached_load() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+                var p = { a: 1, x: 50 };
+                var o = Object.create(p);
+                function get(v) { return v.x; }
+                get(o);
+                delete p.a;
+            "#,
+        ),
+        // The cached slot index now points past the end of the prototype's storage.
+        TestAction::assert_eq("get(o)", 50),
+        TestAction::run("delete p.x"),
+        TestAction::assert_eq("get(o) === undefined", true),
+    ]);
+}
+
+#[test]
+fn prototype_property_redefined_after_cached_load() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+                var p = { x: 1 };
+                var o = Object.create(p);
+                function get(v) { return v.x; }
+                get(o);
+                Object.defineProperty(p, "x", { get() { return 2; }, configurable: true });
+            "#,
+        ),
+        TestAction::assert_eq("get(o)", 2),
+        TestAction::run(r#"Object.defineProperty(p, "x", { value: 3, configurable: true });"#),
+        TestAction::assert_eq("get(o)", 3),
+    ]);
 }
