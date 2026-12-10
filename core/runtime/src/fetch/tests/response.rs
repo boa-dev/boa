@@ -489,6 +489,35 @@ fn response_constructor_with_body_and_status() {
 }
 
 #[test]
+fn response_string_body_uses_usvstring() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(|ctx| register(&[], ctx)),
+        TestAction::run(
+            r#"
+                globalThis.response = (async () => {
+                    const cases = [
+                        ["\uD800", [0xEF, 0xBF, 0xBD]], // Lone high surrogate.
+                        ["\uDC00", [0xEF, 0xBF, 0xBD]], // Lone low surrogate.
+                        ["\uD83D\uDE00", [0xF0, 0x9F, 0x98, 0x80]], // Valid surrogate pair.
+                        ["\\uD800", [0x5C, 0x75, 0x44, 0x38, 0x30, 0x30]], // Literal escape text.
+                    ];
+                    for (const [input, expected] of cases) {
+                        const response = new Response(input);
+                        assertArrayEqual(await response.bytes(), expected);
+                        assertEq(response.headers.get("content-type"), "text/plain;charset=UTF-8");
+                    }
+                })();
+            "#,
+        ),
+        TestAction::inspect_context(|ctx| {
+            let response = ctx.global_object().get(js_str!("response"), ctx).unwrap();
+            response.as_promise().unwrap().await_blocking(ctx).unwrap();
+        }),
+    ]);
+}
+
+#[test]
 fn response_body_buffer_sources() {
     run_test_actions([
         TestAction::harness(),
