@@ -12,5 +12,5 @@ fn malformed_expression_fails_flowgraph_generation() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
     assert!(stderr.contains("SyntaxError"), "{stderr}");
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.stdout, b"");
 }
