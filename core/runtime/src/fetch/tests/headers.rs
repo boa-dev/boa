@@ -64,6 +64,142 @@ fn headers_get_combines_duplicate_values_with_comma_space() {
 }
 
 #[test]
+fn headers_get_matches_iteration_for_empty_values() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers([
+                    ["x-test", ""],
+                    ["x-test", "a"],
+                    ["x-test", ""],
+                    ["x-empty", ""],
+                ]);
+
+                assertEq(headers.get("x-test"), ", a, ");
+                assertEq(new Map(headers).get("x-test"), ", a, ");
+
+                // An empty value is not the same as a missing header.
+                assertEq(headers.get("x-empty"), "");
+                assertEq(headers.get("x-missing"), null);
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn headers_iteration_sorts_and_combines() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                // Use pairs, since the constructor already sorts the keys of an object literal.
+                const headers = new Headers([
+                    ["x-b", "1"],
+                    ["X-A", "2"],
+                    ["set-cookie2", "e=5"],
+                    ["set-cookie", "d=4"],
+                    ["x-b", "3"],
+                    ["set-cookie", "c=3"],
+                    ["set-cookie2", "f=6"],
+                ]);
+                // Only `set-cookie` keeps its values separate, in insertion order.
+                const expected = [
+                    ["set-cookie", "d=4"],
+                    ["set-cookie", "c=3"],
+                    ["set-cookie2", "e=5, f=6"],
+                    ["x-a", "2"],
+                    ["x-b", "1, 3"],
+                ];
+                const assertPairs = (actual, expected, message) =>
+                    assertEq(JSON.stringify(actual), JSON.stringify(expected), message);
+
+                assertPairs([...headers], expected, "[Symbol.iterator]");
+                assertPairs([...headers.entries()], expected, "entries");
+                assertPairs([...headers.keys()], expected.map(([name]) => name), "keys");
+                assertPairs([...headers.values()], expected.map(([, value]) => value), "values");
+
+                const visited = [];
+                headers.forEach((value, name) => visited.push([name, value]));
+                assertPairs(visited, expected, "forEach");
+            "#,
+        ),
+    ]);
+}
+
+/// Ported from the WPT test `fetch/api/headers/headers-basic.any.js`, but built from pairs, since
+/// the constructor already sorts the keys of an object literal.
+#[test]
+fn headers_iterator_sees_changes_made_during_iteration() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                function visit(change) {
+                    const headers = new Headers([
+                        ["foo", "2"],
+                        ["baz", "1"],
+                        ["BAR", "0"],
+                        ["quux", "3"],
+                    ]);
+                    const visited = [];
+                    for (const [name, value] of headers) {
+                        visited.push(`${name}=${value}`);
+                        assert(visited.length <= 5, "iteration should terminate");
+                        if (name === "baz") change(headers);
+                    }
+                    return visited;
+                }
+
+                assertArrayEqual(
+                    visit((headers) => headers.delete("bar")),
+                    ["bar=0", "baz=1", "quux=3"],
+                    "removing a visited header skips the next one",
+                );
+                assertArrayEqual(
+                    visit((headers) => headers.append("X-yZ", "4")),
+                    ["bar=0", "baz=1", "foo=2", "quux=3", "x-yz=4"],
+                    "a header added after the current one is visited",
+                );
+                assertArrayEqual(
+                    visit((headers) => headers.append("abc", "-1")),
+                    ["bar=0", "baz=1", "baz=1", "foo=2", "quux=3"],
+                    "a header added before the current one repeats it",
+                );
+            "#,
+        ),
+    ]);
+}
+
+/// Ported from the WPT test `fetch/api/headers/header-setcookie.any.js`.
+#[test]
+fn headers_iterator_sees_set_cookie_changes() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers([["fizz", "buzz"], ["X-Header", "test"]]);
+                const iterator = headers[Symbol.iterator]();
+
+                assertArrayEqual(iterator.next().value, ["fizz", "buzz"]);
+                headers.append("Set-Cookie", "a=b");
+                assertArrayEqual(iterator.next().value, ["set-cookie", "a=b"]);
+                headers.append("Accept", "text/html");
+                assertArrayEqual(iterator.next().value, ["set-cookie", "a=b"]);
+                assertArrayEqual(iterator.next().value, ["x-header", "test"]);
+                headers.append("set-cookie", "c=d");
+                assertArrayEqual(iterator.next().value, ["x-header", "test"]);
+                assertEq(iterator.next().done, true);
+            "#,
+        ),
+    ]);
+}
+
+#[test]
 fn headers_normalize_values() {
     run_test_actions([
         TestAction::harness(),

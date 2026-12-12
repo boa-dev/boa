@@ -11,7 +11,7 @@ use boa_engine::{
     Context, Finalize, JsData, JsObject, JsResult, JsStr, JsString, JsValue, Trace, boa_class,
     js_error,
 };
-use http::header::HeaderMap as HttpHeaderMap;
+use http::header::{GetAll, HeaderMap as HttpHeaderMap};
 use http::{HeaderName, HeaderValue};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -54,6 +54,14 @@ pub(super) fn header_value_to_js_string(value: &HeaderValue) -> JsString {
     JsString::from(JsStr::latin1(value.as_bytes()))
 }
 
+/// Joins all the values of a header with `, `, as Fetch's [get][spec] algorithm does.
+///
+/// [spec]: https://fetch.spec.whatwg.org/#concept-header-list-get
+fn combine_values(values: GetAll<'_, HeaderValue>) -> JsString {
+    let values: Vec<_> = values.into_iter().map(HeaderValue::as_bytes).collect();
+    JsString::from(JsStr::latin1(&values.join(&b", "[..])))
+}
+
 /// A JavaScript wrapper for the `Headers` object.
 #[derive(Debug, Default, Clone, JsData, Trace, Finalize)]
 pub struct JsHeaders {
@@ -90,7 +98,7 @@ impl JsHeaders {
     }
 
     /// Returns owned pairs using Fetch's header list sort-and-combine algorithm.
-    fn sorted_pairs(&self) -> Vec<(JsString, JsString)> {
+    pub(super) fn sorted_pairs(&self) -> Vec<(JsString, JsString)> {
         let headers = self.headers.borrow();
         let mut names: Vec<_> = headers.keys().collect();
         names.sort_unstable_by_key(|name| name.as_str());
@@ -107,15 +115,7 @@ impl JsHeaders {
                     ));
                 }
             } else {
-                let value = values
-                    .iter()
-                    .map(HeaderValue::as_bytes)
-                    .collect::<Vec<_>>()
-                    .join(&b", "[..]);
-                pairs.push((
-                    JsString::from(name.as_str()),
-                    JsString::from(JsStr::latin1(&value)),
-                ));
+                pairs.push((JsString::from(name.as_str()), combine_values(values)));
             }
         }
         pairs
@@ -243,27 +243,12 @@ impl JsHeaders {
     pub fn get(&self, key: JsValue, context: &mut Context) -> JsResult<JsValue> {
         let key: Convert<String> = Convert::try_from_js(&key, context)?;
         let name = to_header_name(key.as_ref())?;
-        let value = self
-            .headers
-            .borrow()
-            .get_all(name.clone())
-            .into_iter()
-            .map(|v| {
-                v.as_bytes()
-                    .iter()
-                    .map(|&byte| char::from(byte))
-                    .collect::<String>()
-            })
-            .fold(None, |mut acc, v| {
-                let str = acc.get_or_insert_with(String::new);
-                if !str.is_empty() {
-                    str.push_str(", ");
-                }
-                str.push_str(&v);
-                acc
-            });
+        let headers = self.headers.borrow();
+        if !headers.contains_key(&name) {
+            return Ok(JsValue::null());
+        }
 
-        Ok(value.map_or_else(JsValue::null, |v| JsString::from(v).into()))
+        Ok(combine_values(headers.get_all(&name)).into())
     }
 
     /// Returns an array containing the values of all Set-Cookie headers associated with a response.
