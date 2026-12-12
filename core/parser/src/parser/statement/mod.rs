@@ -308,7 +308,7 @@ where
                 Some(token) if self.break_nodes.contains(token.kind()) => break,
                 Some(token) if directive_prologues => {
                     if let TokenKind::StringLiteral((_, escape)) = token.kind() {
-                        directives_stack.push((token.span().start(), *escape));
+                        directives_stack.push((token.span(), *escape));
                     }
                 }
                 None => break,
@@ -337,22 +337,30 @@ where
                                 cursor.set_strict(true);
                                 strict = true;
 
-                                directives_stack.pop();
+                                let (directive_span, _) =
+                                    directives_stack.pop().expect("token should exist");
 
-                                for (position, escape) in std::mem::take(&mut directives_stack) {
-                                    if escape.contains(EscapeSequence::LEGACY_OCTAL) {
-                                        return Err(Error::general(
-                                            "legacy octal escape sequences are not allowed in strict mode",
-                                            position,
-                                        ));
-                                    }
+                                // Directives before the "use strict" directive were lexed in
+                                // non-strict mode.
+                                for (span, escape) in std::mem::take(&mut directives_stack) {
+                                    check_strict_escape_sequence(escape, span.start())?;
+                                }
 
-                                    if escape.contains(EscapeSequence::NON_OCTAL_DECIMAL) {
-                                        return Err(Error::general(
-                                            "decimal escape sequences are not allowed in strict mode",
-                                            position,
-                                        ));
-                                    }
+                                // The token after the directive may already have been lexed in
+                                // non-strict mode, e.g. to check for automatic semicolon
+                                // insertion (`"use strict" \n 0755`).
+                                if let Some(position) = cursor.last_legacy_number()
+                                    && position >= directive_span.end()
+                                {
+                                    return Err(Error::general(
+                                        "legacy octal literals and decimals with leading zeros are not allowed in strict mode",
+                                        position,
+                                    ));
+                                }
+                                if let Some(next) = cursor.peek(0, interner)?
+                                    && let TokenKind::StringLiteral((_, escape)) = next.kind()
+                                {
+                                    check_strict_escape_sequence(*escape, next.span().start())?;
                                 }
                             }
                         } else {
@@ -379,6 +387,26 @@ where
             end_position,
         ))
     }
+}
+
+/// Returns an error if a string literal lexed in non-strict mode contains an escape sequence that
+/// is not allowed in strict mode code.
+fn check_strict_escape_sequence(escape: EscapeSequence, position: Position) -> ParseResult<()> {
+    if escape.contains(EscapeSequence::LEGACY_OCTAL) {
+        return Err(Error::general(
+            "legacy octal escape sequences are not allowed in strict mode",
+            position,
+        ));
+    }
+
+    if escape.contains(EscapeSequence::NON_OCTAL_DECIMAL) {
+        return Err(Error::general(
+            "decimal escape sequences are not allowed in strict mode",
+            position,
+        ));
+    }
+
+    Ok(())
 }
 
 /// Statement list item parsing
