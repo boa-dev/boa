@@ -340,6 +340,13 @@ impl ByteCompiler<'_> {
                     ClassElementName::PrivateName(name) => {
                         let index = self.get_or_insert_private_name(*name);
                         let method = self.method(m.into());
+                        let home_register = if m.is_static() {
+                            &class_register
+                        } else {
+                            &proto_register
+                        };
+                        self.bytecode
+                            .emit_set_home_object(method.variable(), home_register.variable());
                         match (m.is_static(), m.kind()) {
                             (true, MethodDefinitionKind::Get) => {
                                 self.bytecode.emit_set_private_getter(
@@ -445,6 +452,8 @@ impl ByteCompiler<'_> {
 
                     let dst = self.register_allocator.alloc();
                     self.emit_get_function(&dst, index);
+                    self.bytecode
+                        .emit_set_home_object(dst.variable(), proto_register.variable());
                     self.bytecode.emit_push_class_field(
                         class_register.variable(),
                         name.variable(),
@@ -490,6 +499,8 @@ impl ByteCompiler<'_> {
                     let index = self.push_function_to_constants(code);
                     let dst = self.register_allocator.alloc();
                     self.emit_get_function(&dst, index);
+                    self.bytecode
+                        .emit_set_home_object(dst.variable(), proto_register.variable());
                     self.bytecode.emit_push_class_field_private(
                         class_register.variable(),
                         dst.variable(),
