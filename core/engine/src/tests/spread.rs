@@ -16,6 +16,46 @@ fn object_spread() {
 }
 
 #[test]
+fn object_rest_excludes_nested_pattern_keys() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            let reads = 0;
+            const source = {
+                get b() {
+                    reads++;
+                    return { c: 2 };
+                },
+                d: 3,
+            };
+            const { b: { c } = {}, ...rest } = source;
+        "#}),
+        TestAction::assert_eq("c", 2),
+        TestAction::assert_eq("rest.d", 3),
+        TestAction::assert_eq(r#"Object.hasOwn(rest, "b")"#, false),
+        TestAction::assert_eq("reads", 1),
+        TestAction::run(indoc! {r#"
+            const symbol = Symbol("nested");
+            let conversions = 0;
+            const key = {
+                [Symbol.toPrimitive]() {
+                    conversions++;
+                    return symbol;
+                },
+            };
+            let value, computedRest;
+            ({ [key]: { value } = { value: 5 }, ...computedRest } = {
+                [symbol]: undefined,
+                keep: 4,
+            });
+        "#}),
+        TestAction::assert_eq("value", 5),
+        TestAction::assert_eq("computedRest.keep", 4),
+        TestAction::assert_eq("Object.hasOwn(computedRest, symbol)", false),
+        TestAction::assert_eq("conversions", 1),
+    ]);
+}
+
+#[test]
 fn spread_with_arguments() {
     run_test_actions([
         TestAction::run(indoc! {r#"
