@@ -17,6 +17,14 @@ mod request;
 #[cfg(test)]
 mod response;
 
+#[cfg(test)]
+#[track_caller]
+fn run_test_actions(actions: impl IntoIterator<Item = crate::test::TestAction>) {
+    let mut context = Context::default();
+    crate::register_base(None, &mut context).expect("failed to register WinterTC APIs");
+    crate::test::run_test_actions_with(actions, &mut context);
+}
+
 /// A [`crate::fetch::Fetcher`] implementation for tests. Maps a URL to a response,
 /// and record requests received for later use.
 ///

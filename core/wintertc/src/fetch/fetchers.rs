@@ -26,14 +26,14 @@ impl Fetcher for ErrorFetcher {
 }
 
 /// Implementation of `Fetcher` that uses the blocking `reqwest` library as the backend.
-#[cfg(feature = "reqwest-blocking")]
+#[cfg(all(feature = "reqwest-blocking", not(target_family = "wasm")))]
 #[derive(Default, Debug, Clone, Trace, Finalize, JsData)]
 pub struct BlockingReqwestFetcher {
     #[unsafe_ignore_trace]
     client: reqwest::blocking::Client,
 }
 
-#[cfg(feature = "reqwest-blocking")]
+#[cfg(all(feature = "reqwest-blocking", not(target_family = "wasm")))]
 impl Fetcher for BlockingReqwestFetcher {
     fn fetch(
         self: Rc<Self>,
