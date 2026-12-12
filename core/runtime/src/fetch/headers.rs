@@ -10,7 +10,7 @@ use boa_engine::value::{Convert, TryFromJs};
 use boa_engine::{
     Context, Finalize, JsData, JsObject, JsResult, JsString, JsValue, Trace, boa_class, js_error,
 };
-use http::header::HeaderMap as HttpHeaderMap;
+use http::header::{GetAll, HeaderMap as HttpHeaderMap};
 use http::{HeaderName, HeaderValue};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -46,6 +46,28 @@ fn to_header_value(value: impl AsRef<str>) -> JsResult<HeaderValue> {
         .map_err(|_| js_error!(TypeError: "Invalid header value."))
 }
 
+/// Joins all the values of a header with `, `.
+///
+/// This is step 2 of the header list "get" algorithm. Callers handle step 1, which returns null if
+/// the list does not contain the name.
+///
+/// More information:
+///  - [Fetch specification][spec]
+///
+/// [spec]: https://fetch.spec.whatwg.org/#concept-header-list-get
+fn combine_values(values: GetAll<'_, HeaderValue>) -> JsString {
+    // 2. Return the values of all headers in list whose name is a byte-case-insensitive match
+    //    for name, separated from each other by 0x2C 0x20, in order.
+    // NOTE: `HeaderName` is always lowercase, so `values` already holds every match.
+    // NOTE: A value with non-ASCII bytes becomes an empty string here, while the spec keeps its
+    //       bytes.
+    let values: Vec<_> = values
+        .into_iter()
+        .map(|value| value.to_str().unwrap_or(""))
+        .collect();
+    JsString::from(values.join(", "))
+}
+
 /// A JavaScript wrapper for the `Headers` object.
 #[derive(Debug, Default, Clone, JsData, Trace, Finalize)]
 pub struct JsHeaders {
@@ -79,6 +101,61 @@ impl JsHeaders {
         Self {
             headers: Rc::new(RefCell::new((*self.headers.borrow()).clone())),
         }
+    }
+
+    /// Returns owned pairs using the header list "sort and combine" algorithm.
+    ///
+    /// These are the "value pairs to iterate over" of a `Headers` object.
+    ///
+    /// More information:
+    ///  - [Fetch specification][spec]
+    ///
+    /// [spec]: https://fetch.spec.whatwg.org/#concept-header-list-sort-and-combine
+    pub(super) fn sorted_pairs(&self) -> Vec<(JsString, JsString)> {
+        let list = self.headers.borrow();
+
+        // 1. Let headers be a header list.
+        let mut headers = Vec::new();
+
+        // 2. Let names be the result of convert header names to a sorted-lowercase set with all
+        //    the names of the headers in list.
+        // NOTE: `HeaderMap::keys` yields each name once, and `HeaderName` is always lowercase, so
+        //       only the sort is needed.
+        let mut names: Vec<_> = list.keys().collect();
+        names.sort_unstable_by_key(|name| name.as_str());
+
+        // 3. For each name of names:
+        for name in names {
+            // 3.1.1. Let values be a list of all values of headers in list whose name is a
+            //        byte-case-insensitive match for name, in order.
+            // NOTE: Step 3.2 needs the same values, so they are looked up before the branch.
+            let values = list.get_all(name);
+
+            // 3.1. If name is `set-cookie`, then:
+            if name == http::header::SET_COOKIE {
+                // 3.1.2. For each value of values:
+                for value in values {
+                    // 3.1.2.1. Append (name, value) to headers.
+                    headers.push((
+                        JsString::from(name.as_str()),
+                        JsString::from(value.to_str().unwrap_or("")),
+                    ));
+                }
+            }
+            // 3.2. Otherwise:
+            else {
+                // 3.2.1. Let value be the result of getting name from list.
+                // 3.2.2. Assert: value is non-null.
+                // NOTE: `name` comes from `list`, so it always has at least one value.
+                let value = combine_values(values);
+
+                // 3.2.3. Append (name, value) to headers.
+                headers.push((JsString::from(name.as_str()), value));
+            }
+        }
+
+        // 4. Return headers.
+        headers
     }
 }
 
@@ -171,8 +248,13 @@ impl JsHeaders {
 
     /// Executes a provided function once for each key/value pair in the Headers object.
     ///
+    /// More information:
+    ///  - [Web IDL specification][spec] (see "Define the `forEach` method")
+    ///
     /// # Errors
     /// If the callback function returns an error, it is returned.
+    ///
+    /// [spec]: https://webidl.spec.whatwg.org/#js-iterable
     #[allow(clippy::needless_pass_by_value)]
     #[boa(method)]
     pub fn for_each(
@@ -181,13 +263,40 @@ impl JsHeaders {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<()> {
+        // 1. Let jsValue be ? ToObject(this value).
+        // 2. If jsValue is a platform object, then perform a security check, passing jsValue,
+        //    "forEach", and "method".
+        // 3. If jsValue does not implement definition, then throw a TypeError.
+        // 4. Let idlCallback be callback, converted to a Function.
+        // NOTE: The `JsClass` and `ForEachCallback` arguments do steps 1, 3 and 4. Boa does not
+        //       implement the security check.
+
+        // 5. Let idlObject be the IDL interface type value that represents a reference to jsValue.
         let object = this.inner().upcast();
+        let headers = this.clone_inner();
         let this_arg = this_arg.unwrap_or_default();
-        for (k, v) in this.clone_inner().headers.borrow().iter() {
-            let k = JsString::from(k.as_str());
-            let v = JsString::from(v.to_str().unwrap_or(""));
-            callback.call_with_this(&this_arg, context, (v, k, object.clone()))?;
+
+        // 6. Let pairs be idlObject's list of value pairs to iterate over.
+        // NOTE: `pairs` is not stored. The loop condition reads it again on every iteration, which
+        //       also does step 8.3. The borrow stays inside `sorted_pairs`, so callbacks can mutate
+        //       the headers or re-enter `forEach`.
+
+        // 7. Let i be 0.
+        let mut i = 0;
+
+        // 8. While i < pairs's size:
+        // 8.1. Let pair be pairs[i].
+        while let Some((key, value)) = headers.sorted_pairs().into_iter().nth(i) {
+            // 8.2. Invoke idlCallback with « pair's value, pair's key, idlObject » and with thisArg
+            //      as the callback this value.
+            callback.call_with_this(&this_arg, context, (value, key, object.clone()))?;
+
+            // 8.3. Set pairs to idlObject's current list of value pairs to iterate over. (It might
+            //      have changed.)
+            // 8.4. Set i to i + 1.
+            i += 1;
         }
+
         Ok(())
     }
 
@@ -195,27 +304,31 @@ impl JsHeaders {
     /// with a given name. If the requested header doesn't exist in the Headers
     /// object, it returns null.
     ///
+    /// More information:
+    ///  - [Fetch specification][spec]
+    ///
     /// # Errors
     /// If the key is not valid ASCII, an error is returned.
+    ///
+    /// [spec]: https://fetch.spec.whatwg.org/#dom-headers-get
     pub fn get(&self, key: JsValue, context: &mut Context) -> JsResult<JsValue> {
+        // 1. If name is not a header name, then throw a TypeError.
         let key: Convert<String> = Convert::try_from_js(&key, context)?;
         let name = to_header_name(key.as_ref())?;
-        let value = self
-            .headers
-            .borrow()
-            .get_all(name.clone())
-            .into_iter()
-            .map(|v| v.to_str().unwrap_or(""))
-            .fold(None, |mut acc, v| {
-                let str = acc.get_or_insert_with(String::new);
-                if !str.is_empty() {
-                    str.push_str(", ");
-                }
-                str.push_str(v);
-                acc
-            });
 
-        Ok(value.map_or_else(JsValue::null, |v| JsString::from(v).into()))
+        // 2. Return the result of getting name from this's header list.
+        // NOTE: The steps below are those of the header list "get" algorithm:
+        //       https://fetch.spec.whatwg.org/#concept-header-list-get
+        let headers = self.headers.borrow();
+
+        // 2.1. If list does not contain name, then return null.
+        if !headers.contains_key(&name) {
+            return Ok(JsValue::null());
+        }
+
+        // 2.2. Return the values of all headers in list whose name is a byte-case-insensitive
+        //      match for name, separated from each other by 0x2C 0x20, in order.
+        Ok(combine_values(headers.get_all(&name)).into())
     }
 
     /// Returns an array containing the values of all Set-Cookie headers associated with a response.

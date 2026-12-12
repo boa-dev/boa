@@ -6,9 +6,8 @@
 //! [spec]: https://fetch.spec.whatwg.org/#headers-class
 
 use boa_engine::{
-    Context, JsData, JsResult, JsString, JsValue, boa_class,
-    builtins::iterable::create_iter_result_object, error::JsNativeError, interop::JsClass,
-    object::JsObject, object::builtins::JsArray,
+    Context, JsData, JsResult, JsValue, boa_class, builtins::iterable::create_iter_result_object,
+    error::JsNativeError, interop::JsClass, object::JsObject, object::builtins::JsArray,
 };
 use boa_gc::{Finalize, Trace};
 
@@ -54,39 +53,54 @@ impl HeadersIterator {
     /// `%HeadersIteratorPrototype%.next()`
     ///
     /// Advances the iterator and returns the next `{ value, done }` result.
+    ///
+    /// More information:
+    ///  - [Web IDL specification][spec]
+    ///
+    /// [spec]: https://webidl.spec.whatwg.org/#js-iterator-prototype-object
     #[boa(method)]
     fn next(&mut self, context: &mut Context) -> JsValue {
-        let item_kind = self.iteration_kind;
+        // 1. Let interface be the interface for which the iterator prototype object exists.
+        // 2. Let thisValue be the this value.
+        // 3. Let object be ? ToObject(thisValue).
+        // 4. If object is a platform object, then perform a security check, passing the platform
+        //    object object, the identifier "next", and the type "method".
+        // 5. If object is not a default iterator object for interface, then throw a TypeError.
+        // NOTE: The `&mut self` receiver rejects any other this value, but `boa_class` throws a
+        //       string there instead of a TypeError. Boa does not implement the security check.
 
-        let element = self
-            .iterated_headers
-            .borrow()
-            .data()
-            .headers
-            .borrow()
-            .iter()
-            .nth(self.next_index)
-            .map(|(k, v)| {
-                (
-                    JsValue::from(JsString::from(k.as_str())),
-                    JsValue::from(JsString::from(v.to_str().unwrap_or(""))),
-                )
-            });
+        // 6. Let index be object's index.
+        let index = self.next_index;
 
-        if let Some((key, value)) = element {
-            self.next_index += 1;
+        // 7. Let kind be object's kind.
+        let kind = self.iteration_kind;
 
-            return match item_kind {
-                IterationKind::Key => create_iter_result_object(key, false, context),
-                IterationKind::Value => create_iter_result_object(value, false, context),
-                IterationKind::KeyAndValue => {
-                    let result = JsArray::from_iter([key, value], context);
-                    create_iter_result_object(result.into(), false, context)
-                }
-            };
-        }
+        // 8. Let values be object's target's value pairs to iterate over.
+        // NOTE: These are read again on every call, so that changes made to the headers between
+        //       calls are visible.
+        let values = self.iterated_headers.borrow().data().sorted_pairs();
 
-        create_iter_result_object(JsValue::undefined(), true, context)
+        // 9. Let len be the length of values.
+        // 10. If index is greater than or equal to len, then return
+        //     CreateIteratorResultObject(undefined, true).
+        // 11. Let pair be the entry in values at index index.
+        let Some((key, value)) = values.into_iter().nth(index) else {
+            return create_iter_result_object(JsValue::undefined(), true, context);
+        };
+
+        // 12. Set object's index to index + 1.
+        self.next_index = index + 1;
+
+        // 13. Return the iterator result for pair and kind.
+        // NOTE: See https://webidl.spec.whatwg.org/#iterator-result
+        let result = match kind {
+            IterationKind::Key => key.into(),
+            IterationKind::Value => value.into(),
+            IterationKind::KeyAndValue => {
+                JsArray::from_iter([key.into(), value.into()], context).into()
+            }
+        };
+        create_iter_result_object(result, false, context)
     }
 
     /// Returns `this`, making the iterator itself iterable (`for...of` support).
