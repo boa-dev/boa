@@ -374,33 +374,35 @@ fn delete_optional_chaining() {
 fn delete_parenthesized_optional_chaining() {
     run_test_actions([
         // The parentheses do not change what `delete` sees: the property is removed.
-        TestAction::assert(indoc! {r#"
-            var o = { a: 1 };
-            delete (o?.a) === true
-                && Object.getOwnPropertyDescriptor(o, "a") === undefined
-        "#}),
+        TestAction::run("var o = { a: 1 };"),
+        TestAction::assert_eq("delete (o?.a)", true),
+        TestAction::assert_eq(
+            "Object.getOwnPropertyDescriptor(o, 'a')",
+            JsValue::undefined(),
+        ),
         // Nested parentheses.
-        TestAction::assert(indoc! {r#"
-            var o = { a: 1 };
-            delete ((o?.a)) === true
-                && Object.getOwnPropertyDescriptor(o, "a") === undefined
-        "#}),
+        TestAction::run("var o = { a: 1 };"),
+        TestAction::assert_eq("delete ((o?.a))", true),
+        TestAction::assert_eq(
+            "Object.getOwnPropertyDescriptor(o, 'a')",
+            JsValue::undefined(),
+        ),
         // A longer chain inside the parentheses.
-        TestAction::assert(indoc! {r#"
-            var o = { a: { b: 1, c: 2 } };
-            delete (o?.a.b) === true
-                && Object.getOwnPropertyDescriptor(o.a, "b") === undefined
-                && o.a.c === 2
-        "#}),
+        TestAction::run("var o = { a: { b: 1, c: 2 } };"),
+        TestAction::assert_eq("delete (o?.a.b)", true),
+        TestAction::assert_eq(
+            "Object.getOwnPropertyDescriptor(o.a, 'b')",
+            JsValue::undefined(),
+        ),
+        TestAction::assert_eq("o.a.c", 2),
         // The getter is not run, because `delete` does not read the value.
-        TestAction::assert(indoc! {r#"
-            var calls = 0;
-            var o = { get a() { calls++; return 1; } };
-            delete (o?.a) === true && calls === 0 && !("a" in o)
-        "#}),
+        TestAction::run("var calls = 0; var o = { get a() { calls++; return 1; } };"),
+        TestAction::assert_eq("delete (o?.a)", true),
+        TestAction::assert_eq("calls", 0),
+        TestAction::assert_eq("'a' in o", false),
         // A short-circuited chain still gives `true`.
-        TestAction::assert("delete (null?.a) === true"),
-        TestAction::assert("delete (undefined?.a.b) === true"),
+        TestAction::assert_eq("delete (null?.a)", true),
+        TestAction::assert_eq("delete (undefined?.a.b)", true),
     ]);
 }
 
