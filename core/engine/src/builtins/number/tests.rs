@@ -685,3 +685,20 @@ fn to_precision_edge_cases() {
         TestAction::assert_eq("(9).toPrecision(1)", js_str!("9")),
     ]);
 }
+
+#[test]
+fn to_exponential_rounds_exact_ties_up() {
+    run_test_actions([
+        TestAction::assert_eq("(25).toExponential(0)", js_str!("3e+1")),
+        TestAction::assert_eq("(-25).toExponential(0)", js_str!("-3e+1")),
+        TestAction::assert_eq("(12345).toExponential(3)", js_str!("1.235e+4")),
+        TestAction::assert_eq("(1.25).toExponential(1)", js_str!("1.3e+0")),
+        TestAction::assert_eq("(2.5).toExponential(0)", js_str!("3e+0")),
+        // The carry moves into the exponent.
+        TestAction::assert_eq("(9.5).toExponential(0)", js_str!("1e+1")),
+        TestAction::assert_eq("(995).toExponential(1)", js_str!("1.0e+3")),
+        // Not a tie in binary, so these still round on the exact value.
+        TestAction::assert_eq("(1.005).toExponential(2)", js_str!("1.00e+0")),
+        TestAction::assert_eq("(0.9999).toExponential(0)", js_str!("1e+0")),
+    ]);
+}
