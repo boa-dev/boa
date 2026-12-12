@@ -57,6 +57,30 @@ fn atob_basic() {
 }
 
 #[test]
+fn atob_discards_unused_trailing_bits() {
+    let context = &mut Context::default();
+    crate::base64::register(None, context).unwrap();
+
+    run_test_actions_with(
+        [TestAction::run(indoc! {r#"
+            for (const [input, expected] of [
+                ["YR==", "a"],
+                ["YR", "a"],
+                ["YWJ=", "ab"],
+                ["YWJ", "ab"],
+                ["Y R\t=\n=", "a"],
+                ["YQ", "a"],
+            ]) {
+                if (atob(input) !== expected) {
+                    throw new Error("Unexpected result for atob(" + JSON.stringify(input) + ")");
+                }
+            }
+        "#})],
+        context,
+    );
+}
+
+#[test]
 fn roundtrip() {
     let context = &mut Context::default();
     crate::base64::register(None, context).unwrap();
@@ -121,6 +145,10 @@ fn atob_throws_on_invalid_input() {
             expectThrow("a", "length % 4 == 1");
             expectThrow("!!!!", "invalid characters");
             expectThrow("YQ=a", "misplaced padding");
+            expectThrow("YQ=", "incomplete padding");
+            expectThrow("Y Q \t=", "incomplete padding after removing whitespace");
+            expectThrow("YWI==", "excess padding");
+            expectThrow("YQ======", "excess padding even when length is a multiple of four");
         "#})],
         context,
     );
