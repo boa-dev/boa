@@ -187,7 +187,7 @@ fixed_decimal = "0.7.3"
 futures = { version = "0.3.34" }
 float16 = { version = "0.1" }
 xsum = { version = "0.1.6" }
-walkdir = { version = "2" }
+walkdir = { version = "3" }
 
 [workspace.metadata.workspaces]
 allow_branch = "main"
