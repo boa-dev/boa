@@ -347,6 +347,68 @@ fn response_json_static() {
 }
 
 #[test]
+fn response_json_static_calls_to_json() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(|ctx| register(&[], ctx)),
+        TestAction::run(
+            r#"
+                globalThis.p = (async () => {
+                    let calls = 0;
+                    const payload = {
+                        fallback: 1,
+                        toJSON(key) {
+                            assertEq(key, "");
+                            assertEq(this, payload);
+                            calls++;
+                            return 7;
+                        }
+                    };
+                    const response = Response.json(payload, {
+                        status: 201,
+                        headers: { "Content-Type": "application/custom+json" }
+                    });
+                    assertEq(await response.text(), "7");
+                    assertEq(calls, 1);
+                    assertEq(response.status, 201);
+                    assertEq(response.headers.get("content-type"), "application/custom+json");
+                })();
+            "#,
+        ),
+        TestAction::inspect_context(|ctx| {
+            let p = ctx.global_object().get(js_str!("p"), ctx).unwrap();
+            p.as_promise().unwrap().await_blocking(ctx).unwrap();
+        }),
+    ]);
+}
+
+#[test]
+fn response_json_static_uses_intrinsic_stringification() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(|ctx| register(&[], ctx)),
+        TestAction::run(
+            r#"
+                globalThis.p = (async () => {
+                    JSON.stringify = () => { throw new Error("overridden stringify"); };
+                    const payload = { get answer() { return 42; }, ignored() {} };
+                    assert(await Response.json(payload).text() === '{"answer":42}',
+                        "serialize getters and omit methods without using the replaced stringify");
+
+                    globalThis.JSON = undefined;
+                    assert(await Response.json("caf\u00e9").text() === '"caf\u00e9"',
+                        "encode JSON as UTF-8 without using the global JSON object");
+                })();
+            "#,
+        ),
+        TestAction::inspect_context(|ctx| {
+            let p = ctx.global_object().get(js_str!("p"), ctx).unwrap();
+            p.as_promise().unwrap().await_blocking(ctx).unwrap();
+        }),
+    ]);
+}
+
+#[test]
 fn response_headers_get_combines_duplicate_values_with_comma_space() {
     run_test_actions([
         TestAction::harness(),
