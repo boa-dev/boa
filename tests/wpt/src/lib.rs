@@ -277,10 +277,10 @@ impl TestCompletion {
 // in clippy.
 #[allow(unused)]
 fn execute_test_file(path: &Path) {
-    // Workspace `reqwest` uses `rustls-no-provider`; install ring as the
+    // Workspace `reqwest` uses `rustls-no-provider`; install aws_lc_rs as the
     // process-wide CryptoProvider so `BlockingReqwestFetcher` construction
     // in `create_context` doesn't panic with `No provider set`.
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .ok();
     let dir = path.parent().unwrap();
