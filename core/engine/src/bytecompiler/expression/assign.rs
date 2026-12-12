@@ -156,7 +156,9 @@ impl ByteCompiler<'_> {
                     if is_lexical {
                         match compiler.lexical_scope.set_mutable_binding(name.clone()) {
                             Ok(binding) => {
-                                let index = compiler.insert_binding(binding);
+                                // Resolve without initializing. `insert_binding` would allocate a
+                                // register for an uninitialized local and leave the TDZ.
+                                let index = compiler.get_binding(&binding);
                                 compiler.emit_binding_access(
                                     BindingAccessOpcode::SetName,
                                     &index,
