@@ -42,7 +42,7 @@ use self::{
     template::TemplateLiteral,
 };
 use crate::source::{ReadChar, UTF8Input};
-use boa_ast::{PositionGroup, Punctuator};
+use boa_ast::{Position, PositionGroup, Punctuator};
 use boa_interner::Interner;
 
 pub use self::{
@@ -88,6 +88,12 @@ impl<R> Lexer<R> {
     /// Sets the current strict mode.
     pub(super) fn set_strict(&mut self, strict: bool) {
         self.cursor.set_strict(strict);
+    }
+
+    /// Returns the start position of the last legacy octal or leading-zero decimal numeric literal
+    /// that was lexed while strict mode was not active.
+    pub(super) const fn last_legacy_number(&self) -> Option<Position> {
+        self.cursor.last_legacy_number()
     }
 
     /// Returns if module mode is currently active.

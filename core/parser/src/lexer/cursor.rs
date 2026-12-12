@@ -13,6 +13,12 @@ pub(super) struct Cursor<R> {
     strict: bool,
     peeked: [Option<u32>; 4],
     source_collector: SourceText,
+    /// Start position of the last legacy octal (`0755`) or leading-zero decimal (`08`) numeric
+    /// literal that was accepted because strict mode was not active when it was lexed.
+    ///
+    /// The parser can lex a token ahead before it knows that a `"use strict"` directive applies to
+    /// it, so it uses this to report the strict mode error after the fact.
+    last_legacy_number: Option<Position>,
 }
 
 impl<R> Cursor<R> {
@@ -62,6 +68,18 @@ impl<R> Cursor<R> {
         self.strict = strict;
     }
 
+    /// Returns the start position of the last legacy octal or leading-zero decimal numeric literal
+    /// lexed while strict mode was not active.
+    pub(super) const fn last_legacy_number(&self) -> Option<Position> {
+        self.last_legacy_number
+    }
+
+    /// Records the start position of a legacy octal or leading-zero decimal numeric literal lexed
+    /// while strict mode was not active.
+    pub(super) fn set_last_legacy_number(&mut self, pos: Position) {
+        self.last_legacy_number = Some(pos);
+    }
+
     /// Returns if the module mode is currently active.
     pub(super) const fn module(&self) -> bool {
         self.module
@@ -84,6 +102,7 @@ impl<R: ReadChar> Cursor<R> {
             module: false,
             peeked: [None; 4],
             source_collector: SourceText::default(),
+            last_legacy_number: None,
         }
     }
 

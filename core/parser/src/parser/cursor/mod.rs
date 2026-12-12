@@ -7,7 +7,7 @@ use crate::{
     parser::{OrAbrupt, ParseResult},
     source::ReadChar,
 };
-use boa_ast::{LinearPosition, PositionGroup, Punctuator, Spanned};
+use boa_ast::{LinearPosition, Position, PositionGroup, Punctuator, Spanned};
 use boa_interner::Interner;
 use buffered_lexer::BufferedLexer;
 
@@ -135,6 +135,12 @@ where
     /// Sets the strict mode to strict or non-strict.
     pub(super) fn set_strict(&mut self, strict: bool) {
         self.buffered_lexer.set_strict(strict);
+    }
+
+    /// Returns the start position of the last legacy octal or leading-zero decimal numeric literal
+    /// that was lexed while strict mode was not active.
+    pub(super) const fn last_legacy_number(&self) -> Option<Position> {
+        self.buffered_lexer.last_legacy_number()
     }
 
     /// Returns if the cursor is currently in an arrow function declaration.

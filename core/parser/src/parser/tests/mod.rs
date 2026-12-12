@@ -830,3 +830,52 @@ fn invalid_arrow_function() {
     check_invalid_script(r#"(!()=>"#);
     check_invalid_script(r#"!()=>{}"#);
 }
+
+/// The token after a `"use strict"` directive may be lexed before strict mode is enabled, when
+/// the parser looks ahead for automatic semicolon insertion.
+#[test]
+fn deny_legacy_octal_after_use_strict_directive() {
+    for src in [
+        "'use strict'\n0755",
+        "'use strict'\n08",
+        r"'use strict'
+          '\8'",
+        r"'use strict'
+          '\222'",
+        r"'use strict'
+          '\8' + 1",
+        "function f() { 'use strict'\n0755 }",
+        r"function f() { 'use strict'
+          '\8' }",
+        r"function f() { 'use strict'
+          '\222' }",
+        r"function f() { '\222'; 'use strict' }",
+        r"function f() { '\8'; 'use strict' }",
+    ] {
+        assert!(
+            Parser::new(Source::from_bytes(src))
+                .parse_script(&Scope::new_global(), &mut Interner::default())
+                .is_err(),
+            "parsed without errors: {src}"
+        );
+    }
+}
+
+#[test]
+fn allow_legacy_octal_outside_use_strict_directive() {
+    for src in [
+        "'a'\n0755",
+        r"'a'
+          '\8'",
+        "0755; function f() { 'use strict' }",
+        "function f() { 0755; 'use strict' }",
+        "function f() { return 08 } function g() { 'use strict'\n1 }",
+    ] {
+        assert!(
+            Parser::new(Source::from_bytes(src))
+                .parse_script(&Scope::new_global(), &mut Interner::default())
+                .is_ok(),
+            "failed to parse: {src}"
+        );
+    }
+}

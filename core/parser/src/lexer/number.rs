@@ -273,6 +273,7 @@ impl<R> Tokenizer<R> for NumberLiteral {
                                         start_pos,
                                     ));
                                 }
+                                cursor.set_last_legacy_number(start_pos.position());
 
                                 // Remove the initial '0' from buffer.
                                 buf.pop();
@@ -298,6 +299,7 @@ impl<R> Tokenizer<R> for NumberLiteral {
                                         start_pos,
                                     ));
                                 }
+                                cursor.set_last_legacy_number(start_pos.position());
                             }
                         } // Else indicates that the symbol is a non-number.
                     }
