@@ -217,7 +217,10 @@ fn try_native_aggregate_keeps_all_errors_in_order() {
 fn try_native_aggregate_empty_errors() {
     let mut context = Context::default();
     let native = try_native_of(&mut context, b"new AggregateError([], 'boom')").unwrap();
-    assert!(aggregate_messages(&mut context, &native).is_empty());
+    assert_eq!(
+        aggregate_messages(&mut context, &native),
+        Vec::<String>::new()
+    );
 }
 
 /// A sparse `errors` array has a huge `length` but costs the script almost
@@ -234,7 +237,10 @@ fn try_native_aggregate_sparse_errors_does_not_allocate_by_length() {
         "#},
     )
     .unwrap();
-    assert!(aggregate_messages(&mut context, &native).is_empty());
+    assert_eq!(
+        aggregate_messages(&mut context, &native),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
