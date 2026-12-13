@@ -55,6 +55,9 @@ pub mod url;
 /// This registers the Minimum Common Web API as specified by `WinterTC` (TC55):
 /// <https://min-common-api.proposal.wintertc.org/>
 ///
+/// With the `fetch` feature enabled, the default fetcher rejects requests. Use
+/// `register_with_fetcher` to provide a backend.
+///
 /// # Errors
 ///
 /// Returns a [`boa_engine::JsError`] if any API fails to register (e.g. a global
@@ -64,19 +67,46 @@ pub fn register(
     realm: Option<boa_engine::realm::Realm>,
     ctx: &mut boa_engine::Context,
 ) -> boa_engine::JsResult<()> {
-    console::register(realm.clone(), ctx)?;
+    #[cfg(feature = "fetch")]
+    {
+        register_with_fetcher(fetch::ErrorFetcher, realm, ctx)
+    }
+
+    #[cfg(not(feature = "fetch"))]
+    {
+        register_base(realm.as_ref(), ctx)
+    }
+}
+
+/// Register the TC55 APIs with a host-provided Fetch backend.
+///
+/// # Errors
+/// Returns a [`boa_engine::JsError`] if any API fails to register.
+#[cfg(feature = "fetch")]
+pub fn register_with_fetcher(
+    fetcher: impl fetch::Fetcher,
+    realm: Option<boa_engine::realm::Realm>,
+    ctx: &mut boa_engine::Context,
+) -> boa_engine::JsResult<()> {
+    register_base(realm.as_ref(), ctx)?;
+    fetch::register(fetcher, realm, ctx)
+}
+
+fn register_base(
+    realm: Option<&boa_engine::realm::Realm>,
+    ctx: &mut boa_engine::Context,
+) -> boa_engine::JsResult<()> {
+    console::register(realm.cloned(), ctx)?;
     // `timers` mirrors `boa_runtime::interval::register`, which does not take a
     // realm (timer globals are registered directly on the context).
     timers::register(ctx)?;
-    encoding::register(realm.clone(), ctx)?;
-    microtask::register(realm.clone(), ctx)?;
-    clone::register(realm.clone(), ctx)?;
-    base64::register(realm.clone(), ctx)?;
-    abort::register(realm.clone(), ctx)?;
+    encoding::register(realm.cloned(), ctx)?;
+    microtask::register(realm.cloned(), ctx)?;
+    clone::register(realm.cloned(), ctx)?;
+    base64::register(realm.cloned(), ctx)?;
+    abort::register(realm.cloned(), ctx)?;
     #[cfg(feature = "url")]
-    url::register(realm.clone(), ctx)?;
-    #[cfg(feature = "fetch")]
-    fetch::register(realm, ctx)?;
+    url::register(realm.cloned(), ctx)?;
 
     Ok(())
 }

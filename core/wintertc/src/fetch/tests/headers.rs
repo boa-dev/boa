@@ -1,5 +1,6 @@
 use super::TestFetcher;
-use crate::test::{TestAction, run_test_actions};
+use super::run_test_actions;
+use crate::test::TestAction;
 
 fn register(ctx: &mut boa_engine::Context) {
     crate::fetch::register(TestFetcher::default(), None, ctx).expect("failed to register fetch");
