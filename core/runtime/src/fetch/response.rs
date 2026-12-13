@@ -321,9 +321,9 @@ fn extract_body(val: &JsValue, context: &mut Context) -> JsResult<(Vec<u8>, Opti
     // TODO: handle other BodyInit types: Blob, FormData, URLSearchParams.
     // Currently Strings and primitives fallback here.
     //
-    // For a USVString, the type is "text/plain;charset=UTF-8".
-    // See https://fetch.spec.whatwg.org/#concept-bodyinit-extract step 6.
-    let bytes = val.to_string(context)?.to_std_string_escaped().into_bytes();
+    // Convert to USVString by replacing unpaired surrogates with U+FFFD before encoding.
+    // See https://fetch.spec.whatwg.org/#concept-bodyinit-extract.
+    let bytes = val.to_string(context)?.to_std_string_lossy().into_bytes();
     Ok((bytes, Some("text/plain;charset=UTF-8")))
 }
 
