@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use crate::{
-    Context, JsError, Source,
+    Context, JsError, JsNativeErrorKind, Source,
     builtins::promise::PromiseState,
+    error::TryNativeError,
     module::Module,
     vm::{shadow_stack::ShadowEntry, source_info::SourcePath},
 };
@@ -175,4 +176,122 @@ fn eval_error_has_backtrace() {
             );
         }
     }
+}
+
+/// Evaluates `code` and converts the resulting value into a native error.
+fn try_native_of(
+    context: &mut Context,
+    code: &[u8],
+) -> Result<crate::JsNativeError, TryNativeError> {
+    let value = context.eval(Source::from_bytes(code)).unwrap();
+    JsError::from_opaque(value).try_native(context)
+}
+
+/// Returns the messages of the errors held by an aggregate error.
+fn aggregate_messages(context: &mut Context, error: &crate::JsNativeError) -> Vec<String> {
+    let JsNativeErrorKind::Aggregate(errors) = error.kind() else {
+        panic!("expected an aggregate error");
+    };
+    errors
+        .iter()
+        .map(|error| error.try_native(context).unwrap().message().to_string())
+        .collect()
+}
+
+#[test]
+fn try_native_aggregate_keeps_all_errors_in_order() {
+    let mut context = Context::default();
+    let native = try_native_of(
+        &mut context,
+        indoc! {br#"
+            new AggregateError([new Error("a"), new TypeError("b"), new RangeError("c")], "boom")
+        "#},
+    )
+    .unwrap();
+
+    assert_eq!(native.message(), "boom");
+    assert_eq!(aggregate_messages(&mut context, &native), ["a", "b", "c"]);
+}
+
+#[test]
+fn try_native_aggregate_empty_errors() {
+    let mut context = Context::default();
+    let native = try_native_of(&mut context, b"new AggregateError([], 'boom')").unwrap();
+    assert!(aggregate_messages(&mut context, &native).is_empty());
+}
+
+/// A sparse `errors` array has a huge `length` but costs the script almost
+/// nothing, so converting it must not allocate in proportion to the length.
+#[test]
+fn try_native_aggregate_sparse_errors_does_not_allocate_by_length() {
+    let mut context = Context::default();
+    let native = try_native_of(
+        &mut context,
+        indoc! {br#"
+            const e = new AggregateError([], "boom");
+            e.errors = new Array(2 ** 32 - 1);
+            e
+        "#},
+    )
+    .unwrap();
+    assert!(aggregate_messages(&mut context, &native).is_empty());
+}
+
+#[test]
+fn try_native_aggregate_sparse_errors_keeps_existing_elements() {
+    let mut context = Context::default();
+    // The elements are assigned out of order and the last one is at the very
+    // end of the array.
+    let native = try_native_of(
+        &mut context,
+        indoc! {br#"
+            const e = new AggregateError([], "boom");
+            const errors = new Array(2 ** 32 - 1);
+            errors[4294967294] = new RangeError("last");
+            errors[7] = new TypeError("seven");
+            errors[0] = new Error("first");
+            e.errors = errors;
+            e
+        "#},
+    )
+    .unwrap();
+    assert_eq!(
+        aggregate_messages(&mut context, &native),
+        ["first", "seven", "last"]
+    );
+}
+
+#[test]
+fn try_native_aggregate_errors_must_be_an_array() {
+    let mut context = Context::default();
+    let err = try_native_of(
+        &mut context,
+        indoc! {br#"
+            const e = new AggregateError([], "boom");
+            e.errors = { length: 1, 0: new Error("a") };
+            e
+        "#},
+    )
+    .unwrap_err();
+    assert!(matches!(err, TryNativeError::InvalidPropertyType("errors")));
+}
+
+#[test]
+fn try_native_aggregate_getter_error_reports_the_index() {
+    let mut context = Context::default();
+    let err = try_native_of(
+        &mut context,
+        indoc! {br#"
+            const e = new AggregateError([], "boom");
+            const errors = [new Error("a"), new Error("b")];
+            Object.defineProperty(errors, 1, { get() { throw new Error("nope"); } });
+            e.errors = errors;
+            e
+        "#},
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        TryNativeError::InvalidErrorsIndex { index: 1, .. }
+    ));
 }
