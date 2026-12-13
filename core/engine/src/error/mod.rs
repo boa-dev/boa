@@ -11,7 +11,7 @@ use crate::{
     },
     js_string,
     object::JsObject,
-    property::PropertyDescriptor,
+    property::{PropertyDescriptor, PropertyKey},
     realm::Realm,
     vm::{
         NativeSourceInfo,
@@ -529,6 +529,10 @@ impl JsError {
     /// - `message` **MUST** be a `JsString` value.
     /// - `errors` (in the case of `AggregateError`s) **MUST** be an `Array` object.
     ///
+    /// Only the elements that exist in `errors` are converted, in index order. The
+    /// holes of a sparse array are skipped, so the cost of the conversion follows the
+    /// number of stored elements and not the declared `length`.
+    ///
     /// # Note 2
     ///
     /// This operation should be considered a lossy conversion, since it
@@ -617,14 +621,28 @@ impl JsError {
                                         source: e,
                                     }
                                 })?;
-                                error_list.reserve(length as usize);
-                                for i in 0..length {
+                                // Only the elements that exist are converted. `length` is
+                                // controlled by the script and a sparse array can declare
+                                // up to 2^32 - 1 elements while holding almost none, so
+                                // neither reserving nor looping over it is safe.
+                                let keys = errors.own_property_keys(context).map_err(|e| {
+                                    TryNativeError::InaccessibleProperty {
+                                        property: "errors",
+                                        source: e,
+                                    }
+                                })?;
+                                error_list.reserve(keys.len());
+                                for key in keys {
+                                    let PropertyKey::Index(index) = key else {
+                                        continue;
+                                    };
+                                    let index = u64::from(index.get());
+                                    if index >= length {
+                                        continue;
+                                    }
                                     error_list.push(Self::from_opaque(
-                                        errors.get(i, context).map_err(|e| {
-                                            TryNativeError::InvalidErrorsIndex {
-                                                index: i,
-                                                source: e,
-                                            }
+                                        errors.get(index, context).map_err(|e| {
+                                            TryNativeError::InvalidErrorsIndex { index, source: e }
                                         })?,
                                     ));
                                 }
