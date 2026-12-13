@@ -80,6 +80,34 @@ impl JsHeaders {
             headers: Rc::new(RefCell::new((*self.headers.borrow()).clone())),
         }
     }
+
+    /// Returns owned pairs using Fetch's header list sort-and-combine algorithm.
+    fn sorted_pairs(&self) -> Vec<(JsString, JsString)> {
+        let headers = self.headers.borrow();
+        let mut names: Vec<_> = headers.keys().collect();
+        names.sort_unstable_by_key(|name| name.as_str());
+
+        let mut pairs = Vec::new();
+        for name in names {
+            let values = headers.get_all(name);
+            if name == http::header::SET_COOKIE {
+                for value in values {
+                    pairs.push((
+                        JsString::from(name.as_str()),
+                        JsString::from(value.to_str().unwrap_or("")),
+                    ));
+                }
+            } else {
+                let value = values
+                    .iter()
+                    .map(|value| value.to_str().unwrap_or(""))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                pairs.push((JsString::from(name.as_str()), JsString::from(value)));
+            }
+        }
+        pairs
+    }
 }
 
 #[boa_class(rename = "Headers")]
@@ -183,10 +211,13 @@ impl JsHeaders {
     ) -> JsResult<()> {
         let object = this.inner().upcast();
         let this_arg = this_arg.unwrap_or_default();
-        for (k, v) in this.clone_inner().headers.borrow().iter() {
-            let k = JsString::from(k.as_str());
-            let v = JsString::from(v.to_str().unwrap_or(""));
+        let headers = this.clone_inner();
+        let mut index = 0;
+        // Web IDL refreshes the pairs after every callback. Keep the borrow inside
+        // `sorted_pairs` so callbacks can mutate the headers or re-enter forEach.
+        while let Some((k, v)) = headers.sorted_pairs().into_iter().nth(index) {
             callback.call_with_this(&this_arg, context, (v, k, object.clone()))?;
+            index += 1;
         }
         Ok(())
     }
