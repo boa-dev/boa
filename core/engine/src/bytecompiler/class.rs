@@ -22,7 +22,7 @@ enum StaticElement {
     // A static class block with it's function code.
     StaticBlock(Gc<CodeBlock>),
 
-    // A static class field with it's function code, an optional name index and the information if the function is an anonymous function.
+    // A static field and whether its initializer needs the property key as an argument.
     StaticField {
         code: Gc<CodeBlock>,
         name_index: StaticFieldName,
@@ -79,7 +79,12 @@ impl ByteCompiler<'_> {
     /// The compilation of a class declaration and expression is mostly equal.
     /// A class declaration binds the resulting class object to it's identifier.
     /// A class expression leaves the resulting class object on the stack for following operations.
-    pub(crate) fn compile_class(&mut self, class: ClassSpec<'_>, dst: Option<&Register>) {
+    pub(crate) fn compile_class(
+        &mut self,
+        class: ClassSpec<'_>,
+        dst: Option<&Register>,
+        inferred_name: Option<&Register>,
+    ) {
         // 11.2.2 Strict Mode Code - <https://tc39.es/ecma262/#sec-strict-mode-code>
         //  - All parts of a ClassDeclaration or a ClassExpression are strict mode code.
         let strict = self.strict();
@@ -184,6 +189,15 @@ impl ByteCompiler<'_> {
             class_register.variable(),
         );
         self.register_allocator.dealloc(prototype_register);
+
+        // ClassDefinitionEvaluation names the constructor before defining class elements.
+        if let Some(name) = inferred_name {
+            self.bytecode.emit_set_function_name(
+                class_register.variable(),
+                name.variable(),
+                0u32.into(),
+            );
+        }
 
         let mut name_indices = ThinVec::new();
         for element in class.elements {
@@ -424,8 +438,7 @@ impl ByteCompiler<'_> {
                     let _ = field_compiler.push_scope(field.scope());
                     let value = field_compiler.register_allocator.alloc();
                     let is_anonymous_function = if let Some(node) = &field.initializer() {
-                        field_compiler.compile_expr(node, &value);
-                        node.is_anonymous_function_definition()
+                        field_compiler.compile_public_field_initializer(node, &value)
                     } else {
                         field_compiler
                             .bytecode
@@ -525,8 +538,12 @@ impl ByteCompiler<'_> {
                     let _ = field_compiler.push_scope(field.scope());
                     let value = field_compiler.register_allocator.alloc();
                     let is_anonymous_function = if let Some(node) = &field.initializer() {
-                        field_compiler.compile_expr(node, &value);
-                        node.is_anonymous_function_definition()
+                        if matches!(name_index, StaticFieldName::Register(_)) {
+                            field_compiler.compile_public_field_initializer(node, &value)
+                        } else {
+                            field_compiler.compile_expr(node, &value);
+                            false
+                        }
                     } else {
                         field_compiler
                             .bytecode
@@ -543,6 +560,13 @@ impl ByteCompiler<'_> {
 
                     let code = field_compiler.finish();
                     let code = Gc::new(code);
+
+                    if let StaticFieldName::Register(key) = &name_index
+                        && is_anonymous_function
+                    {
+                        self.bytecode
+                            .emit_to_property_key(key.variable(), key.variable());
+                    }
 
                     static_elements.push(StaticElement::StaticField {
                         code,
@@ -568,15 +592,13 @@ impl ByteCompiler<'_> {
                     field_compiler.code_block_flags |= CodeBlockFlags::HAS_FUNCTION_SCOPE;
                     let _ = field_compiler.push_scope(field.scope());
                     let value = field_compiler.register_allocator.alloc();
-                    let is_anonymous_function = if let Some(node) = &field.initializer() {
+                    if let Some(node) = &field.initializer() {
                         field_compiler.compile_expr(node, &value);
-                        node.is_anonymous_function_definition()
                     } else {
                         field_compiler
                             .bytecode
                             .emit_store_undefined(value.variable());
-                        false
-                    };
+                    }
 
                     field_compiler
                         .bytecode
@@ -591,7 +613,7 @@ impl ByteCompiler<'_> {
                     static_elements.push(StaticElement::StaticField {
                         code,
                         name_index: StaticFieldName::PrivateName(name_index),
-                        is_anonymous_function,
+                        is_anonymous_function: false,
                     });
                 }
                 ClassElement::StaticBlock(block) => {
@@ -662,7 +684,15 @@ impl ByteCompiler<'_> {
                     self.push_from_register(&class_register);
                     self.push_from_register(&function);
                     self.register_allocator.dealloc(function);
-                    self.bytecode.emit_call(0u32.into());
+                    let argument_count = if let StaticFieldName::Register(key) = &name_index
+                        && is_anonymous_function
+                    {
+                        self.push_from_register(key);
+                        1u32
+                    } else {
+                        0u32
+                    };
+                    self.bytecode.emit_call(argument_count.into());
                     let value = self.register_allocator.alloc();
                     self.pop_into_register(&value);
                     match name_index {
@@ -681,15 +711,6 @@ impl ByteCompiler<'_> {
                             );
                         }
                         StaticFieldName::Register(key) => {
-                            if is_anonymous_function {
-                                self.bytecode
-                                    .emit_to_property_key(key.variable(), key.variable());
-                                self.bytecode.emit_set_function_name(
-                                    value.variable(),
-                                    key.variable(),
-                                    0u32.into(),
-                                );
-                            }
                             self.bytecode.emit_define_own_property_by_value(
                                 value.variable(),
                                 key.variable(),
@@ -720,5 +741,20 @@ impl ByteCompiler<'_> {
 
         // NOTE: Reset strict mode to before class declaration/expression evaluation.
         self.code_block_flags.set(CodeBlockFlags::STRICT, strict);
+    }
+
+    /// Returns whether the initializer needs its field key as an internal argument.
+    fn compile_public_field_initializer(&mut self, expr: &Expression, dst: &Register) -> bool {
+        if !expr.is_anonymous_function_definition() {
+            self.compile_expr(expr, dst);
+            return false;
+        }
+
+        let name = self.register_allocator.alloc();
+        self.bytecode
+            .emit_get_argument(0u32.into(), name.variable());
+        self.compile_named_evaluation(expr, &name, dst);
+        self.register_allocator.dealloc(name);
+        true
     }
 }
