@@ -11,7 +11,7 @@ use crate::{
     },
     js_string,
     object::JsObject,
-    property::{PropertyDescriptor, PropertyKey},
+    property::PropertyDescriptor,
     realm::Realm,
     vm::{
         NativeSourceInfo,
@@ -625,24 +625,21 @@ impl JsError {
                                 // controlled by the script and a sparse array can declare
                                 // up to 2^32 - 1 elements while holding almost none, so
                                 // neither reserving nor looping over it is safe.
-                                let keys = errors.own_property_keys(context).map_err(|e| {
-                                    TryNativeError::InaccessibleProperty {
-                                        property: "errors",
-                                        source: e,
-                                    }
-                                })?;
-                                error_list.reserve(keys.len());
-                                for key in keys {
-                                    let PropertyKey::Index(index) = key else {
-                                        continue;
-                                    };
-                                    let index = u64::from(index.get());
-                                    if index >= length {
-                                        continue;
-                                    }
+                                let mut indices: Vec<u32> = errors
+                                    .borrow()
+                                    .properties()
+                                    .index_property_keys()
+                                    .filter(|&index| u64::from(index) < length)
+                                    .collect();
+                                indices.sort_unstable();
+                                error_list.reserve(indices.len());
+                                for index in indices {
                                     error_list.push(Self::from_opaque(
                                         errors.get(index, context).map_err(|e| {
-                                            TryNativeError::InvalidErrorsIndex { index, source: e }
+                                            TryNativeError::InvalidErrorsIndex {
+                                                index: u64::from(index),
+                                                source: e,
+                                            }
                                         })?,
                                     ));
                                 }
