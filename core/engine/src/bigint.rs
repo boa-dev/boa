@@ -217,6 +217,9 @@ impl JsBigInt {
     /// Performs the `>>` operation.
     #[inline]
     pub fn shift_right(x: &Self, y: &Self) -> JsResult<Self> {
+        if x.is_zero() {
+            return Ok(Self::zero());
+        }
         match y.inner.to_i32() {
             Some(n) if n > 0 => Ok(Self::new(x.inner.as_ref().clone().shr(n as usize))),
             Some(n) => Ok(Self::new(x.inner.as_ref().clone().shl(n.unsigned_abs()))),
@@ -243,6 +246,9 @@ impl JsBigInt {
     /// Performs the `<<` operation.
     #[inline]
     pub fn shift_left(x: &Self, y: &Self) -> JsResult<Self> {
+        if x.is_zero() {
+            return Ok(Self::zero());
+        }
         match y.inner.to_i32() {
             Some(n) if n > 0 => Ok(Self::new(x.inner.as_ref().clone().shl(n as usize))),
             Some(n) => Ok(Self::new(x.inner.as_ref().clone().shr(n.unsigned_abs()))),
