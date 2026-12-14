@@ -53,6 +53,17 @@ impl OptionType for HourCycle {
     }
 }
 
+impl From<HourCycle> for Value {
+    fn from(hc: HourCycle) -> Self {
+        match hc {
+            HourCycle::H11 => icu_locale::extensions_unicode_value!("h11"),
+            HourCycle::H12 => icu_locale::extensions_unicode_value!("h12"),
+            HourCycle::H23 => icu_locale::extensions_unicode_value!("h23"),
+            HourCycle::H24 => icu_locale::extensions_unicode_value!("h24"),
+        }
+    }
+}
+
 impl TryFrom<HourCycle> for IcuHourCycle {
     type Error = JsError;
     fn try_from(hc: HourCycle) -> Result<Self, Self::Error> {
