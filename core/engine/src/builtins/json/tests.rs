@@ -282,6 +282,26 @@ fn json_parse_object_with_reviver() {
 }
 
 #[test]
+fn json_parse_reviver_source_distinguishes_signed_zero() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            const sources = {};
+            JSON.parse('{"change":null,"positive":0,"negative":-0,"unchanged":-0}', function (key, value, context) {
+                if (key === "change") {
+                    this.positive = -0;
+                    this.negative = 0;
+                }
+                sources[key] = context;
+                return value;
+            });
+        "#}),
+        TestAction::assert("!Object.hasOwn(sources.positive, 'source')"),
+        TestAction::assert("!Object.hasOwn(sources.negative, 'source')"),
+        TestAction::assert_eq("sources.unchanged.source", js_str!("-0")),
+    ]);
+}
+
+#[test]
 fn json_parse_sets_prototypes() {
     run_test_actions([
         TestAction::run(indoc! {r#"
