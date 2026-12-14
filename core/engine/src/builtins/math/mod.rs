@@ -528,22 +528,40 @@ impl Math {
     pub(crate) fn hypot(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let coerced be a new empty List.
         // 2. For each element arg of args, do
-        // a. Let n be ? ToNumber(arg).
-        // b. Append n to coerced.
-        // 3. For each element number of coerced, do
-        // 5. For each element number of coerced, do
+        //     a. Let n be ? ToNumber(arg).
+        //     b. Append n to coerced.
+        // Every argument is coerced before any result is returned, so the
+        // checks of steps 3 and 5 are recorded and applied afterwards.
+        let mut has_infinity = false;
+        let mut has_nan = false;
         let mut result = 0f64;
         for arg in args {
             let num = arg.to_number(context)?;
-            // a. If number is +∞𝔽 or number is -∞𝔽, return +∞𝔽.
-            // 4. Let onlyZero be true.
-            // a. If number is NaN, return NaN.
-            // b. If number is neither +0𝔽 nor -0𝔽, set onlyZero to false.
-            // 6. If onlyZero is true, return +0𝔽.
-            // 7. Return an implementation-approximated value representing the square root of the sum of squares of the mathematical values of the elements of coerced.
-            result = result.hypot(num);
+            if num.is_infinite() {
+                has_infinity = true;
+            } else if num.is_nan() {
+                has_nan = true;
+            } else {
+                result = result.hypot(num);
+            }
         }
 
+        // 3. For each element number of coerced, do
+        //     a. If number is either +∞𝔽 or -∞𝔽, return +∞𝔽.
+        if has_infinity {
+            return Ok(f64::INFINITY.into());
+        }
+
+        // 4. Let onlyZero be true.
+        // 5. For each element number of coerced, do
+        //     a. If number is NaN, return NaN.
+        //     b. If number is neither +0𝔽 nor -0𝔽, set onlyZero to false.
+        if has_nan {
+            return Ok(f64::NAN.into());
+        }
+
+        // 6. If onlyZero is true, return +0𝔽.
+        // 7. Return an implementation-approximated value representing the square root of the sum of squares of the mathematical values of the elements of coerced.
         Ok(result.into())
     }
 

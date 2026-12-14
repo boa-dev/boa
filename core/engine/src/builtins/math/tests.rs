@@ -181,6 +181,24 @@ fn hypot() {
 }
 
 #[test]
+fn hypot_nan_with_finite_overflow() {
+    run_test_actions([
+        TestAction::assert_eq(
+            "Math.hypot(Number.MAX_VALUE, Number.MAX_VALUE, NaN)",
+            f64::NAN,
+        ),
+        TestAction::assert_eq(
+            "Math.hypot(NaN, Number.MAX_VALUE, Number.MAX_VALUE)",
+            f64::NAN,
+        ),
+        TestAction::assert_eq(
+            "Math.hypot(Number.MAX_VALUE, Number.MAX_VALUE, NaN, -Infinity)",
+            f64::INFINITY,
+        ),
+    ]);
+}
+
+#[test]
 fn imul() {
     run_test_actions([
         TestAction::assert_eq("Math.imul(3, 4)", 12),
