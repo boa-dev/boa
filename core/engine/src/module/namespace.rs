@@ -3,7 +3,7 @@ use std::hash::BuildHasherDefault;
 use indexmap::IndexSet;
 use rustc_hash::{FxHashMap, FxHasher};
 
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, Trace, custom_trace};
 
 use crate::object::internal_methods::immutable_prototype::immutable_prototype_exotic_set_prototype_of;
 use crate::object::internal_methods::{
@@ -21,23 +21,29 @@ use super::{BindingName, ResolvedBinding};
 /// Module namespace exotic object.
 ///
 /// Exposes the bindings exported by a [`Module`] to be accessed from ECMAScript code.
-#[derive(Debug, Trace, Finalize)]
+#[derive(Debug, Finalize)]
 pub struct ModuleNamespace {
     module: Module,
-    #[unsafe_ignore_trace]
     exports: IndexSet<JsString, BuildHasherDefault<FxHasher>>,
     /// Cached binding resolutions for each export name.
     /// Populated once during namespace creation; bindings are immutable after linking.
-    ///
-    /// SAFETY: Every `Module` inside a `ResolvedBinding` is a transitive dependency
-    /// of the parent `module` field (which IS traced). Those modules are reachable
-    /// through `SourceTextModule::loaded_modules` / `SyntheticModule`, so tracing
-    /// them again here would be redundant. Skipping the trace avoids walking the
-    /// entire hashmap on every GC cycle. This is a performance optimization:
-    /// our GC already ignores pointers that were already traced, but this avoids
-    /// a lookup to check if the pointer is alive. The logic is correct either way.
-    #[unsafe_ignore_trace]
     resolved_bindings: FxHashMap<JsString, ResolvedBinding>,
+}
+
+// SAFETY: All the GC-managed values held by the namespace (the module, the export
+// names and the cached resolved bindings) are marked. These fields must be traced:
+// the GC identifies roots by comparing each allocation's reference count against the
+// number of references found in the heap, so leaving any `Gc` handle untraced makes
+// its target look externally rooted and prevents cycles such as
+// `Module -> namespace -> Module` from ever being collected.
+unsafe impl Trace for ModuleNamespace {
+    custom_trace!(this, mark, {
+        mark(&this.module);
+        for export in &this.exports {
+            mark(export);
+        }
+        mark(&this.resolved_bindings);
+    });
 }
 
 impl JsData for ModuleNamespace {
