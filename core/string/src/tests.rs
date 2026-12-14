@@ -631,3 +631,38 @@ fn to_number() {
     assert_eq!(JsString::from("-1e400").to_number(), f64::NEG_INFINITY);
     assert_eq!(JsString::from("1e999").to_number(), f64::INFINITY);
 }
+
+#[test]
+fn empty_slice_builder_operations() {
+    let mut latin1 = Latin1JsStringBuilder::new();
+    latin1.extend_from_slice(&[]);
+    assert!(latin1.is_empty());
+
+    let latin1 = Latin1JsStringBuilder::from(&[][..]);
+    assert!(latin1.is_empty());
+
+    let mut utf16 = Utf16JsStringBuilder::new();
+    utf16.extend_from_slice(&[]);
+    assert!(utf16.is_empty());
+
+    let utf16 = Utf16JsStringBuilder::from(&[][..]);
+    assert!(utf16.is_empty());
+
+    // Latin1: adding an empty builder.
+    let latin1 = Latin1JsStringBuilder::new() + &Latin1JsStringBuilder::new();
+    assert!(latin1.is_empty());
+
+    // Latin1: add-assign with an empty builder.
+    let mut latin1 = Latin1JsStringBuilder::new();
+    latin1 += &Latin1JsStringBuilder::new();
+    assert!(latin1.is_empty());
+
+    // UTF-16: adding an empty builder.
+    let utf16 = Utf16JsStringBuilder::new() + &Utf16JsStringBuilder::new();
+    assert!(utf16.is_empty());
+
+    // UTF-16: add-assign with an empty builder.
+    let mut utf16 = Utf16JsStringBuilder::new();
+    utf16 += &Utf16JsStringBuilder::new();
+    assert!(utf16.is_empty());
+}
