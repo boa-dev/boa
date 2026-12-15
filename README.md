@@ -162,7 +162,7 @@ Options:
   -O, --optimize
       --optimizer-statistics
       --flowgraph [<FORMAT>]          Generate instruction flowgraph. Default is Graphviz [possible values: graphviz, mermaid]
-      --flowgraph-direction <FORMAT>  Specifies the direction of the flowgraph. Default is top-top-bottom [possible values: top-to-bottom, bottom-to-top, left-to-right, right-to-left]
+      --flowgraph-direction <FORMAT>  Specifies the direction of the flowgraph. Default is top-to-bottom [possible values: top-to-bottom, bottom-to-top, left-to-right, right-to-left]
       --debug-object                  Inject debugging object `$boa`
       --test262-object                Inject the test262 host object `$262`
   -m, --module                        Treats the input files as modules
