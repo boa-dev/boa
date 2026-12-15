@@ -456,10 +456,7 @@ impl DateTimeFormat {
 
             let time_zone_str = match &dtf.time_zone {
                 FormatTimeZone::UtcOffset(offset) => {
-                    let seconds = offset.to_seconds();
-                    let hours = seconds / 3600;
-                    let minutes = (seconds.abs() % 3600) / 60;
-                    JsString::from(format!("{hours:+03}:{minutes:02}"))
+                    format_offset_time_zone_identifier(offset.to_seconds() / 60)
                 }
                 FormatTimeZone::Identifier((_tz, id)) => JsString::from(
                     options
@@ -723,7 +720,7 @@ pub(crate) fn create_date_time_format(
     // 18. If IsTimeZoneOffsetString(timeZone) is true, then
     let time_zone_string = time_zone.to_std_string_escaped();
     // Note: Should a timezone enum be part of temporal_rs, icu_time, or an ECMA402 wrapper lib
-    let time_zone = if let Ok(utc_offset) = UtcOffset::try_from_str(&time_zone_string) {
+    let time_zone = if let Some(offset_minutes) = parse_offset_time_zone(&time_zone_string) {
         //  a. Let parseResult be ParseText(StringToCodePoints(timeZone), UTCOffset).
         //  b. Assert: parseResult is a Parse Node.
         //  c. If parseResult contains more than one MinuteSecond Parse Node, throw a RangeError exception.
@@ -731,7 +728,12 @@ pub(crate) fn create_date_time_format(
         //  e. Let offsetMinutes be offsetNanoseconds / (6 × 10**10).
         //  f. Assert: offsetMinutes is an integer.
         //  g. Set timeZone to FormatOffsetTimeZoneIdentifier(offsetMinutes).
-        FormatTimeZone::UtcOffset(utc_offset)
+        //
+        // NOTE: ICU4X's `UtcOffset` parser only accepts offsets up to ±18:00, while ECMAScript
+        // allows any offset up to ±23:59, so the offset is parsed here and stored unchecked.
+        FormatTimeZone::UtcOffset(UtcOffset::from_seconds_unchecked(
+            i32::from(offset_minutes) * 60,
+        ))
     } else {
         // 19. Else,
         //  a. Let timeZoneIdentifierRecord be GetAvailableNamedTimeZoneIdentifier(timeZone).
@@ -1082,6 +1084,57 @@ fn partition_date_time_range_pattern<'a>(
     // Steps 9 - 19 are handled by `format`.
     // 20. Return rangeResult.
     Ok(dtf.range_formatter.format(&local_time_1, &local_time_2))
+}
+
+/// Parses `time_zone` as an offset time zone string, returning the offset in minutes.
+///
+/// This accepts the `UTCOffset` strings that are valid as a time zone identifier: an ASCII sign
+/// followed by `hh`, `hhmm` or `hh:mm`, with hours in `00..=23` and minutes in `00..=59`.
+/// Offsets with a seconds part are rejected, as required by step 18.c of
+/// [`CreateDateTimeFormat`][spec].
+///
+/// [spec]: https://tc39.es/ecma402/#sec-createdatetimeformat
+fn parse_offset_time_zone(time_zone: &str) -> Option<i16> {
+    fn two_digits(tens: u8, ones: u8) -> Option<i16> {
+        if tens.is_ascii_digit() && ones.is_ascii_digit() {
+            Some(i16::from(tens - b'0') * 10 + i16::from(ones - b'0'))
+        } else {
+            None
+        }
+    }
+
+    let (sign, rest) = match time_zone.as_bytes() {
+        [b'+', rest @ ..] => (1, rest),
+        [b'-', rest @ ..] => (-1, rest),
+        _ => return None,
+    };
+    let (hours, minutes) = match *rest {
+        [h1, h2] => (two_digits(h1, h2)?, 0),
+        [h1, h2, m1, m2] | [h1, h2, b':', m1, m2] => (two_digits(h1, h2)?, two_digits(m1, m2)?),
+        _ => return None,
+    };
+    if hours > 23 || minutes > 59 {
+        return None;
+    }
+    Some(sign * (hours * 60 + minutes))
+}
+
+/// [`FormatOffsetTimeZoneIdentifier ( offsetMinutes )`][spec], always using the separated
+/// (`±hh:mm`) style.
+///
+/// [spec]: https://tc39.es/ecma262/#sec-formatoffsettimezoneidentifier
+fn format_offset_time_zone_identifier(offset_minutes: i32) -> JsString {
+    // 1. If offsetMinutes ≥ 0, let sign be the code unit 0x002B (PLUS SIGN); otherwise, let sign
+    //    be the code unit 0x002D (HYPHEN-MINUS).
+    let sign = if offset_minutes >= 0 { '+' } else { '-' };
+    // 2. Let absoluteMinutes be abs(offsetMinutes).
+    let absolute_minutes = offset_minutes.unsigned_abs();
+    // 3. Let hours be floor(absoluteMinutes / 60).
+    // 4. Let minutes be absoluteMinutes modulo 60.
+    let (hours, minutes) = (absolute_minutes / 60, absolute_minutes % 60);
+    // 5. Let timeString be FormatTimeString(hours, minutes, 0, 0, separated).
+    // 6. Return the string-concatenation of sign and timeString.
+    JsString::from(format!("{sign}{hours:02}:{minutes:02}"))
 }
 
 // [`ToLocalTime ( epochNs, calendar, timeZoneIdentifier )`]
