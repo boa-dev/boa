@@ -49,6 +49,10 @@ impl IntrinsicObject for Locale {
             .name(js_string!("get collation"))
             .build();
 
+        let first_day_of_week = BuiltInBuilder::callable(realm, Self::first_day_of_week)
+            .name(js_string!("get firstDayOfWeek"))
+            .build();
+
         let hour_cycle = BuiltInBuilder::callable(realm, Self::hour_cycle)
             .name(js_string!("get hourCycle"))
             .build();
@@ -122,6 +126,12 @@ impl IntrinsicObject for Locale {
                 Attribute::CONFIGURABLE,
             )
             .accessor(
+                js_string!("firstDayOfWeek"),
+                Some(first_day_of_week),
+                None,
+                Attribute::CONFIGURABLE,
+            )
+            .accessor(
                 js_string!("hourCycle"),
                 Some(hour_cycle),
                 None,
@@ -177,7 +187,7 @@ impl BuiltInObject for Locale {
 
 impl BuiltInConstructor for Locale {
     const CONSTRUCTOR_ARGUMENTS: usize = 1;
-    const PROTOTYPE_STORAGE_SLOTS: usize = 33;
+    const PROTOTYPE_STORAGE_SLOTS: usize = 35;
     const CONSTRUCTOR_STORAGE_SLOTS: usize = 0;
 
     const STANDARD_CONSTRUCTOR: fn(&StandardConstructors) -> &StandardConstructor =
@@ -823,6 +833,35 @@ impl Locale {
             .unicode
             .keywords
             .get(&key!("co"))
+            .map_or_default(|v| js_string!(v.to_string()).into()))
+    }
+
+    /// [`get Intl.Locale.prototype.firstDayOfWeek`][spec].
+    ///
+    /// [spec]: https://tc39.es/proposal-intl-locale-info/#sec-Intl.Locale.prototype.firstDayOfWeek
+    pub(crate) fn first_day_of_week(
+        this: &JsValue,
+        _: &[JsValue],
+        _: &mut Context,
+    ) -> JsResult<JsValue> {
+        // 1. Let loc be the this value.
+        // 2. Perform ? RequireInternalSlot(loc, [[InitializedLocale]]).
+        let object = this.as_object();
+        let loc = object
+            .as_ref()
+            .and_then(|o| o.downcast_ref::<icu_locale::Locale>())
+            .ok_or_else(|| {
+                JsNativeError::typ().with_message(
+                    "`get Locale.prototype.firstDayOfWeek` can only be called on a `Locale` object",
+                )
+            })?;
+
+        // 3. Return loc.[[FirstDayOfWeek]].
+        Ok(loc
+            .extensions
+            .unicode
+            .keywords
+            .get(&key!("fw"))
             .map_or_default(|v| js_string!(v.to_string()).into()))
     }
 

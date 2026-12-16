@@ -21,6 +21,33 @@ use crate::{
     run_test_actions,
 };
 
+#[test]
+fn first_day_of_week() {
+    run_test_actions([
+        TestAction::assert("new Intl.Locale('en').firstDayOfWeek === undefined"),
+        TestAction::assert("new Intl.Locale('en-u-fw-WED').firstDayOfWeek === 'wed'"),
+        TestAction::assert("new Intl.Locale('en', { firstDayOfWeek: 0 }).firstDayOfWeek === 'sun'"),
+        TestAction::run(indoc::indoc! {"
+            const order = [];
+            const locale = new Intl.Locale('en-u-fw-mon', {
+                get collation() { order.push('co'); },
+                get firstDayOfWeek() {
+                    order.push('fw');
+                    return { toString() { order.push('toString'); return '7'; } };
+                },
+                get hourCycle() { order.push('hc'); },
+            });
+        "}),
+        TestAction::assert("order.join() === 'co,fw,toString,hc'"),
+        TestAction::assert("locale.toString() === 'en-u-fw-sun'"),
+        TestAction::assert_native_error(
+            "new Intl.Locale('en', { firstDayOfWeek: 'mo' })",
+            JsNativeErrorKind::Range,
+            "nonterminal `type` must be at least 3 characters long",
+        ),
+    ]);
+}
+
 #[derive(Debug, Copy, Clone)]
 struct TestPreferences {
     nu: Option<NumberingSystem>,
