@@ -3,7 +3,7 @@ use crate::{
     builtins::{
         Array,
         intl::{
-            Service, ServicePreferences,
+            NumberFormat, Service, ServicePreferences,
             options::{IntlOptions, LocaleMatcher, coerce_options_to_object},
         },
         options::get_option,
@@ -18,14 +18,15 @@ use icu_calendar::{
     provider::CalendarWeekV1,
     week::{WeekInformation, WeekPreferences},
 };
+use icu_decimal::provider::DecimalSymbolsV1;
 use icu_locale::{
     LanguageIdentifier, Locale, LocaleCanonicalizer,
     extensions::unicode::{SubdivisionId, key, value},
     subtags::region,
 };
 use icu_provider::{
-    DataIdentifierBorrowed, DataLocale, DataMarker, DataMarkerAttributes, DataRequest,
-    DataRequestMetadata, DryDataProvider,
+    DataIdentifierBorrowed, DataLocale, DataMarker, DataMarkerAttributes, DataProvider,
+    DataRequest, DataRequestMetadata, DryDataProvider,
 };
 use indexmap::IndexSet;
 
@@ -504,6 +505,38 @@ where
             .map(|loc| js_string!(loc.to_string()).into()),
         context,
     ))
+}
+
+/// Abstract operation [`NumberingSystemsOfLocale ( loc )`][spec].
+///
+/// [spec]: https://tc39.es/proposal-intl-locale-info/#NumberingSystemsOfLocale
+pub(super) fn numbering_systems_of_locale(loc: &Locale, context: &Context) -> JsObject {
+    // 1. Let restricted be loc.[[NumberingSystem]].
+    // An explicit numbering system replaces the entire list in step 5.
+    let system = if let Some(restricted) = loc.extensions.unicode.keywords.get(&key!("nu")) {
+        js_string!(restricted.to_string())
+    } else {
+        // 2. Let r be LookupMatchingLocaleByPrefix(%Intl.NumberFormat%.[[AvailableLocales]], « loc.[[Locale]] »).
+        let provider = context.intl_provider();
+        lookup_matching_locale_by_prefix::<NumberFormat>([loc.clone()], provider)
+            .and_then(|found| {
+                // 3. If r is not undefined, use the first numbering system in foundLocaleData.[[nu]].
+                let locale = DataLocale::from(found.id);
+                let req = DataRequest {
+                    id: DataIdentifierBorrowed::for_locale(&locale),
+                    metadata: DataRequestMetadata::default(),
+                };
+                DataProvider::<DecimalSymbolsV1>::load(provider, req).ok()
+            })
+            // 4. Else, let list be « "latn" ».
+            .map_or_else(
+                || js_string!("latn"),
+                |data| js_string!(data.payload.get().numsys()),
+            )
+    };
+
+    // 5. Return CreateArrayFromListOrRestricted(list, restricted).
+    Array::create_array_from_list([system.into()], context)
 }
 
 /// Abstract operation [`WeekInfoOfLocale ( loc )`][spec].
