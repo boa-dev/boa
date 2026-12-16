@@ -28,7 +28,7 @@ use icu_datetime::provider::{
 use icu_decimal::provider::DecimalSymbolsV1;
 use icu_locale::{
     LanguageIdentifier, Locale, LocaleCanonicalizer,
-    extensions::unicode::{SubdivisionId, key, value},
+    extensions::unicode::{SubdivisionId, Value, key, value},
     subtags::{Language, Region, region},
 };
 use icu_provider::{
@@ -97,7 +97,6 @@ pub(crate) fn locale_from_value(tag: &JsValue, context: &mut Context) -> JsResul
 
     // TODO: Remove this workaround once ICU4X supports canonicalization of
     // Unicode extension value aliases (unicode-org/icu4x#3483).
-    // Currently ICU4X does not canonicalize "yes" → "true" for certain keys.
     let keys: Vec<_> = tag
         .extensions
         .unicode
@@ -108,6 +107,11 @@ pub(crate) fn locale_from_value(tag: &JsValue, context: &mut Context) -> JsResul
 
     for k in keys {
         match k.as_str() {
+            "ca" => {
+                if let Some(calendar) = tag.extensions.unicode.keywords.get_mut(&k) {
+                    canonicalize_calendar(calendar);
+                }
+            }
             "kb" | "kc" | "kh" | "kk" | "kn" => {
                 if let Some(v) = tag.extensions.unicode.keywords.get_mut(&k)
                     && *v == value!("yes")
@@ -119,6 +123,13 @@ pub(crate) fn locale_from_value(tag: &JsValue, context: &mut Context) -> JsResul
         }
     }
     Ok(tag)
+}
+
+// Use ICU4X's CalendarAlgorithm alias table and preserve unknown calendars.
+pub(super) fn canonicalize_calendar(calendar: &mut Value) {
+    if let Ok(algorithm) = CalendarAlgorithm::try_from(&*calendar) {
+        *calendar = algorithm.into();
+    }
 }
 
 /// Abstract operation `CanonicalizeLocaleList ( locales )`
