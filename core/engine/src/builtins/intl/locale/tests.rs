@@ -305,3 +305,60 @@ fn get_text_info_invalid_receiver() {
         }),
     );
 }
+
+#[test]
+fn get_numbering_systems() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run("const en = new Intl.Locale('en');"),
+        TestAction::assert("arrayEquals(en.getNumberingSystems(), ['latn'])"),
+        TestAction::assert("en.getNumberingSystems() !== en.getNumberingSystems()"),
+        TestAction::assert("arrayEquals(new Intl.Locale('bn-BD').getNumberingSystems(), ['beng'])"),
+        TestAction::assert("arrayEquals(new Intl.Locale('qaa').getNumberingSystems(), ['latn'])"),
+        TestAction::assert(
+            "arrayEquals(new Intl.Locale('en-u-nu-arab').getNumberingSystems(), ['arab'])",
+        ),
+        TestAction::run(
+            "const locale = new Intl.Locale('en-u-nu-arab', { numberingSystem: 'deva' });",
+        ),
+        TestAction::assert("arrayEquals(locale.getNumberingSystems(), ['deva'])"),
+    ]);
+}
+
+#[test]
+fn get_numbering_systems_properties() {
+    run_test_actions([
+        TestAction::run(
+            "const method = Object.getOwnPropertyDescriptor(Intl.Locale.prototype, 'getNumberingSystems');",
+        ),
+        TestAction::assert("method.writable && !method.enumerable && method.configurable"),
+        TestAction::assert("method.value.name === 'getNumberingSystems'"),
+        TestAction::assert("method.value.length === 0"),
+        TestAction::run("const nameDesc = Object.getOwnPropertyDescriptor(method.value, 'name');"),
+        TestAction::assert("!nameDesc.writable && !nameDesc.enumerable && nameDesc.configurable"),
+    ]);
+}
+
+#[test]
+fn get_numbering_systems_invalid_receiver() {
+    run_test_actions(
+        [
+            "undefined",
+            "null",
+            "true",
+            "''",
+            "Symbol()",
+            "1",
+            "{}",
+            "Intl.Locale",
+            "Intl.Locale.prototype",
+        ]
+        .map(|receiver| {
+            TestAction::assert_native_error(
+                format!("Intl.Locale.prototype.getNumberingSystems.call({receiver})"),
+                JsNativeErrorKind::Type,
+                "`Locale.prototype.getNumberingSystems` can only be called on a `Locale` object",
+            )
+        }),
+    );
+}
