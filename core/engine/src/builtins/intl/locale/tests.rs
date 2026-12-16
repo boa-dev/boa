@@ -18,7 +18,7 @@ use crate::{
         options::{IntlOptions, LocaleMatcher},
     },
     context::icu::IntlProvider,
-    run_test_actions,
+    js_string, run_test_actions,
 };
 
 #[test]
@@ -709,4 +709,26 @@ fn get_time_zones_invalid_receiver() {
             )
         }),
     );
+}
+
+#[test]
+fn canonicalize_calendar_aliases() {
+    for (input, canonical) in [
+        ("islamicc", "islamic-civil"),
+        ("ethiopic-amete-alem", "ethioaa"),
+        ("islamicc-extra", "islamicc-extra"),
+    ] {
+        let expected_tag = js_string!(format!("en-u-ca-{canonical}"));
+        run_test_actions([
+            TestAction::assert_eq(
+                format!("Intl.getCanonicalLocales('en-u-ca-{input}')[0]"),
+                expected_tag.clone(),
+            ),
+            TestAction::run(format!(
+                "const locale = new Intl.Locale('en-u-ca-gregory', {{ calendar: '{input}' }});"
+            )),
+            TestAction::assert_eq("locale.calendar", js_string!(canonical)),
+            TestAction::assert_eq("locale.toString()", expected_tag),
+        ]);
+    }
 }
