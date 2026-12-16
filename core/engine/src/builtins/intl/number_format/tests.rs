@@ -28,6 +28,7 @@ fn u16_to_rounding_increment_sunny_day() {
 
     for (num, increment) in valid_cases {
         assert_eq!(RoundingIncrement::from_u16(num), Some(increment));
+        assert_eq!(increment.to_u16(), num);
     }
 }
 
@@ -37,5 +38,26 @@ fn u16_to_rounding_increment_rainy_day() {
 
     for num in INVALID_CASES {
         assert!(RoundingIncrement::from_u16(num).is_none());
+    }
+}
+
+#[cfg(feature = "intl_bundled")]
+#[test]
+fn resolved_options_rounding_increment() {
+    use crate::{TestAction, run_test_actions};
+
+    const INCREMENTS: [u16; 15] = [
+        1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000,
+    ];
+
+    for constructor in ["NumberFormat", "PluralRules"] {
+        run_test_actions(INCREMENTS.map(|increment| {
+            TestAction::assert_eq(
+                format!(
+                    "new Intl.{constructor}('en', {{ roundingIncrement: {increment} }}).resolvedOptions().roundingIncrement"
+                ),
+                increment,
+            )
+        }));
     }
 }
