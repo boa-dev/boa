@@ -240,3 +240,68 @@ fn get_week_info_invalid_receiver() {
         }),
     );
 }
+
+#[test]
+fn get_text_info_direction() {
+    run_test_actions([
+        TestAction::run("const direction = tag => new Intl.Locale(tag).getTextInfo().direction;"),
+        TestAction::assert("direction('en') === 'ltr'"),
+        TestAction::assert("direction('ar') === 'rtl'"),
+        TestAction::assert("direction('he-IL') === 'rtl'"),
+        TestAction::assert("direction('ar-Latn') === 'ltr'"),
+        TestAction::assert("direction('en-Arab') === 'rtl'"),
+        TestAction::assert("direction('ff-Adlm') === 'rtl'"),
+        TestAction::assert("direction('und-Qaaa') === 'ltr'"),
+    ]);
+}
+
+#[test]
+fn get_text_info_result() {
+    run_test_actions([
+        TestAction::run("const locale = new Intl.Locale('en'); const info = locale.getTextInfo();"),
+        TestAction::assert("info !== locale.getTextInfo()"),
+        TestAction::assert("Object.getPrototypeOf(info) === Object.prototype"),
+        TestAction::assert("Reflect.ownKeys(info).length === 1"),
+        TestAction::run("const desc = Object.getOwnPropertyDescriptor(info, 'direction');"),
+        TestAction::assert("desc.value === 'ltr'"),
+        TestAction::assert("desc.writable && desc.enumerable && desc.configurable"),
+    ]);
+}
+
+#[test]
+fn get_text_info_method() {
+    run_test_actions([
+        TestAction::run(
+            "const method = Object.getOwnPropertyDescriptor(Intl.Locale.prototype, 'getTextInfo');",
+        ),
+        TestAction::assert("method.writable && !method.enumerable && method.configurable"),
+        TestAction::assert("method.value.length === 0"),
+        TestAction::run("const desc = Object.getOwnPropertyDescriptor(method.value, 'name');"),
+        TestAction::assert("desc.value === 'getTextInfo'"),
+        TestAction::assert("!desc.writable && !desc.enumerable && desc.configurable"),
+    ]);
+}
+
+#[test]
+fn get_text_info_invalid_receiver() {
+    run_test_actions(
+        [
+            "undefined",
+            "null",
+            "true",
+            "''",
+            "Symbol()",
+            "1",
+            "{}",
+            "Intl.Locale",
+            "Intl.Locale.prototype",
+        ]
+        .map(|receiver| {
+            TestAction::assert_native_error(
+                format!("Intl.Locale.prototype.getTextInfo.call({receiver})"),
+                JsNativeErrorKind::Type,
+                "`Locale.prototype.getTextInfo` can only be called on a `Locale` object",
+            )
+        }),
+    );
+}
