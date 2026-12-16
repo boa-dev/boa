@@ -88,6 +88,7 @@ impl IntrinsicObject for Locale {
             .method(Self::minimize, js_string!("minimize"), 0)
             .method(Self::to_string, js_string!("toString"), 0)
             .method(Self::get_week_info, js_string!("getWeekInfo"), 0)
+            .method(Self::get_text_info, js_string!("getTextInfo"), 0)
             .accessor(
                 js_string!("baseName"),
                 Some(base_name),
@@ -168,7 +169,7 @@ impl BuiltInObject for Locale {
 
 impl BuiltInConstructor for Locale {
     const CONSTRUCTOR_ARGUMENTS: usize = 1;
-    const PROTOTYPE_STORAGE_SLOTS: usize = 27;
+    const PROTOTYPE_STORAGE_SLOTS: usize = 28;
     const CONSTRUCTOR_STORAGE_SLOTS: usize = 0;
 
     const STANDARD_CONSTRUCTOR: fn(&StandardConstructors) -> &StandardConstructor =
@@ -348,6 +349,55 @@ impl BuiltInConstructor for Locale {
 }
 
 impl Locale {
+    /// [`Intl.Locale.prototype.getTextInfo ( )`][spec].
+    ///
+    /// More information:
+    ///  - [MDN documentation][mdn]
+    ///
+    /// [spec]: https://tc39.es/proposal-intl-locale-info/#sec-Intl.Locale.prototype.getTextInfo
+    /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/Locale/getTextInfo
+    pub(crate) fn get_text_info(
+        this: &JsValue,
+        _: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
+        // 1. Let loc be the this value.
+        // 2. Perform ? RequireInternalSlot(loc, [[InitializedLocale]]).
+        let object = this.as_object();
+        let loc = object
+            .as_ref()
+            .and_then(|o| o.downcast_ref::<icu_locale::Locale>())
+            .ok_or_else(|| {
+                JsNativeError::typ().with_message(
+                    "`Locale.prototype.getTextInfo` can only be called on a `Locale` object",
+                )
+            })?;
+
+        // 3. Let info be OrdinaryObjectCreate(%Object.prototype%).
+        let info = context
+            .intrinsics()
+            .templates()
+            .ordinary_object()
+            .create(OrdinaryObject, vec![]);
+
+        // 4. Let dir be LocaleDirection(loc).
+        // ICU infers a missing script from likely subtags. Default to LTR for unknown scripts.
+        let directionality = context.intl_provider().locale_directionality()?;
+        let dir = if directionality.is_right_to_left(&loc.id) {
+            js_string!("rtl")
+        } else {
+            js_string!("ltr")
+        };
+
+        // 5. If dir is not undefined, then
+        //     a. Perform ! CreateDataPropertyOrThrow(info, "direction", dir).
+        info.create_data_property_or_throw(js_string!("direction"), dir, context)
+            .js_expect("operation must not fail per the spec")?;
+
+        // 6. Return info.
+        Ok(info.into())
+    }
+
     /// [`Intl.Locale.prototype.maximize ( )`][spec].
     ///
     /// More information:

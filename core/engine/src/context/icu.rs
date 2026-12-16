@@ -1,7 +1,7 @@
 use std::{cell::OnceCell, fmt::Debug};
 
 use icu_casemap::CaseMapper;
-use icu_locale::{LocaleCanonicalizer, LocaleExpander};
+use icu_locale::{LocaleCanonicalizer, LocaleDirectionality, LocaleExpander};
 use icu_normalizer::{ComposingNormalizer, DecomposingNormalizer};
 use icu_provider::prelude::*;
 use serde::Deserialize;
@@ -37,6 +37,7 @@ impl From<IcuError> for JsError {
 pub(crate) struct IntlProvider {
     inner_provider: Box<dyn DynamicDryDataProvider<BufferMarker>>,
     locale_canonicalizer: OnceCell<LocaleCanonicalizer>,
+    locale_directionality: OnceCell<LocaleDirectionality>,
     locale_expander: OnceCell<LocaleExpander>,
     string_normalizers: OnceCell<StringNormalizers>,
     case_mapper: OnceCell<CaseMapper>,
@@ -70,6 +71,7 @@ impl Debug for IntlProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Icu")
             .field("locale_canonicalizer", &self.locale_canonicalizer)
+            .field("locale_directionality", &self.locale_directionality)
             .field("locale_expander", &self.locale_expander)
             .field("string_normalizers", &self.string_normalizers)
             .field("string_normalizercase_mapper", &self.case_mapper)
@@ -88,6 +90,7 @@ impl IntlProvider {
     ) -> IntlProvider {
         Self {
             locale_canonicalizer: OnceCell::new(),
+            locale_directionality: OnceCell::new(),
             locale_expander: OnceCell::new(),
             string_normalizers: OnceCell::new(),
             case_mapper: OnceCell::new(),
@@ -106,6 +109,16 @@ impl IntlProvider {
             expander,
         )?;
         Ok(self.locale_canonicalizer.get_or_init(|| lc))
+    }
+
+    /// Gets the [`LocaleDirectionality`] tool.
+    pub(crate) fn locale_directionality(&self) -> Result<&LocaleDirectionality, IcuError> {
+        if let Some(ld) = self.locale_directionality.get() {
+            return Ok(ld);
+        }
+        let expander = self.locale_expander()?.clone();
+        let ld = LocaleDirectionality::try_new_with_expander_unstable(self, expander)?;
+        Ok(self.locale_directionality.get_or_init(|| ld))
     }
 
     /// Gets the [`LocaleExpander`] tool.
