@@ -1788,7 +1788,11 @@ fn global_declaration_instantiation(
                         drop(env.create_mutable_binding(name, false));
                     }
                 }
-                Declaration::Lexical(LexicalDeclaration::Let(declaration)) => {
+                Declaration::Lexical(
+                    LexicalDeclaration::Let(declaration)
+                    | LexicalDeclaration::Using(declaration)
+                    | LexicalDeclaration::AwaitUsing(declaration),
+                ) => {
                     for name in bound_names(declaration) {
                         let name = name.to_js_string(interner);
                         drop(env.create_mutable_binding(name, false));
@@ -1798,15 +1802,6 @@ fn global_declaration_instantiation(
                     for name in bound_names(declaration) {
                         let name = name.to_js_string(interner);
                         env.create_immutable_binding(name, true);
-                    }
-                }
-                Declaration::Lexical(
-                    LexicalDeclaration::Using(declaration)
-                    | LexicalDeclaration::AwaitUsing(declaration),
-                ) => {
-                    for name in bound_names(declaration) {
-                        let name = name.to_js_string(interner);
-                        drop(env.create_mutable_binding(name, false));
                     }
                 }
                 _ => {}
@@ -2177,7 +2172,11 @@ fn function_declaration_instantiation(
                         drop(lex_env.create_mutable_binding(name, false));
                     }
                 }
-                Declaration::Lexical(LexicalDeclaration::Let(declaration)) => {
+                Declaration::Lexical(
+                    LexicalDeclaration::Let(declaration)
+                    | LexicalDeclaration::Using(declaration)
+                    | LexicalDeclaration::AwaitUsing(declaration),
+                ) => {
                     for name in bound_names(declaration) {
                         let name = name.to_js_string(interner);
                         drop(lex_env.create_mutable_binding(name, false));
@@ -2293,10 +2292,10 @@ pub struct EvalDeclarationBindings {
     pub new_annex_b_function_names: Vec<IdentifierReference>,
 
     /// New function names created during the declaration of an eval ast node.
-    pub new_function_names: FxHashMap<Identifier, (IdentifierReference, bool)>,
+    pub new_function_names: FxHashMap<Identifier, IdentifierReference>,
 
-    /// New variable names created during the declaration of an eval ast node.
-    pub new_var_names: Vec<IdentifierReference>,
+    /// Variable names declared during the declaration of an eval ast node.
+    pub declared_var_names: Vec<IdentifierReference>,
 }
 
 /// `EvalDeclarationInstantiation ( body, varEnv, lexEnv, privateEnv, strict )`
@@ -2495,7 +2494,11 @@ pub(crate) fn eval_declaration_instantiation_scope(
                         drop(lex_env.create_mutable_binding(name, false));
                     }
                 }
-                Declaration::Lexical(LexicalDeclaration::Let(declaration)) => {
+                Declaration::Lexical(
+                    LexicalDeclaration::Let(declaration)
+                    | LexicalDeclaration::Using(declaration)
+                    | LexicalDeclaration::AwaitUsing(declaration),
+                ) => {
                     for name in bound_names(declaration) {
                         let name = name.to_js_string(interner);
                         drop(lex_env.create_mutable_binding(name, false));
@@ -2505,15 +2508,6 @@ pub(crate) fn eval_declaration_instantiation_scope(
                     for name in bound_names(declaration) {
                         let name = name.to_js_string(interner);
                         lex_env.create_immutable_binding(name, true);
-                    }
-                }
-                Declaration::Lexical(
-                    LexicalDeclaration::Using(declaration)
-                    | LexicalDeclaration::AwaitUsing(declaration),
-                ) => {
-                    for name in bound_names(declaration) {
-                        let name = name.to_js_string(interner);
-                        drop(lex_env.create_mutable_binding(name, false));
                     }
                 }
                 _ => {}
@@ -2550,10 +2544,7 @@ pub(crate) fn eval_declaration_instantiation_scope(
                 let binding = var_env.set_mutable_binding(n).expect("must not fail");
                 result.new_function_names.insert(
                     name,
-                    (
-                        IdentifierReference::new(binding.locator(), !var_env.is_function(), true),
-                        true,
-                    ),
+                    IdentifierReference::new(binding.locator(), !var_env.is_function(), true),
                 );
             } else {
                 // 1. NOTE: The following invocation cannot return an abrupt completion because of the validation preceding step 14.
@@ -2562,10 +2553,7 @@ pub(crate) fn eval_declaration_instantiation_scope(
                 let binding = var_env.create_mutable_binding(n, !strict);
                 result.new_function_names.insert(
                     name,
-                    (
-                        IdentifierReference::new(binding, !var_env.is_function(), true),
-                        false,
-                    ),
+                    IdentifierReference::new(binding, !var_env.is_function(), true),
                 );
             }
         }
@@ -2586,13 +2574,17 @@ pub(crate) fn eval_declaration_instantiation_scope(
                 // 1. NOTE: The following invocation cannot return an abrupt completion because of the validation preceding step 14.
                 // 2. Perform ! varEnv.CreateMutableBinding(vn, true).
                 // 3. Perform ! varEnv.InitializeBinding(vn, undefined).
-                let binding = var_env.create_mutable_binding(name, true);
-                result.new_var_names.push(IdentifierReference::new(
-                    binding,
-                    !var_env.is_function(),
-                    true,
-                ));
+                drop(var_env.create_mutable_binding(name.clone(), true));
             }
+
+            let binding = var_env
+                .get_binding_reference(&name)
+                .expect("binding must exist");
+            result.declared_var_names.push(IdentifierReference::new(
+                binding.locator(),
+                !var_env.is_function(),
+                true,
+            ));
         }
     }
 

@@ -13,7 +13,7 @@ use crate::{
             ordinary_has_property, ordinary_prevent_extensions, ordinary_set, ordinary_try_get,
         },
     },
-    property::{PropertyDescriptor, PropertyKey},
+    property::{CompletePropertyDescriptor, PropertyDescriptor, PropertyKey},
 };
 use boa_gc::{Finalize, Trace};
 use boa_macros::js_str;
@@ -52,6 +52,13 @@ impl JsData for TypedArray {
         };
 
         &METHODS
+    }
+
+    fn type_name() -> &'static str
+    where
+        Self: Sized,
+    {
+        "TypedArray"
     }
 }
 
@@ -197,12 +204,7 @@ impl TypedArray {
     /// [spec]: https://tc39.es/ecma262/sec-validatetypedarray
     pub(crate) fn validate(this: &JsValue, order: Ordering) -> JsResult<(JsObject<Self>, usize)> {
         // 1. Perform ? RequireInternalSlot(O, [[TypedArrayName]]).
-        let obj = this
-            .as_object()
-            .and_then(|o| o.clone().downcast::<Self>().ok())
-            .ok_or_else(|| {
-                JsNativeError::typ().with_message("`this` is not a typed array object")
-            })?;
+        let obj = this.require_internal_slot::<Self>()?;
 
         let len = {
             let array = obj.borrow();
@@ -362,7 +364,7 @@ pub(crate) fn typed_array_exotic_get_own_property(
     obj: &JsObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<Option<PropertyDescriptor>> {
+) -> JsResult<Option<CompletePropertyDescriptor>> {
     let p = match key {
         PropertyKey::String(key) => {
             // 1.a. Let numericIndex be CanonicalNumericIndexString(P).
@@ -380,13 +382,11 @@ pub(crate) fn typed_array_exotic_get_own_property(
 
         // ii. If value is undefined, return undefined.
         // iii. Return the PropertyDescriptor { [[Value]]: value, [[Writable]]: true, [[Enumerable]]: true, [[Configurable]]: true }.
-        return Ok(value.map(|v| {
-            PropertyDescriptor::builder()
-                .value(v)
-                .writable(true)
-                .enumerable(true)
-                .configurable(true)
-                .build()
+        return Ok(value.map(|value| CompletePropertyDescriptor::Data {
+            value,
+            writable: true,
+            enumerable: true,
+            configurable: true,
         }));
     }
 
@@ -734,8 +734,7 @@ pub(crate) fn typed_array_set_element(
 ) -> JsResult<()> {
     let obj = obj
         .clone()
-        .downcast::<TypedArray>()
-        .ok()
+        .require_internal_slot::<TypedArray>()
         .js_expect("function can only be called for typed array objects")?;
     // b. Let arrayTypeName be the String value of O.[[TypedArrayName]].
     // e. Let elementType be the Element Type value in Table 73 for arrayTypeName.

@@ -125,21 +125,19 @@ async fn fetch_inner<T: Fetcher>(
     // `TryFromJs` and friends).
     let mut signal = signal;
 
-    let request: Request<Vec<u8>> = match resource {
+    let request: Request<Option<Vec<u8>>> = match resource {
         Either::Left(url) => {
             let url = url.to_std_string().map_err(JsError::from_rust)?;
             let url = fetcher
                 .resolve_uri(url, &mut context.borrow_mut())
                 .map_err(JsError::from_rust)?;
 
-            let r = HttpRequest::get(url).body(Vec::new());
+            let r = HttpRequest::get(url).body(None);
             r.map_err(JsError::from_rust)?
         }
         Either::Right(request) => {
             // This can be a [`JsRequest`] object.
-            let Ok(request) = request.downcast::<JsRequest>() else {
-                return Err(js_error!(TypeError: "Resource must be a URL or Request object"));
-            };
+            let request = request.require_internal_slot::<JsRequest>()?;
             let Ok(request_ref) = request.try_borrow() else {
                 return Err(js_error!(TypeError: "Request object is already in use"));
             };
@@ -214,15 +212,7 @@ fn headers_symbol_iterator(
     _: &[JsValue],
     context: &mut Context,
 ) -> JsResult<JsValue> {
-    let this_object = this.as_object().ok_or_else(
-        || js_error!(TypeError: "`Headers.prototype[Symbol.iterator]` requires a `Headers` object"),
-    )?;
-
-    let Ok(headers) = this_object.clone().downcast::<JsHeaders>() else {
-        return Err(
-            js_error!(TypeError: "`Headers.prototype[Symbol.iterator]` requires a `Headers` object"),
-        );
-    };
+    let headers = this.require_internal_slot::<JsHeaders>()?;
 
     HeadersIterator::create_headers_iterator(headers, IterationKind::KeyAndValue, context)
 }

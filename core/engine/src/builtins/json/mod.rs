@@ -247,7 +247,10 @@ impl Json {
 
         // 2. Parse ! StringToCodePoints(jsonString) as a JSON text as specified in ECMA-404.
         //    Throw a SyntaxError exception if it is not a valid JSON text as defined in that specification.
-        if let Err(e) = serde_json::from_str::<serde_json::Value>(&json_string) {
+        //    Only the syntax is checked here: deserializing into a `serde_json::Value` builds
+        //    Rust strings, which rejects valid lone surrogate escapes such as `"\ud83d"`. The
+        //    parser below builds the actual UTF-16 strings.
+        if let Err(e) = serde_json::from_str::<serde::de::IgnoredAny>(&json_string) {
             return Err(JsNativeError::syntax().with_message(e.to_string()).into());
         }
 
@@ -476,8 +479,7 @@ impl Json {
                     // String: compare parsed string value
                     if let Some(js_str) = val.as_string() {
                         serde_json::from_str::<String>(s)
-                            .map(|parsed| js_str.to_std_string_escaped() == parsed)
-                            .unwrap_or(false)
+                            .is_ok_and(|parsed| js_str.to_std_string_escaped() == parsed)
                     } else {
                         false
                     }
@@ -488,7 +490,7 @@ impl Json {
                     // value was replaced by the reviver, not approximate equality.
                     #[allow(clippy::float_cmp)]
                     if let Some(n) = val.as_number() {
-                        s.parse::<f64>().map(|parsed| n == parsed).unwrap_or(false)
+                        s.parse::<f64>().is_ok_and(|parsed| n == parsed)
                     } else {
                         false
                     }
@@ -755,8 +757,7 @@ impl Json {
         // 12. Return ? SerializeJSONProperty(state, the empty String, wrapper).
         Ok(
             Self::serialize_json_property(&mut state, js_string!(), &wrapper, context)?
-                .map(Into::into)
-                .unwrap_or_default(),
+                .map_or_default(Into::into),
         )
     }
 
