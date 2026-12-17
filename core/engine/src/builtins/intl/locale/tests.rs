@@ -11,12 +11,14 @@ use icu_provider::{
 };
 
 use crate::{
+    JsNativeErrorKind, TestAction,
     builtins::intl::{
         Service, ServicePreferences,
         locale::{default_locale, resolve_locale},
         options::{IntlOptions, LocaleMatcher},
     },
     context::icu::IntlProvider,
+    run_test_actions,
 };
 
 #[derive(Debug, Copy, Clone)]
@@ -143,4 +145,98 @@ fn locale_resolution() {
     let locale =
         resolve_locale::<TestService>([locale!("bn-Arab")], &mut options, &provider).unwrap();
     assert_eq!(locale, "bn-u-nu-beng".parse().unwrap());
+}
+
+#[test]
+fn get_week_info_regions() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run(
+            "function checkWeek(tag, firstDay, weekend) {
+                const info = new Intl.Locale(tag).getWeekInfo();
+                return info.firstDay === firstDay && arrayEquals(info.weekend, weekend);
+            }",
+        ),
+        TestAction::assert("checkWeek('fa-JP-u-sd-inka-rg-afzzzz', 6, [4, 5])"),
+        TestAction::assert("checkWeek('fa-JP-u-sd-inka', 7, [6, 7])"),
+        TestAction::assert("checkWeek('fa-u-sd-inka', 7, [7])"),
+        TestAction::assert("checkWeek('fa', 6, [5])"),
+        TestAction::assert("checkWeek('eo', 1, [6, 7])"),
+        TestAction::assert("checkWeek('qaa', 1, [6, 7])"),
+        TestAction::assert("checkWeek('en-US-u-rg-001zzzz', 1, [6, 7])"),
+        TestAction::assert("checkWeek('en-US-u-rg-ukzzzz', 1, [6, 7])"),
+        TestAction::assert("checkWeek('en-US-u-rg-zzzzzz', 7, [6, 7])"),
+        TestAction::assert("checkWeek('en-u-sd-inka-extra', 7, [6, 7])"),
+    ]);
+}
+
+#[test]
+fn get_week_info_first_day() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run("const locale = new Intl.Locale('en-US-u-fw-wed');"),
+        TestAction::assert("locale.getWeekInfo().firstDay === 3"),
+        TestAction::assert(
+            "new Intl.Locale(locale, { firstDayOfWeek: 0 }).getWeekInfo().firstDay === 7",
+        ),
+        TestAction::assert(
+            "new Intl.Locale(locale, { firstDayOfWeek: '2' }).getWeekInfo().firstDay === 2",
+        ),
+        TestAction::assert("new Intl.Locale('en-US-u-fw-unknown').getWeekInfo().firstDay === 7"),
+        TestAction::assert("new Intl.Locale('en-US-u-ca-iso8601').getWeekInfo().firstDay === 1"),
+        TestAction::assert(
+            "new Intl.Locale('en-US-u-ca-iso8601-rg-afzzzz').getWeekInfo().firstDay === 6",
+        ),
+        TestAction::run("const info = new Intl.Locale('fa-u-ca-iso8601-fw-sun').getWeekInfo();"),
+        TestAction::assert("info.firstDay === 7 && arrayEquals(info.weekend, [5])"),
+    ]);
+}
+
+#[test]
+fn get_week_info_properties() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run(
+            "const method = Object.getOwnPropertyDescriptor(Intl.Locale.prototype, 'getWeekInfo');",
+        ),
+        TestAction::assert("method.writable && !method.enumerable && method.configurable"),
+        TestAction::assert("method.value.name === 'getWeekInfo' && method.value.length === 0"),
+        TestAction::run(
+            "const locale = new Intl.Locale('en-US'); const info = locale.getWeekInfo();",
+        ),
+        TestAction::assert("Object.getPrototypeOf(info) === Object.prototype"),
+        TestAction::assert("arrayEquals(Reflect.ownKeys(info), ['firstDay', 'weekend'])"),
+        TestAction::run(
+            "const descriptors = Object.values(Object.getOwnPropertyDescriptors(info));",
+        ),
+        TestAction::assert("descriptors.every(d => d.writable && d.enumerable && d.configurable)"),
+        TestAction::assert("Array.isArray(info.weekend) && arrayEquals(info.weekend, [6, 7])"),
+        TestAction::assert(
+            "info !== locale.getWeekInfo() && info.weekend !== locale.getWeekInfo().weekend",
+        ),
+    ]);
+}
+
+#[test]
+fn get_week_info_invalid_receiver() {
+    run_test_actions(
+        [
+            "undefined",
+            "null",
+            "true",
+            "''",
+            "Symbol()",
+            "1",
+            "{}",
+            "Intl.Locale",
+            "Intl.Locale.prototype",
+        ]
+        .map(|receiver| {
+            TestAction::assert_native_error(
+                format!("Intl.Locale.prototype.getWeekInfo.call({receiver})"),
+                JsNativeErrorKind::Type,
+                "`Locale.prototype.getWeekInfo` can only be called on a `Locale` object",
+            )
+        }),
+    );
 }
