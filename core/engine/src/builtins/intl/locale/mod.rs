@@ -1,4 +1,5 @@
 use crate::{builtins::options::get_option, realm::Realm, string::StaticJsStrings};
+use icu_calendar::types::Weekday;
 use icu_locale::{
     extensions::unicode::Value,
     extensions_unicode_key as key, extensions_unicode_value as value,
@@ -12,10 +13,13 @@ mod utils;
 pub(crate) use utils::*;
 
 mod options;
+use options::FirstDayOfWeek;
 
 use crate::{
-    Context, JsArgs, JsNativeError, JsResult, JsString, JsValue,
-    builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
+    Context, JsArgs, JsExpect, JsNativeError, JsResult, JsString, JsValue,
+    builtins::{
+        Array, BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject, OrdinaryObject,
+    },
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     js_string,
     object::{JsObject, internal_methods::get_prototype_from_constructor},
@@ -83,6 +87,7 @@ impl IntrinsicObject for Locale {
             .method(Self::maximize, js_string!("maximize"), 0)
             .method(Self::minimize, js_string!("minimize"), 0)
             .method(Self::to_string, js_string!("toString"), 0)
+            .method(Self::get_week_info, js_string!("getWeekInfo"), 0)
             .accessor(
                 js_string!("baseName"),
                 Some(base_name),
@@ -163,7 +168,7 @@ impl BuiltInObject for Locale {
 
 impl BuiltInConstructor for Locale {
     const CONSTRUCTOR_ARGUMENTS: usize = 1;
-    const PROTOTYPE_STORAGE_SLOTS: usize = 26;
+    const PROTOTYPE_STORAGE_SLOTS: usize = 27;
     const CONSTRUCTOR_STORAGE_SLOTS: usize = 0;
 
     const STANDARD_CONSTRUCTOR: fn(&StandardConstructors) -> &StandardConstructor =
@@ -176,7 +181,7 @@ impl BuiltInConstructor for Locale {
     /// More information:
     ///  - [MDN documentation][mdn]
     ///
-    /// [spec]: https://tc39.es/ecma402/#sec-Intl.Locale
+    /// [spec]: https://tc39.es/proposal-intl-locale-info/#sec-Intl.Locale
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/Locale
     fn constructor(
         new_target: &JsValue,
@@ -194,7 +199,7 @@ impl BuiltInConstructor for Locale {
         let options = args.get_or_undefined(1);
 
         // 2. Let localeExtensionKeys be %Locale%.[[LocaleExtensionKeys]].
-        // 3. Let internalSlotsList be « [[InitializedLocale]], [[Locale]], [[Calendar]], [[Collation]], [[HourCycle]], [[NumberingSystem]] ».
+        // 3. Let internalSlotsList be « [[InitializedLocale]], [[Locale]], [[Calendar]], [[Collation]], [[FirstDayOfWeek]], [[HourCycle]], [[NumberingSystem]] ».
         // 4. If relevantExtensionKeys contains "kf", then
         //     a. Append [[CaseFirst]] as the last element of internalSlotsList.
         // 5. If relevantExtensionKeys contains "kn", then
@@ -266,46 +271,55 @@ impl BuiltInConstructor for Locale {
         // 20. Set opt.[[co]] to collation.
         let co = get_option(options, js_string!("collation"), context)?;
 
-        // 21. Let hc be ? GetOption(options, "hourCycle", string, « "h11", "h12", "h23", "h24" », undefined).
-        // 22. Set opt.[[hc]] to hc.
+        // 21. Let fw be ? GetOption(options, "firstDayOfWeek", string, empty, undefined).
+        // 22. If fw is not undefined, apply WeekdayToString and validate the Unicode locale type.
+        // 23. Set opt.[[fw]] to fw.
+        let fw = get_option::<FirstDayOfWeek>(options, js_string!("firstDayOfWeek"), context)?;
+
+        // 24. Let hc be ? GetOption(options, "hourCycle", string, « "h11", "h12", "h23", "h24" », undefined).
+        // 25. Set opt.[[hc]] to hc.
         let hc = get_option::<HourCycle>(options, js_string!("hourCycle"), context)?;
 
-        // 23. Let kf be ? GetOption(options, "caseFirst", string, « "upper", "lower", "false" », undefined).
-        // 24. Set opt.[[kf]] to kf.
+        // 26. Let kf be ? GetOption(options, "caseFirst", string, « "upper", "lower", "false" », undefined).
+        // 27. Set opt.[[kf]] to kf.
         let kf = get_option::<CollationCaseFirst>(options, js_string!("caseFirst"), context)?;
 
-        // 25. Let kn be ? GetOption(options, "numeric", boolean, empty, undefined).
-        // 26. If kn is not undefined, set kn to ! ToString(kn).
-        // 27. Set opt.[[kn]] to kn.
+        // 28. Let kn be ? GetOption(options, "numeric", boolean, empty, undefined).
+        // 29. If kn is not undefined, set kn to ! ToString(kn).
+        // 30. Set opt.[[kn]] to kn.
         let kn = get_option::<bool>(options, js_string!("numeric"), context)?;
 
-        // 28. Let numberingSystem be ? GetOption(options, "numberingSystem", string, empty, undefined).
-        // 29. If numberingSystem is not undefined, then
+        // 31. Let numberingSystem be ? GetOption(options, "numberingSystem", string, empty, undefined).
+        // 32. If numberingSystem is not undefined, then
         //     a. If numberingSystem does not match the Unicode Locale Identifier type nonterminal, throw a RangeError exception.
-        // 30. Set opt.[[nu]] to numberingSystem.
+        // 33. Set opt.[[nu]] to numberingSystem.
         let nu = get_option(options, js_string!("numberingSystem"), context)?;
 
-        // 31. Let r be MakeLocaleRecord(tag, opt, localeExtensionKeys).
-        // 32. Set locale.[[Locale]] to r.[[locale]].
+        // 34. Let r be MakeLocaleRecord(tag, opt, localeExtensionKeys).
+        // 35. Set locale.[[Locale]] to r.[[locale]].
         if let Some(ca) = ca {
-            // 33. Set locale.[[Calendar]] to r.[[ca]].
+            // 36. Set locale.[[Calendar]] to r.[[ca]].
             tag.extensions.unicode.keywords.set(key!("ca"), ca);
         }
         if let Some(co) = co {
-            // 34. Set locale.[[Collation]] to r.[[co]].
+            // 37. Set locale.[[Collation]] to r.[[co]].
             tag.extensions.unicode.keywords.set(key!("co"), co);
         }
+        if let Some(FirstDayOfWeek(fw)) = fw {
+            // 38. Set locale.[[FirstDayOfWeek]] to r.[[fw]].
+            tag.extensions.unicode.keywords.set(key!("fw"), fw);
+        }
         if let Some(hc) = hc {
-            // 35. Set locale.[[HourCycle]] to r.[[hc]].
+            // 39. Set locale.[[HourCycle]] to r.[[hc]].
             tag.extensions.unicode.keywords.set(key!("hc"), hc.into());
         }
         if let Some(kf) = kf {
-            // 36. If localeExtensionKeys contains "kf", then
+            // 40. If localeExtensionKeys contains "kf", then
             //     a. Set locale.[[CaseFirst]] to r.[[kf]].
             tag.extensions.unicode.keywords.set(key!("kf"), kf.into());
         }
         if let Some(kn) = kn {
-            // 37. If localeExtensionKeys contains "kn", then
+            // 41. If localeExtensionKeys contains "kn", then
             //     a. If SameValue(r.[[kn]], "true") is true or r.[[kn]] is the empty String, then
             //         i. Set locale.[[Numeric]] to true.
             //     b. Else,
@@ -316,7 +330,7 @@ impl BuiltInConstructor for Locale {
             );
         }
         if let Some(nu) = nu {
-            // 38. Set locale.[[NumberingSystem]] to r.[[nu]].
+            // 42. Set locale.[[NumberingSystem]] to r.[[nu]].
             tag.extensions.unicode.keywords.set(key!("nu"), nu);
         }
 
@@ -328,7 +342,7 @@ impl BuiltInConstructor for Locale {
         let locale =
             JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, tag);
 
-        // 39. Return locale.
+        // 43. Return locale.
         Ok(locale.into())
     }
 }
@@ -433,6 +447,56 @@ impl Locale {
 
         // 3. Return loc.[[Locale]].
         Ok(js_string!(loc.to_string()).into())
+    }
+
+    /// [`Intl.Locale.prototype.getWeekInfo ( )`][spec].
+    ///
+    /// [spec]: https://tc39.es/proposal-intl-locale-info/#sec-Intl.Locale.prototype.getWeekInfo
+    pub(crate) fn get_week_info(
+        this: &JsValue,
+        _: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
+        // 1. Let loc be the this value.
+        // 2. Perform ? RequireInternalSlot(loc, [[InitializedLocale]]).
+        let object = this.as_object();
+        let loc = object
+            .as_ref()
+            .and_then(|o| o.downcast_ref::<icu_locale::Locale>())
+            .ok_or_else(|| {
+                JsNativeError::typ().with_message(
+                    "`Locale.prototype.getWeekInfo` can only be called on a `Locale` object",
+                )
+            })?;
+
+        // 3. Let info be OrdinaryObjectCreate(%Object.prototype%).
+        let info = context
+            .intrinsics()
+            .templates()
+            .ordinary_object()
+            .create(OrdinaryObject, vec![]);
+
+        // 4. Let wi be WeekInfoOfLocale(loc).
+        let wi = week_info_of_locale(&loc, context.intl_provider())?;
+
+        // 5. Let we be CreateArrayFromList(wi.[[Weekend]]).
+        // ICU's weekend iterator starts on the locale's first day. Use ISO order instead.
+        let weekend = Array::create_array_from_list(
+            (1..=7)
+                .filter(|&day| wi.weekend.contains(Weekday::from_days_since_sunday(day)))
+                .map(JsValue::from),
+            context,
+        );
+
+        // 6. Perform ! CreateDataPropertyOrThrow(info, "firstDay", wi.[[FirstDay]]).
+        info.create_data_property_or_throw(js_string!("firstDay"), wi.first_weekday as u8, context)
+            .js_expect("operation must not fail per the spec")?;
+        // 7. Perform ! CreateDataPropertyOrThrow(info, "weekend", we).
+        info.create_data_property_or_throw(js_string!("weekend"), weekend, context)
+            .js_expect("operation must not fail per the spec")?;
+
+        // 8. Return info.
+        Ok(info.into())
     }
 
     /// [`get Intl.Locale.prototype.baseName`][spec].

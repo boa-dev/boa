@@ -1,5 +1,5 @@
 use icu_locale::{
-    extensions::unicode::Value,
+    extensions::unicode::{Value, value},
     subtags::{Language, Region, Script, Variant, Variants},
 };
 
@@ -7,28 +7,42 @@ use crate::{Context, JsNativeError, builtins::options::OptionType};
 
 impl OptionType for Value {
     fn from_value(value: crate::JsValue, context: &mut Context) -> crate::JsResult<Self> {
-        let val = value.to_string(context)?.to_std_string_escaped();
-
-        if val.is_empty() {
-            return Err(JsNativeError::range()
-                .with_message("nonterminal `type` must be at least 3 characters long")
-                .into());
-        }
-
-        let val = val
-            .parse::<Self>()
-            .map_err(|e| JsNativeError::range().with_message(e.to_string()))?;
-
-        for subtag in val.clone() {
-            if subtag.len() < 3 {
-                return Err(JsNativeError::range()
-                    .with_message("nonterminal `type` must be at least 3 characters long")
-                    .into());
-            }
-        }
-
-        Ok(val)
+        parse_unicode_type(&value.to_string(context)?.to_std_string_escaped())
     }
+}
+
+pub(super) struct FirstDayOfWeek(pub(super) Value);
+
+impl OptionType for FirstDayOfWeek {
+    fn from_value(value: crate::JsValue, context: &mut Context) -> crate::JsResult<Self> {
+        let fw = value.to_string(context)?.to_std_string_escaped();
+        // WeekdayToString maps digits and leaves other Unicode types unchanged.
+        let day = match fw.as_str() {
+            "0" | "7" => value!("sun"),
+            "1" => value!("mon"),
+            "2" => value!("tue"),
+            "3" => value!("wed"),
+            "4" => value!("thu"),
+            "5" => value!("fri"),
+            "6" => value!("sat"),
+            other => parse_unicode_type(other)?,
+        };
+        Ok(Self(day))
+    }
+}
+
+fn parse_unicode_type(val: &str) -> crate::JsResult<Value> {
+    let value = val
+        .parse::<Value>()
+        .map_err(|e| JsNativeError::range().with_message(e.to_string()))?;
+
+    if val.split('-').any(|subtag| subtag.len() < 3) {
+        return Err(JsNativeError::range()
+            .with_message("nonterminal `type` must be at least 3 characters long")
+            .into());
+    }
+
+    Ok(value)
 }
 
 impl OptionType for Language {

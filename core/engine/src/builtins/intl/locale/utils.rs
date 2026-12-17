@@ -8,13 +8,21 @@ use crate::{
         },
         options::get_option,
     },
-    context::icu::IntlProvider,
+    context::{IcuError, icu::IntlProvider},
     js_string,
     object::JsObject,
 };
 
-use icu_locale::extensions::unicode::value;
-use icu_locale::{LanguageIdentifier, Locale, LocaleCanonicalizer};
+use icu_calendar::{
+    preferences::FirstDay,
+    provider::CalendarWeekV1,
+    week::{WeekInformation, WeekPreferences},
+};
+use icu_locale::{
+    LanguageIdentifier, Locale, LocaleCanonicalizer,
+    extensions::unicode::{SubdivisionId, key, value},
+    subtags::region,
+};
 use icu_provider::{
     DataIdentifierBorrowed, DataLocale, DataMarker, DataMarkerAttributes, DataRequest,
     DataRequestMetadata, DryDataProvider,
@@ -496,6 +504,69 @@ where
             .map(|loc| js_string!(loc.to_string()).into()),
         context,
     ))
+}
+
+/// Abstract operation [`WeekInfoOfLocale ( loc )`][spec].
+///
+/// [spec]: https://tc39.es/proposal-intl-locale-info/#sec-week-info-of-locale
+pub(super) fn week_info_of_locale(
+    loc: &Locale,
+    provider: &IntlProvider,
+) -> Result<WeekInformation, IcuError> {
+    let keywords = &loc.extensions.unicode.keywords;
+    let canonicalizer = provider.locale_canonicalizer()?;
+    let subdivision_region = |key| {
+        let subtag = keywords.get(&key)?.as_single_subtag()?;
+        let subdivision = SubdivisionId::try_from_str(subtag.as_str()).ok()?;
+        let mut locale = Locale::UNKNOWN;
+        locale.id.region = Some(subdivision.region);
+        canonicalizer.canonicalize(&mut locale);
+        locale.id.region
+    };
+
+    // An "rg" override only applies if the provider has week data for that region.
+    // A successful request may have fallen back to the world default.
+    let region_override = subdivision_region(key!("rg")).filter(|&region| {
+        if region == region!("001") {
+            return true;
+        }
+        let mut locale = DataLocale::default();
+        locale.region = Some(region);
+        let req = DataRequest {
+            id: DataIdentifierBorrowed::for_locale(&locale),
+            metadata: DataRequestMetadata::default(),
+        };
+        DryDataProvider::<CalendarWeekV1>::dry_load(provider, req).is_ok_and(|data| {
+            data.locale
+                .is_none_or(|resolved| resolved.region == Some(region))
+        })
+    });
+
+    // RegionPreference uses the explicit region, subdivision, likely region, then world.
+    let mut id = LanguageIdentifier::UNKNOWN;
+    id.region = region_override
+        .or(loc.id.region)
+        .or_else(|| subdivision_region(key!("sd")));
+    if id.region.is_none() {
+        let mut maximal = loc.id.clone();
+        provider.locale_expander()?.maximize(&mut maximal);
+        id.region = maximal.region.or(Some(region!("001")));
+    }
+
+    // UTS 35 gives "fw" precedence over "rg", then the ISO calendar's Monday.
+    // None of these first-day preferences change the selected region's weekend.
+    let mut prefs = WeekPreferences::default();
+    prefs.locale_preferences = (&id).into();
+    prefs.first_weekday = keywords
+        .get(&key!("fw"))
+        .and_then(|fw| FirstDay::try_from(fw).ok());
+    if prefs.first_weekday.is_none()
+        && region_override.is_none()
+        && keywords.get(&key!("ca")) == Some(&value!("iso8601"))
+    {
+        prefs.first_weekday = Some(FirstDay::Mon);
+    }
+    Ok(WeekInformation::try_new_unstable(provider, prefs)?)
 }
 
 /// Validates that the unicode extension `key` with `value` is a valid extension value for the
