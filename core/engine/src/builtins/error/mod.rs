@@ -68,14 +68,6 @@ pub enum ErrorKind {
     /// [spec]: https://tc39.es/ecma262/#sec-aggregate-error-objects
     Aggregate,
 
-    /// The `SuppressedError` object type.
-    ///
-    /// More information:
-    ///  - [TC39 proposal][spec]
-    ///
-    /// [spec]: https://tc39.es/proposal-explicit-resource-management/#sec-suppressederror-objects
-    Suppressed,
-
     /// The `Error` object type.
     ///
     /// More information:
@@ -131,6 +123,14 @@ pub enum ErrorKind {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-native-error-types-used-in-this-standard-urierror
     Uri,
+
+    /// The `SuppressedError` object type.
+    ///
+    /// More information:
+    ///  - [TC39 proposal][spec]
+    ///
+    /// [spec]: https://tc39.es/proposal-explicit-resource-management/#sec-suppressederror-objects
+    Suppressed,
 }
 
 /// A built-in `Error` object, per the [ECMAScript spec][spec].
