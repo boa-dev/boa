@@ -597,3 +597,89 @@ fn get_hour_cycles_invalid_receiver() {
         }),
     );
 }
+
+#[test]
+fn get_time_zones() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run("const en = new Intl.Locale('en');"),
+        TestAction::assert("en.getTimeZones() === undefined"),
+        TestAction::assert(
+            "new Intl.Locale('en-u-rg-uszzzz-tz-usnyc').getTimeZones() === undefined",
+        ),
+        TestAction::run("const us = new Intl.Locale('en-US'); const zones = us.getTimeZones();"),
+        TestAction::assert("Array.isArray(zones) && zones !== us.getTimeZones()"),
+        TestAction::assert(
+            "zones.includes('America/New_York') && zones.includes('America/Los_Angeles')",
+        ),
+        TestAction::assert(
+            "zones.every((z, i) => typeof z === 'string' && (!i || zones[i - 1] < z))",
+        ),
+        TestAction::assert("arrayEquals(en.maximize().getTimeZones(), zones)"),
+        TestAction::assert(
+            "arrayEquals(new Intl.Locale('en-US-u-rg-gbzzzz-tz-jptyo').getTimeZones(), zones)",
+        ),
+        TestAction::assert(
+            "arrayEquals(new Intl.Locale('en-US', { region: 'IN' }).getTimeZones(), ['Asia/Kolkata'])",
+        ),
+        TestAction::assert("arrayEquals(new Intl.Locale('en-001').getTimeZones(), [])"),
+    ]);
+}
+
+#[test]
+fn get_time_zones_region_exceptions() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::assert(
+            "arrayEquals(new Intl.Locale('ar-PS').getTimeZones(), ['Asia/Gaza', 'Asia/Hebron'])",
+        ),
+        TestAction::assert(
+            "arrayEquals(new Intl.Locale('en-GM').getTimeZones(), ['Africa/Banjul'])",
+        ),
+        TestAction::assert(
+            "arrayEquals(new Intl.Locale('fr-GP').getTimeZones(), ['America/Guadeloupe'])",
+        ),
+    ]);
+}
+
+#[test]
+fn get_time_zones_properties() {
+    run_test_actions([
+        TestAction::run(
+            "const method = Object.getOwnPropertyDescriptor(Intl.Locale.prototype, 'getTimeZones');",
+        ),
+        TestAction::assert("method.writable && !method.enumerable && method.configurable"),
+        TestAction::assert("method.value.name === 'getTimeZones'"),
+        TestAction::assert("method.value.length === 0"),
+        TestAction::assert(
+            "['name', 'length'].every(key => {
+                const desc = Object.getOwnPropertyDescriptor(method.value, key);
+                return !desc.writable && !desc.enumerable && desc.configurable;
+            })",
+        ),
+    ]);
+}
+
+#[test]
+fn get_time_zones_invalid_receiver() {
+    run_test_actions(
+        [
+            "undefined",
+            "null",
+            "true",
+            "''",
+            "Symbol()",
+            "1",
+            "{}",
+            "Intl.Locale",
+            "Intl.Locale.prototype",
+        ]
+        .map(|receiver| {
+            TestAction::assert_native_error(
+                format!("Intl.Locale.prototype.getTimeZones.call({receiver})"),
+                JsNativeErrorKind::Type,
+                "`Locale.prototype.getTimeZones` can only be called on a `Locale` object",
+            )
+        }),
+    );
+}
