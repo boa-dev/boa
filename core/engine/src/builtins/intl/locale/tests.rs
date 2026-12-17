@@ -362,3 +362,83 @@ fn get_numbering_systems_invalid_receiver() {
         }),
     );
 }
+
+#[test]
+fn get_calendars() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run("const th = new Intl.Locale('th');"),
+        TestAction::assert("Array.isArray(th.getCalendars())"),
+        TestAction::assert("th.getCalendars() !== th.getCalendars()"),
+        TestAction::assert("arrayEquals(th.getCalendars(), ['buddhist', 'gregory'])"),
+        TestAction::assert("arrayEquals(new Intl.Locale('qaa').getCalendars(), ['gregory'])"),
+        TestAction::assert(
+            "arrayEquals(new Intl.Locale('th-u-ca-islamic-civil').getCalendars(), ['islamic-civil'])",
+        ),
+        TestAction::run("const locale = new Intl.Locale('th-u-ca-gregory', { calendar: 'foo' });"),
+        TestAction::assert("arrayEquals(locale.getCalendars(), ['foo'])"),
+    ]);
+}
+
+#[test]
+fn get_calendars_region_preference() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run("const calendars = tag => new Intl.Locale(tag).getCalendars();"),
+        TestAction::assert(
+            "arrayEquals(calendars('fa-JP-u-sd-inka-rg-thzzzz'), ['buddhist', 'gregory'])",
+        ),
+        TestAction::assert("arrayEquals(calendars('fa-JP-u-sd-inka'), ['gregory', 'japanese'])"),
+        TestAction::assert("arrayEquals(calendars('fa-u-sd-inka'), ['gregory', 'indian'])"),
+        TestAction::assert(
+            "arrayEquals(calendars('fa'), ['persian', 'gregory', 'islamic', 'islamic-civil', 'islamic-tbla'])",
+        ),
+        TestAction::assert("arrayEquals(calendars('fa-001'), ['gregory'])"),
+        TestAction::assert("arrayEquals(calendars('en-u-rg-764zzzz'), calendars('en-TH'))"),
+        TestAction::assert("arrayEquals(calendars('th-u-rg-zzzzzz'), calendars('th'))"),
+        TestAction::assert("arrayEquals(calendars('th-u-sd-inka-foo'), calendars('th'))"),
+    ]);
+}
+
+#[test]
+fn get_calendars_properties() {
+    run_test_actions([
+        TestAction::run(
+            "const method = Object.getOwnPropertyDescriptor(Intl.Locale.prototype, 'getCalendars');",
+        ),
+        TestAction::assert("method.writable && !method.enumerable && method.configurable"),
+        TestAction::assert("method.value.name === 'getCalendars'"),
+        TestAction::assert("method.value.length === 0"),
+        TestAction::assert(
+            "['name', 'length'].every(key => {
+                const desc = Object.getOwnPropertyDescriptor(method.value, key);
+                return !desc.writable && !desc.enumerable && desc.configurable;
+            })",
+        ),
+    ]);
+}
+
+#[test]
+fn get_calendars_invalid_receiver() {
+    run_test_actions(
+        [
+            "undefined",
+            "null",
+            "true",
+            "''",
+            "Symbol()",
+            "1",
+            "{}",
+            "Intl.Locale",
+            "Intl.Locale.prototype",
+            "Object.create(Intl.Locale.prototype)",
+        ]
+        .map(|receiver| {
+            TestAction::assert_native_error(
+                format!("Intl.Locale.prototype.getCalendars.call({receiver})"),
+                JsNativeErrorKind::Type,
+                "`Locale.prototype.getCalendars` can only be called on a `Locale` object",
+            )
+        }),
+    );
+}
