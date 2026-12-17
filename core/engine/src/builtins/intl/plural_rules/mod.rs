@@ -25,7 +25,7 @@ use crate::{
 use super::{
     Service,
     locale::{canonicalize_locale_list, filter_locales, resolve_locale},
-    number_format::{DigitFormatOptions, Extrema, NotationKind},
+    number_format::{CompactDisplay, DigitFormatOptions, Extrema, NotationKind},
     options::{IntlOptions, coerce_options_to_object},
 };
 
@@ -37,6 +37,7 @@ pub(crate) struct PluralRules {
     native: PluralRulesWithRanges<NativePluralRules>,
     rule_type: PluralRuleType,
     notation: NotationKind,
+    compact_display: Option<CompactDisplay>,
     format_options: DigitFormatOptions,
 }
 
@@ -136,7 +137,15 @@ impl BuiltInConstructor for PluralRules {
         let notation = get_option(&options, js_string!("notation"), context)?
             .unwrap_or(NotationKind::Standard);
 
-        // 11. Perform ? SetNumberFormatDigitOptions(pluralRules, options, 0, 3, notation).
+        // 11. Let compactDisplay be ? GetOption(options, "compactDisplay", string, « "short", "long" », "short").
+        let compact_display: CompactDisplay =
+            get_option(&options, js_string!("compactDisplay"), context)?.unwrap_or_default();
+
+        // 12. If notation is "compact", then
+        //     a. Set pluralRules.[[CompactDisplay]] to compactDisplay.
+        let compact_display = (notation == NotationKind::Compact).then_some(compact_display);
+
+        // 13. Perform ? SetNumberFormatDigitOptions(pluralRules, options, 0, 3, notation).
         let format_options = DigitFormatOptions::from_options(&options, 0, 3, notation, context)?;
 
         let prefs = PluralRulesPreferences::from(&locale);
@@ -149,7 +158,7 @@ impl BuiltInConstructor for PluralRules {
         )
         .map_err(|e| JsNativeError::typ().with_message(e.to_string()))?;
 
-        // 12. Return pluralRules.
+        // 14. Return pluralRules.
         Ok(JsObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             proto,
@@ -158,6 +167,7 @@ impl BuiltInConstructor for PluralRules {
                 native,
                 rule_type,
                 notation,
+                compact_display,
                 format_options,
             },
         )
@@ -350,12 +360,21 @@ impl PluralRules {
                 js_string!("notation"),
                 plural_rules.notation.to_js_string(),
                 Attribute::all(),
-            )
-            .property(
-                js_string!("minimumIntegerDigits"),
-                plural_rules.format_options.minimum_integer_digits,
+            );
+
+        if let Some(compact_display) = plural_rules.compact_display {
+            options.property(
+                js_string!("compactDisplay"),
+                compact_display.to_js_string(),
                 Attribute::all(),
             );
+        }
+
+        options.property(
+            js_string!("minimumIntegerDigits"),
+            plural_rules.format_options.minimum_integer_digits,
+            Attribute::all(),
+        );
 
         if let Some(Extrema { minimum, maximum }) =
             plural_rules.format_options.rounding_type.fraction_digits()
