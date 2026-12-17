@@ -13,6 +13,7 @@ use crate::{
     object::JsObject,
 };
 
+use icu_calendar::preferences::CalendarAlgorithm;
 use icu_calendar::{
     preferences::FirstDay,
     provider::CalendarWeekV1,
@@ -22,7 +23,7 @@ use icu_decimal::provider::DecimalSymbolsV1;
 use icu_locale::{
     LanguageIdentifier, Locale, LocaleCanonicalizer,
     extensions::unicode::{SubdivisionId, key, value},
-    subtags::region,
+    subtags::{Region, region},
 };
 use icu_provider::{
     DataIdentifierBorrowed, DataLocale, DataMarker, DataMarkerAttributes, DataProvider,
@@ -503,6 +504,108 @@ where
         subset
             .into_iter()
             .map(|loc| js_string!(loc.to_string()).into()),
+        context,
+    ))
+}
+
+/// Abstract operation [`RegionPreference ( locale )`][spec].
+///
+/// [spec]: https://tc39.es/proposal-intl-locale-info/#RegionPreference
+fn region_preference(loc: &Locale, provider: &IntlProvider) -> JsResult<(Region, Option<Region>)> {
+    let canonicalizer = provider.locale_canonicalizer()?;
+
+    // CanonicalUnicodeSubdivision parses the entire keyword and canonicalizes
+    // its region as an independent "und-<region>" locale.
+    let subdivision_region = |key| {
+        let value = loc
+            .extensions
+            .unicode
+            .keywords
+            .get(&key)?
+            .as_single_subtag()?;
+        let subdivision = SubdivisionId::try_from_str(value.as_str()).ok()?;
+        let mut locale = Locale::UNKNOWN;
+        locale.id.region = Some(subdivision.region);
+        canonicalizer.canonicalize(&mut locale);
+        locale.id.region
+    };
+
+    // 1-2. Prefer the region subtag, then the subdivision, then likely subtags.
+    let region = if let Some(region) = loc.id.region.or_else(|| subdivision_region(key!("sd"))) {
+        region
+    } else {
+        let mut maximal = Locale::from(loc.id.clone());
+        provider.locale_expander()?.maximize(&mut maximal.id);
+        canonicalizer.canonicalize(&mut maximal);
+        maximal.id.region.unwrap_or(region!("001"))
+    };
+
+    // 3-4. The caller decides whether data are available for the override.
+    Ok((region, subdivision_region(key!("rg"))))
+}
+
+/// `CalendarPreferredV1` only stores the default calendar and Hijri variant.
+/// Keep the full preference order from CLDR 48 as shipped in `icu_provider_source`
+/// 2.3.2, `tests/data/cldr/cldr-core/supplemental/calendarPreferenceData.json`.
+fn calendar_preferences(region: Region) -> Option<&'static [CalendarAlgorithm]> {
+    use icu_calendar::preferences::{
+        CalendarAlgorithm::{
+            Buddhist, Chinese, Coptic, Dangi, Ethiopic, Gregory, Hebrew, Hijri, Indian, Japanese,
+            Persian, Roc,
+        },
+        HijriCalendarAlgorithm::{Civil, Rgsa, Tbla, Umalqura},
+    };
+
+    const ISLAMIC: CalendarAlgorithm = Hijri(None);
+    const CIVIL: CalendarAlgorithm = Hijri(Some(Civil));
+    const TBLA: CalendarAlgorithm = Hijri(Some(Tbla));
+    const UMALQURA: CalendarAlgorithm = Hijri(Some(Umalqura));
+
+    Some(match region.as_str() {
+        "001" => &[Gregory],
+        "AE" | "BH" | "KW" | "QA" => &[Gregory, UMALQURA, ISLAMIC, CIVIL, TBLA],
+        "AF" | "IR" => &[Persian, Gregory, ISLAMIC, CIVIL, TBLA],
+        "AL" | "AZ" | "MV" | "TJ" | "TM" | "TR" | "UZ" | "XK" => &[Gregory, CIVIL, TBLA],
+        "BD" | "DJ" | "DZ" | "EH" | "ER" | "ID" | "IQ" | "JO" | "KM" | "LB" | "LY" | "MA"
+        | "MR" | "MY" | "NE" | "OM" | "PK" | "PS" | "SD" | "SY" | "TD" | "TN" | "YE" => {
+            &[Gregory, ISLAMIC, CIVIL, TBLA]
+        }
+        "CN" | "CX" | "HK" | "MO" | "SG" => &[Gregory, Chinese],
+        "EG" => &[Gregory, Coptic, ISLAMIC, CIVIL, TBLA],
+        "ET" => &[Gregory, Ethiopic],
+        "IL" => &[Gregory, Hebrew, ISLAMIC, CIVIL, TBLA],
+        "IN" => &[Gregory, Indian],
+        "JP" => &[Gregory, Japanese],
+        "KR" => &[Gregory, Dangi],
+        "SA" => &[Gregory, UMALQURA, ISLAMIC, Hijri(Some(Rgsa))],
+        "TH" => &[Buddhist, Gregory],
+        "TW" => &[Gregory, Roc, Chinese],
+        _ => return None,
+    })
+}
+
+/// Abstract operation [`CalendarsOfLocale ( loc )`][spec].
+///
+/// [spec]: https://tc39.es/proposal-intl-locale-info/#CalendarsOfLocale
+pub(super) fn calendars_of_locale(loc: &Locale, context: &Context) -> JsResult<JsObject> {
+    // 1, 9. An explicit calendar replaces the entire list.
+    if let Some(restricted) = loc.extensions.unicode.keywords.get(&key!("ca")) {
+        return Ok(Array::create_array_from_list(
+            [js_string!(restricted.to_string()).into()],
+            context,
+        ));
+    }
+
+    // 2-8. Only use the override when it has calendar preference data.
+    let (region, region_override) = region_preference(loc, context.intl_provider())?;
+    let list = region_override
+        .and_then(calendar_preferences)
+        .or_else(|| calendar_preferences(region))
+        .unwrap_or(&[CalendarAlgorithm::Gregory]);
+
+    // 9. Return CreateArrayFromListOrRestricted(list, restricted).
+    Ok(Array::create_array_from_list(
+        list.iter().map(|ca| js_string!(ca.as_str()).into()),
         context,
     ))
 }
