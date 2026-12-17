@@ -38,6 +38,76 @@ fn class_field_initializer_name() {
 }
 
 #[test]
+fn computed_anonymous_class_name_object() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            const symbol = Symbol("s");
+            let coercions = 0;
+            const key = { [Symbol.toPrimitive]() { coercions++; return "x"; } };
+            let blockName;
+            const object = {
+                ["b"]: class { static { blockName = this.name; } },
+                [symbol]: (class { static captured = this.name; }),
+                [key]: class extends Object { static captured = this.name; },
+                ["method"]: class { static name() { return "method"; } },
+                ["named"]: class Explicit { static captured = this.name; },
+            };
+        "#}),
+        TestAction::assert_eq("blockName", js_str!("b")),
+        TestAction::assert_eq("object[symbol].captured", js_str!("[s]")),
+        TestAction::assert_eq("object.x.captured", js_str!("x")),
+        TestAction::assert_eq("coercions", 1),
+        TestAction::assert_eq("object.method.name()", js_str!("method")),
+        TestAction::assert_eq("object.named.captured", js_str!("Explicit")),
+    ]);
+}
+
+#[test]
+fn computed_anonymous_class_name_instance_field() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            const symbol = Symbol("s");
+            class C {
+                ["y"] = class { static captured = this.name; };
+                [symbol] = (class { static { this.captured = this.name; } });
+                [42] = class { static captured = this.name; };
+                ["renamed"] = class { static name = "replacement"; };
+            }
+            const first = new C();
+            const second = new C();
+        "#}),
+        TestAction::assert_eq("first.y.captured", js_str!("y")),
+        TestAction::assert_eq("second[symbol].captured", js_str!("[s]")),
+        TestAction::assert_eq("first[42].captured", js_str!("42")),
+        TestAction::assert_eq("first.renamed.name", js_str!("replacement")),
+    ]);
+}
+
+#[test]
+fn computed_anonymous_class_name_static_field() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            const symbol = Symbol("s");
+            let coercions = 0;
+            const key = { [Symbol.toPrimitive]() { coercions++; return symbol; } };
+            class C {
+                static coercionsAtStart = coercions;
+                static ["y"] = class { static captured = this.name; };
+                static [key] = (class extends Object {
+                    static { this.captured = `${this.name}:${coercions}`; }
+                });
+                static ["renamed"] = class { static name = "replacement"; };
+            }
+        "#}),
+        TestAction::assert_eq("C.y.captured", js_str!("y")),
+        TestAction::assert_eq("C[symbol].captured", js_str!("[s]:1")),
+        TestAction::assert_eq("C.coercionsAtStart", 1),
+        TestAction::assert_eq("coercions", 1),
+        TestAction::assert_eq("C.renamed.name", js_str!("replacement")),
+    ]);
+}
+
+#[test]
 fn class_superclass_from_regex_error() {
     run_test_actions([TestAction::assert_native_error(
         "class A extends /=/ {}",

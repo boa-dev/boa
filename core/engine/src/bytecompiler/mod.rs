@@ -2447,7 +2447,9 @@ impl<'ctx> ByteCompiler<'ctx> {
                     self.register_allocator.dealloc(value);
                 }
             }
-            Declaration::ClassDeclaration(class) => self.compile_class(class.as_ref().into(), None),
+            Declaration::ClassDeclaration(class) => {
+                self.compile_class(class.as_ref().into(), None, None);
+            }
             Declaration::Lexical(lexical) => self.compile_lexical_decl(lexical),
             _ => {}
         }
