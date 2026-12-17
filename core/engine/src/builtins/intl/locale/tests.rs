@@ -520,3 +520,80 @@ fn get_collations_invalid_receiver() {
         }),
     );
 }
+
+#[test]
+fn get_hour_cycles() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run("const en = new Intl.Locale('en');"),
+        TestAction::assert("Array.isArray(en.getHourCycles())"),
+        TestAction::assert("en.getHourCycles() !== en.getHourCycles()"),
+        TestAction::assert("arrayEquals(en.getHourCycles(), ['h12'])"),
+        TestAction::assert("arrayEquals(new Intl.Locale('en-CA').getHourCycles(), ['h12'])"),
+        TestAction::assert("arrayEquals(new Intl.Locale('fr-CA').getHourCycles(), ['h23'])"),
+        TestAction::assert("arrayEquals(new Intl.Locale('qaa').getHourCycles(), ['h23'])"),
+        TestAction::assert("arrayEquals(new Intl.Locale('en-u-hc-h11').getHourCycles(), ['h11'])"),
+        TestAction::run("const locale = new Intl.Locale('en-u-hc-h12', { hourCycle: 'h24' });"),
+        TestAction::assert("locale.hourCycle === 'h24'"),
+        TestAction::assert("arrayEquals(locale.getHourCycles(), ['h24'])"),
+    ]);
+}
+
+#[test]
+fn get_hour_cycles_region_preference() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run("const cycles = tag => new Intl.Locale(tag).getHourCycles();"),
+        TestAction::assert("arrayEquals(cycles('en-US-u-rg-gbzzzz'), ['h23'])"),
+        TestAction::assert("arrayEquals(cycles('en-US-u-sd-gbeng'), ['h12'])"),
+        TestAction::assert("arrayEquals(cycles('en-u-sd-gbeng'), ['h23'])"),
+        TestAction::assert("arrayEquals(cycles('en-u-sd-ukeng'), ['h23'])"),
+        TestAction::assert("arrayEquals(cycles('en-US-u-rg-zzzzzz'), ['h12'])"),
+        TestAction::assert("arrayEquals(cycles('en-US-u-rg-gbzzzz-foo'), ['h12'])"),
+        TestAction::assert("arrayEquals(cycles('hi'), cycles('hi-IN'))"),
+        TestAction::assert("arrayEquals(cycles('hi-001'), ['h23'])"),
+        TestAction::assert("arrayEquals(cycles('hi-US-u-rg-001zzzz'), ['h23'])"),
+    ]);
+}
+
+#[test]
+fn get_hour_cycles_properties() {
+    run_test_actions([
+        TestAction::run(
+            "const method = Object.getOwnPropertyDescriptor(Intl.Locale.prototype, 'getHourCycles');",
+        ),
+        TestAction::assert("method.writable && !method.enumerable && method.configurable"),
+        TestAction::assert("method.value.name === 'getHourCycles'"),
+        TestAction::assert("method.value.length === 0"),
+        TestAction::assert(
+            "['name', 'length'].every(key => {
+                const desc = Object.getOwnPropertyDescriptor(method.value, key);
+                return !desc.writable && !desc.enumerable && desc.configurable;
+            })",
+        ),
+    ]);
+}
+
+#[test]
+fn get_hour_cycles_invalid_receiver() {
+    run_test_actions(
+        [
+            "undefined",
+            "null",
+            "true",
+            "''",
+            "Symbol()",
+            "1",
+            "{}",
+            "Intl.Locale",
+            "Intl.Locale.prototype",
+        ]
+        .map(|receiver| {
+            TestAction::assert_native_error(
+                format!("Intl.Locale.prototype.getHourCycles.call({receiver})"),
+                JsNativeErrorKind::Type,
+                "`Locale.prototype.getHourCycles` can only be called on a `Locale` object",
+            )
+        }),
+    );
+}
