@@ -783,6 +783,13 @@ impl ArrayBuffer {
             // Should only truncate without reallocating.
             bytes.resize(new_len as usize, 0);
         } else {
+            // Growing allocates, so it has to obey the same limits as `create_byte_data_block`.
+            if new_len > bytes.len() as u64
+                && let Err(err) = reserve_for_transfer(&mut bytes, new_len, context)
+            {
+                buf.borrow_mut().data_mut().data = Some(bytes);
+                return Err(err);
+            }
             bytes.resize(new_len as usize, 0);
 
             // Realloc the vec to fit onto the new exact length.
@@ -884,6 +891,30 @@ fn get_max_byte_len(options: &JsValue, context: &mut Context) -> JsResult<Option
 
     // 4. Return ? ToIndex(maxByteLength).
     max_byte_len.to_index(context).map(Some)
+}
+
+/// Reserves the room `bytes` needs to grow to `new_len`, applying the same limits as
+/// [`create_byte_data_block`].
+#[cfg(feature = "experimental")]
+fn reserve_for_transfer(
+    bytes: &mut AlignedVec<u8>,
+    new_len: u64,
+    context: &mut Context,
+) -> JsResult<()> {
+    if new_len > context.host_hooks().max_buffer_size(context) {
+        return Err(JsNativeError::range()
+            .with_message("cannot allocate a buffer that exceeds the maximum buffer size")
+            .into());
+    }
+
+    let new_len = usize::try_from(new_len).map_err(|e| {
+        JsNativeError::range().with_message(format!("couldn't allocate the data block: {e}"))
+    })?;
+
+    bytes
+        .try_reserve_exact(new_len - bytes.len())
+        .map_err(|_| JsNativeError::range().with_message("couldn't allocate the data block"))?;
+    Ok(())
 }
 
 /// `CreateByteDataBlock ( size )` abstract operation.
