@@ -442,3 +442,81 @@ fn get_calendars_invalid_receiver() {
         }),
     );
 }
+
+#[test]
+fn get_collations() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run("const de = new Intl.Locale('de-AT');"),
+        TestAction::assert("Array.isArray(de.getCollations())"),
+        TestAction::assert("de.getCollations() !== de.getCollations()"),
+        TestAction::assert("arrayEquals(de.getCollations(), ['emoji', 'eor', 'phonebk'])"),
+        TestAction::assert(
+            "arrayEquals(new Intl.Locale('zh-TW-u-nu-latn').getCollations(),
+                         ['emoji', 'eor', 'pinyin', 'stroke', 'unihan', 'zhuyin'])",
+        ),
+        TestAction::assert(
+            "['und', 'und-Hans', 'und-US-u-nu-latn', 'qga-DE', 'qtz-CN'].every(tag =>
+                arrayEquals(new Intl.Locale(tag).getCollations(), ['emoji', 'eor']))",
+        ),
+    ]);
+}
+
+#[test]
+fn get_collations_override() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::assert(
+            "arrayEquals(new Intl.Locale('en-u-co-phonebk').getCollations(), ['phonebk'])",
+        ),
+        TestAction::assert(
+            "arrayEquals(new Intl.Locale('und-u-co-pinyin').getCollations(), ['pinyin'])",
+        ),
+        TestAction::run(
+            "const locale = new Intl.Locale('zh-u-co-pinyin', { collation: 'stroke' });",
+        ),
+        TestAction::assert("arrayEquals(locale.getCollations(), ['stroke'])"),
+    ]);
+}
+
+#[test]
+fn get_collations_properties() {
+    run_test_actions([
+        TestAction::run(
+            "const method = Object.getOwnPropertyDescriptor(Intl.Locale.prototype, 'getCollations');",
+        ),
+        TestAction::assert("method.writable && !method.enumerable && method.configurable"),
+        TestAction::assert("method.value.name === 'getCollations'"),
+        TestAction::assert("method.value.length === 0"),
+        TestAction::assert(
+            "['name', 'length'].every(key => {
+                const desc = Object.getOwnPropertyDescriptor(method.value, key);
+                return !desc.writable && !desc.enumerable && desc.configurable;
+            })",
+        ),
+    ]);
+}
+
+#[test]
+fn get_collations_invalid_receiver() {
+    run_test_actions(
+        [
+            "undefined",
+            "null",
+            "true",
+            "''",
+            "Symbol()",
+            "1",
+            "{}",
+            "Intl.Locale",
+            "Intl.Locale.prototype",
+        ]
+        .map(|receiver| {
+            TestAction::assert_native_error(
+                format!("Intl.Locale.prototype.getCollations.call({receiver})"),
+                JsNativeErrorKind::Type,
+                "`Locale.prototype.getCollations` can only be called on a `Locale` object",
+            )
+        }),
+    );
+}
