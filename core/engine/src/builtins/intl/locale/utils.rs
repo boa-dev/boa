@@ -3,7 +3,7 @@ use crate::{
     builtins::{
         Array,
         intl::{
-            NumberFormat, Service, ServicePreferences,
+            Collator, NumberFormat, Service, ServicePreferences,
             options::{IntlOptions, LocaleMatcher, coerce_options_to_object},
         },
         options::get_option,
@@ -19,6 +19,7 @@ use icu_calendar::{
     provider::CalendarWeekV1,
     week::{WeekInformation, WeekPreferences},
 };
+use icu_collator::{preferences::CollationType, provider::CollationMetadataV1};
 use icu_decimal::provider::DecimalSymbolsV1;
 use icu_locale::{
     LanguageIdentifier, Locale, LocaleCanonicalizer,
@@ -506,6 +507,53 @@ where
             .map(|loc| js_string!(loc.to_string()).into()),
         context,
     ))
+}
+
+/// Abstract operation [`CollationsOfLocale ( loc )`][spec].
+///
+/// [spec]: https://tc39.es/ecma402/#sec-collationsoflocale
+pub(super) fn collations_of_locale(loc: &Locale, context: &Context) -> JsObject {
+    // 1. An explicit collation replaces the list, even if it is unsupported.
+    if let Some(co) = loc.extensions.unicode.keywords.get(&key!("co")) {
+        return Array::create_array_from_list([js_string!(co.to_string()).into()], context);
+    }
+
+    // 2. Let match be LookupMatchingLocaleByPrefix(%Intl.Collator%.[[AvailableLocales]], « loc.[[Locale]] »).
+    let provider = context.intl_provider();
+    let Some(found) = lookup_matching_locale_by_prefix::<Collator>([loc.clone()], provider)
+        .filter(|locale| !locale.id.language.is_unknown())
+    else {
+        // 4. Use the root collations for und and unmatched locales.
+        return Array::create_array_from_list(
+            [js_string!("emoji").into(), js_string!("eor").into()],
+            context,
+        );
+    };
+
+    // 3, 5. The provider cannot enumerate collations. Probe the same metadata as
+    // Intl.Collator in code unit order, excluding "search" and "standard".
+    let collations = [
+        CollationType::Compat,
+        CollationType::Dict,
+        CollationType::Ducet,
+        CollationType::Emoji,
+        CollationType::Eor,
+        CollationType::Phonebk,
+        CollationType::Phonetic,
+        CollationType::Pinyin,
+        CollationType::Searchjl,
+        CollationType::Stroke,
+        CollationType::Trad,
+        CollationType::Unihan,
+        CollationType::Zhuyin,
+    ];
+    let supported = collations.into_iter().filter(|co| {
+        let attr = DataMarkerAttributes::from_str_or_panic(co.as_str());
+        validate_extension::<CollationMetadataV1>(&found.id, attr, provider)
+    });
+
+    // 6. Return CreateArrayFromList(sorted).
+    Array::create_array_from_list(supported.map(|co| js_string!(co.as_str()).into()), context)
 }
 
 /// Abstract operation [`RegionPreference ( locale )`][spec].
