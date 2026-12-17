@@ -62,6 +62,7 @@ use timezone_provider::provider::TimeZoneId;
 use writeable::{PartsWrite, Writeable, adapters::CoreWriteAsPartsWrite};
 
 mod options;
+pub(crate) use options::HourCycle;
 
 #[cfg(all(test, feature = "intl_bundled"))]
 mod tests;
@@ -642,7 +643,7 @@ pub(crate) fn create_date_time_format(
 
     // { [[Key]]: "hc", [[Property]]: "hourCycle", [[Values]]: « "h11", "h12", "h23", "h24" » }
     preferences.hour_cycle =
-        match get_option::<options::HourCycle>(&options, js_string!("hourCycle"), context)? {
+        match get_option::<HourCycle>(&options, js_string!("hourCycle"), context)? {
             // Handle steps 3.a-c here
             // c. If hour12 is not undefined, set options.[[hc]] to null.
             _ if hour_12.is_some() => None,
