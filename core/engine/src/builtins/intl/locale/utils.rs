@@ -35,6 +35,7 @@ use icu_provider::{
     DataIdentifierBorrowed, DataLocale, DataMarker, DataMarkerAttributes, DataProvider,
     DataRequest, DataRequestMetadata, DryDataProvider,
 };
+use icu_time::zone::iana::IanaParserExtended;
 use indexmap::IndexSet;
 
 /// Abstract operation `DefaultLocale ( )`
@@ -512,6 +513,37 @@ where
             .map(|loc| js_string!(loc.to_string()).into()),
         context,
     ))
+}
+
+/// Abstract operation [`TimeZonesOfLocale ( loc )`][spec], given the locale's region.
+///
+/// [spec]: https://tc39.es/proposal-intl-locale-info/#TimeZonesOfLocale
+pub(super) fn time_zones_of_locale(region: Region, context: &Context) -> JsObject {
+    let Ok(parser) =
+        IanaParserExtended::try_new_with_buffer_provider(context.intl_provider().erased_provider())
+    else {
+        return Array::create_array_from_list([], context);
+    };
+
+    // ICU4X iterates distinct canonical IANA names in lexicographic order.
+    // It doesn't expose a territory index, so use the region prefix of each
+    // CLDR time zone ID, accounting for historical and non-geographic IDs.
+    let zones = parser.as_borrowed().iter().filter_map(|zone| {
+        let territory = match zone.time_zone.0.as_str() {
+            "ancur" => "CW",
+            "fimhq" => "AX",
+            "gazastrp" | "hebron" => "PS",
+            "gpmsb" => "MF",
+            "gpsbh" => "BL",
+            "jeruslm" => "IL",
+            _ if zone.canonical.starts_with("Etc/") => return None,
+            id => id.get(..2)?,
+        };
+        territory
+            .eq_ignore_ascii_case(region.as_str())
+            .then(|| js_string!(zone.canonical).into())
+    });
+    Array::create_array_from_list(zones, context)
 }
 
 /// Abstract operation [`HourCyclesOfLocale ( loc )`][spec].
