@@ -20,11 +20,16 @@ use icu_calendar::{
     week::{WeekInformation, WeekPreferences},
 };
 use icu_collator::{preferences::CollationType, provider::CollationMetadataV1};
+use icu_datetime::provider::{
+    fields::{FieldSymbol, Hour},
+    pattern::PatternItem,
+    semantic_skeletons::DatetimePatternsTimeV1,
+};
 use icu_decimal::provider::DecimalSymbolsV1;
 use icu_locale::{
     LanguageIdentifier, Locale, LocaleCanonicalizer,
     extensions::unicode::{SubdivisionId, key, value},
-    subtags::{Region, region},
+    subtags::{Language, Region, region},
 };
 use icu_provider::{
     DataIdentifierBorrowed, DataLocale, DataMarker, DataMarkerAttributes, DataProvider,
@@ -507,6 +512,118 @@ where
             .map(|loc| js_string!(loc.to_string()).into()),
         context,
     ))
+}
+
+/// Abstract operation [`HourCyclesOfLocale ( loc )`][spec].
+///
+/// [spec]: https://tc39.es/proposal-intl-locale-info/#sec-hourcyclesoflocale
+pub(super) fn hour_cycles_of_locale(loc: &Locale, context: &Context) -> JsResult<JsObject> {
+    // 1. An explicit [[HourCycle]] restricts the result to that value.
+    let keywords = &loc.extensions.unicode.keywords;
+    if let Some(hc) = keywords.get(&key!("hc")) {
+        return Ok(Array::create_array_from_list(
+            [js_string!(hc.to_string()).into()],
+            context,
+        ));
+    }
+
+    // 2-4. RegionPreference and CanonicalUnicodeSubdivision.
+    let provider = context.intl_provider();
+    let canonicalizer = provider.locale_canonicalizer()?;
+    let expander = provider.locale_expander()?;
+    let subdivision_region = |key| {
+        let subtag = keywords.get(&key)?.as_single_subtag()?;
+        let subdivision = SubdivisionId::try_from_str(subtag.as_str()).ok()?;
+        let mut locale = Locale::UNKNOWN;
+        locale.id.region = Some(subdivision.region);
+        canonicalizer.canonicalize(&mut locale);
+        locale.id.region
+    };
+    let region = loc
+        .id
+        .region
+        .or_else(|| subdivision_region(key!("sd")))
+        .unwrap_or_else(|| {
+            let mut maximal = Locale::from(loc.id.clone());
+            expander.maximize(&mut maximal.id);
+            canonicalizer.canonicalize(&mut maximal);
+            maximal.id.region.unwrap_or(region!("001"))
+        });
+
+    // 5-8. Use the override only if it has time data. Fall back to h23.
+    let lookup = |region| preferred_hour_cycle(loc.id.language, region, provider);
+    let cycle = subdivision_region(key!("rg"))
+        .and_then(lookup)
+        .or_else(|| lookup(region))
+        .unwrap_or("h23");
+
+    // 9. Return CreateArrayFromListOrRestricted(list, restricted).
+    Ok(Array::create_array_from_list(
+        [js_string!(cycle).into()],
+        context,
+    ))
+}
+
+/// ICU4X exposes the preferred hour cycle through the default time pattern (`j`),
+/// but does not expose the ordered list of alternatives from CLDR `timeData`.
+fn preferred_hour_cycle(
+    language: Language,
+    region: Region,
+    provider: &IntlProvider,
+) -> Option<&'static str> {
+    let load = |language| {
+        let mut locale = DataLocale::default();
+        locale.language = language;
+        locale.region = Some(region);
+        let req = DataRequest {
+            id: DataIdentifierBorrowed::for_marker_attributes_and_locale(
+                DataMarkerAttributes::from_str_or_panic("j"),
+                &locale,
+            ),
+            metadata: DataRequestMetadata::default(),
+        };
+        DataProvider::<DatetimePatternsTimeV1>::load(provider, req).ok()
+    };
+
+    // Prefer language-region patterns (e.g. fr-CA). If ICU fell back to the
+    // language alone, use the region's likely language for the regional default.
+    let data = match load(language) {
+        Some(data)
+            if data
+                .metadata
+                .locale
+                .is_none_or(|id| id.region == Some(region)) =>
+        {
+            data
+        }
+        fallback => {
+            let mut regional = LanguageIdentifier::from(Some(region));
+            provider.locale_expander().ok()?.maximize(&mut regional);
+            if regional.language.is_unknown() || regional.region != Some(region) {
+                // The world region can itself be an explicit override.
+                return (region == region!("001")).then_some("h23");
+            }
+            if regional.language == language {
+                fallback?
+            } else {
+                load(regional.language)?
+            }
+        }
+    };
+
+    // The first packed pattern is the standard hour-only pattern.
+    let (_, items) = data.payload.get().elements.get(0)?.get_default();
+    items.iter().find_map(|item| {
+        let PatternItem::Field(field) = item else {
+            return None;
+        };
+        match field.symbol {
+            FieldSymbol::Hour(Hour::H11) => Some("h11"),
+            FieldSymbol::Hour(Hour::H12) => Some("h12"),
+            FieldSymbol::Hour(Hour::H23) => Some("h23"),
+            _ => None,
+        }
+    })
 }
 
 /// Abstract operation [`CollationsOfLocale ( loc )`][spec].
