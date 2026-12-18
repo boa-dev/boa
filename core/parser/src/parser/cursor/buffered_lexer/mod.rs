@@ -4,7 +4,7 @@ use crate::{
     parser::ParseResult,
     source::{ReadChar, UTF8Input},
 };
-use boa_ast::{LinearPosition, PositionGroup};
+use boa_ast::{LinearPosition, Position, PositionGroup};
 use boa_interner::Interner;
 
 #[cfg(test)]
@@ -113,6 +113,12 @@ where
 
     pub(super) fn set_strict(&mut self, strict: bool) {
         self.lexer.set_strict(strict);
+    }
+
+    /// Returns the start position of the last legacy octal or leading-zero decimal numeric literal
+    /// that was lexed while strict mode was not active.
+    pub(super) const fn last_legacy_number(&self) -> Option<Position> {
+        self.lexer.last_legacy_number()
     }
 
     pub(super) const fn module(&self) -> bool {
