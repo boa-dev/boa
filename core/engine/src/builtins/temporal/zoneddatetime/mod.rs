@@ -1057,7 +1057,7 @@ impl ZonedDateTime {
         let result = zdt.borrow().data().inner.with_with_provider(
             fields,
             disambiguation,
-            offset,
+            Some(offset.unwrap_or(OffsetDisambiguation::Prefer)),
             overflow,
             context.timezone_provider(),
         )?;
