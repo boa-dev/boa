@@ -21,12 +21,16 @@ impl SharedExternalPrinterLogger {
     pub(crate) fn set<T: ExternalPrinter + Send + 'static>(&self, inner: T) {
         self.inner
             .lock()
-            .expect("printer lock failed")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .replace(Box::new(inner));
     }
 
     pub(crate) fn print(&self, message: String) {
-        if let Some(l) = &mut *self.inner.lock().expect("printer lock failed") {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(l) = &mut *guard {
             // Ignore errors, there's nothing we can do at this point.
             drop(l.print(message));
         } else {
