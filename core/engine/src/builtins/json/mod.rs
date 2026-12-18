@@ -25,7 +25,7 @@ use itertools::Itertools;
 use crate::JsExpect;
 use crate::{
     Context, JsArgs, JsBigInt, JsData, JsResult, JsString, JsValue, SpannedSourceText,
-    builtins::BuiltInObject,
+    builtins::{BuiltInObject, Number},
     bytecompiler::ByteCompiler,
     context::intrinsics::Intrinsics,
     error::JsNativeError,
@@ -485,12 +485,10 @@ impl Json {
                     }
                 }
                 s => {
-                    // Number: compare parsed number value
-                    // Exact comparison is intentional: we want to detect if the
-                    // value was replaced by the reviver, not approximate equality.
-                    #[allow(clippy::float_cmp)]
+                    // SameValue distinguishes positive and negative zero.
                     if let Some(n) = val.as_number() {
-                        s.parse::<f64>().is_ok_and(|parsed| n == parsed)
+                        s.parse::<f64>()
+                            .is_ok_and(|parsed| Number::same_value(n, parsed))
                     } else {
                         false
                     }
