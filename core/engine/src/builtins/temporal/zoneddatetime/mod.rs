@@ -41,6 +41,9 @@ use super::{
     to_temporal_duration, to_temporal_time,
 };
 
+#[cfg(test)]
+mod tests;
+
 /// The `Temporal.ZonedDateTime` built-in implementation
 ///
 /// More information:
