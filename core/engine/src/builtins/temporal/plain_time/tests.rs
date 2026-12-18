@@ -42,3 +42,19 @@ fn with_overflow_reject_throws_on_negative_components() {
         ),
     ]);
 }
+
+#[test]
+#[cfg(feature = "intl")]
+fn to_locale_string_rejects_date_style() {
+    run_test_actions([
+        TestAction::run("const time = new Temporal.PlainTime(12, 34, 56)"),
+        TestAction::assert_native_error(
+            "time.toLocaleString('en', { dateStyle: 'short' })",
+            JsNativeErrorKind::Type,
+            "dateStyle cannot be defined for a time DateTimeFormat",
+        ),
+        TestAction::assert(
+            "time.toLocaleString('en', { dayPeriod: 'short', timeStyle: undefined }) === '12:34:56'",
+        ),
+    ]);
+}

@@ -44,3 +44,19 @@ fn string_null_option_value() {
         "RangeError: Unexpected character found after parsing was completed.",
     )]);
 }
+
+#[test]
+#[cfg(feature = "intl")]
+fn to_locale_string_rejects_time_style() {
+    run_test_actions([
+        TestAction::run("const date = new Temporal.PlainDate(2000, 5, 2)"),
+        TestAction::assert_native_error(
+            "date.toLocaleString('en', { dateStyle: 'full', timeStyle: 'short' })",
+            JsNativeErrorKind::Type,
+            "timeStyle cannot be defined for a date DateTimeFormat",
+        ),
+        TestAction::assert(
+            "date.toLocaleString('en', { dateStyle: 'short', timeStyle: undefined }) === '2000-05-02'",
+        ),
+    ]);
+}
