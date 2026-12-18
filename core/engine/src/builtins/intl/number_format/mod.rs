@@ -1,9 +1,10 @@
 use std::{cell::Cell, fmt};
 
 use boa_gc::{Finalize, Trace, custom_trace};
-use fixed_decimal::{Decimal, FloatPrecision, SignDisplay};
+use fixed_decimal::{Decimal, FloatPrecision, Sign, SignDisplay};
 use icu_decimal::{
-    CompactDecimalFormatter, DecimalFormatter, DecimalFormatterPreferences, FormattedDecimal,
+    AbstractFormatter, CompactDecimalFormatter, DecimalFormatter, DecimalFormatterPreferences,
+    FormattedDecimal, FormattedSign,
     options::{DecimalFormatterOptions, GroupingStrategy},
     preferences::NumberingSystem,
     provider::{DecimalDigitsV1, DecimalSymbolsV1},
@@ -13,7 +14,7 @@ use icu_locale::{Locale, extensions::unicode::Value};
 use icu_provider::{DataMarker, DataMarkerAttributes, DynamicDataProvider, buf::BufferMarker};
 use num_bigint::BigInt;
 use num_traits::Num;
-use writeable::{PartsWrite, Writeable, adapters::CoreWriteAsPartsWrite};
+use writeable::{PartsWrite, Writeable, adapters::WithPart};
 
 use super::{
     Service,
@@ -49,6 +50,7 @@ mod tests;
 pub(crate) enum FormattedNumber<'a, T> {
     Decimal(FormattedDecimal<'a>),
     Compact(T),
+    NonFinite(FormattedSign<'a, WithPart<&'static str>>),
 }
 
 impl<T: Writeable> Writeable for FormattedNumber<'_, T> {
@@ -56,6 +58,7 @@ impl<T: Writeable> Writeable for FormattedNumber<'_, T> {
         match self {
             FormattedNumber::Decimal(d) => d.write_to(sink),
             FormattedNumber::Compact(c) => c.write_to(sink),
+            FormattedNumber::NonFinite(n) => n.write_to(sink),
         }
     }
 
@@ -63,6 +66,7 @@ impl<T: Writeable> Writeable for FormattedNumber<'_, T> {
         match self {
             FormattedNumber::Decimal(d) => d.write_to_parts(sink),
             FormattedNumber::Compact(c) => c.write_to_parts(sink),
+            FormattedNumber::NonFinite(n) => n.write_to_parts(sink),
         }
     }
 
@@ -70,6 +74,7 @@ impl<T: Writeable> Writeable for FormattedNumber<'_, T> {
         match self {
             FormattedNumber::Decimal(d) => d.writeable_length_hint(),
             FormattedNumber::Compact(c) => c.writeable_length_hint(),
+            FormattedNumber::NonFinite(n) => n.writeable_length_hint(),
         }
     }
 
@@ -77,6 +82,7 @@ impl<T: Writeable> Writeable for FormattedNumber<'_, T> {
         match self {
             FormattedNumber::Decimal(d) => d.writeable_borrow(),
             FormattedNumber::Compact(c) => c.writeable_borrow(),
+            FormattedNumber::NonFinite(n) => n.writeable_borrow(),
         }
     }
 
@@ -84,6 +90,7 @@ impl<T: Writeable> Writeable for FormattedNumber<'_, T> {
         match self {
             FormattedNumber::Decimal(d) => d.write_to_string(),
             FormattedNumber::Compact(c) => c.write_to_string(),
+            FormattedNumber::NonFinite(n) => n.write_to_string(),
         }
     }
 }
@@ -97,17 +104,6 @@ enum Formatter {
         inner: CompactDecimalFormatter,
         display: CompactDisplay,
     },
-}
-
-impl Formatter {
-    fn format<'l>(&'l self, decimal: &'l Decimal) -> FormattedNumber<'l, impl Writeable> {
-        match self {
-            Formatter::Standard(fmt) | Formatter::Scientific(fmt) | Formatter::Engineering(fmt) => {
-                FormattedNumber::Decimal(fmt.format(decimal))
-            }
-            Formatter::Compact { inner, .. } => FormattedNumber::Compact(inner.format(decimal)),
-        }
-    }
 }
 
 #[derive(Debug, Finalize, JsData)]
@@ -148,10 +144,80 @@ impl NumberFormat {
         // TODO: Missing support from ICU4X for Percent/Currency/Unit formatting.
         // TODO: Missing support from ICU4X for Scientific/Engineering notation.
 
-        self.digit_options.format_fixed_decimal(value);
-        value.apply_sign_display(self.sign_display);
+        match &self.formatter {
+            Formatter::Standard(fmt) | Formatter::Scientific(fmt) | Formatter::Engineering(fmt) => {
+                self.digit_options.format_fixed_decimal(value);
+                value.apply_sign_display(self.sign_display);
+                FormattedNumber::Decimal(fmt.format(value))
+            }
+            Formatter::Compact { inner, .. } => {
+                // ComputeExponent: round the scaled value, then account for a carry
+                // into the next compact pattern (for example, 999.5K becomes 1M).
+                let exponent =
+                    inner.compact_exponent_for_magnitude(value.nonzero_magnitude_start());
+                value.multiply_pow10(-i16::from(exponent));
+                self.digit_options.format_fixed_decimal(value);
+                let magnitude = value.nonzero_magnitude_start() + i16::from(exponent);
+                let rounded_exponent = inner.compact_exponent_for_magnitude(magnitude);
+                if rounded_exponent != exponent {
+                    value.multiply_pow10(i16::from(exponent) - i16::from(rounded_exponent));
+                    value.trim_end();
+                }
+                value.apply_sign_display(self.sign_display);
 
-        self.formatter.format(value)
+                // Only the explicit-exponent API preserves decimal parts during interpolation.
+                FormattedNumber::Compact(
+                    inner
+                        .format_with_exponent(value, rounded_exponent)
+                        .expect("compact exponent matches the rounded magnitude"),
+                )
+            }
+        }
+    }
+
+    fn format_numeric<'l>(
+        &'l self,
+        value: &'l mut IntlMathematicalValue,
+    ) -> FormattedNumber<'l, impl Writeable> {
+        let x = match value {
+            IntlMathematicalValue::Finite(decimal) => return self.format(decimal),
+            IntlMathematicalValue::NonFinite(x) => *x,
+        };
+
+        // ICU4X decimal symbols do not include NaN or infinity.
+        let (kind, symbol) = if x.is_nan() {
+            let id = &self.locale.id;
+            let traditional = id.language.as_str() == "zh"
+                && match id.script {
+                    Some(script) => script.as_str() == "Hant",
+                    None => id
+                        .region
+                        .is_some_and(|r| matches!(r.as_str(), "TW" | "HK" | "MO")),
+                };
+            ("nan", if traditional { "非數值" } else { "NaN" })
+        } else {
+            ("infinity", "∞")
+        };
+        let sign = match self.sign_display {
+            SignDisplay::Never => Sign::None,
+            _ if x.is_sign_negative() && !x.is_nan() => Sign::Negative,
+            SignDisplay::Always => Sign::Positive,
+            SignDisplay::ExceptZero if !x.is_nan() => Sign::Positive,
+            _ => Sign::None,
+        };
+        let part = WithPart {
+            part: writeable::Part {
+                category: "decimal",
+                value: kind,
+            },
+            writeable: symbol,
+        };
+        FormattedNumber::NonFinite(match &self.formatter {
+            Formatter::Standard(fmt) | Formatter::Scientific(fmt) | Formatter::Engineering(fmt) => {
+                fmt.format_sign(part, sign)
+            }
+            Formatter::Compact { inner, .. } => inner.format_sign(part, sign),
+        })
     }
 }
 
@@ -620,7 +686,10 @@ impl NumberFormat {
                         let mut x = to_intl_mathematical_value(value, context)?;
 
                         // 5. Return FormatNumeric(nf, x).
-                        Ok(js_string!(nf.borrow().data().format(&mut x).write_to_string()).into())
+                        Ok(
+                            js_string!(nf.borrow().data().format_numeric(&mut x).write_to_string())
+                                .into(),
+                        )
                     },
                     nf_clone,
                 ),
@@ -644,34 +713,56 @@ impl NumberFormat {
         args: &[JsValue],
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        #[derive(Debug, Clone)]
-        struct PartsCollector(Vec<(&'static str, String)>);
+        #[derive(Default)]
+        struct PartsCollector {
+            parts: Vec<(&'static str, String)>,
+            current: Option<&'static str>,
+        }
+
+        impl PartsCollector {
+            fn push(&mut self, kind: &'static str, text: &str) {
+                if text.is_empty() {
+                    return;
+                }
+                if let Some((last, value)) = self.parts.last_mut()
+                    && *last == kind
+                {
+                    value.push_str(text);
+                } else {
+                    self.parts.push((kind, text.to_owned()));
+                }
+            }
+        }
 
         impl fmt::Write for PartsCollector {
-            // TODO: is this the correct way to catch literals?
             fn write_str(&mut self, s: &str) -> fmt::Result {
-                self.0.push(("literal", String::from(s)));
+                if let Some(kind) = self.current {
+                    self.push(kind, s);
+                } else {
+                    // ICU leaves compact affixes untagged, including spacing around the number.
+                    let affix = s.trim_start();
+                    self.push("literal", &s[..s.len() - affix.len()]);
+                    let compact = affix.trim_end();
+                    self.push("compact", compact);
+                    self.push("literal", &affix[compact.len()..]);
+                }
                 Ok(())
             }
         }
 
         impl PartsWrite for PartsCollector {
-            type SubPartsWrite = CoreWriteAsPartsWrite<String>;
+            type SubPartsWrite = Self;
 
             fn with_part(
                 &mut self,
                 part: writeable::Part,
-                mut f: impl FnMut(&mut Self::SubPartsWrite) -> fmt::Result,
+                mut f: impl FnMut(&mut Self) -> fmt::Result,
             ) -> fmt::Result {
-                let mut string = CoreWriteAsPartsWrite(String::new());
-                f(&mut string)?;
-                if string.0.is_empty() || (part.category != "decimal") {
-                    return Ok(());
-                }
-
-                self.0.push((part.value, string.0));
-
-                Ok(())
+                // Group separators are nested inside the integer part.
+                let previous = self.current.replace(part.value);
+                let result = f(self);
+                self.current = previous;
+                result
             }
         }
 
@@ -689,8 +780,8 @@ impl NumberFormat {
         //
         // 1. Let parts be PartitionNumberPattern(numberFormat, x).
         let nf = nf.borrow();
-        let parts = nf.data().format(&mut x);
-        let mut collector = PartsCollector(Vec::new());
+        let parts = nf.data().format_numeric(&mut x);
+        let mut collector = PartsCollector::default();
         parts
             .write_to_parts(&mut collector)
             .map_err(|e| JsNativeError::typ().with_message(e.to_string()))?;
@@ -701,7 +792,7 @@ impl NumberFormat {
         // 3. Let n be 0.
         // 4. For each Record { [[Type]], [[Value]] } part of parts, do
         //     e. Set n to n + 1.
-        for (n, (typ, value)) in collector.0.into_iter().enumerate() {
+        for (n, (typ, value)) in collector.parts.into_iter().enumerate() {
             // a. Let partObj be OrdinaryObjectCreate(%Object.prototype%).
             let part_obj = context
                 .intrinsics()
@@ -962,22 +1053,28 @@ fn unwrap_number_format(nf: &JsValue, context: &mut Context) -> JsResult<JsObjec
         .into())
 }
 
+enum IntlMathematicalValue {
+    Finite(Decimal),
+    NonFinite(f64),
+}
+
 /// Abstract operation [`ToIntlMathematicalValue ( value )`][spec].
 ///
 /// [spec]: https://tc39.es/ecma402/#sec-tointlmathematicalvalue
-pub(crate) fn to_intl_mathematical_value(
+fn to_intl_mathematical_value(
     value: &JsValue,
     context: &mut Context,
-) -> JsResult<Decimal> {
+) -> JsResult<IntlMathematicalValue> {
     // 1. Let primValue be ? ToPrimitive(value, number).
     let prim_value = value.to_primitive(context, PreferredType::Number)?;
 
-    // TODO: Add support in `Decimal` for infinity and NaN, which
-    // should remove the returned errors.
-    match prim_value.variant() {
+    let x = match prim_value.variant() {
         // 2. If Type(primValue) is BigInt, return ℝ(primValue).
-        JsVariant::BigInt(bi) => Decimal::try_from_str(&bi.to_string())
-            .map_err(|err| JsNativeError::range().with_message(err.to_string()).into()),
+        JsVariant::BigInt(bi) => {
+            return Decimal::try_from_str(&bi.to_string())
+                .map(IntlMathematicalValue::Finite)
+                .map_err(|err| JsNativeError::range().with_message(err.to_string()).into());
+        }
         // 3. If Type(primValue) is String, then
         //     a. Let str be primValue.
         JsVariant::String(s) => {
@@ -991,31 +1088,28 @@ pub(crate) fn to_intl_mathematical_value(
             //     c. If rounded is +∞𝔽, return positive-infinity.
             //     d. If rounded is +0𝔽 and intlMV < 0, return negative-zero.
             //     e. If rounded is +0𝔽, return 0.
-            js_string_to_fixed_decimal(&s).ok_or_else(|| {
-                JsNativeError::syntax()
-                    .with_message("could not parse the provided string")
-                    .into()
-            })
+            if let Some(decimal) = js_string_to_fixed_decimal(&s) {
+                return Ok(IntlMathematicalValue::Finite(decimal));
+            }
+            s.to_number()
         }
-        // 4. Else,
-        _ => {
-            // a. Let x be ? ToNumber(primValue).
-            // b. If x is -0𝔽, return negative-zero.
-            // c. Let str be Number::toString(x, 10).
-            let x = prim_value.to_number(context)?;
+        // 4. Else, let x be ? ToNumber(primValue).
+        _ => prim_value.to_number(context)?,
+    };
 
-            Decimal::try_from_f64(x, FloatPrecision::RoundTrip)
-                .map_err(|err| JsNativeError::range().with_message(err.to_string()).into())
-        }
+    if !x.is_finite() {
+        return Ok(IntlMathematicalValue::NonFinite(x));
     }
+
+    Decimal::try_from_f64(x, FloatPrecision::RoundTrip)
+        .map(IntlMathematicalValue::Finite)
+        .map_err(|err| JsNativeError::range().with_message(err.to_string()).into())
 }
 
 /// Abstract operation [`StringToNumber ( str )`][spec], but specialized for the conversion
 /// to a `FixedDecimal`.
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-stringtonumber
-// TODO: Introduce `Infinity` and `NaN` to `Decimal` to make this operation
-// infallible.
 pub(crate) fn js_string_to_fixed_decimal(string: &JsString) -> Option<Decimal> {
     // 1. Let text be ! StringToCodePoints(str).
     // 2. Let literal be ParseText(text, StringNumericLiteral).
