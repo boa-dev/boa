@@ -1,5 +1,4 @@
 //! Boa's implementation of the ECMAScript `Temporal.PlainMonthDay` built-in object.
-use std::str::FromStr;
 
 use crate::{
     Context, JsArgs, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
@@ -7,7 +6,6 @@ use crate::{
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         options::{get_option, get_options_object},
-        temporal::{calendar::get_temporal_calendar_slot_value_with_default, to_calendar_fields},
     },
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     js_string,
@@ -19,14 +17,15 @@ use crate::{
 use boa_gc::{Finalize, Trace};
 
 use temporal_rs::{
-    Calendar, MonthCode, PlainMonthDay as InnerMonthDay,
-    fields::CalendarFields,
+    Calendar, PlainMonthDay as InnerMonthDay,
     options::{DisplayCalendar, Overflow},
     parsed_intermediates::ParsedDate,
-    partial::PartialDate,
 };
 
-use super::{DateTimeValues, create_temporal_date, is_partial_temporal_object};
+use super::{
+    DateTimeValues, create_temporal_date, is_partial_temporal_object, to_calendar_fields,
+    to_era_fields, to_partial_date_record,
+};
 
 /// The `Temporal.PlainMonthDay` built-in implementation
 ///
@@ -419,10 +418,15 @@ impl PlainMonthDay {
                 .into());
         };
 
-        // TODO: Handle and implement the below
         // 4. Let calendar be monthDay.[[Calendar]].
         // 5. Let fields be ISODateToFields(calendar, monthDay.[[ISODate]], month-day).
+        let (calendar, month_code, day) = {
+            let month_day = month_day.borrow();
+            let inner = &month_day.data().inner;
+            (inner.calendar().clone(), inner.month_code(), inner.day())
+        };
         // 6. Let inputFields be ? PrepareCalendarFields(calendar, item, « year », « », « »).
+        let era_fields = to_era_fields(&item, &calendar, context)?;
         let year = item
             .get(js_string!("year"), context)?
             .map(|v| {
@@ -431,16 +435,15 @@ impl PlainMonthDay {
             })
             .transpose()?;
 
-        let fields = CalendarFields::new().with_optional_year(year);
-
         // 7. Let mergedFields be CalendarMergeFields(calendar, fields, inputFields).
+        let fields = era_fields
+            .with_optional_year(year)
+            .with_month_code(month_code)
+            .with_day(day);
         // 8. Let isoDate be ? CalendarDateFromFields(calendar, mergedFields, constrain).
+        // Pass all year fields together so the calendar can check their consistency.
+        let result = calendar.date_from_fields(fields, Overflow::Constrain)?;
         // 9. Return ! CreateTemporalDate(isoDate, calendar).
-        let result = month_day
-            .borrow()
-            .data()
-            .inner
-            .to_plain_date(Some(fields))?;
         create_temporal_date(result, None, context).map(Into::into)
     }
 }
@@ -505,56 +508,8 @@ fn to_temporal_month_day(
         }
 
         // b. Let calendar be ? GetTemporalCalendarIdentifierWithISODefault(item).
-        let calendar = get_temporal_calendar_slot_value_with_default(&obj, context)?;
-        // NOTE: inlined
         // c. Let fields be ? PrepareCalendarFields(calendar, item, « year, month, month-code, day », «», «»).
-        let day = obj
-            .get(js_string!("day"), context)?
-            .map(|v| {
-                let finite = v.to_finitef64(context)?;
-                finite
-                    .as_positive_integer_with_truncation::<u8>()
-                    .map_err(JsError::from)
-            })
-            .transpose()?;
-
-        let month = obj
-            .get(js_string!("month"), context)?
-            .map(|v| {
-                let finite = v.to_finitef64(context)?;
-                finite
-                    .as_positive_integer_with_truncation::<u8>()
-                    .map_err(JsError::from)
-            })
-            .transpose()?;
-
-        let month_code = obj
-            .get(js_string!("monthCode"), context)?
-            .map(|v| {
-                let primitive = v.to_primitive(context, crate::value::PreferredType::String)?;
-                let Some(month_code) = primitive.as_string() else {
-                    return Err(JsNativeError::typ()
-                        .with_message("The monthCode field value must be a string.")
-                        .into());
-                };
-                MonthCode::from_str(&month_code.to_std_string_escaped()).map_err(JsError::from)
-            })
-            .transpose()?;
-
-        let year = obj
-            .get(js_string!("year"), context)?
-            .map(|v| {
-                let finite = v.to_finitef64(context)?;
-                Ok::<i32, JsError>(finite.as_integer_with_truncation::<i32>())
-            })
-            .transpose()?;
-
-        let partial_date = PartialDate::new()
-            .with_month(month)
-            .with_day(day)
-            .with_year(year)
-            .with_month_code(month_code)
-            .with_calendar(calendar);
+        let partial_date = to_partial_date_record(&obj, context)?;
 
         // d. Let resolvedOptions be ? GetOptionsObject(options).
         let options = get_options_object(options)?;

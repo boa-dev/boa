@@ -1333,6 +1333,43 @@ pub(crate) fn to_partial_date_record(
     })
 }
 
+pub(super) fn to_era_fields(
+    obj: &JsObject,
+    calendar: &Calendar,
+    context: &mut Context,
+) -> JsResult<CalendarFields> {
+    // TODO: `temporal_rs` needs a `has_era` method
+    let has_no_era = calendar.kind() == AnyCalendarKind::Iso
+        || calendar.kind() == AnyCalendarKind::Chinese
+        || calendar.kind() == AnyCalendarKind::Dangi;
+    let (era, era_year) = if has_no_era {
+        (None, None)
+    } else {
+        let era = obj
+            .get(js_string!("era"), context)?
+            .map(|v| {
+                let v = v.to_primitive(context, crate::value::PreferredType::String)?;
+                let Some(era) = v.as_string() else {
+                    return Err(JsError::from(
+                        JsNativeError::typ().with_message("The era field value must be a string."),
+                    ));
+                };
+                TinyAsciiStr::<19>::try_from_str(&era.to_std_string_escaped())
+                    .map_err(|e| JsError::from(JsNativeError::range().with_message(e.to_string())))
+            })
+            .transpose()?;
+        let era_year = obj
+            .get(js_string!("eraYear"), context)?
+            .map(|v| {
+                let finite = v.to_finitef64(context)?;
+                Ok::<i32, JsError>(finite.as_integer_with_truncation::<i32>())
+            })
+            .transpose()?;
+        (era, era_year)
+    };
+    Ok(CalendarFields::new().with_era(era).with_era_year(era_year))
+}
+
 pub(crate) fn to_calendar_fields(
     obj: &JsObject,
     calendar: &Calendar,
@@ -1347,37 +1384,7 @@ pub(crate) fn to_calendar_fields(
                 .map_err(JsError::from)
         })
         .transpose()?;
-    // TODO: `temporal_rs` needs a `has_era` method
-    let has_no_era = calendar.kind() == AnyCalendarKind::Iso
-        || calendar.kind() == AnyCalendarKind::Chinese
-        || calendar.kind() == AnyCalendarKind::Dangi;
-    let (era, era_year) = if has_no_era {
-        (None, None)
-    } else {
-        let era = obj
-            .get(js_string!("era"), context)?
-            .map(|v| {
-                let v = v.to_primitive(context, crate::value::PreferredType::String)?;
-                let Some(era) = v.as_string() else {
-                    return Err(JsError::from(
-                        JsNativeError::typ()
-                            .with_message("The monthCode field value must be a string."),
-                    ));
-                };
-                // TODO: double check if an invalid monthCode is a range or type error.
-                TinyAsciiStr::<19>::try_from_str(&era.to_std_string_escaped())
-                    .map_err(|e| JsError::from(JsNativeError::range().with_message(e.to_string())))
-            })
-            .transpose()?;
-        let era_year = obj
-            .get(js_string!("eraYear"), context)?
-            .map(|v| {
-                let finite = v.to_finitef64(context)?;
-                Ok::<i32, JsError>(finite.as_integer_with_truncation::<i32>())
-            })
-            .transpose()?;
-        (era, era_year)
-    };
+    let era_fields = to_era_fields(obj, calendar, context)?;
     let month = obj
         .get(js_string!("month"), context)?
         .map(|v| {
@@ -1411,7 +1418,6 @@ pub(crate) fn to_calendar_fields(
         month,
         month_code,
         day,
-        era,
-        era_year,
+        ..era_fields
     })
 }
