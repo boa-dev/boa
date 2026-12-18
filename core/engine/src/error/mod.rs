@@ -529,6 +529,10 @@ impl JsError {
     /// - `message` **MUST** be a `JsString` value.
     /// - `errors` (in the case of `AggregateError`s) **MUST** be an `Array` object.
     ///
+    /// Only the elements that exist in `errors` are converted, in index order. The
+    /// holes of a sparse array are skipped, so the cost of the conversion follows the
+    /// number of stored elements and not the declared `length`.
+    ///
     /// # Note 2
     ///
     /// This operation should be considered a lossy conversion, since it
@@ -617,12 +621,23 @@ impl JsError {
                                         source: e,
                                     }
                                 })?;
-                                error_list.reserve(length as usize);
-                                for i in 0..length {
+                                // Only the elements that exist are converted. `length` is
+                                // controlled by the script and a sparse array can declare
+                                // up to 2^32 - 1 elements while holding almost none, so
+                                // neither reserving nor looping over it is safe.
+                                let mut indices: Vec<u32> = errors
+                                    .borrow()
+                                    .properties()
+                                    .index_property_keys()
+                                    .filter(|&index| u64::from(index) < length)
+                                    .collect();
+                                indices.sort_unstable();
+                                error_list.reserve(indices.len());
+                                for index in indices {
                                     error_list.push(Self::from_opaque(
-                                        errors.get(i, context).map_err(|e| {
+                                        errors.get(index, context).map_err(|e| {
                                             TryNativeError::InvalidErrorsIndex {
-                                                index: i,
+                                                index: u64::from(index),
                                                 source: e,
                                             }
                                         })?,
