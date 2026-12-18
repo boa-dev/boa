@@ -355,10 +355,42 @@ impl DateTimeFormat {
             return Err(js_error!(TypeError: "end date for date range cannot be undefined"));
         }
 
-        // 4. Let x be ? ToNumber(startDate).
-        let x = start_date.to_number(context)?;
-        // 5. Let y be ? ToNumber(endDate).
-        let y = end_date.to_number(context)?;
+        // 4. Let x be ? ToDateTimeFormattable(startDate).
+        // 5. Let y be ? ToDateTimeFormattable(endDate).
+        #[cfg(not(feature = "temporal"))]
+        let (x, y) = (start_date.to_number(context)?, end_date.to_number(context)?);
+        #[cfg(feature = "temporal")]
+        let (x, y) = {
+            use DateTimeFormattable::{Number, PlainDate, PlainDateTime};
+
+            let x = to_date_time_formattable(start_date, context)?;
+            let y = to_date_time_formattable(end_date, context)?;
+            match (x, y) {
+                (Number(x), Number(y)) => (x, y),
+                (x, y) if std::mem::discriminant(&x) != std::mem::discriminant(&y) => {
+                    return Err(
+                        js_error!(TypeError: "date range arguments must have the same type"),
+                    );
+                }
+                (x, y) => {
+                    let calendar = dtf.borrow().data().calendar_algorithm.map(|ca| ca.as_str());
+                    for value in [x, y] {
+                        if let PlainDate(ca) | PlainDateTime(ca) = value
+                            && ca != "iso8601"
+                            && Some(ca) != calendar
+                        {
+                            return Err(
+                                js_error!(RangeError: "calendar is incompatible with DateTimeFormat"),
+                            );
+                        }
+                    }
+                    // Only numeric ranges can use the epoch-millisecond formatting path.
+                    return Err(
+                        js_error!(TypeError: "Temporal date range formatting is not supported"),
+                    );
+                }
+            }
+        };
 
         // 6. Return ? FormatDateTimeRange(dtf, x, y).
         format_date_time_range(dtf.borrow().data(), x, y, context)
@@ -1028,6 +1060,55 @@ fn partition_date_time_pattern<'a>(
     Ok(dtf
         .formatter
         .format(&to_local_time(dtf, epoch_ns, context)?))
+}
+
+#[cfg(feature = "temporal")]
+enum DateTimeFormattable {
+    Number(f64),
+    PlainDate(&'static str),
+    PlainDateTime(&'static str),
+    PlainMonthDay,
+    PlainYearMonth,
+    PlainTime,
+    ZonedDateTime,
+    Instant,
+}
+
+#[cfg(feature = "temporal")]
+fn to_date_time_formattable(
+    value: &JsValue,
+    context: &mut Context,
+) -> JsResult<DateTimeFormattable> {
+    use crate::builtins::temporal;
+    use DateTimeFormattable::{
+        Instant, Number, PlainDate, PlainDateTime, PlainMonthDay, PlainTime, PlainYearMonth,
+        ZonedDateTime,
+    };
+
+    if let Some(obj) = value.as_object() {
+        if let Some(date) = obj.downcast_ref::<temporal::PlainDate>() {
+            return Ok(PlainDate(date.inner.calendar().identifier()));
+        }
+        if let Some(dt) = obj.downcast_ref::<temporal::PlainDateTime>() {
+            return Ok(PlainDateTime(dt.inner.calendar().identifier()));
+        }
+        if obj.is::<temporal::PlainMonthDay>() {
+            return Ok(PlainMonthDay);
+        }
+        if obj.is::<temporal::PlainYearMonth>() {
+            return Ok(PlainYearMonth);
+        }
+        if obj.is::<temporal::PlainTime>() {
+            return Ok(PlainTime);
+        }
+        if obj.is::<temporal::ZonedDateTime>() {
+            return Ok(ZonedDateTime);
+        }
+        if obj.is::<temporal::Instant>() {
+            return Ok(Instant);
+        }
+    }
+    value.to_number(context).map(Number)
 }
 
 // [`FormatDateTimeRange ( dateTimeFormat, x, y )`](https://tc39.es/ecma402/#sec-formatdatetimerange)
