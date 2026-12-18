@@ -1160,10 +1160,21 @@ impl PlainDate {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/toLocaleString
-    fn to_locale_string(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-        // TODO: Update for ECMA-402 compliance
+    #[cfg_attr(not(feature = "intl"), expect(unused_variables))]
+    fn to_locale_string(
+        this: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         let date = this.require_internal_slot::<Self>()?;
 
+        #[cfg(feature = "intl")]
+        {
+            use crate::builtins::intl::date_time_format::{FormatType, validate_date_time_options};
+            validate_date_time_options(args, FormatType::Date, context)?;
+        }
+
+        // TODO: Format the result according to the requested locale.
         Ok(JsString::from(date.borrow().data().inner.to_string()).into())
     }
 

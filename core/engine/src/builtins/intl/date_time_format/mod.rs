@@ -577,16 +577,36 @@ impl ToLocalTime {
 
 // ==== Abstract Operations ====
 
-/// Creates a [`DateTimeFormat`] struct (internal slots only). The constructor wraps this in a
-/// `JsObject` with the correct prototype; Date.prototype.toLocaleString (and friends) use it
-/// directly with [`format_date_time`] without allocating a JS object.
-pub(crate) fn create_date_time_format(
+struct DateTimeFormatOptions {
+    resolved_locale: Locale,
+    intl_options: IntlOptions<DateTimeFormatterPreferences>,
+    time_zone: FormatTimeZone,
+    format_options: FormatOptions,
+    format_matcher: FormatMatcher,
+    date_style: Option<FieldStyle>,
+    time_style: Option<FieldStyle>,
+}
+
+/// Validate Temporal `toLocaleString` arguments without building an ICU formatter.
+#[cfg(feature = "temporal")]
+pub(crate) fn validate_date_time_options(
+    args: &[JsValue],
+    required: FormatType,
+    context: &mut Context,
+) -> JsResult<()> {
+    let locales = args.get_or_undefined(0);
+    let options = args.get_or_undefined(1);
+    resolve_date_time_options(locales, options, required, context)?;
+    Ok(())
+}
+
+/// Performs `CreateDateTimeFormat` through the style conflict checks in step 30.
+fn resolve_date_time_options(
     locales: &JsValue,
     options: &JsValue,
     date_time_format_type: FormatType,
-    defaults: FormatDefaults,
     context: &mut Context,
-) -> JsResult<DateTimeFormat> {
+) -> JsResult<DateTimeFormatOptions> {
     // NOTE: The below step's code was moved out into constructor to prevent unnecessary JsObject allocation when we create dtf internally
     // (e.g. toLocaleString methods of Date and Temporal objects)
     // 1. Let dateTimeFormat be ? OrdinaryCreateFromConstructor(newTarget, "%Intl.DateTimeFormat.prototype%",
@@ -769,7 +789,7 @@ pub(crate) fn create_date_time_format(
     //         d. Set formatOptions.[[<prop>]] to value.
     //         e. If value is not undefined, then
     //                i. Set hasExplicitFormatComponents to true.
-    let mut format_options = FormatOptions::try_init(&options, preferences.hour_cycle, context)?;
+    let format_options = FormatOptions::try_init(&options, preferences.hour_cycle, context)?;
 
     // TODO: how should formatMatcher be used?
     // 25. Let formatMatcher be ? GetOption(options, "formatMatcher", string, « "basic", "best fit" », "best fit").
@@ -782,6 +802,67 @@ pub(crate) fn create_date_time_format(
     // 28. Let timeStyle be ? GetOption(options, "timeStyle", string, « "full", "long", "medium", "short" », undefined).
     let time_style = get_option::<FieldStyle>(&options, js_string!("timeStyle"), context)?;
 
+    // 29. (deferred) Set dateTimeFormat.[[TimeStyle]] to timeStyle.
+    // 30. If dateStyle is not undefined or timeStyle is not undefined, then
+    if date_style.is_some() || time_style.is_some() {
+        // a. If hasExplicitFormatComponents is true, then
+        if format_options.has_explicit_format_components() {
+            // i. Throw a TypeError exception.
+            return Err(
+                js_error!(TypeError: "cannot have explicit format components when timeStyle or dateStyle is defined"),
+            );
+        }
+
+        match date_time_format_type {
+            // b. If required is date and timeStyle is not undefined, then
+            FormatType::Date if time_style.is_some() => {
+                // i. Throw a TypeError exception.
+                return Err(
+                    js_error!(TypeError: "timeStyle cannot be defined for a date DateTimeFormat"),
+                );
+            }
+            // c. If required is time and dateStyle is not undefined, then
+            FormatType::Time if date_style.is_some() => {
+                // i. Throw a TypeError exception.
+                return Err(
+                    js_error!(TypeError: "dateStyle cannot be defined for a time DateTimeFormat"),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    Ok(DateTimeFormatOptions {
+        resolved_locale,
+        intl_options,
+        time_zone,
+        format_options,
+        format_matcher,
+        date_style,
+        time_style,
+    })
+}
+
+/// Creates a [`DateTimeFormat`] struct (internal slots only). The constructor wraps this in a
+/// `JsObject` with the correct prototype; Date.prototype.toLocaleString (and friends) use it
+/// directly with [`format_date_time`] without allocating a JS object.
+pub(crate) fn create_date_time_format(
+    locales: &JsValue,
+    options: &JsValue,
+    date_time_format_type: FormatType,
+    defaults: FormatDefaults,
+    context: &mut Context,
+) -> JsResult<DateTimeFormat> {
+    let DateTimeFormatOptions {
+        resolved_locale,
+        intl_options,
+        time_zone,
+        mut format_options,
+        format_matcher,
+        date_style,
+        time_style,
+    } = resolve_date_time_options(locales, options, date_time_format_type, context)?;
+
     let format_style = match (date_style, time_style) {
         (None, None) => None,
         (None, Some(time_style)) => Some(FormatStyle::Time(time_style)),
@@ -792,39 +873,7 @@ pub(crate) fn create_date_time_format(
         }),
     };
 
-    // 29. (deferred) Set dateTimeFormat.[[TimeStyle]] to timeStyle.
-    // 30. If dateStyle is not undefined or timeStyle is not undefined, then
     let fieldset = if let Some(format_style) = format_style {
-        // a. If hasExplicitFormatComponents is true, then
-        if format_options.has_explicit_format_components() {
-            // i. Throw a TypeError exception.
-            return Err(
-                js_error!(TypeError: "cannot have explicit format components when timeStyle or dateStyle is defined"),
-            );
-        }
-
-        match format_style {
-            // b. If required is date and timeStyle is not undefined, then
-            FormatStyle::Time(_) | FormatStyle::DateTime { .. }
-                if date_time_format_type == FormatType::Date =>
-            {
-                // i. Throw a TypeError exception.
-                return Err(
-                    js_error!(TypeError: "timeStyle cannot be defined for a date DateTimeFormat"),
-                );
-            }
-            // c. If required is time and dateStyle is not undefined, then
-            FormatStyle::Date(_) | FormatStyle::DateTime { .. }
-                if date_time_format_type == FormatType::Time =>
-            {
-                // i. Throw a TypeError exception.
-                return Err(
-                    js_error!(TypeError: "dateStyle cannot be defined for a time DateTimeFormat"),
-                );
-            }
-            _ => {}
-        }
-
         // TODO (nekevss): implement d-e
         // TODO (nekevss): Do we have access to the styles?
         // d. Let styles be resolvedLocaleData.[[styles]].[[<resolvedCalendar>]].
