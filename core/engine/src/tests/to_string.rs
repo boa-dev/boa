@@ -443,6 +443,41 @@ fn test_static_to_string() {
     assert_helper(&code, expected);
 }
 
+#[test]
+fn test_arrow_concise_body_ending_in_regex_or_template_to_string() {
+    let regex = "x => /abc/g";
+    let regex_assign_div = "x => /=abc/g";
+    let template = "x => `a${x}bc`";
+    let async_regex = "async x => /abc/g";
+    let code = format!(
+        "
+        const ret = {{
+            a: ({regex}).toString(),
+            b: ({regex_assign_div}).toString(),
+            c: ({template}).toString(),
+            d: ({async_regex}).toString(),
+        }};
+        ret
+        "
+    );
+
+    #[derive(Debug, TryFromJs, PartialEq, Eq)]
+    struct Expected {
+        a: String,
+        b: String,
+        c: String,
+        d: String,
+    }
+    let expected = Expected {
+        a: regex.into(),
+        b: regex_assign_div.into(),
+        c: template.into(),
+        d: async_regex.into(),
+    };
+
+    assert_helper(&code, expected);
+}
+
 #[derive(Debug, TryFromJs, PartialEq, Eq)]
 struct ExpectedOne {
     a: String,
