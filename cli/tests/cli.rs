@@ -112,3 +112,97 @@ fn valid_script_runs_normally() {
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "3");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn invalid_history_file_is_not_overwritten_on_exit() {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let id = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("boa-cli-history-{}-{id}", std::process::id()));
+    fs::create_dir_all(&dir).expect("failed to create temporary directory");
+    let history = dir.join(".boa_history");
+    let original = b"#V2\n1+1\n\xff\n2+2\n";
+    fs::write(&history, original).expect("failed to create history file");
+
+    // Use `script` to provide a pseudo-terminal so `boa` starts its REPL.
+    let command = format!("\"{}\" --quiet", env!("CARGO_BIN_EXE_boa"));
+    let mut child = Command::new("script")
+        .args(["-qefc", &command, "/dev/null"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to run boa under a pseudo-terminal");
+
+    let mut stdin = child.stdin.take().expect("missing stdin pipe");
+    let mut stdout = child.stdout.take().expect("missing stdout pipe");
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        let mut buf = [0_u8; 256];
+        loop {
+            match stdout.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    seen.extend_from_slice(&buf[..n]);
+                    if tx.send(seen.clone()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        seen
+    });
+
+    // Wait for the REPL prompt before typing `.exit`, so raw-mode setup does not discard input.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            remaining > Duration::ZERO,
+            "timed out waiting for the REPL prompt"
+        );
+        let seen = rx
+            .recv_timeout(remaining)
+            .expect("timed out waiting for the REPL prompt");
+        if String::from_utf8_lossy(&seen).contains(">> ") {
+            break;
+        }
+    }
+
+    stdin
+        .write_all(b".exit\r")
+        .expect("failed to write `.exit`");
+    stdin.flush().expect("failed to flush `.exit`");
+    drop(stdin);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("failed to check boa status") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            drop(child.kill());
+            drop(child.wait());
+            panic!("timed out waiting for boa to exit");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+
+    let output = reader.join().expect("failed to read REPL output");
+    let output = String::from_utf8_lossy(&output);
+    assert!(status.success(), "boa failed:\n{output}");
+    assert!(
+        output.contains("could not load history file"),
+        "expected a history load warning:\n{output}"
+    );
+
+    let after = fs::read(&history).expect("failed to read history file");
+    assert_eq!(after, original, "the history file was overwritten on exit");
+    drop(fs::remove_dir_all(&dir));
+}

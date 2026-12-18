@@ -751,6 +751,8 @@ fn readline_thread_main(
     }
 
     // History is a convenience; failing to load or save it should not prevent the REPL from running.
+    // Do not overwrite the file if it could not be loaded, to avoid losing valid entries.
+    let mut history_loaded = false;
     match OpenOptions::new()
         .read(true)
         .write(true)
@@ -758,11 +760,12 @@ fn readline_thread_main(
         .truncate(false)
         .open(CLI_HISTORY)
     {
-        Ok(_) => {
-            if let Err(err) = editor.load_history(CLI_HISTORY) {
+        Ok(_) => match editor.load_history(CLI_HISTORY) {
+            Ok(()) => history_loaded = true,
+            Err(err) => {
                 eprintln!("warning: could not load history file `{CLI_HISTORY}`: {err}");
             }
-        }
+        },
         Err(err) => {
             eprintln!("warning: could not create history file `{CLI_HISTORY}`: {err}");
         }
@@ -815,8 +818,12 @@ fn readline_thread_main(
 
             Err(err) => {
                 let final_error = eyre!("could not read the next line of the input");
-                let final_error = if let Err(e) = editor.save_history(CLI_HISTORY) {
-                    final_error.error(e)
+                let final_error = if history_loaded {
+                    if let Err(e) = editor.save_history(CLI_HISTORY) {
+                        final_error.error(e)
+                    } else {
+                        final_error
+                    }
                 } else {
                     final_error
                 };
@@ -825,7 +832,7 @@ fn readline_thread_main(
         }
     }
 
-    if let Err(err) = editor.save_history(CLI_HISTORY) {
+    if history_loaded && let Err(err) = editor.save_history(CLI_HISTORY) {
         eprintln!("warning: could not save history file `{CLI_HISTORY}`: {err}");
     }
 
