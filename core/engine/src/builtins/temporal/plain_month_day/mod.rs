@@ -27,6 +27,9 @@ use super::{
     to_era_fields, to_partial_date_record,
 };
 
+#[cfg(test)]
+mod tests;
+
 /// The `Temporal.PlainMonthDay` built-in implementation
 ///
 /// More information:
