@@ -1,6 +1,44 @@
 use crate::builtins::intl::number_format::RoundingIncrement;
 use fixed_decimal::RoundingIncrement::*;
 
+#[cfg(feature = "intl_bundled")]
+#[test]
+fn compact_format_to_parts() {
+    use crate::{TestAction, js_string, run_test_actions};
+
+    run_test_actions([
+        TestAction::run(
+            r#"
+            function parts(locale, compactDisplay, value) {
+                const nf = new Intl.NumberFormat(locale, { notation: "compact", compactDisplay });
+                return nf.formatToParts(value).map(p => p.type + "=" + p.value).join("|");
+            }
+            "#,
+        ),
+        TestAction::assert_eq(
+            "parts('en-US', 'short', -9876)",
+            js_string!("minusSign=-|integer=9|decimal=.|fraction=9|compact=K"),
+        ),
+        TestAction::assert_eq(
+            "parts('en-US', 'long', 999500)",
+            js_string!("integer=1|literal= |compact=million"),
+        ),
+        TestAction::assert_eq(
+            "parts('de-DE', 'short', 987654321)",
+            js_string!("integer=988|literal=\u{a0}|compact=Mio."),
+        ),
+        TestAction::assert_eq(
+            "parts('de-DE', 'short', 98765)",
+            js_string!("integer=98|group=.|integer=765"),
+        ),
+        TestAction::assert_eq(
+            "parts('en-US', 'long', -Infinity)",
+            js_string!("minusSign=-|infinity=∞"),
+        ),
+        TestAction::assert_eq("parts('zh-TW', 'short', NaN)", js_string!("nan=非數值")),
+    ]);
+}
+
 #[test]
 fn u16_to_rounding_increment_sunny_day() {
     #[rustfmt::skip]
