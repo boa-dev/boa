@@ -1,8 +1,10 @@
 name: PR Management
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, closed]
+  workflow_run:
+    workflows: ["PR Event"]
+    types:
+      - completed
 
 permissions:
   contents: read
@@ -11,40 +13,88 @@ jobs:
   manage_pr:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    if: ${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
     permissions:
+      contents: read
       pull-requests: write
       issues: write
     steps:
-      - name: Auto Add Label
-        if: github.event.action == 'opened' || github.event.action == 'reopened' || github.event.action == 'synchronize'
+      - name: Download the event
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pr-event
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+          path: pr-event
+
+      - name: Read the event
+        id: event
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
+            const fs = require('fs');
+            const number = Number(fs.readFileSync('pr-event/number', 'utf8').trim());
+            const action = fs.readFileSync('pr-event/action', 'utf8').trim();
+            if (!Number.isSafeInteger(number) || !['opened', 'reopened', 'synchronize', 'closed'].includes(action)) {
+              core.setFailed(`Unexpected pull request event: ${number} ${action}`);
+              return;
+            }
+
+            // The event comes from a run of the pull request's own code, so
+            // only act on the pull request that ran it.
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: number
+            });
+            if (pr.head.sha !== context.payload.workflow_run.head_sha) {
+              core.notice(`Skipped: #${number} has moved on from ${context.payload.workflow_run.head_sha}`);
+              return;
+            }
+
+            core.setOutput('number', number);
+            core.setOutput('action', action);
+
+      - name: Auto Add Label
+        if: steps.event.outputs.number && steps.event.outputs.action != 'closed'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ steps.event.outputs.number }}
+        with:
+          script: |
+            const issue_number = Number(process.env.PR_NUMBER);
             const labels = await github.rest.issues.listLabelsOnIssue({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              issue_number: context.issue.number
+              issue_number
             });
 
             if (labels.data.every(label => label.name != "Waiting On Author")) {
-              github.rest.issues.addLabels({
-                issue_number: context.issue.number,
+              await github.rest.issues.addLabels({
+                issue_number,
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 labels: ['Waiting On Review']
               })
             }
 
+      - name: Label Changed Files
+        if: steps.event.outputs.number && steps.event.outputs.action != 'closed'
+        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          pr-number: ${{ steps.event.outputs.number }}
 
       - name: Auto Remove Label
-        if: github.event.action == 'closed'
+        if: steps.event.outputs.action == 'closed'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         continue-on-error: true
+        env:
+          PR_NUMBER: ${{ steps.event.outputs.number }}
         with:
           script: |
             try {
               await github.rest.issues.removeLabel({
-                issue_number: context.issue.number,
+                issue_number: Number(process.env.PR_NUMBER),
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 name: 'Waiting On Review'
@@ -54,8 +104,10 @@ jobs:
             }
 
       - name: Auto Assign Milestone
-        if: github.event.action == 'opened'
+        if: steps.event.outputs.action == 'opened'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ steps.event.outputs.number }}
         with:
           script: |
             // Fetch open milestones and assign the closest one
@@ -70,7 +122,7 @@ jobs:
             if (milestones.length > 0) {
               const latestMilestone = milestones[0];
               await github.rest.issues.update({
-                issue_number: context.issue.number,
+                issue_number: Number(process.env.PR_NUMBER),
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 milestone: latestMilestone.number
