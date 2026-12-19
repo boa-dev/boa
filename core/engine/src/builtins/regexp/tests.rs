@@ -320,6 +320,149 @@ fn split_unicode_and_latin1() {
 }
 
 #[test]
+fn split_proxy_prototype_uses_get_trap() {
+    // A proxy on the splitter's prototype chain must not be probed with
+    // `[[GetOwnProperty]]`. `@@split` has to follow `Get`, which runs `get`.
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var log = [];
+            var proto = new Proxy(RegExp.prototype, {
+                getOwnPropertyDescriptor(target, prop) {
+                    if (prop === "exec") log.push("gopd");
+                    return Reflect.getOwnPropertyDescriptor(target, prop);
+                },
+                get(target, prop, receiver) {
+                    if (prop === "exec") {
+                        log.push("get");
+                        return function() {
+                            log.push("trap");
+                            return null;
+                        };
+                    }
+                    return Reflect.get(target, prop, receiver);
+                }
+            });
+            function C(pattern, flags) {
+                var re = new RegExp(pattern, flags);
+                Object.setPrototypeOf(re, proto);
+                return re;
+            }
+            var re = /a/;
+            re.constructor = { [Symbol.species]: C };
+            var result = "aba".split(re);
+        "#}),
+        TestAction::run_harness(),
+        TestAction::assert(r#"arrayEquals(result, ["aba"])"#),
+        TestAction::assert(r#"arrayEquals(log, ["get", "trap", "get", "trap", "get", "trap"])"#),
+    ]);
+}
+
+#[test]
+fn split_proxy_get_own_property_descriptor_cannot_select_builtin_exec() {
+    // Returning the real `%RegExp.prototype.exec%` from `getOwnPropertyDescriptor`
+    // must not enable the fast path. The `get` trap's function is the one `@@split` calls.
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var log = [];
+            var builtinExec = RegExp.prototype.exec;
+            var proto = new Proxy(RegExp.prototype, {
+                getOwnPropertyDescriptor(target, prop) {
+                    if (prop === "exec") {
+                        log.push("gopd");
+                        return {
+                            value: builtinExec,
+                            writable: true,
+                            enumerable: false,
+                            configurable: true
+                        };
+                    }
+                    return Reflect.getOwnPropertyDescriptor(target, prop);
+                },
+                get(target, prop, receiver) {
+                    if (prop === "exec") {
+                        log.push("get");
+                        return function() {
+                            log.push("trap");
+                            return null;
+                        };
+                    }
+                    return Reflect.get(target, prop, receiver);
+                }
+            });
+            function C(pattern, flags) {
+                var re = new RegExp(pattern, flags);
+                Object.setPrototypeOf(re, proto);
+                return re;
+            }
+            var re = /a/;
+            re.constructor = { [Symbol.species]: C };
+            var result = "aba".split(re);
+        "#}),
+        TestAction::run_harness(),
+        TestAction::assert(r#"arrayEquals(result, ["aba"])"#),
+        TestAction::assert(r#"arrayEquals(log, ["get", "trap", "get", "trap", "get", "trap"])"#),
+    ]);
+}
+
+#[test]
+fn split_own_exec_on_species_instance_is_called() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var calls = [];
+            function C(pattern, flags) {
+                var re = new RegExp(pattern, flags);
+                re.exec = function() {
+                    calls.push("own");
+                    return null;
+                };
+                return re;
+            }
+            var re = /a/;
+            re.constructor = { [Symbol.species]: C };
+            var result = "aba".split(re);
+        "#}),
+        TestAction::run_harness(),
+        TestAction::assert(r#"arrayEquals(result, ["aba"])"#),
+        TestAction::assert(r#"arrayEquals(calls, ["own", "own", "own"])"#),
+    ]);
+}
+
+#[test]
+fn split_exec_on_object_prototype_is_called_when_regexp_exec_is_deleted() {
+    // `%RegExp.prototype%` no longer has `exec`, so a custom `exec` further up
+    // the chain is observable and must run.
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var calls = [];
+            var orig = RegExp.prototype.exec;
+            delete RegExp.prototype.exec;
+            Object.prototype.exec = function() {
+                calls.push("obj");
+                return null;
+            };
+            var result = "aba".split(/a/);
+            RegExp.prototype.exec = orig;
+            delete Object.prototype.exec;
+        "#}),
+        TestAction::run_harness(),
+        TestAction::assert(r#"arrayEquals(result, ["aba"])"#),
+        TestAction::assert(r#"arrayEquals(calls, ["obj", "obj", "obj"])"#),
+    ]);
+}
+
+#[test]
+fn split_regexp_subclass_matches_builtin_split() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run(indoc! {r#"
+            class R extends RegExp {}
+            var result = "aba".split(new R("a"));
+        "#}),
+        TestAction::assert(r#"arrayEquals(result, ["", "b", ""])"#),
+    ]);
+}
+
+#[test]
 fn split_overridden_exec_is_called_at_every_index() {
     // A user-defined `exec` is observable, so @@split must take the spec path
     // and call it at every index instead of searching forward once per piece.

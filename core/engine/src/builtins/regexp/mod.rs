@@ -2060,8 +2060,9 @@ impl RegExp {
 
     /// Returns true when `RegExp.prototype[@@split]` can skip the per-index `exec` loop.
     ///
-    /// The loop is unobservable if `splitter` is a built-in `RegExp` and `Get(splitter, "exec")`
-    /// would resolve to the `%RegExp.prototype.exec%` data property with no accessor on the way.
+    /// The loop is unobservable when `splitter` is a built-in `RegExp`, `lastIndex` is a
+    /// writable data property, and `Get(splitter, "exec")` resolves to the
+    /// `%RegExp.prototype.exec%` data property on `%RegExp.prototype%` itself.
     fn can_use_split_fast_path(splitter: &JsObject, context: &mut Context) -> JsResult<bool> {
         if !splitter.is::<RegExp>() {
             return Ok(false);
@@ -2084,25 +2085,37 @@ impl RegExp {
         ))
     }
 
-    /// Walks the prototype chain looking for `exec` without invoking getters.
-    fn exec_is_builtin_intrinsic(obj: &JsObject, context: &mut Context) -> JsResult<bool> {
-        let intrinsic: JsFunction = context.intrinsics().objects().regexp_prototype_exec();
+    /// `Get(splitter, "exec")` is the intrinsic only when `splitter` has no own
+    /// `exec`, its `[[Prototype]]` is `%RegExp.prototype%`, and that object still
+    /// has the intrinsic as an own data property.
+    fn exec_is_builtin_intrinsic(splitter: &JsObject, context: &mut Context) -> JsResult<bool> {
         let key = PropertyKey::from(js_string!("exec"));
-        let mut current = Some(obj.clone());
-        while let Some(object) = current {
-            let desc = object
-                .__get_own_property__(&key, &mut InternalMethodPropertyContext::new(context))?;
-            if let Some(desc) = desc {
-                return Ok(match desc {
-                    CompletePropertyDescriptor::Data { value, .. } => value
-                        .as_object()
-                        .is_some_and(|value| JsObject::equals(&value, &intrinsic)),
-                    CompletePropertyDescriptor::Accessor { .. } => false,
-                });
-            }
-            current = object.prototype();
+        // `splitter` is a `RegExp`, so this `[[GetOwnProperty]]` is ordinary.
+        let own = splitter
+            .__get_own_property__(&key, &mut InternalMethodPropertyContext::new(context))?;
+        if own.is_some() {
+            return Ok(false);
         }
-        Ok(false)
+
+        // Read the `[[Prototype]]` slot. This is not `[[GetPrototypeOf]]`.
+        let Some(proto) = splitter.prototype() else {
+            return Ok(false);
+        };
+        let regexp_prototype = context.intrinsics().constructors().regexp().prototype();
+        if !JsObject::equals(&proto, &regexp_prototype) {
+            return Ok(false);
+        }
+
+        // `%RegExp.prototype%` uses ordinary internal methods, so this is not a trap.
+        let intrinsic: JsFunction = context.intrinsics().objects().regexp_prototype_exec();
+        let desc = regexp_prototype
+            .__get_own_property__(&key, &mut InternalMethodPropertyContext::new(context))?;
+        Ok(match desc {
+            Some(CompletePropertyDescriptor::Data { value, .. }) => value
+                .as_object()
+                .is_some_and(|value| JsObject::equals(&value, &intrinsic)),
+            _ => false,
+        })
     }
 
     /// Searches `input` for the next match of `matcher` starting at `from`.
