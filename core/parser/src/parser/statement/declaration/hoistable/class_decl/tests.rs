@@ -17,6 +17,11 @@ use boa_interner::Interner;
 use boa_macros::utf16;
 use indoc::indoc;
 
+const EMPTY_LINEAR_SPAN: boa_ast::LinearSpan = boa_ast::LinearSpan::new(
+    boa_ast::LinearPosition::new(0),
+    boa_ast::LinearPosition::new(0),
+);
+
 #[test]
 fn check_async_ordinary_method() {
     let interner = &mut Interner::default();
@@ -51,6 +56,7 @@ fn check_async_ordinary_method() {
                 None,
                 None,
                 elements.into(),
+                EMPTY_LINEAR_SPAN,
             )
             .into(),
         )
@@ -88,6 +94,7 @@ fn check_async_field_initialization() {
                 None,
                 None,
                 elements.into(),
+                EMPTY_LINEAR_SPAN,
             )))
             .into(),
         ],
@@ -123,6 +130,7 @@ fn check_async_field() {
                 None,
                 None,
                 elements.into(),
+                EMPTY_LINEAR_SPAN,
             )))
             .into(),
         ],
@@ -187,6 +195,7 @@ fn check_new_target_with_property_access() {
         None,
         Some(constructor),
         Box::default(),
+        EMPTY_LINEAR_SPAN,
     );
 
     let instantiation = Expression::New(
@@ -248,6 +257,7 @@ fn check_non_reserved_keyword_as_identifier() {
                 None,
                 None,
                 vec![].into(),
+                EMPTY_LINEAR_SPAN,
             )
             .into(),
         )

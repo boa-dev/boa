@@ -29,6 +29,8 @@ pub struct ClassDeclaration {
     pub(crate) constructor: Option<FunctionExpression>,
     pub(crate) elements: Box<[ClassElement]>,
 
+    linear_span: LinearSpanIgnoreEq,
+
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) name_scope: Scope,
 }
@@ -42,12 +44,14 @@ impl ClassDeclaration {
         super_ref: Option<Expression>,
         constructor: Option<FunctionExpression>,
         elements: Box<[ClassElement]>,
+        linear_span: LinearSpan,
     ) -> Self {
         Self {
             name,
             super_ref,
             constructor,
             elements,
+            linear_span: linear_span.into(),
             name_scope: Scope::default(),
         }
     }
@@ -57,6 +61,13 @@ impl ClassDeclaration {
     #[must_use]
     pub const fn name(&self) -> Identifier {
         self.name
+    }
+
+    /// Gets the linear span of the class declaration in the source text.
+    #[inline]
+    #[must_use]
+    pub const fn linear_span(&self) -> LinearSpan {
+        self.linear_span.0
     }
 
     /// Returns the super class ref of the class declaration.
@@ -176,6 +187,7 @@ pub struct ClassExpression {
     pub(crate) elements: Box<[ClassElement]>,
 
     span: Span,
+    linear_span: LinearSpanIgnoreEq,
 
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) name_scope: Option<Scope>,
@@ -192,6 +204,7 @@ impl ClassExpression {
         elements: Box<[ClassElement]>,
         has_binding_identifier: bool,
         span: Span,
+        linear_span: LinearSpan,
     ) -> Self {
         let name_scope = if has_binding_identifier {
             Some(Scope::default())
@@ -204,6 +217,7 @@ impl ClassExpression {
             constructor,
             elements,
             span,
+            linear_span: linear_span.into(),
             name_scope,
         }
     }
@@ -213,6 +227,13 @@ impl ClassExpression {
     #[must_use]
     pub const fn name(&self) -> Option<Identifier> {
         self.name
+    }
+
+    /// Gets the linear span of the class expression in the source text.
+    #[inline]
+    #[must_use]
+    pub const fn linear_span(&self) -> LinearSpan {
+        self.linear_span.0
     }
 
     /// Returns the super class ref of the class expression.
