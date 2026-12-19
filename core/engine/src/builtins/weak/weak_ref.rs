@@ -10,8 +10,15 @@ use crate::{
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
-    symbol::JsSymbol,
+    symbol::{JsSymbol, WeakJsSymbol},
+    value::WeakKey,
 };
+
+#[derive(Clone, Trace, Finalize)]
+pub(crate) enum WeakRefTarget {
+    Object(WeakGc<ErasedVTableObject>),
+    Symbol(WeakJsSymbol),
+}
 
 /// Boa's implementation of ECMAScript's `WeakRef` builtin object.
 ///
@@ -24,7 +31,7 @@ use crate::{
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-weak-ref-objects
 #[derive(Clone, Trace, Finalize, JsData)]
-pub(crate) struct WeakRef(pub(crate) WeakGc<ErasedVTableObject>);
+pub(crate) struct WeakRef(pub(crate) WeakRefTarget);
 
 impl IntrinsicObject for WeakRef {
     fn get(intrinsics: &Intrinsics) -> JsObject {
@@ -73,13 +80,26 @@ impl BuiltInConstructor for WeakRef {
                 .into());
         }
 
-        // 2. If target is not an Object, throw a TypeError exception.
-        let target = args.first().and_then(JsValue::as_object).ok_or_else(|| {
-            JsNativeError::typ().with_message(format!(
-                "WeakRef: expected target argument of type `object`, got target of type `{}`",
-                args.get_or_undefined(0).type_of()
-            ))
-        })?;
+        // 2. If CanBeHeldWeakly(target) is false, throw a TypeError exception.
+        let target_val = args.get_or_undefined(0);
+        let (weak_target, kept_val) = match target_val.as_weak_key() {
+            Some(WeakKey::Object(obj)) => {
+                let weak = WeakRefTarget::Object(WeakGc::new(obj.inner()));
+                (weak, JsValue::from(obj))
+            }
+            Some(WeakKey::Symbol(sym)) => {
+                let weak = WeakRefTarget::Symbol(sym.downgrade());
+                (weak, JsValue::from(sym))
+            }
+            None => {
+                return Err(JsNativeError::typ()
+                    .with_message(format!(
+                        "WeakRef: target must be an object or unregistered symbol, got `{}`",
+                        target_val.type_of()
+                    ))
+                    .into());
+            }
+        };
 
         // 3. Let weakRef be ? OrdinaryCreateFromConstructor(NewTarget, "%WeakRef.prototype%", « [[WeakRefTarget]] »).
         // 5. Set weakRef.[[WeakRefTarget]] to target.
@@ -88,11 +108,11 @@ impl BuiltInConstructor for WeakRef {
         let weak_ref = JsObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
-            WeakRef(WeakGc::new(target.inner())),
+            WeakRef(weak_target),
         );
 
         // 4. Perform AddToKeptObjects(target).
-        context.kept_alive.push(target.clone());
+        context.kept_alive.push(kept_val);
 
         // 6. Return weakRef.
         Ok(weak_ref.into())
@@ -117,14 +137,16 @@ impl WeakRef {
         // https://tc39.es/ecma262/multipage/managing-memory.html#sec-weakrefderef
         // 1. Let target be weakRef.[[WeakRefTarget]].
         // 2. If target is not empty, then
-        if let Some(object) = weak_ref.borrow().data().0.upgrade() {
-            let object = JsObject::from(object);
-
+        let upgraded = match &weak_ref.borrow().data().0 {
+            WeakRefTarget::Object(weak) => weak.upgrade().map(|o| JsValue::from(JsObject::from(o))),
+            WeakRefTarget::Symbol(weak) => weak.upgrade().map(JsValue::from),
+        };
+        if let Some(target) = upgraded {
             // a. Perform AddToKeptObjects(target).
-            context.kept_alive.push(object.clone());
+            context.kept_alive.push(target.clone());
 
             // b. Return target.
-            Ok(object.into())
+            Ok(target)
         } else {
             // 3. Return undefined.
             Ok(JsValue::undefined())
@@ -175,33 +197,55 @@ mod tests {
             TestAction::assert_native_error(
                 "new WeakRef(42)",
                 JsNativeErrorKind::Type,
-                "WeakRef: expected target argument of type `object`, got target of type `number`",
+                "WeakRef: target must be an object or unregistered symbol, got `number`",
             ),
             TestAction::assert_native_error(
                 "new WeakRef('str')",
                 JsNativeErrorKind::Type,
-                "WeakRef: expected target argument of type `object`, got target of type `string`",
+                "WeakRef: target must be an object or unregistered symbol, got `string`",
             ),
             TestAction::assert_native_error(
                 "new WeakRef(true)",
                 JsNativeErrorKind::Type,
-                "WeakRef: expected target argument of type `object`, got target of type `boolean`",
+                "WeakRef: target must be an object or unregistered symbol, got `boolean`",
             ),
             TestAction::assert_native_error(
                 "new WeakRef(null)",
                 JsNativeErrorKind::Type,
-                "WeakRef: expected target argument of type `object`, got target of type `object`",
+                "WeakRef: target must be an object or unregistered symbol, got `object`",
             ),
             TestAction::assert_native_error(
                 "new WeakRef(undefined)",
                 JsNativeErrorKind::Type,
-                "WeakRef: expected target argument of type `object`, got target of type `undefined`",
+                "WeakRef: target must be an object or unregistered symbol, got `undefined`",
             ),
             TestAction::assert_native_error(
-                "new WeakRef(Symbol())",
+                "new WeakRef(Symbol.for('global'))",
                 JsNativeErrorKind::Type,
-                "WeakRef: expected target argument of type `object`, got target of type `symbol`",
+                "WeakRef: target must be an object or unregistered symbol, got `symbol`",
             ),
+        ]);
+    }
+
+    #[test]
+    fn weak_ref_symbol_target() {
+        run_test_actions([
+            TestAction::assert_with_op(
+                indoc! {r#"
+                    var ptr;
+                    {
+                        let sym = Symbol('local');
+                        ptr = new WeakRef(sym);
+                    }
+                    ptr.deref()
+                "#},
+                |v, _| v.is_symbol(),
+            ),
+            TestAction::inspect_context(|context| {
+                context.clear_kept_objects();
+                boa_gc::force_collect();
+            }),
+            TestAction::assert_eq("ptr.deref()", JsValue::undefined()),
         ]);
     }
 
