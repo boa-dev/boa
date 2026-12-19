@@ -7,8 +7,12 @@
 //!
 //! [spec]: https://tc39.es/ecma402/#datetimeformat-objects
 
+#[cfg(feature = "temporal")]
+use std::cell::OnceCell;
 use std::fmt;
 
+#[cfg(feature = "temporal")]
+use crate::builtins::temporal::PlainDate;
 use crate::{
     Context, JsArgs, JsData, JsExpect, JsResult, JsString, JsValue, NativeFunction,
     builtins::{
@@ -41,6 +45,8 @@ use crate::{
 
 use boa_gc::{Finalize, Trace};
 use icu_calendar::{Iso, preferences::CalendarAlgorithm};
+#[cfg(feature = "temporal")]
+use icu_datetime::fieldsets::enums::CompositeDateTimeFieldSet;
 use icu_datetime::{
     DateTimeFormatter, DateTimeFormatterPreferences, FormattedDateTime,
     fieldsets::{builder::FieldSetBuilder, enums::CompositeFieldSet},
@@ -96,6 +102,8 @@ pub(crate) struct DateTimeFormat {
     time_zone: FormatTimeZone,
     fieldset: CompositeFieldSet,
     formatter: DateTimeFormatter<CompositeFieldSet>,
+    #[cfg(feature = "temporal")]
+    plain_date_formatter: OnceCell<Box<DateTimeFormatter<CompositeDateTimeFieldSet>>>,
     // TODO: feature request for ICU4X to expose the inner DateTimeFormatter
     range_formatter: DateRangeFormatter<CompositeFieldSet>,
     bound_format: Option<JsFunction>,
@@ -274,6 +282,14 @@ impl DateTimeFormat {
                         // 1. Let dtf be F.[[DateTimeFormat]].
                         // 2. Assert: dtf is an Object and dtf has an [[InitializedDateTimeFormat]] internal slot.
                         let date = args.get_or_undefined(0);
+                        #[cfg(feature = "temporal")]
+                        if let Some(obj) = date.as_object()
+                            && let Some(plain_date) = obj.downcast_ref::<PlainDate>()
+                        {
+                            let dtf = dtf.borrow();
+                            let formatted = dtf.data().format_plain_date(&plain_date, context)?;
+                            return Ok(JsString::from(formatted.to_string()).into());
+                        }
                         // 3. If date is not provided or is undefined, then
                         let x = if date.is_undefined() {
                             // NOTE (nekevss) i64 should be sufficient for a millisecond
@@ -315,6 +331,14 @@ impl DateTimeFormat {
         // 2. Perform ? RequireInternalSlot(dtf, [[InitializedDateTimeFormat]]).
         let dtf = this.require_internal_slot::<Self>()?;
         let date = args.get_or_undefined(0);
+        #[cfg(feature = "temporal")]
+        if let Some(obj) = date.as_object()
+            && let Some(plain_date) = obj.downcast_ref::<PlainDate>()
+        {
+            let dtf = dtf.borrow();
+            let formatted = dtf.data().format_plain_date(&plain_date, context)?;
+            return formatted_date_time_to_parts(&formatted, context).map(JsValue::from);
+        }
         // 3. If date is undefined, then
         let x = if date.is_undefined() {
             // a. Let x be ! Call(%Date.now%, undefined).
@@ -327,6 +351,59 @@ impl DateTimeFormat {
         };
         // 5. Return ? FormatDateTimeToParts(dtf, x).
         format_date_time_to_parts(dtf.borrow().data(), x, context).map(JsValue::from)
+    }
+
+    /// Formats a `Temporal.PlainDate` per `HandleDateTimeTemporalDate` using noon UTC
+    /// to avoid time zone shifting, `TimeClip`, and `CONSTRUCTOR_YEAR_RANGE` limits.
+    #[cfg(feature = "temporal")]
+    fn format_plain_date(
+        &self,
+        date: &PlainDate,
+        context: &Context,
+    ) -> JsResult<FormattedDateTime<'_>> {
+        let calendar = date.inner.calendar().identifier();
+        if calendar != "iso8601"
+            && self
+                .calendar_algorithm
+                .as_ref()
+                .map(CalendarAlgorithm::as_str)
+                != Some(calendar)
+        {
+            return Err(js_error!(RangeError: "calendar is incompatible with DateTimeFormat"));
+        }
+
+        let formatter = if let Some(formatter) = self.plain_date_formatter.get() {
+            formatter
+        } else {
+            let mut fields = self.formatter.to_field_set_builder();
+            if fields.date_fields.is_none() {
+                return Err(
+                    js_error!(TypeError: "date format has no fields in common with PlainDate"),
+                );
+            }
+            fields.time_precision = None;
+            fields.zone_style = None;
+            let fieldset = fields
+                .build_composite_datetime()
+                .map_err(|e| JsNativeError::range().with_message(e.to_string()))?;
+            let formatter = DateTimeFormatter::try_new_with_buffer_provider(
+                context.intl_provider().erased_provider(),
+                self.locale.clone().into(),
+                fieldset,
+            )
+            .map_err(|e| js_error!(RangeError: "failed to load date formatter: {}", e))?;
+            self.plain_date_formatter
+                .get_or_init(|| Box::new(formatter))
+        };
+
+        let millis = date.inner.epoch_ns_for_utc().as_i128() / 1_000_000;
+        let input = ZonedDateTime::from_epoch_milliseconds_and_utc_offset(
+            i64::try_from(millis)
+                .ok()
+                .js_expect("PlainDate milliseconds fit in i64")?,
+            UtcOffset::zero(),
+        );
+        Ok(formatter.format(&input))
     }
 
     // [`Intl.DateTimeFormat.prototype.formatRange ( startDate, endDate )`][spec]
@@ -897,6 +974,8 @@ pub(crate) fn create_date_time_format(
         time_zone,
         fieldset,
         formatter,
+        #[cfg(feature = "temporal")]
+        plain_date_formatter: OnceCell::new(),
         range_formatter,
         bound_format: None,
         resolved_options: None,
@@ -924,6 +1003,15 @@ pub(crate) fn format_date_time(
 pub(crate) fn format_date_time_to_parts(
     dtf: &DateTimeFormat,
     timestamp: f64,
+    context: &mut Context,
+) -> JsResult<JsArray> {
+    // 1. Let parts be ? PartitionDateTimePattern(dateTimeFormat, x).
+    let parts = partition_date_time_pattern(dtf, timestamp, context)?;
+    formatted_date_time_to_parts(&parts, context)
+}
+
+fn formatted_date_time_to_parts(
+    parts: &FormattedDateTime<'_>,
     context: &mut Context,
 ) -> JsResult<JsArray> {
     #[derive(Debug, Clone)]
@@ -956,9 +1044,6 @@ pub(crate) fn format_date_time_to_parts(
             Ok(())
         }
     }
-
-    // 1. Let parts be ? PartitionDateTimePattern(dateTimeFormat, x).
-    let parts = partition_date_time_pattern(dtf, timestamp, context)?;
 
     let mut collector = PartsCollector(Vec::new());
     parts
