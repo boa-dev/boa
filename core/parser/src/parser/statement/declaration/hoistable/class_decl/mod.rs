@@ -75,9 +75,9 @@ where
     type Output = ClassDeclarationNode;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
-        let span = cursor
-            .expect((Keyword::Class, false), "class declaration", interner)?
-            .span();
+        let class_token = cursor.expect((Keyword::Class, false), "class declaration", interner)?;
+        let span = class_token.span();
+        let start_linear_span = class_token.linear_span();
         let strict = cursor.strict();
         cursor.set_strict(true);
 
@@ -111,6 +111,7 @@ where
             super_ref,
             constructor,
             elements.into_boxed_slice(),
+            start_linear_span.union(cursor.linear_pos()),
         ))
     }
 }

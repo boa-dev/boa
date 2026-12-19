@@ -443,6 +443,48 @@ fn test_static_to_string() {
     assert_helper(&code, expected);
 }
 
+#[test]
+fn test_class_to_string() {
+    let declaration = "class A { m() { return 1 } }";
+    let expression = "class { }";
+    let derived = "class /* a */ B /* b */ extends /* c */ A /* d */ { constructor() { super() } }";
+    let inner = "class C { static s() {} }";
+    let code = format!(
+        "
+        {declaration}
+        const E = {expression};
+        {derived}
+        function f() {{ return {inner} }}
+        const ret = {{
+            a: A.toString(),
+            b: E.toString(),
+            c: B.toString(),
+            d: f().toString(),
+            e: f().s.toString(),
+        }};
+        ret
+        "
+    );
+
+    #[derive(Debug, TryFromJs, PartialEq, Eq)]
+    struct Expected {
+        a: String,
+        b: String,
+        c: String,
+        d: String,
+        e: String,
+    }
+    let expected = Expected {
+        a: declaration.into(),
+        b: expression.into(),
+        c: derived.into(),
+        d: inner.into(),
+        e: "s() {}".into(),
+    };
+
+    assert_helper(&code, expected);
+}
+
 #[derive(Debug, TryFromJs, PartialEq, Eq)]
 struct ExpectedOne {
     a: String,
