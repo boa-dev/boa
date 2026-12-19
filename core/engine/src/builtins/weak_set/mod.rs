@@ -9,7 +9,10 @@
 
 use crate::{
     Context, JsArgs, JsResult, JsString, JsValue,
-    builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
+    builtins::{
+        BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
+        weak_map::SymbolWeakMap,
+    },
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     js_error, js_string,
     object::{ErasedVTableObject, JsObject, internal_methods::get_prototype_from_constructor},
@@ -17,6 +20,7 @@ use crate::{
     realm::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
+    value::WeakKey,
 };
 use boa_gc::{Finalize, Trace};
 use boa_macros::JsData;
@@ -25,8 +29,11 @@ use super::iterable::IteratorHint;
 
 pub(crate) type NativeWeakSet = boa_gc::WeakMap<ErasedVTableObject, ()>;
 
-#[derive(Trace, Finalize, JsData)]
-pub(crate) struct WeakSet(pub(crate) NativeWeakSet);
+#[derive(Default, Trace, Finalize, JsData)]
+pub(crate) struct WeakSet {
+    pub(crate) objects: NativeWeakSet,
+    pub(crate) symbols: SymbolWeakMap<()>,
+}
 
 impl IntrinsicObject for WeakSet {
     fn get(intrinsics: &Intrinsics) -> JsObject {
@@ -87,7 +94,7 @@ impl BuiltInConstructor for WeakSet {
         let weak_set = JsObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
-            WeakSet(NativeWeakSet::new()),
+            WeakSet::default(),
         )
         .upcast();
 
@@ -150,25 +157,26 @@ impl WeakSet {
                     "WeakSet.prototype.add: expected 'this' to be a WeakSet object")
             })?;
 
-        // 3. If Type(value) is not Object, throw a TypeError exception.
+        // 3. If CanBeHeldWeakly(value) is false, throw a TypeError exception.
         let value = args.get_or_undefined(0);
-        let Some(value) = value.as_object() else {
-            return Err(js_error!(TypeError:
-                "WeakSet.add: expected target argument of type `object`, got target of type `{}`",
-                value.type_of()
-            ));
-        };
-
-        // 4. Let entries be the List that is S.[[WeakSetData]].
-        // 5. For each element e of entries, do
-        if set.0.contains_key(value.inner()) {
-            // a. If e is not empty and SameValue(e, value) is true, then
-            // i. Return S.
-            return Ok(this.clone());
+        match value.as_weak_key() {
+            Some(WeakKey::Object(obj)) => {
+                if !set.objects.contains_key(obj.inner()) {
+                    set.objects.insert(obj.inner(), ());
+                }
+            }
+            Some(WeakKey::Symbol(sym)) => {
+                if !set.symbols.contains_key(&sym) {
+                    set.symbols.insert(&sym, ());
+                }
+            }
+            None => {
+                return Err(js_error!(TypeError:
+                    "WeakSet.add: value must be an object or unregistered symbol, got `{}`",
+                    value.type_of()
+                ));
+            }
         }
-
-        // 6. Append value as the last element of entries.
-        set.0.insert(value.inner(), ());
 
         // 7. Return S.
         Ok(this.clone())
@@ -201,19 +209,13 @@ impl WeakSet {
                 )
             })?;
 
-        // 3. If Type(value) is not Object, return false.
-        let value = args.get_or_undefined(0);
-        let Some(value) = value.as_object() else {
-            return Ok(false.into());
+        // 3. If CanBeHeldWeakly(value) is false, return false.
+        let removed = match args.get_or_undefined(0).as_weak_key() {
+            Some(WeakKey::Object(obj)) => set.objects.remove(obj.inner()),
+            Some(WeakKey::Symbol(sym)) => set.symbols.remove(&sym),
+            None => false,
         };
-
-        // 4. Let entries be the List that is S.[[WeakSetData]].
-        // 5. For each element e of entries, do
-        // a. If e is not empty and SameValue(e, value) is true, then
-        // i. Replace the element of entries whose value is e with an element whose value is empty.
-        // ii. Return true.
-        // 6. Return false.
-        Ok(set.0.remove(value.inner()).into())
+        Ok(removed.into())
     }
 
     /// `WeakSet.prototype.has( value )`
@@ -235,17 +237,15 @@ impl WeakSet {
         // 2. Perform ? RequireInternalSlot(S, [[WeakSetData]]).
         let set = this.require_internal_slot::<Self>()?;
 
-        // 3. Let entries be the List that is S.[[WeakSetData]].
-        // 4. If Type(value) is not Object, return false.
-        let value = args.get_or_undefined(0);
-        let Some(value) = value.as_object() else {
-            return Ok(false.into());
+        // 3. If CanBeHeldWeakly(value) is false, return false.
+        let set_ref = set.borrow();
+        let data = set_ref.data();
+        let has = match args.get_or_undefined(0).as_weak_key() {
+            Some(WeakKey::Object(obj)) => data.objects.contains_key(obj.inner()),
+            Some(WeakKey::Symbol(sym)) => data.symbols.contains_key(&sym),
+            None => false,
         };
-
-        // 5. For each element e of entries, do
-        // a. If e is not empty and SameValue(e, value) is true, return true.
-        // 6. Return false.
-        Ok(set.borrow().data().0.contains_key(value.inner()).into())
+        Ok(has.into())
     }
 }
 
