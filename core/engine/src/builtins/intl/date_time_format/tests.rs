@@ -68,6 +68,50 @@ fn dtf_basic() {
 
 #[cfg(feature = "intl_bundled")]
 #[test]
+fn hour_cycle_options() {
+    run_test_actions([
+        TestAction::run(indoc! {"
+            const date = new Date('2020-01-02T13:05:00Z');
+            const make = (options, locale = 'en-US') => new Intl.DateTimeFormat(locale, {
+                hour: 'numeric', timeZone: 'UTC', ...options,
+            });
+            const hour = (formatter, value) => Number(formatter.formatToParts(value)
+                .find(part => part.type === 'hour').value);
+            const byHour12 = make({ hour12: false });
+            const byCycle = make({ hourCycle: 'h23' });
+            const precedence = make({ hour12: false, hourCycle: 'h12' }, 'en-US-u-hc-h12');
+            const twelve = make({ hour12: true, hourCycle: 'h23' });
+            const zeroBased = make({ hourCycle: 'h11' });
+            const oneBased = make({ hourCycle: 'h12' });
+            const midnight = new Date('2020-01-02T00:00:00Z');
+            const later = new Date('2020-01-02T15:00:00Z');
+            const style = new Intl.DateTimeFormat('en-US', {
+                timeStyle: 'short', hour12: false, timeZone: 'UTC',
+            });
+        "}),
+        TestAction::assert("byHour12.resolvedOptions().hourCycle === 'h23'"),
+        TestAction::assert_eq("byHour12.resolvedOptions().hour12", false),
+        TestAction::assert_eq("hour(byHour12, date)", 13),
+        TestAction::assert("byCycle.resolvedOptions().hourCycle === 'h23'"),
+        TestAction::assert_eq("hour(byCycle, date)", 13),
+        TestAction::assert("precedence.resolvedOptions().hourCycle === 'h23'"),
+        TestAction::assert("precedence.resolvedOptions().locale === 'en-US'"),
+        TestAction::assert_eq("hour(precedence, date)", 13),
+        TestAction::assert("twelve.resolvedOptions().hourCycle === 'h12'"),
+        TestAction::assert_eq("hour(twelve, date)", 1),
+        TestAction::assert_eq("hour(zeroBased, midnight)", 0),
+        TestAction::assert_eq("hour(oneBased, midnight)", 12),
+        TestAction::assert("style.resolvedOptions().hourCycle === 'h23'"),
+        TestAction::assert("!style.format(date).includes('PM')"),
+        TestAction::assert("!byCycle.formatRange(date, later).includes('PM')"),
+        TestAction::assert(
+            "new Intl.DateTimeFormat('en-US', { year: 'numeric' }).resolvedOptions().hourCycle === undefined",
+        ),
+    ]);
+}
+
+#[cfg(feature = "intl_bundled")]
+#[test]
 fn date_to_locale_string() {
     run_test_actions([
         TestAction::run(indoc! {"

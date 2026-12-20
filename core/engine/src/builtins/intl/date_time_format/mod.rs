@@ -46,11 +46,15 @@ use icu_datetime::{
     fieldsets::{builder::FieldSetBuilder, enums::CompositeFieldSet},
     input::{Date, DateTime, Time, TimeZone, UtcOffset},
     preferences::HourCycle as IcuHourCycle,
+    provider::fields::components,
     range::{DateRangeFormatter, FormattedDateRange},
 };
 use icu_decimal::preferences::NumberingSystem;
 use icu_decimal::provider::DecimalSymbolsV1;
-use icu_locale::{Locale, extensions::unicode::Value};
+use icu_locale::{
+    Locale,
+    extensions::unicode::{Value, key},
+};
 use icu_time::{
     TimeZoneInfo, ZonedDateTime,
     zone::{
@@ -663,7 +667,7 @@ pub(crate) fn create_date_time_format(
         context.intl_provider(),
     )?;
 
-    // TODO: The resolved calendar, numbering system, and hour cycle should come from
+    // TODO: The resolved calendar and numbering system should come from
     // the ICU4X locale resolution result, not hardcoded defaults. However, ICU4X does
     // not yet expose getters for these computed values on DateTimeFormatter.
     // This means e.g. `new Intl.DateTimeFormat("ar").resolvedOptions().numberingSystem`
@@ -683,12 +687,6 @@ pub(crate) fn create_date_time_format(
         .ok();
     }
 
-    if intl_options.preferences.hour_cycle.is_none() {
-        intl_options.preferences.hour_cycle = IcuHourCycle::try_from(
-            &Value::try_from_str("h12").expect("'h12' is a valid BCP 47 value"),
-        )
-        .ok();
-    }
     // 5. Set options to optionsResolution.[[Options]].
     // 6. Let r be optionsResolution.[[ResolvedLocale]].
     // 7. Set (deferred) dateTimeFormat.[[Locale]] to r.[[Locale]].
@@ -697,7 +695,6 @@ pub(crate) fn create_date_time_format(
     // 10. Set (deferred) dateTimeFormat.[[NumberingSystem]] to r.[[nu]].
     // 11. Let (deferred) resolvedLocaleData be r.[[LocaleData]].
 
-    // TODO: Handle hour12 and hc
     // 12. If hour12 is true, then
     // a. Let hc be resolvedLocaleData.[[hourCycle12]].
     // 13. Else if hour12 is false, then
@@ -706,6 +703,14 @@ pub(crate) fn create_date_time_format(
     // a. Assert: hour12 is undefined.
     // b. Let hc be r.[[hc]].
     // c. If hc is null, set hc to resolvedLocaleData.[[hourCycle]].
+    if let Some(hour_12) = hour_12 {
+        // Let ICU select the locale's preferred cycle within the requested clock.
+        intl_options.preferences.hour_cycle = Some(if hour_12 {
+            IcuHourCycle::Clock12
+        } else {
+            IcuHourCycle::Clock24
+        });
+    }
 
     // 15. Let timeZone be ? Get(options, "timeZone").
     let time_zone = options.get(js_string!("timeZone"), context)?;
@@ -769,7 +774,7 @@ pub(crate) fn create_date_time_format(
     //         d. Set formatOptions.[[<prop>]] to value.
     //         e. If value is not undefined, then
     //                i. Set hasExplicitFormatComponents to true.
-    let mut format_options = FormatOptions::try_init(&options, preferences.hour_cycle, context)?;
+    let mut format_options = FormatOptions::try_init(&options, context)?;
 
     // TODO: how should formatMatcher be used?
     // 25. Let formatMatcher be ? GetOption(options, "formatMatcher", string, « "basic", "best fit" », "best fit").
@@ -872,25 +877,27 @@ pub(crate) fn create_date_time_format(
     // 33. If bestFormat has a field [[hour]], then
     // a. Set dateTimeFormat.[[HourCycle]] to hc.
     // 34. Return dateTimeFormat.
+    let mut formatter_preferences = DateTimeFormatterPreferences::from(&resolved_locale);
+    formatter_preferences.hour_cycle = intl_options.preferences.hour_cycle;
     let formatter = DateTimeFormatter::try_new_with_buffer_provider(
         context.intl_provider().erased_provider(),
-        resolved_locale.clone().into(),
+        formatter_preferences,
         fieldset,
     )
     .map_err(|e| js_error!(RangeError: "failed to load formatter: {}", e))?;
 
     let range_formatter = DateRangeFormatter::try_new_with_buffer_provider(
         context.intl_provider().erased_provider(),
-        resolved_locale.clone().into(),
+        formatter_preferences,
         fieldset,
     )
     .map_err(|e| js_error!(RangeError: "failed to load formatter: {}", e))?;
 
-    Ok(DateTimeFormat {
+    let mut result = DateTimeFormat {
         locale: resolved_locale,
         calendar_algorithm: intl_options.preferences.calendar_algorithm,
         numbering_system: intl_options.preferences.numbering_system,
-        hour_cycle: intl_options.preferences.hour_cycle,
+        hour_cycle: None,
         date_style,
         time_style,
         fractional_second_digits: format_options.fractional_second_digits(),
@@ -900,7 +907,18 @@ pub(crate) fn create_date_time_format(
         range_formatter,
         bound_format: None,
         resolved_options: None,
-    })
+    };
+    // The locale's default cycle is selected by ICU when no override is present.
+    // Read the actual pattern so resolvedOptions also reflects date-only formats.
+    let sample = to_local_time(&result, 0, context)?;
+    let pattern = result.formatter.format(&sample).pattern();
+    result.hour_cycle = components::Bag::from(&pattern).hour_cycle;
+    if hour_12.is_some()
+        && DateTimeFormatterPreferences::from(&result.locale).hour_cycle != result.hour_cycle
+    {
+        result.locale.extensions.unicode.keywords.remove(key!("hc"));
+    }
+    Ok(result)
 }
 
 /// [`FormatDateTime ( dateTimeFormat, x )`][spec]
