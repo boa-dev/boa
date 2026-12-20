@@ -40,7 +40,9 @@ use crate::{
 };
 
 use boa_gc::{Finalize, Trace};
-use icu_calendar::{Iso, preferences::CalendarAlgorithm};
+use icu_calendar::{
+    Iso, options::DateFromFieldsOptions, preferences::CalendarAlgorithm, types::DateFields,
+};
 use icu_datetime::{
     DateTimeFormatter, DateTimeFormatterPreferences, FormattedDateTime,
     fieldsets::{builder::FieldSetBuilder, enums::CompositeFieldSet},
@@ -564,8 +566,15 @@ impl ToLocalTime {
     }
 
     pub(crate) fn to_formattable_datetime(&self) -> JsResult<DateTime<Iso>> {
+        // Use `try_from_fields` instead of `try_new_iso` because `try_new_iso` rejects years
+        // outside `-9999..=9999`, whereas ECMAScript `TimeClip` spans ~`-271821..=275760`.
+        let mut date_fields = DateFields::default();
+        date_fields.extended_year = Some(self.year);
+        date_fields.ordinal_month = Some(self.month);
+        date_fields.day = Some(self.day);
+
         Ok(DateTime {
-            date: Date::try_new_iso(self.year, self.month, self.day)
+            date: Date::try_from_fields(date_fields, DateFromFieldsOptions::default(), Iso)
                 .ok()
                 .js_expect("TimeClip ensures valid range.")?,
             time: Time::try_new(self.hour, self.minute, self.second, self.subsecond)
