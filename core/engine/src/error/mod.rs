@@ -531,7 +531,9 @@ impl JsError {
     ///
     /// Only the elements that exist in `errors` are converted, in index order. The
     /// holes of a sparse array are skipped, so the cost of the conversion follows the
-    /// number of stored elements and not the declared `length`.
+    /// number of stored elements and not the declared `length`. The indices are
+    /// collected before any element is read, so an element added by a getter while
+    /// the conversion runs is not converted.
     ///
     /// # Note 2
     ///

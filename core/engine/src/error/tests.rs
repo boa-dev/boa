@@ -301,3 +301,25 @@ fn try_native_aggregate_getter_error_reports_the_index() {
         TryNativeError::InvalidErrorsIndex { index: 1, .. }
     ));
 }
+
+#[test]
+fn try_native_aggregate_converts_the_indices_present_before_any_getter_runs() {
+    let mut context = Context::default();
+    let native = try_native_of(
+        &mut context,
+        indoc! {br#"
+            const e = new AggregateError([], "boom");
+            const errors = Array(2);
+            Object.defineProperty(errors, 0, {
+                get() {
+                    this[1] = new Error("b");
+                    return new Error("a");
+                },
+            });
+            e.errors = errors;
+            e
+        "#},
+    )
+    .unwrap();
+    assert_eq!(aggregate_messages(&mut context, &native), ["a"]);
+}
