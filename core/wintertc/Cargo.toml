@@ -16,6 +16,7 @@ boa_gc.workspace = true
 base64.workspace = true
 comfy-table.workspace = true
 rustc-hash = { workspace = true, features = ["std"] }
+url = { workspace = true, optional = true }
 
 [dev-dependencies]
 indoc.workspace = true
@@ -29,6 +30,6 @@ workspace = true
 all-features = true
 
 [features]
-default = []
-url = []
+default = ["url"]
+url = ["dep:url"]
 fetch = []

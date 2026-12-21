@@ -40,6 +40,7 @@ pub mod abort;
 pub mod base64;
 pub mod clone;
 pub mod console;
+pub mod domexception;
 pub mod encoding;
 pub mod events;
 #[cfg(feature = "fetch")]
@@ -73,6 +74,8 @@ pub fn register(
     clone::register(realm.clone(), ctx)?;
     base64::register(realm.clone(), ctx)?;
     abort::register(realm.clone(), ctx)?;
+    events::register(realm.clone(), ctx)?;
+    domexception::register(realm.clone(), ctx)?;
     #[cfg(feature = "url")]
     url::register(realm.clone(), ctx)?;
     #[cfg(feature = "fetch")]
