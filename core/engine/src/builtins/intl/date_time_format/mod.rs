@@ -19,9 +19,7 @@ use crate::{
         },
         intl::{
             Service,
-            date_time_format::options::{
-                FieldStyle, FormatMatcher, FormatOptions, SubsecondDigits,
-            },
+            date_time_format::options::{DayPeriod, Era, FieldStyle, FormatMatcher, FormatOptions},
             locale::{canonicalize_locale_list, filter_locales, resolve_locale},
             options::{IntlOptions, coerce_options_to_object},
         },
@@ -46,6 +44,7 @@ use icu_datetime::{
     fieldsets::{builder::FieldSetBuilder, enums::CompositeFieldSet},
     input::{Date, DateTime, Time, TimeZone, UtcOffset},
     preferences::HourCycle as IcuHourCycle,
+    provider::fields::components,
     range::{DateRangeFormatter, FormattedDateRange},
 };
 use icu_decimal::preferences::NumberingSystem;
@@ -92,7 +91,8 @@ pub(crate) struct DateTimeFormat {
     hour_cycle: Option<IcuHourCycle>,
     date_style: Option<FieldStyle>,
     time_style: Option<FieldStyle>,
-    fractional_second_digits: Option<SubsecondDigits>,
+    era: Option<Era>,
+    day_period: Option<DayPeriod>,
     time_zone: FormatTimeZone,
     fieldset: CompositeFieldSet,
     formatter: DateTimeFormatter<CompositeFieldSet>,
@@ -391,6 +391,82 @@ impl DateTimeFormat {
         filter_locales::<Self>(requested_locales, options, context).map(JsValue::from)
     }
 
+    /// Add the component properties in ECMA-402 table order.
+    fn add_resolved_components(&self, options: &mut ObjectInitializer<'_>) -> JsResult<()> {
+        use components::{Day, Month, Numeric, Text, TimeZoneName, Year};
+
+        // ICU selects widths such as two-digit minutes when matching the pattern.
+        // Use a fixed local date to get its ordinary pattern without consulting
+        // the clock or looking up time zone transitions.
+        let dt = ToLocalTime::from_local_epoch_nanoseconds(0).to_formattable_datetime()?;
+        let pattern = self
+            .formatter
+            .format(&ZonedDateTime {
+                date: dt.date,
+                time: dt.time,
+                zone: self.time_zone.to_time_zone_info().at_date_time(dt),
+            })
+            .pattern();
+        let fields = components::Bag::from(&pattern);
+
+        macro_rules! component {
+            ($key:literal, $field:expr, $ty:ident) => {
+                component!($key, $field, $ty, Numeric => "numeric", TwoDigit => "2-digit");
+            };
+            ($key:literal, $field:expr, $ty:ident, $($variant:ident => $value:literal),+ $(,)?) => {
+                let value = match $field {
+                    $(Some($ty::$variant) => Some(js_string!($value)),)+
+                    _ => None,
+                };
+                if let Some(value) = value {
+                    options.property(js_string!($key), value, Attribute::all());
+                }
+            };
+        }
+
+        component!("weekday", fields.weekday, Text,
+            Narrow => "narrow", Short => "short", Long => "long",
+        );
+        // ICU can add an era just to disambiguate a particular year.
+        component!("era", fields.year.and(self.era), Era,
+            Narrow => "narrow", Short => "short", Long => "long",
+        );
+        component!("year", fields.year, Year);
+        component!("month", fields.month, Month,
+            Numeric => "numeric", TwoDigit => "2-digit", Narrow => "narrow",
+            Short => "short", Long => "long",
+        );
+        component!("day", fields.day, Day,
+            NumericDayOfMonth => "numeric", TwoDigitDayOfMonth => "2-digit",
+        );
+        // The component bag omits day periods. Only a 12-hour pattern can
+        // include the requested period alongside the hour.
+        if matches!(
+            fields.hour_cycle,
+            Some(IcuHourCycle::H11 | IcuHourCycle::H12)
+        ) {
+            component!("dayPeriod", self.day_period, DayPeriod,
+                Narrow => "narrow", Short => "short", Long => "long",
+            );
+        }
+        component!("hour", fields.hour, Numeric);
+        component!("minute", fields.minute, Numeric);
+        component!("second", fields.second, Numeric);
+        if let Some(digits) = fields.subsecond {
+            options.property(
+                js_string!("fractionalSecondDigits"),
+                u8::from(digits),
+                Attribute::all(),
+            );
+        }
+        component!("timeZoneName", fields.time_zone_name, TimeZoneName,
+            ShortSpecific => "short", LongSpecific => "long",
+            ShortOffset => "shortOffset", LongOffset => "longOffset",
+            ShortGeneric => "shortGeneric", LongGeneric => "longGeneric",
+        );
+        Ok(())
+    }
+
     /// [`Intl.DateTimeFormat.prototype.resolvedOptions ( )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-intl.datetimeformat.prototype.resolvedoptions
@@ -487,16 +563,8 @@ impl DateTimeFormat {
                 options.property(js_string!("hour12"), hour12, Attribute::all());
             }
 
-            // Per Table 15, fractionalSecondDigits is only reported when neither
-            // dateStyle nor timeStyle is set; the constructor already guarantees this by
-            // rejecting explicit component options alongside a style, so the value is
-            // `None` whenever a style is present.
-            if let Some(fsd) = dtf.fractional_second_digits {
-                options.property(
-                    js_string!("fractionalSecondDigits"),
-                    fsd.digits(),
-                    Attribute::all(),
-                );
+            if dtf.date_style.is_none() && dtf.time_style.is_none() {
+                dtf.add_resolved_components(&mut options)?;
             }
 
             if let Some(ds) = dtf.date_style {
@@ -893,7 +961,8 @@ pub(crate) fn create_date_time_format(
         hour_cycle: intl_options.preferences.hour_cycle,
         date_style,
         time_style,
-        fractional_second_digits: format_options.fractional_second_digits(),
+        era: format_options.era,
+        day_period: format_options.day_period,
         time_zone,
         fieldset,
         formatter,

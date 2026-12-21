@@ -176,11 +176,11 @@ impl OptionType for IcuHourCycle {
 pub(super) struct FormatOptions {
     _hour_cycle: Option<IcuHourCycle>,                 // -> ???
     week_day: Option<WeekDay>,                         // e -> Maps to DateField
-    era: Option<Era>,                                  // G -> Maps to YearStyle
+    pub(super) era: Option<Era>,                       // G -> Maps to YearStyle
     year: Option<Year>,                                // Y -> Maps to DateField
     month: Option<Month>,                              // M -> Maps to DateField
     day: Option<Day>,                                  // D -> Maps to DateField
-    day_period: Option<DayPeriod>,                     // a -> ???
+    pub(super) day_period: Option<DayPeriod>,          // a -> ???
     hour: Option<Hour>,                                // Maps to TimePrecision
     minute: Option<Minute>,                            // Maps to TimePrecision
     second: Option<Second>,                            // Maps to TimePrecision
@@ -224,10 +224,6 @@ impl FormatOptions {
             fractional_second_digits,
             time_zone_name,
         })
-    }
-
-    pub(super) fn fractional_second_digits(&self) -> Option<SubsecondDigits> {
-        self.fractional_second_digits
     }
 
     pub(super) fn set_date_defaults(&mut self) {
@@ -557,14 +553,6 @@ impl SubsecondDigits {
             2 => SubsecondDigits::S2,
             3 => SubsecondDigits::S3,
             _ => unreachable!("subSecondDigits must be previously constrained."),
-        }
-    }
-
-    pub(super) fn digits(self) -> u8 {
-        match self {
-            SubsecondDigits::S1 => 1,
-            SubsecondDigits::S2 => 2,
-            SubsecondDigits::S3 => 3,
         }
     }
 }
