@@ -39,3 +39,35 @@ fn u16_to_rounding_increment_rainy_day() {
         assert!(RoundingIncrement::from_u16(num).is_none());
     }
 }
+
+#[cfg(feature = "intl_bundled")]
+#[test]
+fn currency_fraction_digits() {
+    use crate::{TestAction, js_string, run_test_actions};
+
+    run_test_actions([
+        TestAction::run(
+            r#"
+            function digits(currency, options) {
+                const nf = new Intl.NumberFormat("en", { style: "currency", currency, ...options });
+                const { minimumFractionDigits, maximumFractionDigits } = nf.resolvedOptions();
+                return [minimumFractionDigits, maximumFractionDigits].join(",");
+            }
+            "#,
+        ),
+        TestAction::assert_eq("digits('USD')", js_string!("2,2")),
+        TestAction::assert_eq("digits('jpy')", js_string!("0,0")),
+        TestAction::assert_eq("digits('KWD')", js_string!("3,3")),
+        TestAction::assert_eq("digits('CLF')", js_string!("4,4")),
+        TestAction::assert_eq("digits('XTS')", js_string!("2,2")),
+        TestAction::assert_eq(
+            "digits('USD', { maximumFractionDigits: 1 })",
+            js_string!("1,1"),
+        ),
+        TestAction::assert_eq(
+            "digits('JPY', { notation: 'scientific' })",
+            js_string!("0,3"),
+        ),
+        TestAction::assert_eq("digits('KWD', { notation: 'compact' })", js_string!("0,0")),
+    ]);
+}
