@@ -244,6 +244,22 @@ pub(crate) struct Currency {
 }
 
 impl Currency {
+    /// [`CurrencyDigits ( currency )`](https://tc39.es/ecma402/#sec-currencydigits)
+    pub(super) fn digits(self) -> u8 {
+        // CLDR 48 supplementalData.xml, currencyData/fractions (non-cash digits).
+        // Use the default of two for currencies without an override, including unknown codes.
+        match self.inner.as_str() {
+            "ADP" | "AFN" | "ALL" | "BIF" | "BYR" | "CLP" | "COP" | "DJF" | "ESP" | "GNF"
+            | "HUF" | "IDR" | "IQD" | "IRR" | "ISK" | "ITL" | "JPY" | "KMF" | "KPW" | "KRW"
+            | "LAK" | "LBP" | "LUF" | "MGA" | "MGF" | "MMK" | "MRO" | "PKR" | "PYG" | "RSD"
+            | "RWF" | "SLL" | "SOS" | "STD" | "SYP" | "TMM" | "TRL" | "UGX" | "UYI" | "VND"
+            | "VUV" | "XAF" | "XOF" | "XPF" | "YER" | "ZMK" | "ZWD" => 0,
+            "BHD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
+            "CLF" | "UYW" => 4,
+            _ => 2,
+        }
+    }
+
     pub(crate) fn to_js_string(self) -> JsString {
         let bytes = self.inner.as_bytes();
         js_string!(&[

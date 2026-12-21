@@ -144,14 +144,19 @@ impl NumberFormat {
     pub(crate) fn format<'l>(
         &'l self,
         value: &'l mut Decimal,
-    ) -> FormattedNumber<'l, impl Writeable> {
-        // TODO: Missing support from ICU4X for Percent/Currency/Unit formatting.
+    ) -> JsResult<FormattedNumber<'l, impl Writeable>> {
+        // Avoid silently displaying an amount as a plain decimal without its currency.
+        if matches!(self.unit_options, UnitFormatOptions::Currency { .. }) {
+            return Err(js_error!(TypeError: "currency formatting is not yet supported"));
+        }
+
+        // TODO: Missing support from ICU4X for Percent/Unit formatting.
         // TODO: Missing support from ICU4X for Scientific/Engineering notation.
 
         self.digit_options.format_fixed_decimal(value);
         value.apply_sign_display(self.sign_display);
 
-        self.formatter.format(value)
+        Ok(self.formatter.format(value))
     }
 }
 
@@ -354,34 +359,20 @@ impl NumberFormat {
         let unit_options = UnitFormatOptions::from_options(&options, context)?;
 
         // 15. Let style be numberFormat.[[Style]].
-        // 16. If style is "currency", then
-        let (min_fractional, max_fractional) = if unit_options.style() == Style::Currency {
-            // TODO: Missing support from ICU4X
-            // a. Let currency be numberFormat.[[Currency]].
-            // b. Let cDigits be CurrencyDigits(currency).
-            // c. Let mnfdDefault be cDigits.
-            // d. Let mxfdDefault be cDigits.
-            return Err(JsNativeError::typ().with_message("unimplemented").into());
-        } else {
-            // 17. Else,
-            (
-                // a. Let mnfdDefault be 0.
-                0,
-                // b. If style is "percent", then
-                if unit_options.style() == Style::Percent {
-                    // i. Let mxfdDefault be 0.
-                    0
-                } else {
-                    // c. Else,
-                    //    i. Let mxfdDefault be 3.
-                    3
-                },
-            )
-        };
-
-        // 18. Let notation be ? GetOption(options, "notation", string, « "standard", "scientific", "engineering", "compact" », "standard").
-        // 19. Set numberFormat.[[Notation]] to notation.
+        // 16. Let notation be ? GetOption(options, "notation", string, « "standard", "scientific", "engineering", "compact" », "standard").
+        // 17. Set numberFormat.[[Notation]] to notation.
         let notation = get_option(&options, js_string!("notation"), context)?.unwrap_or_default();
+
+        // 18. Only standard notation uses the currency's minor unit defaults.
+        let (min_fractional, max_fractional) = match (&unit_options, notation) {
+            (UnitFormatOptions::Currency { currency, .. }, NotationKind::Standard) => {
+                let digits = currency.digits();
+                (digits, digits)
+            }
+            // 19. Else, use zero to three fraction digits, or zero for percent.
+            (UnitFormatOptions::Percent, _) => (0, 0),
+            _ => (0, 3),
+        };
 
         // 20. Perform ? SetNumberFormatDigitOptions(numberFormat, options, mnfdDefault, mxfdDefault, notation).
         let digit_options = DigitFormatOptions::from_options(
@@ -620,7 +611,7 @@ impl NumberFormat {
                         let mut x = to_intl_mathematical_value(value, context)?;
 
                         // 5. Return FormatNumeric(nf, x).
-                        Ok(js_string!(nf.borrow().data().format(&mut x).write_to_string()).into())
+                        Ok(js_string!(nf.borrow().data().format(&mut x)?.write_to_string()).into())
                     },
                     nf_clone,
                 ),
@@ -689,7 +680,7 @@ impl NumberFormat {
         //
         // 1. Let parts be PartitionNumberPattern(numberFormat, x).
         let nf = nf.borrow();
-        let parts = nf.data().format(&mut x);
+        let parts = nf.data().format(&mut x)?;
         let mut collector = PartsCollector(Vec::new());
         parts
             .write_to_parts(&mut collector)
