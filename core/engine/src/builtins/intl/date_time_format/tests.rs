@@ -136,6 +136,7 @@ fn dtf_extended_years() {
             const yearPart10000 = parts10000.find((p) => p.type === 'year')?.value;
         "}),
         // Boundary ISO years -10000, -9999, 9999, 10000
+        // The BC suffix records Boa’s current output. This test makes no spec claim about it.
         TestAction::assert_eq("dtfUtc.format(dNeg10000)", js_str!("1/1/10001 BC")),
         TestAction::assert_eq("dtfUtc.format(dNeg9999)", js_str!("1/1/10000 BC")),
         TestAction::assert_eq("dtfUtc.format(d9999)", js_str!("1/1/9999")),
