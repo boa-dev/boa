@@ -1836,27 +1836,27 @@ impl<'ctx> ByteCompiler<'ctx> {
         expr: &Expression,
         inner_fn: impl FnOnce(&mut Self, RegisterOperand),
     ) {
-        if let Expression::Identifier(name) = expr {
-            let name = self.resolve_identifier_expect(*name);
-            let binding = self.lexical_scope.get_identifier_reference(name.clone());
-            let index = self.get_binding(&binding);
-            if let BindingKind::Local(Some(local_reg)) = &index {
-                if !matches!(self.lexical_scope.is_binding_mutable(&name), Some(false)) {
-                    let snapshot = self.register_allocator.alloc();
-                    self.bytecode
-                        .emit_move(snapshot.variable(), (*local_reg).into());
-                    let op = snapshot.variable();
-                    inner_fn(self, op);
-                    self.register_allocator.dealloc(snapshot);
-                    return;
-                }
+        let Expression::Identifier(name) = expr else {
+            return self.compile_expr_operand(expr, inner_fn);
+        };
+        let name = self.resolve_identifier_expect(*name);
+        let binding = self.lexical_scope.get_identifier_reference(name.clone());
+        let index = self.get_binding(&binding);
 
-                inner_fn(self, (*local_reg).into());
-                return;
-            }
+        let BindingKind::Local(Some(local_reg)) = &index else {
+            return self.compile_expr_operand(expr, inner_fn);
+        };
+
+        if self.lexical_scope.is_binding_mutable(&name) != Some(false) {
+            let snapshot = self.register_allocator.alloc();
+            self.bytecode
+                .emit_move(snapshot.variable(), (*local_reg).into());
+            let op = snapshot.variable();
+            inner_fn(self, op);
+            self.register_allocator.dealloc(snapshot);
+        } else {
+            inner_fn(self, (*local_reg).into());
         }
-
-        self.compile_expr_operand(expr, inner_fn);
     }
 
     /// Compile a property access expression, prepending `this` to the property value in the stack.
