@@ -68,6 +68,25 @@ fn dtf_basic() {
 
 #[cfg(feature = "intl_bundled")]
 #[test]
+fn dtf_unsupported_numbering_system_option() {
+    run_test_actions([
+        TestAction::run(indoc! {"
+            const supported = new Intl.DateTimeFormat('en-u-nu-arab', {
+                numberingSystem: 'invalid',
+            }).resolvedOptions();
+            const unsupported = new Intl.DateTimeFormat('en-u-nu-invalid', {
+                numberingSystem: 'invalid2',
+            }).resolvedOptions();
+        "}),
+        TestAction::assert_eq("supported.locale === 'en-u-nu-arab'", true),
+        TestAction::assert_eq("supported.numberingSystem === 'arab'", true),
+        TestAction::assert_eq("unsupported.locale === 'en'", true),
+        TestAction::assert_eq("unsupported.numberingSystem === 'latn'", true),
+    ]);
+}
+
+#[cfg(feature = "intl_bundled")]
+#[test]
 fn date_to_locale_string() {
     run_test_actions([
         TestAction::run(indoc! {"
