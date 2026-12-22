@@ -17,7 +17,7 @@ use crate::{
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     js_error, js_string,
-    property::{PropertyDescriptor, PropertyKey},
+    property::{CompletePropertyDescriptor, PropertyDescriptor, PropertyKey},
     value::PreferredType,
 };
 use boa_gc::{self, Finalize, Gc, GcRef, GcRefCell, GcRefMut, Trace};
@@ -54,7 +54,14 @@ pub type ErasedObject = Object<ErasedObjectData>;
 #[derive(Debug, Trace, Finalize)]
 pub struct ErasedObjectData {}
 
-impl JsData for ErasedObjectData {}
+impl JsData for ErasedObjectData {
+    fn type_name() -> &'static str
+    where
+        Self: Sized,
+    {
+        "ErasedObjectData"
+    }
+}
 
 /// Garbage collected `Object`.
 #[derive(Trace, Finalize)]
@@ -305,6 +312,13 @@ impl JsObject {
         let inner = unsafe { Gc::cast_unchecked::<VTableObject<T>>(self.inner) };
 
         JsObject { inner }
+    }
+
+    /// Downcasts `self` to a `JsObject<T>`, returning a
+    /// `TypeError` if the cast fails.
+    pub fn require_internal_slot<T: NativeObject>(self) -> JsResult<JsObject<T>> {
+        self.downcast::<T>()
+            .map_err(|_| js_error!(TypeError: "object does not contain required internal slot `{}`", T::type_name()))
     }
 
     /// Downcasts a reference to the object,
@@ -768,7 +782,7 @@ Cannot both specify accessors and a value or writable attribute",
 
     // Allow lint, false positive.
     #[allow(clippy::assigning_clones)]
-    pub(crate) fn get_property(&self, key: &PropertyKey) -> Option<PropertyDescriptor> {
+    pub(crate) fn get_property(&self, key: &PropertyKey) -> Option<CompletePropertyDescriptor> {
         let mut obj = Some(self.clone());
 
         while let Some(o) = obj {
@@ -987,7 +1001,7 @@ impl<T: NativeObject> JsObject<T> {
     pub(crate) fn insert<K, P>(&self, key: K, property: P) -> bool
     where
         K: Into<PropertyKey>,
-        P: Into<PropertyDescriptor>,
+        P: Into<CompletePropertyDescriptor>,
     {
         self.borrow_mut().insert(key, property)
     }
@@ -999,7 +1013,7 @@ impl<T: NativeObject> JsObject<T> {
     pub fn insert_property<K, P>(&self, key: K, property: P) -> bool
     where
         K: Into<PropertyKey>,
-        P: Into<PropertyDescriptor>,
+        P: Into<CompletePropertyDescriptor>,
     {
         self.insert(key.into(), property)
     }
