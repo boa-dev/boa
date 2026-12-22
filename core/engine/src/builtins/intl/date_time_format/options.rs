@@ -25,7 +25,7 @@ use icu_datetime::{
     scaffold::CldrCalendar,
 };
 
-use icu_decimal::provider::DecimalSymbolsV1;
+use icu_decimal::provider::DecimalDigitsV1;
 use icu_locale::extensions::unicode::Value;
 use icu_provider::{
     DataMarker, DataMarkerAttributes, DryDataProvider,
@@ -622,10 +622,11 @@ impl TimeZoneName {
 // See https://tc39.es/ecma402/#sec-intl.datetimeformat-internal-slots
 impl ServicePreferences for DateTimeFormatterPreferences {
     fn validate(&mut self, id: &LanguageIdentifier, provider: &IntlProvider) {
-        // Handle LDML unicode key "nu", Numbering system
+        // ICU stores digits for each numbering system under "und", even when
+        // the locale uses its default decimal symbols for those digits.
         self.numbering_system = self.numbering_system.take().filter(|nu| {
             let attr = DataMarkerAttributes::from_str_or_panic(nu.as_str());
-            validate_extension::<DecimalSymbolsV1>(id, attr, provider)
+            validate_extension::<DecimalDigitsV1>(&LanguageIdentifier::UNKNOWN, attr, provider)
         });
 
         // Handle LDML unicode key "ca", Calendar algorithm
