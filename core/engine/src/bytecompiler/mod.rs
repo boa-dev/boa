@@ -1873,16 +1873,16 @@ impl<'ctx> ByteCompiler<'ctx> {
             return self.compile_expr_operand(expr, inner_fn);
         };
 
-        if self.lexical_scope.is_binding_mutable(&name) != Some(false) {
-            let snapshot = self.register_allocator.alloc();
-            self.bytecode
-                .emit_move(snapshot.variable(), (*local_reg).into());
-            let op = snapshot.variable();
-            inner_fn(self, op);
-            self.register_allocator.dealloc(snapshot);
-        } else {
-            inner_fn(self, (*local_reg).into());
+        if self.lexical_scope.is_binding_mutable(&name) == Some(false) {
+            return inner_fn(self, (*local_reg).into());
         }
+
+        let snapshot = self.register_allocator.alloc();
+        self.bytecode
+            .emit_move(snapshot.variable(), (*local_reg).into());
+        let op = snapshot.variable();
+        inner_fn(self, op);
+        self.register_allocator.dealloc(snapshot);
     }
 
     /// Compile a property access expression, prepending `this` to the property value in the stack.
