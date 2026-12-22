@@ -6,6 +6,25 @@ use crate::{TestAction, run_test_actions};
 
 #[cfg(feature = "intl_bundled")]
 #[test]
+fn dtf_unsupported_numbering_system_option() {
+    run_test_actions([
+        TestAction::run(indoc! {"
+            const supported = new Intl.DateTimeFormat('en-u-nu-arab', {
+                numberingSystem: 'invalid',
+            }).resolvedOptions();
+            const unsupported = new Intl.DateTimeFormat('en-u-nu-invalid', {
+                numberingSystem: 'invalid2',
+            }).resolvedOptions();
+        "}),
+        TestAction::assert_eq("supported.locale === 'en-u-nu-arab'", true),
+        TestAction::assert_eq("supported.numberingSystem === 'arab'", true),
+        TestAction::assert_eq("unsupported.locale === 'en'", true),
+        TestAction::assert_eq("unsupported.numberingSystem === 'latn'", true),
+    ]);
+}
+
+#[cfg(feature = "intl_bundled")]
+#[test]
 fn dtf_basic() {
     run_test_actions([
         TestAction::run(indoc! {"
@@ -63,25 +82,6 @@ fn dtf_basic() {
             let result = formatter.format(date);
         "}),
         TestAction::assert_eq("result === 'Sunday, 20 December 2020 at 14:23:16'", true),
-    ]);
-}
-
-#[cfg(feature = "intl_bundled")]
-#[test]
-fn dtf_unsupported_numbering_system_option() {
-    run_test_actions([
-        TestAction::run(indoc! {"
-            const supported = new Intl.DateTimeFormat('en-u-nu-arab', {
-                numberingSystem: 'invalid',
-            }).resolvedOptions();
-            const unsupported = new Intl.DateTimeFormat('en-u-nu-invalid', {
-                numberingSystem: 'invalid2',
-            }).resolvedOptions();
-        "}),
-        TestAction::assert_eq("supported.locale === 'en-u-nu-arab'", true),
-        TestAction::assert_eq("supported.numberingSystem === 'arab'", true),
-        TestAction::assert_eq("unsupported.locale === 'en'", true),
-        TestAction::assert_eq("unsupported.numberingSystem === 'latn'", true),
     ]);
 }
 
