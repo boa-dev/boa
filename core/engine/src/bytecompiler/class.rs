@@ -518,6 +518,12 @@ impl ByteCompiler<'_> {
                         PropertyName::Computed(name) => {
                             let name_register = self.register_allocator.alloc();
                             self.compile_expr(name, &name_register);
+                            // Every computed key is converted here, in source order, before any
+                            // static initializer runs.
+                            self.bytecode.emit_to_property_key(
+                                name_register.variable(),
+                                name_register.variable(),
+                            );
                             StaticFieldName::Register(name_register)
                         }
                     };
@@ -560,13 +566,6 @@ impl ByteCompiler<'_> {
 
                     let code = field_compiler.finish();
                     let code = Gc::new(code);
-
-                    if let StaticFieldName::Register(key) = &name_index
-                        && is_anonymous_function
-                    {
-                        self.bytecode
-                            .emit_to_property_key(key.variable(), key.variable());
-                    }
 
                     static_elements.push(StaticElement::StaticField {
                         code,

@@ -108,6 +108,34 @@ fn computed_anonymous_class_name_static_field() {
 }
 
 #[test]
+fn computed_static_field_keys_are_converted_in_source_order() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            const events = [];
+            const key = name => ({ toString() { events.push(name); return name; } });
+            class C {
+                static [key("a")] = events.push("a value");
+                static [key("b")] = class { static { events.push("b value"); } };
+                static [key("c")] = events.push("c value");
+            }
+
+            const fail = name => ({ toString() { throw name; } });
+            let thrown;
+            try {
+                class D {
+                    static [fail("first")] = 0;
+                    static [fail("second")] = class {};
+                }
+            } catch (e) {
+                thrown = e;
+            }
+        "#}),
+        TestAction::assert_eq("events.join()", js_str!("a,b,c,a value,b value,c value")),
+        TestAction::assert_eq("thrown", js_str!("first")),
+    ]);
+}
+
+#[test]
 fn class_superclass_from_regex_error() {
     run_test_actions([TestAction::assert_native_error(
         "class A extends /=/ {}",
