@@ -1,11 +1,12 @@
 //! Implements a map type that preserves insertion order.
 
-use crate::{JsData, JsValue, object::JsObject};
+use crate::{JsData, JsValue, NativeObject, object::JsObject};
 use boa_gc::{Finalize, Trace, custom_trace};
 use indexmap::{Equivalent, IndexMap};
 use std::{
     fmt::Debug,
     hash::{Hash, Hasher},
+    marker::PhantomData,
 };
 
 #[derive(PartialEq, Eq, Clone, Debug)]
@@ -148,9 +149,18 @@ impl<V> OrderedMap<V> {
     /// Removes all elements from the map and resets the counter of
     /// empty entries.
     pub fn clear(&mut self) {
-        self.map.clear();
-        self.map.shrink_to_fit();
-        self.empty_count = 0;
+        if self.lock == 0 {
+            self.map.clear();
+            self.map.shrink_to_fit();
+            self.empty_count = 0;
+        } else {
+            let len = self.map.len();
+            self.map.clear();
+            for i in 0..len {
+                self.map.insert(MapKey::Empty(i), None);
+            }
+            self.empty_count = len;
+        }
     }
 
     /// Return a reference to the value stored for `key`, if it is present,
@@ -211,17 +221,20 @@ impl<V> OrderedMap<V> {
     }
 }
 
-pub(crate) struct MapLock<'a, V: Trace + 'static>(&'a JsObject<OrderedMap<V>>);
+pub(crate) struct MapLock<'a, V, A: NativeObject + AsMut<OrderedMap<V>>>(
+    &'a JsObject<A>,
+    PhantomData<V>,
+);
 
-impl<'a, V: Trace + 'static> MapLock<'a, V> {
-    pub(crate) fn new(js_object: &'a JsObject<OrderedMap<V>>) -> Self {
-        js_object.borrow_mut().data_mut().lock();
-        Self(js_object)
+impl<'a, V, A: NativeObject + AsMut<OrderedMap<V>>> MapLock<'a, V, A> {
+    pub(crate) fn new(js_object: &'a JsObject<A>) -> Self {
+        js_object.borrow_mut().data_mut().as_mut().lock();
+        Self(js_object, PhantomData)
     }
 }
 
-impl<V: Trace + 'static> Drop for MapLock<'_, V> {
+impl<V, A: NativeObject + AsMut<OrderedMap<V>>> Drop for MapLock<'_, V, A> {
     fn drop(&mut self) {
-        self.0.borrow_mut().data_mut().unlock();
+        self.0.borrow_mut().data_mut().as_mut().unlock();
     }
 }
