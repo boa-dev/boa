@@ -1,17 +1,6 @@
 use crate::builtins::intl::number_format::RoundingIncrement;
 use fixed_decimal::RoundingIncrement::*;
 
-#[cfg(feature = "intl_bundled")]
-#[test]
-fn bound_format_length() {
-    use crate::{TestAction, run_test_actions};
-
-    run_test_actions([TestAction::assert_eq(
-        "new Intl.NumberFormat().format.length",
-        1,
-    )]);
-}
-
 #[test]
 fn u16_to_rounding_increment_sunny_day() {
     #[rustfmt::skip]
@@ -40,6 +29,17 @@ fn u16_to_rounding_increment_sunny_day() {
     for (num, increment) in valid_cases {
         assert_eq!(RoundingIncrement::from_u16(num), Some(increment));
     }
+}
+
+#[cfg(feature = "intl_bundled")]
+#[test]
+fn bound_format_length() {
+    use crate::{TestAction, run_test_actions};
+
+    run_test_actions([TestAction::assert_eq(
+        "new Intl.NumberFormat().format.length",
+        1,
+    )]);
 }
 
 #[test]
