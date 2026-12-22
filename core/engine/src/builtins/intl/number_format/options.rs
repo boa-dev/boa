@@ -9,6 +9,7 @@ use boa_macros::js_str;
 use icu_decimal::{
     DecimalFormatterPreferences, preferences::NumberingSystem, provider::DecimalSymbolsV1,
 };
+use icu_experimental::dimension::currency::CurrencyType;
 use icu_locale::extensions::unicode::Value;
 use icu_provider::{
     DataMarkerAttributes,
@@ -16,7 +17,6 @@ use icu_provider::{
         LanguageIdentifier, extensions::unicode, preferences::LocalePreferences,
     },
 };
-use tinystr::TinyAsciiStr;
 
 use crate::{
     Context, JsExpect, JsNativeError, JsObject, JsResult, JsStr, JsString, JsValue,
@@ -238,17 +238,14 @@ impl std::str::FromStr for UnitDisplay {
 impl ParsableOptionType for UnitDisplay {}
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub(crate) struct Currency {
-    // INVARIANT: `inner` must contain only uppercase alphabetic letters.
-    inner: TinyAsciiStr<3>,
-}
+pub(crate) struct Currency(pub(super) CurrencyType);
 
 impl Currency {
     /// [`CurrencyDigits ( currency )`](https://tc39.es/ecma402/#sec-currencydigits)
     pub(super) fn digits(self) -> u8 {
         // CLDR 48 supplementalData.xml, currencyData/fractions (non-cash digits).
         // Use the default of two for currencies without an override, including unknown codes.
-        match self.inner.as_str() {
+        match self.0.iso_code().as_str() {
             "ADP" | "AFN" | "ALL" | "BIF" | "BYR" | "CLP" | "COP" | "DJF" | "ESP" | "GNF"
             | "HUF" | "IDR" | "IQD" | "IRR" | "ISK" | "ITL" | "JPY" | "KMF" | "KPW" | "KRW"
             | "LAK" | "LBP" | "LUF" | "MGA" | "MGF" | "MMK" | "MRO" | "PKR" | "PYG" | "RSD"
@@ -261,12 +258,7 @@ impl Currency {
     }
 
     pub(crate) fn to_js_string(self) -> JsString {
-        let bytes = self.inner.as_bytes();
-        js_string!(&[
-            u16::from(bytes[0]),
-            u16::from(bytes[1]),
-            u16::from(bytes[2])
-        ])
+        JsString::from(self.0.iso_code().as_str())
     }
 }
 
@@ -286,26 +278,10 @@ impl std::str::FromStr for Currency {
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-iswellformedcurrencycode
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        // 1. If the length of currency is not 3, return false.
-        let bytes = s.as_bytes();
-
-        if bytes.len() != 3 {
-            return Err(ParseCurrencyError);
-        }
-
-        let curr = TinyAsciiStr::try_from_utf8(bytes).map_err(|_| ParseCurrencyError)?;
-
-        // 2. Let normalized be the ASCII-uppercase of currency.
-        // 3. If normalized contains any code unit outside of 0x0041 through 0x005A (corresponding
-        //    to Unicode characters LATIN CAPITAL LETTER A through LATIN CAPITAL LETTER Z), return false.
-        if !curr.is_ascii_alphabetic() {
-            return Err(ParseCurrencyError);
-        }
-
-        // 4. Return true.
-        Ok(Currency {
-            inner: curr.to_ascii_uppercase(),
-        })
+        // CurrencyType validates the three ASCII letters and exposes the uppercase ISO code.
+        CurrencyType::try_from_str(s)
+            .map(Self)
+            .map_err(|_| ParseCurrencyError)
     }
 }
 

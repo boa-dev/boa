@@ -3,6 +3,10 @@
 use std::path::Path;
 use std::{error::Error, fs::File};
 
+use icu_experimental::dimension::provider::currency::{
+    essentials::CurrencyEssentialsV1, extended::CurrencyExtendedDataV1,
+    patterns::CurrencyPatternsDataV1, symbols::CurrencySymbolsV1,
+};
 use icu_provider_export::blob_exporter::BlobExporter;
 use icu_provider_export::prelude::*;
 use icu_provider_source::{CoverageLevel, SourceDataProvider};
@@ -73,15 +77,31 @@ fn main() -> Result<(), Box<dyn Error>> {
             // test262 uses the Manx locale.
             // Required by https://github.com/tc39/test262/blob/a073f479f80b336256b7fc4e04700c827293e2fe/test/intl402/PluralRules/prototype/resolvedOptions/plural-categories-order.js
             DataLocaleFamily::with_descendants(locale!("gv").into()),
-        ]);
+        ])
+        .collect::<Vec<_>>();
 
-    let driver = ExportDriver::new(
-        locales,
-        DeduplicationStrategy::None.into(),
-        LocaleFallbacker::try_new_unstable(provider)?,
-    )
-    .with_additional_collations([String::from("search*")])
-    .with_recommended_segmenter_models();
+    let fallbacker = LocaleFallbacker::try_new_unstable(provider)?;
+    // NumberFormat resolves its locale using DecimalSymbolsV1, so currency data
+    // can rely on runtime fallback for otherwise identical regional variants.
+    export_for_service(
+        "icu_currency",
+        &[
+            CurrencyEssentialsV1::INFO,
+            CurrencySymbolsV1::INFO,
+            CurrencyPatternsDataV1::INFO,
+            CurrencyExtendedDataV1::INFO,
+        ],
+        provider,
+        ExportDriver::new(
+            locales.iter().cloned(),
+            DeduplicationStrategy::Maximal.into(),
+            fallbacker.clone(),
+        ),
+    )?;
+
+    let driver = ExportDriver::new(locales, DeduplicationStrategy::None.into(), fallbacker)
+        .with_additional_collations([String::from("search*")])
+        .with_recommended_segmenter_models();
 
     for (service, keys) in SERVICES {
         export_for_service(service, keys, provider, driver.clone())?;

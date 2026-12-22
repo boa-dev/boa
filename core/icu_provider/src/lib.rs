@@ -23,6 +23,10 @@
 extern crate alloc;
 use core::fmt::Debug;
 
+use icu_experimental::dimension::provider::currency::{
+    essentials::CurrencyEssentialsV1, extended::CurrencyExtendedDataV1,
+    patterns::CurrencyPatternsDataV1, symbols::CurrencySymbolsV1,
+};
 use icu_locale::LocaleFallbacker;
 use icu_provider::prelude::*;
 use icu_provider_adapters::{fallback::LocaleFallbackProvider, fork::MultiForkByMarkerProvider};
@@ -93,7 +97,10 @@ impl DynamicDryDataProvider<BufferMarker> for LazyBufferProvider {
 
 /// A macro that creates a [`LazyBufferProvider`] from an icu4x crate.
 macro_rules! provider_from_icu_crate {
-    ($service:path) => {
+    ($service:ident) => {
+        provider_from_icu_crate!($service, $service::provider::MARKERS)
+    };
+    ($service:ident, $markers:expr) => {
         pastey::paste! {
             LazyBufferProvider {
                 provider: OnceCell::new(),
@@ -103,7 +110,7 @@ macro_rules! provider_from_icu_crate {
                     stringify!($service),
                     ".postcard",
                 )),
-                valid_markers: $service::provider::MARKERS,
+                valid_markers: $markers,
             }
         }
     };
@@ -118,6 +125,15 @@ static PROVIDER: Lazy<LocaleFallbackProvider<MultiForkByMarkerProvider<LazyBuffe
             provider_from_icu_crate!(icu_datetime),
             provider_from_icu_crate!(icu_time),
             provider_from_icu_crate!(icu_decimal),
+            provider_from_icu_crate!(
+                icu_currency,
+                &[
+                    CurrencyEssentialsV1::INFO,
+                    CurrencySymbolsV1::INFO,
+                    CurrencyPatternsDataV1::INFO,
+                    CurrencyExtendedDataV1::INFO,
+                ]
+            ),
             provider_from_icu_crate!(icu_list),
             provider_from_icu_crate!(icu_locale),
             provider_from_icu_crate!(icu_normalizer),

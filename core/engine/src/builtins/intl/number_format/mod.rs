@@ -3,7 +3,7 @@ use std::{cell::Cell, fmt};
 use boa_gc::{Finalize, Trace, custom_trace};
 use fixed_decimal::{Decimal, FloatPrecision, SignDisplay};
 use icu_decimal::{
-    CompactDecimalFormatter, DecimalFormatter, DecimalFormatterPreferences, FormattedDecimal,
+    CompactDecimalFormatter, DecimalFormatter, DecimalFormatterPreferences,
     options::{DecimalFormatterOptions, GroupingStrategy},
     preferences::NumberingSystem,
     provider::{DecimalDigitsV1, DecimalSymbolsV1},
@@ -13,7 +13,7 @@ use icu_locale::{Locale, extensions::unicode::Value};
 use icu_provider::{DataMarker, DataMarkerAttributes, DynamicDataProvider, buf::BufferMarker};
 use num_bigint::BigInt;
 use num_traits::Num;
-use writeable::{PartsWrite, Writeable, adapters::CoreWriteAsPartsWrite};
+use writeable::{PartsWrite, Writeable};
 
 use super::{
     Service,
@@ -40,50 +40,33 @@ use crate::{
 };
 use crate::{js_error, value::JsVariant};
 
+mod currency;
 mod options;
+use currency::CurrencyFormat;
 pub(crate) use options::*;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) enum FormattedNumber<'a, T> {
-    Decimal(FormattedDecimal<'a>),
-    Compact(T),
+struct FormattedNumber<'a> {
+    formatter: &'a Formatter,
+    currency: Option<&'a CurrencyFormat>,
+    value: &'a Decimal,
 }
 
-impl<T: Writeable> Writeable for FormattedNumber<'_, T> {
-    fn write_to<W: core::fmt::Write + ?Sized>(&self, sink: &mut W) -> core::fmt::Result {
-        match self {
-            FormattedNumber::Decimal(d) => d.write_to(sink),
-            FormattedNumber::Compact(c) => c.write_to(sink),
-        }
-    }
-
-    fn write_to_parts<S: PartsWrite + ?Sized>(&self, sink: &mut S) -> core::fmt::Result {
-        match self {
-            FormattedNumber::Decimal(d) => d.write_to_parts(sink),
-            FormattedNumber::Compact(c) => c.write_to_parts(sink),
-        }
-    }
-
-    fn writeable_length_hint(&self) -> writeable::LengthHint {
-        match self {
-            FormattedNumber::Decimal(d) => d.writeable_length_hint(),
-            FormattedNumber::Compact(c) => c.writeable_length_hint(),
-        }
-    }
-
-    fn writeable_borrow(&self) -> Option<&str> {
-        match self {
-            FormattedNumber::Decimal(d) => d.writeable_borrow(),
-            FormattedNumber::Compact(c) => c.writeable_borrow(),
-        }
-    }
-
-    fn write_to_string(&self) -> std::borrow::Cow<'_, str> {
-        match self {
-            FormattedNumber::Decimal(d) => d.write_to_string(),
-            FormattedNumber::Compact(c) => c.write_to_string(),
+impl Writeable for FormattedNumber<'_> {
+    fn write_to_parts<S: PartsWrite + ?Sized>(&self, sink: &mut S) -> fmt::Result {
+        match self.formatter {
+            Formatter::Standard(fmt) | Formatter::Scientific(fmt) | Formatter::Engineering(fmt) => {
+                match self.currency {
+                    Some(currency) => currency.write_to_parts(fmt, self.value, sink),
+                    None => fmt.format(self.value).write_to_parts(sink),
+                }
+            }
+            Formatter::Compact { inner, .. } => match self.currency {
+                Some(currency) => currency.write_to_parts(inner, self.value, sink),
+                None => inner.format(self.value).write_to_parts(sink),
+            },
         }
     }
 }
@@ -99,22 +82,12 @@ enum Formatter {
     },
 }
 
-impl Formatter {
-    fn format<'l>(&'l self, decimal: &'l Decimal) -> FormattedNumber<'l, impl Writeable> {
-        match self {
-            Formatter::Standard(fmt) | Formatter::Scientific(fmt) | Formatter::Engineering(fmt) => {
-                FormattedNumber::Decimal(fmt.format(decimal))
-            }
-            Formatter::Compact { inner, .. } => FormattedNumber::Compact(inner.format(decimal)),
-        }
-    }
-}
-
 #[derive(Debug, Finalize, JsData)]
 // Safety: `NumberFormat` only contains non-traceable types.
 pub(crate) struct NumberFormat {
     locale: Locale,
     formatter: Formatter,
+    currency: Option<Box<CurrencyFormat>>,
     numbering_system: NumberingSystem,
     unit_options: UnitFormatOptions,
     digit_options: DigitFormatOptions,
@@ -141,22 +114,18 @@ impl NumberFormat {
     ///
     /// [full]: https://tc39.es/ecma402/#sec-formatnumber
     /// [parts]: https://tc39.es/ecma402/#sec-formatnumbertoparts
-    pub(crate) fn format<'l>(
-        &'l self,
-        value: &'l mut Decimal,
-    ) -> JsResult<FormattedNumber<'l, impl Writeable>> {
-        // Avoid silently displaying an amount as a plain decimal without its currency.
-        if matches!(self.unit_options, UnitFormatOptions::Currency { .. }) {
-            return Err(js_error!(TypeError: "currency formatting is not yet supported"));
-        }
-
+    pub(crate) fn format<'l>(&'l self, value: &'l mut Decimal) -> impl Writeable + 'l {
         // TODO: Missing support from ICU4X for Percent/Unit formatting.
         // TODO: Missing support from ICU4X for Scientific/Engineering notation.
 
         self.digit_options.format_fixed_decimal(value);
         value.apply_sign_display(self.sign_display);
 
-        Ok(self.formatter.format(value))
+        FormattedNumber {
+            formatter: &self.formatter,
+            currency: self.currency.as_deref(),
+            value,
+        }
     }
 }
 
@@ -538,7 +507,22 @@ impl NumberFormat {
             (formatter, nu)
         };
 
+        let currency = if let UnitFormatOptions::Currency {
+            currency,
+            display,
+            sign,
+        } = unit_options
+        {
+            Some(Box::new(
+                CurrencyFormat::try_new(context.intl_provider(), &locale, currency, display, sign)
+                    .map_err(|err| js_error!(TypeError: "{}", err.to_string()))?,
+            ))
+        } else {
+            None
+        };
+
         Ok(NumberFormat {
+            currency,
             locale,
             numbering_system,
             formatter,
@@ -611,7 +595,7 @@ impl NumberFormat {
                         let mut x = to_intl_mathematical_value(value, context)?;
 
                         // 5. Return FormatNumeric(nf, x).
-                        Ok(js_string!(nf.borrow().data().format(&mut x)?.write_to_string()).into())
+                        Ok(js_string!(nf.borrow().data().format(&mut x).write_to_string()).into())
                     },
                     nf_clone,
                 ),
@@ -635,34 +619,62 @@ impl NumberFormat {
         args: &[JsValue],
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        #[derive(Debug, Clone)]
-        struct PartsCollector(Vec<(&'static str, String)>);
+        // ICU nests group separators inside the integer part. Record the innermost
+        // field and merge adjacent writes so each run of digits forms one part.
+        struct PartsCollector {
+            current: &'static str,
+            parts: Vec<(&'static str, String)>,
+        }
+
+        impl PartsCollector {
+            fn push(&mut self, kind: &'static str, s: &str) {
+                if s.is_empty() {
+                    return;
+                }
+                if let Some((previous, value)) = self.parts.last_mut()
+                    && *previous == kind
+                {
+                    value.push_str(s);
+                } else {
+                    self.parts.push((kind, s.to_owned()));
+                }
+            }
+        }
 
         impl fmt::Write for PartsCollector {
-            // TODO: is this the correct way to catch literals?
             fn write_str(&mut self, s: &str) -> fmt::Result {
-                self.0.push(("literal", String::from(s)));
+                // ICU embeds signs in explicit negative currency patterns. Separate
+                // the sign from any adjacent spacing and bidirectional marks.
+                if matches!(self.current, "literal" | "minusSign" | "plusSign")
+                    && let Some((i, ch)) =
+                        s.char_indices().find(|(_, c)| matches!(c, '-' | '−' | '+'))
+                {
+                    let (sign, after) = s[i..].split_at(ch.len_utf8());
+                    self.push("literal", &s[..i]);
+                    self.push(if sign == "+" { "plusSign" } else { "minusSign" }, sign);
+                    self.push("literal", after);
+                } else {
+                    self.push(self.current, s);
+                }
                 Ok(())
             }
         }
 
         impl PartsWrite for PartsCollector {
-            type SubPartsWrite = CoreWriteAsPartsWrite<String>;
+            type SubPartsWrite = Self;
 
             fn with_part(
                 &mut self,
                 part: writeable::Part,
-                mut f: impl FnMut(&mut Self::SubPartsWrite) -> fmt::Result,
+                mut f: impl FnMut(&mut Self) -> fmt::Result,
             ) -> fmt::Result {
-                let mut string = CoreWriteAsPartsWrite(String::new());
-                f(&mut string)?;
-                if string.0.is_empty() || (part.category != "decimal") {
-                    return Ok(());
+                let previous = self.current;
+                if part.category == "decimal" {
+                    self.current = part.value;
                 }
-
-                self.0.push((part.value, string.0));
-
-                Ok(())
+                let result = f(self);
+                self.current = previous;
+                result
             }
         }
 
@@ -680,8 +692,11 @@ impl NumberFormat {
         //
         // 1. Let parts be PartitionNumberPattern(numberFormat, x).
         let nf = nf.borrow();
-        let parts = nf.data().format(&mut x)?;
-        let mut collector = PartsCollector(Vec::new());
+        let parts = nf.data().format(&mut x);
+        let mut collector = PartsCollector {
+            current: "literal",
+            parts: Vec::new(),
+        };
         parts
             .write_to_parts(&mut collector)
             .map_err(|e| JsNativeError::typ().with_message(e.to_string()))?;
@@ -692,7 +707,7 @@ impl NumberFormat {
         // 3. Let n be 0.
         // 4. For each Record { [[Type]], [[Value]] } part of parts, do
         //     e. Set n to n + 1.
-        for (n, (typ, value)) in collector.0.into_iter().enumerate() {
+        for (n, (typ, value)) in collector.parts.into_iter().enumerate() {
             // a. Let partObj be OrdinaryObjectCreate(%Object.prototype%).
             let part_obj = context
                 .intrinsics()
