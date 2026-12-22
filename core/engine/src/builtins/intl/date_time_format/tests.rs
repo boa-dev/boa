@@ -68,6 +68,41 @@ fn dtf_basic() {
 
 #[cfg(feature = "intl_bundled")]
 #[test]
+fn date_to_locale_string() {
+    run_test_actions([
+        TestAction::run(indoc! {"
+            // Setup date
+            const date = new Date(Date.UTC(2021, 3, 12, 6, 7));
+
+            let result = date.toLocaleString('en-US', { dateStyle: 'short' });
+        "}),
+        TestAction::assert_eq("result === '4/12/21'", true),
+    ]);
+    run_test_actions([
+        TestAction::run(indoc! {"
+            // Setup date
+            const date = new Date(Date.UTC(2021, 3, 12, 6, 7));
+
+            let result = date.toLocaleString('en-US', { timeStyle: 'short' });
+        "}),
+        TestAction::assert_eq("result === '6:07\u{202f}AM'", true),
+    ]);
+}
+
+#[cfg(feature = "intl_bundled")]
+#[test]
+fn dtf_resolved_time_zone_names() {
+    run_test_actions([TestAction::assert(indoc! {"
+        ['short', 'long', 'shortOffset', 'longOffset', 'shortGeneric', 'longGeneric']
+            .every(timeZoneName => {
+                const dtf = new Intl.DateTimeFormat('en', { timeZoneName });
+                return dtf.resolvedOptions().timeZoneName === timeZoneName;
+            })
+    "})]);
+}
+
+#[cfg(feature = "intl_bundled")]
+#[test]
 fn dtf_resolved_pattern_components() {
     run_test_actions([
         TestAction::run(indoc! {"
@@ -99,41 +134,6 @@ fn dtf_resolved_pattern_components() {
             ['weekday', 'year', 'month', 'day', 'hour', 'minute', 'second', 'timeZoneName']
                 .every(key => !Object.hasOwn(styled, key))
         "}),
-    ]);
-}
-
-#[cfg(feature = "intl_bundled")]
-#[test]
-fn dtf_resolved_time_zone_names() {
-    run_test_actions([TestAction::assert(indoc! {"
-        ['short', 'long', 'shortOffset', 'longOffset', 'shortGeneric', 'longGeneric']
-            .every(timeZoneName => {
-                const dtf = new Intl.DateTimeFormat('en', { timeZoneName });
-                return dtf.resolvedOptions().timeZoneName === timeZoneName;
-            })
-    "})]);
-}
-
-#[cfg(feature = "intl_bundled")]
-#[test]
-fn date_to_locale_string() {
-    run_test_actions([
-        TestAction::run(indoc! {"
-            // Setup date
-            const date = new Date(Date.UTC(2021, 3, 12, 6, 7));
-
-            let result = date.toLocaleString('en-US', { dateStyle: 'short' });
-        "}),
-        TestAction::assert_eq("result === '4/12/21'", true),
-    ]);
-    run_test_actions([
-        TestAction::run(indoc! {"
-            // Setup date
-            const date = new Date(Date.UTC(2021, 3, 12, 6, 7));
-
-            let result = date.toLocaleString('en-US', { timeStyle: 'short' });
-        "}),
-        TestAction::assert_eq("result === '6:07\u{202f}AM'", true),
     ]);
 }
 
