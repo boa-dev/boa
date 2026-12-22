@@ -1,5 +1,6 @@
 use super::TestFetcher;
-use crate::test::{TestAction, run_test_actions};
+use super::run_test_actions;
+use crate::test::TestAction;
 use boa_engine::{Context, JsValue, js_str};
 use http::{Response, Uri};
 

@@ -1,6 +1,6 @@
 use crate::fetch::request::JsRequest;
 use crate::fetch::response::JsResponse;
-use crate::test::{TestAction, run_test_actions};
+use crate::test::{TestAction, run_test_actions_with};
 use boa_engine::{Context, Finalize, JsData, JsError, JsResult, JsString, Trace, js_error, js_str};
 use http::Response;
 use std::cell::RefCell;
@@ -56,11 +56,6 @@ impl crate::fetch::Fetcher for E2eFetcher {
     }
 }
 
-fn register(ctx: &mut Context) {
-    let fetcher = E2eFetcher;
-    crate::fetch::register(fetcher, None, ctx).expect("failed to register fetch");
-}
-
 fn await_response(ctx: &mut Context) {
     let response = ctx.global_object().get(js_str!("response"), ctx).unwrap();
     response.as_promise().unwrap().await_blocking(ctx).unwrap();
@@ -68,11 +63,14 @@ fn await_response(ctx: &mut Context) {
 
 #[test]
 fn custom_header() {
-    run_test_actions([
-        TestAction::harness(),
-        TestAction::inspect_context(register),
-        TestAction::run(
-            r#"
+    let mut context = Context::default();
+    crate::register_with_fetcher(E2eFetcher, None, &mut context)
+        .expect("failed to register WinterTC APIs with the test fetcher");
+    run_test_actions_with(
+        [
+            TestAction::harness(),
+            TestAction::run(
+                r#"
                 globalThis.response = (async () => {
                     const response = await fetch("http://unit.test/headers?header=test", {
                         headers: {
@@ -85,7 +83,9 @@ fn custom_header() {
                     assertEq(text, "");
                 })();
             "#,
-        ),
-        TestAction::inspect_context(await_response),
-    ]);
+            ),
+            TestAction::inspect_context(await_response),
+        ],
+        &mut context,
+    );
 }
