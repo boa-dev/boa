@@ -44,6 +44,8 @@ use crate::{
 };
 
 use boa_gc::{Finalize, Trace};
+#[cfg(feature = "temporal")]
+use icu_calendar::{AnyCalendarKind, Calendar};
 use icu_calendar::{Iso, preferences::CalendarAlgorithm};
 #[cfg(feature = "temporal")]
 use icu_datetime::fieldsets::enums::CompositeDateTimeFieldSet;
@@ -369,13 +371,14 @@ impl DateTimeFormat {
         date: &PlainDate,
         context: &Context,
     ) -> JsResult<FormattedDateTime<'_>> {
+        let formatter_calendar = self.formatter.calendar().0;
+        let resolved_calendar = match formatter_calendar.kind() {
+            AnyCalendarKind::Iso => Some(CalendarAlgorithm::Iso8601),
+            _ => formatter_calendar.calendar_algorithm(),
+        };
         let calendar = date.inner.calendar().identifier();
         if calendar != "iso8601"
-            && self
-                .calendar_algorithm
-                .as_ref()
-                .map(CalendarAlgorithm::as_str)
-                != Some(calendar)
+            && resolved_calendar.as_ref().map(CalendarAlgorithm::as_str) != Some(calendar)
         {
             return Err(js_error!(RangeError: "calendar is incompatible with DateTimeFormat"));
         }
@@ -394,9 +397,11 @@ impl DateTimeFormat {
             let fieldset = fields
                 .build_composite_datetime()
                 .map_err(|e| JsNativeError::range().with_message(e.to_string()))?;
+            let mut preferences: DateTimeFormatterPreferences = self.locale.clone().into();
+            preferences.calendar_algorithm = resolved_calendar;
             let formatter = DateTimeFormatter::try_new_with_buffer_provider(
                 context.intl_provider().erased_provider(),
-                self.locale.clone().into(),
+                preferences,
                 fieldset,
             )
             .map_err(|e| js_error!(RangeError: "failed to load date formatter: {}", e))?;
@@ -756,6 +761,10 @@ pub(crate) fn create_date_time_format(
         context.intl_provider(),
     )?;
 
+    // Preserve resolved preferences before filling hardcoded fallbacks for resolvedOptions(),
+    // so locale-default calendar, numbering system, and hour cycle are not overridden.
+    let formatter_preferences = intl_options.preferences;
+
     // TODO: The resolved calendar, numbering system, and hour cycle should come from
     // the ICU4X locale resolution result, not hardcoded defaults. However, ICU4X does
     // not yet expose getters for these computed values on DateTimeFormatter.
@@ -967,14 +976,14 @@ pub(crate) fn create_date_time_format(
     // 34. Return dateTimeFormat.
     let formatter = DateTimeFormatter::try_new_with_buffer_provider(
         context.intl_provider().erased_provider(),
-        resolved_locale.clone().into(),
+        formatter_preferences,
         fieldset,
     )
     .map_err(|e| js_error!(RangeError: "failed to load formatter: {}", e))?;
 
     let range_formatter = DateRangeFormatter::try_new_with_buffer_provider(
         context.intl_provider().erased_provider(),
-        resolved_locale.clone().into(),
+        formatter_preferences,
         fieldset,
     )
     .map_err(|e| js_error!(RangeError: "failed to load formatter: {}", e))?;
