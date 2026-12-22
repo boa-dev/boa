@@ -21,7 +21,7 @@ impl ByteCompiler<'_> {
                     .emit_value_not_null_or_undefined(object.variable());
 
                 let mut excluded_keys_registers = Vec::new();
-                let rest_exits = pattern.has_rest();
+                let rest_exists = pattern.has_rest();
 
                 for binding in pattern.bindings() {
                     use ObjectPatternElement::{
@@ -38,42 +38,12 @@ impl ByteCompiler<'_> {
                         } => {
                             let dst = self.register_allocator.alloc();
 
-                            match name {
-                                PropertyName::Literal(ident) => {
-                                    self.emit_get_property_by_name(&dst, None, object, ident.sym());
-                                    let key = self.register_allocator.alloc();
-                                    self.emit_store_literal(
-                                        Literal::String(
-                                            self.interner()
-                                                .resolve_expect(ident.sym())
-                                                .into_common(false),
-                                        ),
-                                        &key,
-                                    );
-                                    excluded_keys_registers.push(key);
-                                }
-                                PropertyName::Computed(node) => {
-                                    let key = self.register_allocator.alloc();
-                                    self.compile_expr(node, &key);
-                                    if rest_exits {
-                                        self.bytecode.emit_get_property_by_value_push(
-                                            dst.variable(),
-                                            key.variable(),
-                                            object.variable(),
-                                            object.variable(),
-                                        );
-                                        excluded_keys_registers.push(key);
-                                    } else {
-                                        self.bytecode.emit_get_property_by_value(
-                                            dst.variable(),
-                                            key.variable(),
-                                            object.variable(),
-                                            object.variable(),
-                                        );
-                                        self.register_allocator.dealloc(key);
-                                    }
-                                }
-                            }
+                            self.emit_get_pattern_property(
+                                name,
+                                &dst,
+                                object,
+                                rest_exists.then_some(&mut excluded_keys_registers),
+                            );
 
                             if let Some(init) = default_init {
                                 let skip = self.jump_if_not_undefined(&dst);
@@ -164,7 +134,7 @@ impl ByteCompiler<'_> {
                                             compiler.register_allocator.dealloc(key);
                                         }
                                         PropertyName::Computed(_) => {
-                                            if rest_exits {
+                                            if rest_exists {
                                                 compiler.bytecode.emit_get_property_by_value_push(
                                                     dst.variable(),
                                                     key.variable(),
@@ -202,22 +172,12 @@ impl ByteCompiler<'_> {
                         } => {
                             let dst = self.register_allocator.alloc();
 
-                            match name {
-                                PropertyName::Literal(ident) => {
-                                    self.emit_get_property_by_name(&dst, None, object, ident.sym());
-                                }
-                                PropertyName::Computed(node) => {
-                                    let key = self.register_allocator.alloc();
-                                    self.compile_expr(node, &key);
-                                    self.bytecode.emit_get_property_by_value(
-                                        dst.variable(),
-                                        key.variable(),
-                                        object.variable(),
-                                        object.variable(),
-                                    );
-                                    self.register_allocator.dealloc(key);
-                                }
-                            }
+                            self.emit_get_pattern_property(
+                                name,
+                                &dst,
+                                object,
+                                rest_exists.then_some(&mut excluded_keys_registers),
+                            );
 
                             if let Some(init) = default_init {
                                 let skip = self.jump_if_not_undefined(&dst);
@@ -272,6 +232,53 @@ impl ByteCompiler<'_> {
         }
     }
 
+    fn emit_get_pattern_property(
+        &mut self,
+        name: &PropertyName,
+        dst: &Register,
+        object: &Register,
+        excluded_keys: Option<&mut Vec<Register>>,
+    ) {
+        match name {
+            PropertyName::Literal(ident) => {
+                self.emit_get_property_by_name(dst, None, object, ident.sym());
+                if let Some(excluded_keys) = excluded_keys {
+                    let key = self.register_allocator.alloc();
+                    self.emit_store_literal(
+                        Literal::String(
+                            self.interner()
+                                .resolve_expect(ident.sym())
+                                .into_common(false),
+                        ),
+                        &key,
+                    );
+                    excluded_keys.push(key);
+                }
+            }
+            PropertyName::Computed(expr) => {
+                let key = self.register_allocator.alloc();
+                self.compile_expr(expr, &key);
+                if let Some(excluded_keys) = excluded_keys {
+                    self.bytecode.emit_get_property_by_value_push(
+                        dst.variable(),
+                        key.variable(),
+                        object.variable(),
+                        object.variable(),
+                    );
+                    excluded_keys.push(key);
+                } else {
+                    self.bytecode.emit_get_property_by_value(
+                        dst.variable(),
+                        key.variable(),
+                        object.variable(),
+                        object.variable(),
+                    );
+                    self.register_allocator.dealloc(key);
+                }
+            }
+        }
+    }
+
     fn compile_array_pattern_element(&mut self, element: &ArrayPatternElement, def: BindingOpcode) {
         use ArrayPatternElement::{
             Elision, Pattern, PatternRest, PropertyAccess, PropertyAccessRest, SingleName,
@@ -281,20 +288,20 @@ impl ByteCompiler<'_> {
         match element {
             // ArrayBindingPattern : [ Elision ]
             Elision => {
-                self.bytecode.emit_iterator_next();
+                self.iterator_next(true);
             }
             // SingleNameBinding : BindingIdentifier Initializer[opt]
             SingleName {
                 ident,
                 default_init,
             } => {
-                self.bytecode.emit_iterator_next();
+                self.iterator_next(true);
                 let value = self.register_allocator.alloc();
                 self.bytecode.emit_iterator_done(value.variable());
                 self.if_else(
                     &value,
                     |compiler| compiler.bytecode.emit_store_undefined(value.variable()),
-                    |compiler| compiler.bytecode.emit_iterator_value(value.variable()),
+                    |compiler| compiler.iterator_value(&value, true),
                 );
 
                 if let Some(init) = default_init {
@@ -312,12 +319,12 @@ impl ByteCompiler<'_> {
             } => {
                 let value = self.register_allocator.alloc();
                 self.access_set(Access::Property { access }, |compiler| {
-                    compiler.bytecode.emit_iterator_next();
+                    compiler.iterator_next(true);
                     compiler.bytecode.emit_iterator_done(value.variable());
                     compiler.if_else(
                         &value,
                         |compiler| compiler.bytecode.emit_store_undefined(value.variable()),
-                        |compiler| compiler.bytecode.emit_iterator_value(value.variable()),
+                        |compiler| compiler.iterator_value(&value, true),
                     );
 
                     if let Some(init) = default_init {
@@ -335,13 +342,13 @@ impl ByteCompiler<'_> {
                 pattern,
                 default_init,
             } => {
-                self.bytecode.emit_iterator_next();
+                self.iterator_next(true);
                 let value = self.register_allocator.alloc();
                 self.bytecode.emit_iterator_done(value.variable());
                 self.if_else(
                     &value,
                     |compiler| compiler.bytecode.emit_store_undefined(value.variable()),
-                    |compiler| compiler.bytecode.emit_iterator_value(value.variable()),
+                    |compiler| compiler.iterator_value(&value, true),
                 );
 
                 if let Some(init) = default_init {
@@ -355,14 +362,14 @@ impl ByteCompiler<'_> {
             // BindingRestElement : ... BindingIdentifier
             SingleNameRest { ident } => {
                 let value = self.register_allocator.alloc();
-                self.bytecode.emit_iterator_to_array(value.variable());
+                self.iterator_to_array(&value);
                 self.emit_binding(def, ident.to_js_string(self.interner()), &value);
                 self.register_allocator.dealloc(value);
             }
             PropertyAccessRest { access } => {
                 let value = self.register_allocator.alloc();
                 self.access_set(Access::Property { access }, |compiler| {
-                    compiler.bytecode.emit_iterator_to_array(value.variable());
+                    compiler.iterator_to_array(&value);
                     &value
                 });
                 self.register_allocator.dealloc(value);
@@ -370,7 +377,7 @@ impl ByteCompiler<'_> {
             // BindingRestElement : ... BindingPattern
             PatternRest { pattern } => {
                 let value = self.register_allocator.alloc();
-                self.bytecode.emit_iterator_to_array(value.variable());
+                self.iterator_to_array(&value);
                 self.compile_declaration_pattern(pattern, def, &value);
                 self.register_allocator.dealloc(value);
             }
