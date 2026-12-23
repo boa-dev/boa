@@ -374,11 +374,10 @@ impl JsResponse {
     #[boa(rename = "json")]
     fn json_static(data: JsValue, init: JsValue, context: &mut Context) -> JsResult<Self> {
         // Step 1: Let bytes be the result of running serialize a JavaScript value to JSON bytes on data.
-        let json_val = data.to_json(context)?.ok_or_else(|| {
+        let json = data.to_json_string(context)?.ok_or_else(|| {
             JsNativeError::typ().with_message("value cannot be serialized to JSON")
         })?;
-        let json_bytes = serde_json::to_vec(&json_val)
-            .map_err(|e| JsNativeError::error().with_message(e.to_string()))?;
+        let json_bytes = json.to_std_string_lossy().into_bytes();
 
         // Step 2: Let body be the result of extracting bytes.
         // The MIME type for JSON is "application/json".
