@@ -174,7 +174,6 @@ impl OptionType for IcuHourCycle {
 // user space and ICU4X's datetimeformat composite fields.
 
 pub(super) struct FormatOptions {
-    _hour_cycle: Option<IcuHourCycle>,                 // -> ???
     week_day: Option<WeekDay>,                         // e -> Maps to DateField
     era: Option<Era>,                                  // G -> Maps to YearStyle
     year: Option<Year>,                                // Y -> Maps to DateField
@@ -189,11 +188,7 @@ pub(super) struct FormatOptions {
 }
 
 impl FormatOptions {
-    pub(super) fn try_init(
-        options: &JsObject,
-        hour_cycle: Option<IcuHourCycle>, // TODO: Is option correct?
-        context: &mut Context,
-    ) -> JsResult<Self> {
+    pub(super) fn try_init(options: &JsObject, context: &mut Context) -> JsResult<Self> {
         // Below is adapted and inlined from Step 24 of `CreateDateTimeFormat`
         let week_day = get_option::<WeekDay>(options, js_string!("weekday"), context)?;
         let era = get_option::<Era>(options, js_string!("era"), context)?;
@@ -211,7 +206,6 @@ impl FormatOptions {
             get_option::<TimeZoneName>(options, js_string!("timeZoneName"), context)?;
 
         Ok(Self {
-            _hour_cycle: hour_cycle,
             week_day,
             era,
             year,
