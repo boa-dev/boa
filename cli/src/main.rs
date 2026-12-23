@@ -303,45 +303,44 @@ fn dump<R: ReadChar>(
         let mut counters = Counters::new(args.time);
         let arg = arg.unwrap_or_default();
         let mut parser = boa_parser::Parser::new(src);
-        let dump =
-            if is_module {
-                let scope = context.realm().scope().clone();
-                let module = {
-                    let _timer = counters.new_timer("Parsing");
-                    parser
-                        .parse_module(&scope, context.interner_mut())
-                        .map_err(|e| eyre!("Uncaught SyntaxError: {e}"))?
-                };
-                let _timer = counters.new_timer("AST generation");
-                match arg {
-                    DumpFormat::Json => serde_json::to_string(&module)
-                        .expect("could not convert AST to a JSON string"),
-                    DumpFormat::JsonPretty => serde_json::to_string_pretty(&module)
-                        .expect("could not convert AST to a pretty JSON string"),
-                    DumpFormat::Debug => format!("{module:#?}"),
-                }
-            } else {
-                let scope = context.realm().scope().clone();
-                let mut script = {
-                    let _timer = counters.new_timer("Parsing");
-                    parser
-                        .parse_script(&scope, context.interner_mut())
-                        .map_err(|e| eyre!("Uncaught SyntaxError: {e}"))?
-                };
-
-                if args.optimize {
-                    context.optimize_statement_list(script.statements_mut());
-                }
-
-                let _timer = counters.new_timer("AST generation");
-                match arg {
-                    DumpFormat::Json => serde_json::to_string(&script)
-                        .expect("could not convert AST to a JSON string"),
-                    DumpFormat::JsonPretty => serde_json::to_string_pretty(&script)
-                        .expect("could not convert AST to a pretty JSON string"),
-                    DumpFormat::Debug => format!("{script:#?}"),
-                }
+        let dump = if is_module {
+            let scope = context.realm().scope().clone();
+            let module = {
+                let _timer = counters.new_timer("Parsing");
+                parser
+                    .parse_module(&scope, context.interner_mut())
+                    .map_err(|e| eyre!("Uncaught SyntaxError: {e}"))?
             };
+            let _timer = counters.new_timer("AST generation");
+            match arg {
+                DumpFormat::Json => serde_json::to_string(&module)
+                    .wrap_err("could not convert AST to a JSON string")?,
+                DumpFormat::JsonPretty => serde_json::to_string_pretty(&module)
+                    .wrap_err("could not convert AST to a pretty JSON string")?,
+                DumpFormat::Debug => format!("{module:#?}"),
+            }
+        } else {
+            let scope = context.realm().scope().clone();
+            let mut script = {
+                let _timer = counters.new_timer("Parsing");
+                parser
+                    .parse_script(&scope, context.interner_mut())
+                    .map_err(|e| eyre!("Uncaught SyntaxError: {e}"))?
+            };
+
+            if args.optimize {
+                context.optimize_statement_list(script.statements_mut());
+            }
+
+            let _timer = counters.new_timer("AST generation");
+            match arg {
+                DumpFormat::Json => serde_json::to_string(&script)
+                    .wrap_err("could not convert AST to a JSON string")?,
+                DumpFormat::JsonPretty => serde_json::to_string_pretty(&script)
+                    .wrap_err("could not convert AST to a pretty JSON string")?,
+                DumpFormat::Debug => format!("{script:#?}"),
+            }
+        };
         drop(counters);
         println!("{dump}");
     }
@@ -401,15 +400,13 @@ fn evaluate_expr(
     if args.has_dump_flag() {
         dump(Source::from_bytes(line), args, args.module, context)?;
     } else if let Some(flowgraph) = args.flowgraph {
-        match generate_flowgraph(
+        let flowgraph = generate_flowgraph(
             context,
             Source::from_bytes(line),
             flowgraph.unwrap_or(FlowgraphFormat::Graphviz),
             args.flowgraph_direction,
-        ) {
-            Ok(v) => println!("{v}"),
-            Err(v) => eprintln!("{v:?}"),
-        }
+        )?;
+        println!("{flowgraph}");
     } else {
         let mut counters = Counters::new(args.time);
         let script = {
@@ -457,13 +454,20 @@ fn evaluate_file(
     let is_module = args.module || file.extension().is_some_and(|ext| ext == "mjs");
 
     if args.has_dump_flag() {
-        return dump(Source::from_filepath(file)?, args, is_module, context);
+        return dump(
+            Source::from_filepath(file)
+                .wrap_err_with(|| format!("failed to read file '{}'", file.display()))?,
+            args,
+            is_module,
+            context,
+        );
     }
 
     if let Some(flowgraph) = args.flowgraph {
         let flowgraph = generate_flowgraph(
             context,
-            Source::from_filepath(file)?,
+            Source::from_filepath(file)
+                .wrap_err_with(|| format!("failed to read file '{}'", file.display()))?,
             flowgraph.unwrap_or(FlowgraphFormat::Graphviz),
             args.flowgraph_direction,
         )?;
@@ -474,13 +478,16 @@ fn evaluate_file(
     }
 
     if is_module {
-        let source = Source::from_filepath(file)?;
+        let source = Source::from_filepath(file)
+            .wrap_err_with(|| format!("failed to read file '{}'", file.display()))?;
         let mut counters = Counters::new(args.time);
         let module = {
             let _timer = counters.new_timer("Parsing");
             Module::parse(source, None, context)
         };
-        let module = module.map_err(|e| e.into_erased(context))?;
+        let module = module
+            .map_err(|e| e.into_erased(context))
+            .wrap_err_with(|| format!("failed to parse module '{}'", file.display()))?;
 
         loader.insert(
             file.canonicalize()
@@ -505,13 +512,16 @@ fn evaluate_file(
         };
     }
 
-    let source = Source::from_filepath(file)?;
+    let source = Source::from_filepath(file)
+        .wrap_err_with(|| format!("failed to read file '{}'", file.display()))?;
     let mut counters = Counters::new(args.time);
     let script = {
         let _timer = counters.new_timer("Parsing");
         Script::parse(source, None, context)
     };
-    let script = script.map_err(|e| e.into_erased(context))?;
+    let script = script
+        .map_err(|e| e.into_erased(context))
+        .wrap_err_with(|| format!("failed to parse '{}'", file.display()))?;
 
     let result = {
         let _timer = counters.new_timer("Execution");
@@ -580,13 +590,13 @@ fn main() -> Result<()> {
     context.strict(args.strict);
 
     // Add `console`.
-    add_runtime(printer.clone(), context);
+    add_runtime(printer.clone(), context)?;
 
     // Trace Output
     context.set_trace(args.trace);
 
     if args.debug_object {
-        init_boa_debug_object(context);
+        init_boa_debug_object(context)?;
     }
 
     if args.test262_object {
@@ -600,7 +610,7 @@ fn main() -> Result<()> {
         // boa_tester handles it internally, but CLI should just print messages.
         context
             .eval(Source::from_bytes("var print = console.log.bind(console);"))
-            .expect("failed to define print");
+            .map_err(|e| eyre!("failed to define print: {e}"))?;
     }
 
     // Configure optimizer options
@@ -712,7 +722,9 @@ fn main() -> Result<()> {
 
     let result = context.run_jobs().map_err(|e| e.into_erased(context));
 
-    handle.join().expect("failed to join thread");
+    handle
+        .join()
+        .map_err(|_| eyre!("the readline thread panicked"))?;
 
     Ok(result?)
 }
@@ -738,16 +750,26 @@ fn readline_thread_main(
         printer_out.set(printer);
     }
 
-    // Check if the history file exists. If it doesn't, create it.
-    OpenOptions::new()
+    // History is a convenience; failing to load or save it should not prevent the REPL from running.
+    // Do not overwrite the file if it could not be loaded, to avoid losing valid entries.
+    let mut history_loaded = false;
+    match OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(CLI_HISTORY)?;
-    editor
-        .load_history(CLI_HISTORY)
-        .wrap_err("failed to read history file `.boa_history`")?;
+        .open(CLI_HISTORY)
+    {
+        Ok(_) => match editor.load_history(CLI_HISTORY) {
+            Ok(()) => history_loaded = true,
+            Err(err) => {
+                eprintln!("warning: could not load history file `{CLI_HISTORY}`: {err}");
+            }
+        },
+        Err(err) => {
+            eprintln!("warning: could not create history file `{CLI_HISTORY}`: {err}");
+        }
+    }
     let readline = ">> ";
     editor.set_helper(Some(helper::RLHelper::new(readline, strict)));
 
@@ -796,8 +818,12 @@ fn readline_thread_main(
 
             Err(err) => {
                 let final_error = eyre!("could not read the next line of the input");
-                let final_error = if let Err(e) = editor.save_history(CLI_HISTORY) {
-                    final_error.error(e)
+                let final_error = if history_loaded {
+                    if let Err(e) = editor.save_history(CLI_HISTORY) {
+                        final_error.error(e)
+                    } else {
+                        final_error
+                    }
                 } else {
                     final_error
                 };
@@ -806,7 +832,9 @@ fn readline_thread_main(
         }
     }
 
-    editor.save_history(CLI_HISTORY)?;
+    if history_loaded && let Err(err) = editor.save_history(CLI_HISTORY) {
+        eprintln!("warning: could not save history file `{CLI_HISTORY}`: {err}");
+    }
 
     Ok(())
 }
@@ -827,7 +855,7 @@ fn start_readline_thread(
 }
 
 /// Adds the CLI runtime to the context with default options.
-fn add_runtime(printer: SharedExternalPrinterLogger, context: &mut Context) {
+fn add_runtime(printer: SharedExternalPrinterLogger, context: &mut Context) -> Result<()> {
     boa_runtime::register(
         (
             boa_runtime::extensions::ConsoleExtension(printer),
@@ -839,5 +867,6 @@ fn add_runtime(printer: SharedExternalPrinterLogger, context: &mut Context) {
         None,
         context,
     )
-    .expect("should not fail while registering the runtime");
+    .map_err(|e| eyre!("failed to register the CLI runtime: {e}"))?;
+    Ok(())
 }
