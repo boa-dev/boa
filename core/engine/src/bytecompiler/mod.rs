@@ -552,6 +552,10 @@ pub struct ByteCompiler<'ctx> {
     /// Allocated lazily by the first `return` that passes through a `finally`.
     pending_return_slot: Option<u32>,
 
+    /// Register holding the disposable stack of the innermost scope that has `using`
+    /// declarations, if any.
+    disposable_stack: Option<u32>,
+
     /// Used to handle exception throws that escape the async function types.
     ///
     /// Async functions and async generator functions, need to be closed and resolved.
@@ -679,6 +683,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             const_binding_cache: FxHashMap::default(),
             jump_info: Vec::new(),
             pending_return_slot: None,
+            disposable_stack: None,
             async_handler: None,
             json_parse,
             variable_scope,
@@ -1733,7 +1738,36 @@ impl<'ctx> ByteCompiler<'ctx> {
     }
 
     /// Compile a [`StatementList`].
+    ///
+    /// If the list directly contains `using` declarations, the resources they declare are
+    /// disposed when the list is exited, whether it completes normally or abruptly.
     pub fn compile_statement_list(&mut self, list: &StatementList, use_expr: bool, block: bool) {
+        if !list.statements().iter().any(is_using_declaration) {
+            self.compile_statement_list_items(list, use_expr, block);
+            return;
+        }
+
+        self.compile_in_disposal_scope(use_expr, |compiler| {
+            compiler.compile_statement_list_items(list, use_expr, block);
+        });
+    }
+
+    /// Compile `body` in a scope that disposes the resources of its `using` declarations when it
+    /// is exited.
+    pub(crate) fn compile_in_disposal_scope(
+        &mut self,
+        use_expr: bool,
+        body: impl FnOnce(&mut Self),
+    ) {
+        let stack = self.register_allocator.alloc();
+        self.bytecode.emit_create_disposable_stack(stack.variable());
+        let outer_stack = self.disposable_stack.replace(stack.index());
+        self.compile_with_disposal(&stack, use_expr, body);
+        self.disposable_stack = outer_stack;
+        self.register_allocator.dealloc(stack);
+    }
+
+    fn compile_statement_list_items(&mut self, list: &StatementList, use_expr: bool, block: bool) {
         if use_expr || self.jump_control_info_has_use_expr() {
             let mut use_expr_index = 0;
             for (i, statement) in list.statements().iter().enumerate() {
@@ -2338,9 +2372,13 @@ impl<'ctx> ByteCompiler<'ctx> {
                                 self.bytecode.emit_store_undefined(value.variable());
                             }
 
-                            // TODO(@abhinavs1920): Add resource to disposal stack
-                            // For now, we just bind the variable like a let declaration
-                            // Full implementation will add: AddDisposableResource opcode
+                            // Add the resource to the disposable stack of the scope, before
+                            // initializing the binding.
+                            let stack = self
+                                .disposable_stack
+                                .expect("`using` declarations must be inside a disposal scope");
+                            self.bytecode
+                                .emit_add_disposable_resource(stack.into(), value.variable());
 
                             self.emit_binding(BindingOpcode::InitLexical, ident, &value);
                             self.register_allocator.dealloc(value);
@@ -2842,4 +2880,16 @@ impl<'ctx> ByteCompiler<'ctx> {
     ) {
         self.compile_declaration_pattern_impl(pattern, def, object);
     }
+}
+
+/// Returns `true` if the item is a `using` declaration.
+pub(crate) fn is_using_declaration(item: &StatementListItem) -> bool {
+    matches!(
+        item,
+        StatementListItem::Declaration(declaration)
+            if matches!(
+                declaration.as_ref(),
+                Declaration::Lexical(LexicalDeclaration::Using(_))
+            )
+    )
 }

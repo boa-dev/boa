@@ -396,7 +396,8 @@ impl CodeBlock {
             | Instruction::CreateMappedArgumentsObject { dst }
             | Instruction::CreateUnmappedArgumentsObject { dst }
             | Instruction::RestParameterInit { dst }
-            | Instruction::StoreNewArray { dst } => format!("dst:{dst}"),
+            | Instruction::StoreNewArray { dst }
+            | Instruction::CreateDisposableStack { dst } => format!("dst:{dst}"),
             Instruction::ToInt32 { dst, src } => format!("dst:{dst}, src:{src}"),
             Instruction::Add { lhs, rhs, dst }
             | Instruction::Sub { lhs, rhs, dst }
@@ -793,6 +794,16 @@ impl CodeBlock {
             } => {
                 format!("has_exception:{has_exception}, exception:{exception}")
             }
+            Instruction::AddDisposableResource { stack, value } => {
+                format!("stack:{stack}, value:{value}")
+            }
+            Instruction::DisposeResources {
+                stack,
+                has_error,
+                error,
+            } => {
+                format!("stack:{stack}, has_error:{has_error}, error:{error}")
+            }
             Instruction::SetAccumulator { src }
             | Instruction::PushFromRegister { src }
             | Instruction::Throw { src }
@@ -869,10 +880,7 @@ impl CodeBlock {
             | Instruction::PopPrivateEnvironment
             | Instruction::Generator
             | Instruction::AsyncGenerator => String::new(),
-            Instruction::Reserved1
-            | Instruction::Reserved2
-            | Instruction::Reserved3
-            | Instruction::Reserved4
+            Instruction::Reserved4
             | Instruction::Reserved5
             | Instruction::Reserved6
             | Instruction::Reserved7

@@ -180,6 +180,125 @@ impl ByteCompiler<'_> {
         }
     }
 
+    /// Compile `body` so that the resources registered in `stack` by `using` declarations are
+    /// disposed when `body` is exited, whether it completes normally, throws, or jumps out with
+    /// `break`, `continue` or `return`.
+    ///
+    /// This is compiled as a `try`/`finally` statement whose `finally` section runs the
+    /// `DisposeResources` instruction instead of a block, so it reuses the jump handling of `try`
+    /// statements.
+    ///
+    /// More information:
+    ///  - [Proposal reference][spec]
+    ///
+    /// [spec]: https://tc39.es/proposal-explicit-resource-management/#sec-runtime-semantics-evaluation
+    pub(crate) fn compile_with_disposal(
+        &mut self,
+        stack: &Register,
+        use_expr: bool,
+        body: impl FnOnce(&mut Self),
+    ) {
+        let finally_re_throw = self.register_allocator.alloc();
+        let finally_jump_index = self.register_allocator.alloc();
+
+        self.bytecode.emit_store_true(finally_re_throw.variable());
+        self.bytecode.emit_store_zero(finally_jump_index.variable());
+
+        self.push_try_with_finally_control_info(&finally_re_throw, &finally_jump_index, use_expr);
+
+        let try_handler = self.push_handler();
+
+        body(self);
+
+        self.bytecode.emit_store_false(finally_re_throw.variable());
+        let finally = self.jump();
+
+        self.patch_handler(try_handler);
+
+        let error = self.register_allocator.alloc();
+        let has_error = self.register_allocator.alloc();
+
+        // Is this a generator `return()` empty exception? See `compile_try`.
+        let re_throw_generator = if self.is_generator() {
+            let catch_handler = self.push_handler();
+            self.bytecode.emit_exception(error.variable());
+            let re_throw_generator = self.register_allocator.alloc();
+            self.bytecode
+                .emit_store_false(re_throw_generator.variable());
+            self.bytecode.emit_store_true(finally_re_throw.variable());
+
+            let no_throw = self.jump();
+            self.patch_handler(catch_handler);
+            self.bytecode.emit_store_true(re_throw_generator.variable());
+            self.patch_jump(no_throw);
+            Some(re_throw_generator)
+        } else {
+            self.bytecode.emit_exception(error.variable());
+            self.bytecode.emit_store_true(finally_re_throw.variable());
+            None
+        };
+
+        self.patch_jump(finally);
+
+        let finally_start = self.next_opcode_location();
+        self.jump_info
+            .last_mut()
+            .expect("there should be a try block")
+            .flags |= JumpControlInfoFlags::IN_FINALLY;
+
+        // There is a pending error only if the body threw, which excludes the `return()` of a
+        // generator.
+        self.bytecode
+            .emit_move(has_error.variable(), finally_re_throw.variable());
+        if let Some(re_throw_generator) = &re_throw_generator {
+            let is_error = self.jump_if_false(re_throw_generator);
+            self.bytecode.emit_store_false(has_error.variable());
+            self.patch_jump(is_error);
+        }
+
+        // Preserve the pending `return` value and the accumulator across the disposal, like a
+        // `finally` block does. See `compile_finally_stmt`.
+        let slot_save = self.pending_return_slot.map(|slot| {
+            let saved = self.register_allocator.alloc();
+            self.bytecode.emit_move(saved.variable(), slot.into());
+            saved
+        });
+        let value = self.register_allocator.alloc();
+        self.bytecode
+            .emit_set_register_from_accumulator(value.variable());
+        self.bytecode.emit_dispose_resources(
+            stack.variable(),
+            has_error.variable(),
+            error.variable(),
+        );
+        self.bytecode.emit_set_accumulator(value.variable());
+        self.register_allocator.dealloc(value);
+        if let Some(saved) = slot_save {
+            let slot = self
+                .pending_return_slot
+                .expect("pending return slot must still exist");
+            self.bytecode.emit_move(slot.into(), saved.variable());
+            self.register_allocator.dealloc(saved);
+        }
+        self.register_allocator.dealloc(has_error);
+
+        let do_not_throw_exit = self.jump_if_false(&finally_re_throw);
+        if let Some(re_throw_generator) = re_throw_generator {
+            let is_generator_exit = self.jump_if_true(&re_throw_generator);
+            self.bytecode.emit_throw(error.variable());
+            self.patch_jump(is_generator_exit);
+            self.bytecode.emit_re_throw();
+            self.register_allocator.dealloc(re_throw_generator);
+        } else {
+            self.bytecode.emit_throw(error.variable());
+        }
+        self.register_allocator.dealloc(error);
+        self.patch_jump(do_not_throw_exit);
+        self.pop_try_with_finally_control_info(finally_start);
+        self.register_allocator.dealloc(finally_re_throw);
+        self.register_allocator.dealloc(finally_jump_index);
+    }
+
     pub(crate) fn compile_catch_stmt(&mut self, catch: &Catch, error: &Register, use_expr: bool) {
         let outer_scope = self.push_declarative_scope(Some(catch.scope()));
 

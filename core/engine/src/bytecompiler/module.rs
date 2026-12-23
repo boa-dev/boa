@@ -1,4 +1,4 @@
-use super::{ByteCompiler, Literal, ToJsString};
+use super::{ByteCompiler, Literal, ToJsString, is_using_declaration};
 use crate::vm::opcode::BindingOpcode;
 use boa_ast::{ModuleItem, ModuleItemList, declaration::ExportDeclaration};
 use boa_interner::Sym;
@@ -7,6 +7,19 @@ impl ByteCompiler<'_> {
     /// Compiles a [`ModuleItemList`].
     #[inline]
     pub fn compile_module_item_list(&mut self, list: &ModuleItemList) {
+        let has_using = list.items().iter().any(|item| {
+            matches!(item, ModuleItem::StatementListItem(item) if is_using_declaration(item))
+        });
+
+        if has_using {
+            self.compile_in_disposal_scope(false, |compiler| {
+                for node in list.items() {
+                    compiler.compile_module_item(node);
+                }
+            });
+            return;
+        }
+
         for node in list.items() {
             self.compile_module_item(node);
         }

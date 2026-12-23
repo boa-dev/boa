@@ -33,6 +33,7 @@ mod control_flow;
 mod copy;
 mod define;
 mod delete;
+mod dispose;
 mod environment;
 mod function;
 mod generator;
@@ -71,6 +72,9 @@ pub(crate) use copy::*;
 pub(crate) use define::*;
 #[doc(inline)]
 pub(crate) use delete::*;
+
+#[doc(inline)]
+pub(crate) use dispose::*;
 #[doc(inline)]
 pub(crate) use environment::*;
 #[doc(inline)]
@@ -2141,12 +2145,31 @@ generate_opcodes! {
     ///   - binding_index: `IndexOperand`
     DefEvalVar { binding_index: IndexOperand },
 
-    /// Reserved [`Opcode`].
-    Reserved1 => Reserved,
-    /// Reserved [`Opcode`].
-    Reserved2 => Reserved,
-    /// Reserved [`Opcode`].
-    Reserved3 => Reserved,
+    /// Create the internal disposable stack that tracks the resources of the `using`
+    /// declarations of a scope.
+    ///
+    /// - Registers:
+    ///   - Output: dst
+    CreateDisposableStack { dst: RegisterOperand },
+
+    /// Add the value of a `using` declaration to a disposable stack.
+    ///
+    /// Throws a `TypeError` if the value is not `null`, `undefined` or an object with a
+    /// callable `[Symbol.dispose]` method.
+    ///
+    /// - Registers:
+    ///   - Input: stack, value
+    AddDisposableResource { stack: RegisterOperand, value: RegisterOperand },
+
+    /// Dispose the resources of a disposable stack, in reverse order.
+    ///
+    /// If `has_error` is `true`, `error` is the pending error, which is rethrown after disposing
+    /// the resources, or combined with the errors thrown while disposing in a `SuppressedError`.
+    ///
+    /// - Registers:
+    ///   - Input: stack, has_error, error
+    DisposeResources { stack: RegisterOperand, has_error: RegisterOperand, error: RegisterOperand },
+
     /// Reserved [`Opcode`].
     Reserved4 => Reserved,
     /// Reserved [`Opcode`].

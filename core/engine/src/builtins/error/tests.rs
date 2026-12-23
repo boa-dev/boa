@@ -68,3 +68,40 @@ fn error_lengths() {
         TestAction::assert_eq("AggregateError.length", 2),
     ]);
 }
+
+#[test]
+fn suppressed_error() {
+    run_test_actions([
+        TestAction::assert_eq("SuppressedError.name", js_str!("SuppressedError")),
+        TestAction::assert_eq("SuppressedError.length", 3),
+        TestAction::assert("Object.getPrototypeOf(SuppressedError) === Error"),
+        TestAction::assert("Object.getPrototypeOf(SuppressedError.prototype) === Error.prototype"),
+        TestAction::assert_eq("SuppressedError.prototype.name", js_str!("SuppressedError")),
+        TestAction::assert_eq("SuppressedError.prototype.message", js_str!("")),
+        TestAction::assert(indoc! {r#"
+            const error = {};
+            const suppressed = {};
+            const e = new SuppressedError(error, suppressed, "message");
+            e instanceof SuppressedError
+                && e instanceof Error
+                && e.error === error
+                && e.suppressed === suppressed
+                && e.message === "message"
+                && !Object.prototype.propertyIsEnumerable.call(e, "error")
+                && !Object.prototype.propertyIsEnumerable.call(e, "suppressed")
+                && !Object.prototype.propertyIsEnumerable.call(e, "message");
+        "#}),
+        // Can be called without `new`, `message` is optional.
+        TestAction::assert(indoc! {r#"
+            const withoutNew = SuppressedError(1, 2);
+            withoutNew instanceof SuppressedError
+                && withoutNew.error === 1
+                && withoutNew.suppressed === 2
+                && !Object.prototype.hasOwnProperty.call(withoutNew, "message");
+        "#}),
+        TestAction::assert_eq(
+            "new SuppressedError(1, 2, 'msg').toString()",
+            js_str!("SuppressedError: msg"),
+        ),
+    ]);
+}
