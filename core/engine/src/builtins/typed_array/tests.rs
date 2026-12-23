@@ -1,4 +1,8 @@
-use crate::{JsNativeErrorKind, TestAction, run_test_actions};
+use crate::{
+    JsArgs, JsNativeErrorKind, JsValue, NativeFunction, TestAction, js_string,
+    object::builtins::JsArrayBuffer, run_test_actions,
+};
+use indoc::indoc;
 
 #[test]
 fn uint8array_constructor_length() {
@@ -207,4 +211,42 @@ fn uint8array_from_base64_rejects_trailing_non_whitespace_after_padding() {
         JsNativeErrorKind::Syntax,
         "Invalid base64 string",
     )]);
+}
+
+#[test]
+fn typedarray_to_locale_string_skips_elements_after_detach() {
+    run_test_actions([
+        TestAction::inspect_context(|context| {
+            context
+                .register_global_callable(
+                    js_string!("detach"),
+                    1,
+                    NativeFunction::from_fn_ptr(|_, args, _| {
+                        let buffer = args.get_or_undefined(0).as_object().unwrap().clone();
+                        JsArrayBuffer::from_object(buffer)?.detach(&JsValue::undefined())?;
+                        Ok(JsValue::undefined())
+                    }),
+                )
+                .unwrap();
+        }),
+        TestAction::run(indoc! {r#"
+            const ta = new Uint8Array(3);
+            const original = Number.prototype.toLocaleString;
+            let calls = 0;
+            Number.prototype.toLocaleString = function() {
+                calls++;
+                detach(ta.buffer);
+                return "x";
+            };
+            let result;
+            try {
+                result = ta.toLocaleString();
+            } finally {
+                Number.prototype.toLocaleString = original;
+            }
+            const separator = ["", ""].toLocaleString();
+        "#}),
+        TestAction::assert("result === 'x' + separator + separator"),
+        TestAction::assert_eq("calls", 1),
+    ]);
 }
