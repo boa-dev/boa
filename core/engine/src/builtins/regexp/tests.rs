@@ -463,6 +463,48 @@ fn split_regexp_subclass_matches_builtin_split() {
 }
 
 #[test]
+fn split_species_that_drops_sticky_flag_includes_separators() {
+    // A species constructor that ignores `newFlags` returns a non-sticky regexp.
+    // `@@split` must follow the spec loop instead of searching as if `"y"` were set.
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var re = /-/;
+            re.constructor = {
+                [Symbol.species]: function(p, f) {
+                    return new RegExp(p);
+                }
+            };
+            var result = "a-b-c".split(re);
+        "#}),
+        TestAction::run_harness(),
+        TestAction::assert(r#"arrayEquals(result, ["a", "-", "b", "-", "c"])"#),
+    ]);
+}
+
+#[test]
+fn split_species_observes_last_index_updates() {
+    // The species constructor can keep `splitter`. The spec loop writes `lastIndex`.
+    // `"a-"` ends on a match, so the final `lastIndex` is 2 rather than the initial 0.
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var splitter;
+            var re = /-/;
+            re.constructor = {
+                [Symbol.species]: function(p, f) {
+                    splitter = new RegExp(p, f);
+                    return splitter;
+                }
+            };
+            var result = "a-".split(re);
+        "#}),
+        TestAction::run_harness(),
+        TestAction::assert(r#"arrayEquals(result, ["a", ""])"#),
+        TestAction::assert_eq("splitter.flags", js_string!("y")),
+        TestAction::assert_eq("splitter.lastIndex", 2),
+    ]);
+}
+
+#[test]
 fn split_overridden_exec_is_called_at_every_index() {
     // A user-defined `exec` is observable, so @@split must take the spec path
     // and call it at every index instead of searching forward once per piece.

@@ -1943,10 +1943,10 @@ impl RegExp {
             return Ok(a.into());
         }
 
-        // Fast path: if `splitter` is a built-in RegExp whose `exec` is the
-        // `%RegExp.prototype.exec%` data property, the spec loop is unobservable.
+        // Fast path: `%RegExp%` built this splitter, and `exec` is still the intrinsic.
+        // The splitter is fresh and sticky, so the spec loop cannot observe user code.
         // Search forward once per piece instead of calling sticky `exec` at every index.
-        if Self::can_use_split_fast_path(&splitter, context)? {
+        if Self::can_use_split_fast_path(&constructor, context)? {
             return Self::split_fast_path(&splitter, arg_str, lim, unicode, context);
         }
 
@@ -2060,53 +2060,24 @@ impl RegExp {
 
     /// Returns true when `RegExp.prototype[@@split]` can skip the per-index `exec` loop.
     ///
-    /// The loop is unobservable when `splitter` is a built-in `RegExp`, `lastIndex` is a
-    /// writable data property, and `Get(splitter, "exec")` resolves to the
-    /// `%RegExp.prototype.exec%` data property on `%RegExp.prototype%` itself.
-    fn can_use_split_fast_path(splitter: &JsObject, context: &mut Context) -> JsResult<bool> {
-        if !splitter.is::<RegExp>() {
+    /// `constructor` must be `%RegExp%`. That constructor applies `newFlags` (including `"y"`)
+    /// and returns a fresh regexp the caller cannot observe, so `lastIndex` writes and a custom
+    /// `@@species` stay on the spec loop. The only remaining user hook is replacing
+    /// `%RegExp.prototype%.exec`.
+    fn can_use_split_fast_path(constructor: &JsObject, context: &mut Context) -> JsResult<bool> {
+        let regexp = context.intrinsics().constructors().regexp().constructor();
+        if !JsObject::equals(constructor, &regexp) {
             return Ok(false);
         }
-        if !Self::last_index_is_writable_data(splitter, context)? {
-            return Ok(false);
-        }
-        Self::exec_is_builtin_intrinsic(splitter, context)
+        Self::regexp_prototype_exec_is_intrinsic(context)
     }
 
-    /// `lastIndex` get/set in the spec loop is unobservable only for a writable data property.
-    fn last_index_is_writable_data(splitter: &JsObject, context: &mut Context) -> JsResult<bool> {
-        let desc = splitter.__get_own_property__(
-            &js_string!("lastIndex").into(),
-            &mut InternalMethodPropertyContext::new(context),
-        )?;
-        Ok(matches!(
-            desc,
-            Some(CompletePropertyDescriptor::Data { writable: true, .. })
-        ))
-    }
-
-    /// `Get(splitter, "exec")` is the intrinsic only when `splitter` has no own
-    /// `exec`, its `[[Prototype]]` is `%RegExp.prototype%`, and that object still
-    /// has the intrinsic as an own data property.
-    fn exec_is_builtin_intrinsic(splitter: &JsObject, context: &mut Context) -> JsResult<bool> {
+    /// `%RegExp.prototype%.exec` is still the intrinsic data property.
+    ///
+    /// `[[GetOwnProperty]]` on the intrinsic does not run a user getter.
+    fn regexp_prototype_exec_is_intrinsic(context: &mut Context) -> JsResult<bool> {
         let key = PropertyKey::from(js_string!("exec"));
-        // `splitter` is a `RegExp`, so this `[[GetOwnProperty]]` is ordinary.
-        let own = splitter
-            .__get_own_property__(&key, &mut InternalMethodPropertyContext::new(context))?;
-        if own.is_some() {
-            return Ok(false);
-        }
-
-        // Read the `[[Prototype]]` slot. This is not `[[GetPrototypeOf]]`.
-        let Some(proto) = splitter.prototype() else {
-            return Ok(false);
-        };
         let regexp_prototype = context.intrinsics().constructors().regexp().prototype();
-        if !JsObject::equals(&proto, &regexp_prototype) {
-            return Ok(false);
-        }
-
-        // `%RegExp.prototype%` uses ordinary internal methods, so this is not a trap.
         let intrinsic: JsFunction = context.intrinsics().objects().regexp_prototype_exec();
         let desc = regexp_prototype
             .__get_own_property__(&key, &mut InternalMethodPropertyContext::new(context))?;
@@ -2138,6 +2109,21 @@ impl RegExp {
         }
     }
 
+    /// Like `find_from`, but reuses a Latin-1 buffer converted by the caller.
+    fn find_from_prepared(
+        matcher: &Regex,
+        input: &JsString,
+        latin1_buf: Option<&[u16]>,
+        from: usize,
+        full_unicode: bool,
+    ) -> Option<regress::Match> {
+        if let Some(buf) = latin1_buf {
+            // Latin-1 code units are a single byte, so UCS-2 and UTF-16 agree.
+            return matcher.find_from_ucs2(buf, from).next();
+        }
+        Self::find_from(matcher, input, from, full_unicode)
+    }
+
     /// Linear `@@split` when the spec loop cannot observe user code.
     fn split_fast_path(
         splitter: &JsObject,
@@ -2155,12 +2141,22 @@ impl RegExp {
             (data.matcher.clone(), full_unicode)
         };
 
+        // `regress` has no Latin-1 search. Copy once for every match in this split.
+        // Copying inside each search is quadratic for `"a".repeat(n).split(/a/)`.
+        let latin1_buf = if arg_str.as_str().is_latin1() {
+            Some(arg_str.to_vec())
+        } else {
+            None
+        };
+
         let a = Array::array_create(0, None, context)?;
         let size = arg_str.len() as u64;
 
         // 16. If size is 0, then
         if size == 0 {
-            if Self::find_from(&matcher, &arg_str, 0, full_unicode).is_some() {
+            if Self::find_from_prepared(&matcher, &arg_str, latin1_buf.as_deref(), 0, full_unicode)
+                .is_some()
+            {
                 return Ok(a.into());
             }
             a.create_data_property_or_throw(0, arg_str, context)?;
@@ -2172,8 +2168,13 @@ impl RegExp {
         let mut q = 0u64;
 
         while q < size {
-            let Some(match_value) = Self::find_from(&matcher, &arg_str, q as usize, full_unicode)
-            else {
+            let Some(match_value) = Self::find_from_prepared(
+                &matcher,
+                &arg_str,
+                latin1_buf.as_deref(),
+                q as usize,
+                full_unicode,
+            ) else {
                 break;
             };
 
