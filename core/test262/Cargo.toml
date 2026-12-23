@@ -1,0 +1,27 @@
+[package]
+name = "test262"
+description = "Test262 test suite parser for ECMAScript engines"
+keywords = ["javascript", "ecmascript", "test262", "parser"]
+categories = ["parser-implementations", "development-tools::testing"]
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_yaml.workspace = true # TODO: Track https://github.com/saphyr-rs/saphyr.
+bitflags.workspace = true
+rustc-hash = { workspace = true, features = ["std"] }
+phf = { workspace = true, features = ["macros"] }
+serde_repr.workspace = true
+cow-utils.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
