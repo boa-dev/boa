@@ -15,8 +15,11 @@ use crate::{
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
-    object::{CONSTRUCTOR, JsObject, internal_methods::get_prototype_from_constructor},
-    property::Attribute,
+    object::{
+        CONSTRUCTOR, JsFunction, JsObject,
+        internal_methods::{InternalMethodPropertyContext, get_prototype_from_constructor},
+    },
+    property::{Attribute, CompletePropertyDescriptor, PropertyKey},
     realm::Realm,
     string::{CodePoint, CommonJsStringBuilder, JsStrVariant, StaticJsStrings},
     symbol::JsSymbol,
@@ -26,6 +29,7 @@ use boa_gc::{Finalize, Trace};
 use boa_macros::{js_str, utf16};
 use boa_parser::lexer::regex::RegExpFlags;
 use regress::{Flags, Range, Regex};
+use std::rc::Rc;
 use std::str::FromStr;
 
 use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
@@ -41,7 +45,10 @@ mod tests;
 #[boa_gc(unsafe_empty_trace)]
 pub struct RegExp {
     /// Regex matcher.
-    matcher: Regex,
+    ///
+    /// Shared so `RegExpBuiltinExec` can clone the `RegExp` data without deep-copying
+    /// the compiled program (instructions, bracket tables, group names).
+    matcher: Rc<Regex>,
     flags: RegExpFlags,
     original_source: JsString,
     original_flags: JsString,
@@ -97,6 +104,16 @@ impl IntrinsicObject for RegExp {
         let get_source = BuiltInBuilder::callable(realm, Self::get_source)
             .name(js_string!("get source"))
             .build();
+
+        let exec_function = BuiltInBuilder::callable_with_object(
+            realm,
+            realm.intrinsics().objects().regexp_prototype_exec().into(),
+            Self::exec,
+        )
+        .name(js_string!("exec"))
+        .length(1)
+        .build();
+
         let regexp = BuiltInBuilder::from_standard_constructor::<Self>(realm)
             .static_method(Self::escape, js_string!("escape"), 1)
             .static_accessor(
@@ -107,7 +124,11 @@ impl IntrinsicObject for RegExp {
             )
             .property(js_string!("lastIndex"), 0, Attribute::all())
             .method(Self::test, js_string!("test"), 1)
-            .method(Self::exec, js_string!("exec"), 1)
+            .property(
+                js_string!("exec"),
+                exec_function,
+                Attribute::WRITABLE | Attribute::NON_ENUMERABLE | Attribute::CONFIGURABLE,
+            )
             .method(Self::to_string, js_string!("toString"), 0)
             .method(Self::r#match, JsSymbol::r#match(), 1)
             .method(Self::match_all, JsSymbol::match_all(), 1)
@@ -394,7 +415,7 @@ impl RegExp {
         // 20. Set obj.[[RegExpRecord]] to rer.
         // 21. Set obj.[[RegExpMatcher]] to CompilePattern of parseResult with argument rer.
         Ok(RegExp {
-            matcher,
+            matcher: Rc::new(matcher),
             flags,
             original_source: p,
             original_flags: f,
@@ -1093,7 +1114,12 @@ impl RegExp {
         input: &JsString,
         context: &mut Context,
     ) -> JsResult<Option<JsObject>> {
-        let rx = this.borrow().data().clone();
+        // Clone only the cheap `Rc` matcher and flags; the compiled program is shared.
+        let (matcher, original_flags) = {
+            let borrowed = this.borrow();
+            let data = borrowed.data();
+            (data.matcher.clone(), data.original_flags.clone())
+        };
         let this = this.upcast();
 
         // 1. Let length be the length of S.
@@ -1105,7 +1131,7 @@ impl RegExp {
             .to_length(context)?;
 
         // 3. Let flags be R.[[OriginalFlags]].
-        let flags = &rx.original_flags;
+        let flags = &original_flags;
 
         // 4. If flags contains "g", let global be true; else let global be false.
         let global = flags.contains(b'g');
@@ -1122,8 +1148,6 @@ impl RegExp {
         }
 
         // 8. Let matcher be R.[[RegExpMatcher]].
-        let matcher = &rx.matcher;
-
         // 9. If flags contains "u" or flags contains "v", let fullUnicode be true; else let fullUnicode be false.
         let full_unicode = flags.contains(b'u') || flags.contains(b'v');
 
@@ -1148,21 +1172,7 @@ impl RegExp {
 
         // 13.b. Let inputIndex be the index into input of the character that was obtained from element lastIndex of S.
         // 13.c. Let r be matcher(input, inputIndex).
-        let r: Option<regress::Match> = match (full_unicode, input.as_str().variant()) {
-            (true | false, JsStrVariant::Latin1(_)) => {
-                // TODO: Currently regress does not support latin1 encoding.
-                let input = input.to_vec();
-
-                // NOTE: We can use the faster ucs2 variant since there will never be two byte unicode.
-                matcher.find_from_ucs2(&input, last_index as usize).next()
-            }
-            (true, JsStrVariant::Utf16(input)) => {
-                matcher.find_from_utf16(input, last_index as usize).next()
-            }
-            (false, JsStrVariant::Utf16(input)) => {
-                matcher.find_from_ucs2(input, last_index as usize).next()
-            }
-        };
+        let r = Self::find_from(&matcher, input, last_index as usize, full_unicode);
 
         let Some(match_value) = r else {
             // d. If r is failure, then
@@ -1895,9 +1905,9 @@ impl RegExp {
         // 5. Let flags be ? ToString(? Get(rx, "flags")).
         let flags = rx.get(js_string!("flags"), context)?.to_string(context)?;
 
-        // 6. If flags contains "u", let unicodeMatching be true.
+        // 6. If flags contains "u" or flags contains "v", let unicodeMatching be true.
         // 7. Else, let unicodeMatching be false.
-        let unicode = flags.contains(b'u');
+        let unicode = flags.contains(b'u') || flags.contains(b'v');
 
         // 8. If flags contains "y", let newFlags be flags.
         // 9. Else, let newFlags be the string-concatenation of flags and "y".
@@ -1931,6 +1941,13 @@ impl RegExp {
         // 14. If lim is 0, return A.
         if lim == 0 {
             return Ok(a.into());
+        }
+
+        // Fast path: `%RegExp%` built this splitter, and `exec` is still the intrinsic.
+        // The splitter is fresh and sticky, so the spec loop cannot observe user code.
+        // Search forward once per piece instead of calling sticky `exec` at every index.
+        if Self::can_use_split_fast_path(&constructor, context)? {
+            return Self::split_fast_path(&splitter, arg_str, lim, unicode, context);
         }
 
         // 15. Let size be the length of S.
@@ -2038,6 +2055,169 @@ impl RegExp {
         a.create_data_property_or_throw(length_a, arg_str_substring, context)?;
 
         // 22. Return A.
+        Ok(a.into())
+    }
+
+    /// Returns true when `RegExp.prototype[@@split]` can skip the per-index `exec` loop.
+    ///
+    /// `constructor` must be `%RegExp%`. That constructor applies `newFlags` (including `"y"`)
+    /// and returns a fresh regexp the caller cannot observe, so `lastIndex` writes and a custom
+    /// `@@species` stay on the spec loop. The only remaining user hook is replacing
+    /// `%RegExp.prototype%.exec`.
+    fn can_use_split_fast_path(constructor: &JsObject, context: &mut Context) -> JsResult<bool> {
+        let regexp = context.intrinsics().constructors().regexp().constructor();
+        if !JsObject::equals(constructor, &regexp) {
+            return Ok(false);
+        }
+        Self::regexp_prototype_exec_is_intrinsic(context)
+    }
+
+    /// `%RegExp.prototype%.exec` is still the intrinsic data property.
+    ///
+    /// `[[GetOwnProperty]]` on the intrinsic does not run a user getter.
+    fn regexp_prototype_exec_is_intrinsic(context: &mut Context) -> JsResult<bool> {
+        let key = PropertyKey::from(js_string!("exec"));
+        let regexp_prototype = context.intrinsics().constructors().regexp().prototype();
+        let intrinsic: JsFunction = context.intrinsics().objects().regexp_prototype_exec();
+        let desc = regexp_prototype
+            .__get_own_property__(&key, &mut InternalMethodPropertyContext::new(context))?;
+        Ok(match desc {
+            Some(CompletePropertyDescriptor::Data { value, .. }) => value
+                .as_object()
+                .is_some_and(|value| JsObject::equals(&value, &intrinsic)),
+            _ => false,
+        })
+    }
+
+    /// Searches `input` for the next match of `matcher` starting at `from`.
+    fn find_from(
+        matcher: &Regex,
+        input: &JsString,
+        from: usize,
+        full_unicode: bool,
+    ) -> Option<regress::Match> {
+        match (full_unicode, input.as_str().variant()) {
+            (_, JsStrVariant::Latin1(_)) => {
+                // TODO: Currently regress does not support latin1 encoding.
+                let input = input.to_vec();
+
+                // NOTE: We can use the faster ucs2 variant since there will never be two byte unicode.
+                matcher.find_from_ucs2(&input, from).next()
+            }
+            (true, JsStrVariant::Utf16(input)) => matcher.find_from_utf16(input, from).next(),
+            (false, JsStrVariant::Utf16(input)) => matcher.find_from_ucs2(input, from).next(),
+        }
+    }
+
+    /// Like `find_from`, but reuses a Latin-1 buffer converted by the caller.
+    fn find_from_prepared(
+        matcher: &Regex,
+        input: &JsString,
+        latin1_buf: Option<&[u16]>,
+        from: usize,
+        full_unicode: bool,
+    ) -> Option<regress::Match> {
+        if let Some(buf) = latin1_buf {
+            // Latin-1 code units are a single byte, so UCS-2 and UTF-16 agree.
+            return matcher.find_from_ucs2(buf, from).next();
+        }
+        Self::find_from(matcher, input, from, full_unicode)
+    }
+
+    /// Linear `@@split` when the spec loop cannot observe user code.
+    fn split_fast_path(
+        splitter: &JsObject,
+        arg_str: JsString,
+        lim: u32,
+        unicode: bool,
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
+        let (matcher, full_unicode) = {
+            let data = splitter
+                .downcast_ref::<RegExp>()
+                .expect("checked by can_use_split_fast_path");
+            let full_unicode =
+                data.original_flags.contains(b'u') || data.original_flags.contains(b'v');
+            (data.matcher.clone(), full_unicode)
+        };
+
+        // `regress` has no Latin-1 search. Copy once for every match in this split.
+        // Copying inside each search is quadratic for `"a".repeat(n).split(/a/)`.
+        let latin1_buf = if arg_str.as_str().is_latin1() {
+            Some(arg_str.to_vec())
+        } else {
+            None
+        };
+
+        let a = Array::array_create(0, None, context)?;
+        let size = arg_str.len() as u64;
+
+        // 16. If size is 0, then
+        if size == 0 {
+            if Self::find_from_prepared(&matcher, &arg_str, latin1_buf.as_deref(), 0, full_unicode)
+                .is_some()
+            {
+                return Ok(a.into());
+            }
+            a.create_data_property_or_throw(0, arg_str, context)?;
+            return Ok(a.into());
+        }
+
+        let mut length_a = 0u32;
+        let mut p = 0u64;
+        let mut q = 0u64;
+
+        while q < size {
+            let Some(match_value) = Self::find_from_prepared(
+                &matcher,
+                &arg_str,
+                latin1_buf.as_deref(),
+                q as usize,
+                full_unicode,
+            ) else {
+                break;
+            };
+
+            let start = match_value.start() as u64;
+            // The spec only calls sticky `exec` while `q < size`, so a match that
+            // starts at the end of the string (e.g. `$`) is not a separator.
+            if start >= size {
+                break;
+            }
+
+            let e = std::cmp::min(match_value.end() as u64, size);
+
+            // Empty match at `p`: advance one code unit / code point and retry.
+            if e == p {
+                q = advance_string_index(&arg_str, q, unicode);
+                continue;
+            }
+
+            let substring = arg_str.get_expect(p as usize..start as usize);
+            a.create_data_property_or_throw(length_a, substring, context)?;
+            length_a += 1;
+            if length_a == lim {
+                return Ok(a.into());
+            }
+
+            p = e;
+
+            for capture in &match_value.captures {
+                let next_capture = capture.as_ref().map_or_else(JsValue::undefined, |range| {
+                    arg_str.get_expect(range.clone()).into()
+                });
+                a.create_data_property_or_throw(length_a, next_capture, context)?;
+                length_a += 1;
+                if length_a == lim {
+                    return Ok(a.into());
+                }
+            }
+
+            q = p;
+        }
+
+        let substring = arg_str.get_expect(p as usize..size as usize);
+        a.create_data_property_or_throw(length_a, substring, context)?;
         Ok(a.into())
     }
 
