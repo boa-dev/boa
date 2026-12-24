@@ -13,13 +13,15 @@ use boa_engine::{Context, JsResult, boa_module};
 #[cfg(test)]
 mod tests;
 
-/// A forgiving Base64 engine that accepts input with or without padding,
-/// matching the [forgiving-base64 decode](https://infra.spec.whatwg.org/#forgiving-base64-decode)
-/// algorithm used by `atob`.
+/// Base64 engine for the last step of the
+/// [forgiving-base64 decode](https://infra.spec.whatwg.org/#forgiving-base64-decode)
+/// algorithm used by `atob`. Padding has to be removed before decoding, and unused
+/// trailing bits are discarded.
 const FORGIVING: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
     &base64::alphabet::STANDARD,
     base64::engine::general_purpose::GeneralPurposeConfig::new()
-        .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
+        .with_decode_padding_mode(base64::engine::DecodePaddingMode::RequireNone)
+        .with_decode_allow_trailing_bits(true),
 );
 
 /// JavaScript module containing the `atob` and `btoa` functions.
@@ -69,7 +71,15 @@ pub mod js_module {
             .filter(|c| !matches!(c, ' ' | '\t' | '\n' | '\x0C' | '\r'))
             .collect();
 
-        let bytes = FORGIVING.decode(cleaned.as_bytes()).map_err(|_| {
+        // Up to two `=` are removed, and only if the length is a multiple of four.
+        // The decoder rejects any `=` that is left.
+        let mut encoded = cleaned.as_str();
+        if encoded.len().is_multiple_of(4) {
+            encoded = encoded.strip_suffix('=').unwrap_or(encoded);
+            encoded = encoded.strip_suffix('=').unwrap_or(encoded);
+        }
+
+        let bytes = FORGIVING.decode(encoded).map_err(|_| {
             js_error!("InvalidCharacterError: The string to be decoded is not correctly encoded.")
         })?;
 
