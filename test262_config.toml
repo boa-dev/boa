@@ -12,7 +12,6 @@ features = [
     "Intl.RelativeTimeFormat",
     "Intl-enumeration",
     "Intl.DurationFormat",
-    "explicit-resource-management",
 
     ### Pending proposals
 
