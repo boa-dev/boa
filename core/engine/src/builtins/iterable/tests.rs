@@ -641,3 +641,191 @@ fn iterator_join_errors() {
         ),
     ]);
 }
+
+#[test]
+#[cfg(feature = "experimental")]
+fn iterator_dispose_basic() {
+    run_test_actions([
+        TestAction::run(
+            "const IteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));",
+        ),
+        TestAction::assert_eq(
+            "typeof IteratorPrototype[Symbol.dispose]",
+            js_str!("function"),
+        ),
+        TestAction::assert_eq("IteratorPrototype[Symbol.dispose].length", 0),
+        TestAction::assert_eq(
+            "IteratorPrototype[Symbol.dispose].name",
+            js_str!("[Symbol.dispose]"),
+        ),
+        TestAction::assert_eq("IteratorPrototype[Symbol.dispose]()", JsValue::undefined()),
+        TestAction::run(
+            r#"
+            let returnCalled = false;
+            let argCount = -1;
+            const iter = Object.create(IteratorPrototype);
+            iter.return = function () {
+                argCount = arguments.length;
+                returnCalled = true;
+                return { done: true, value: 42 };
+            };
+            const disposeResult = iter[Symbol.dispose]();
+            "#,
+        ),
+        TestAction::assert_eq("returnCalled", true),
+        TestAction::assert_eq("argCount", 0),
+        TestAction::assert_eq("disposeResult", JsValue::undefined()),
+        TestAction::run(
+            r#"
+            let usedClosed = false;
+            {
+                using res = Object.assign(Object.create(IteratorPrototype), {
+                    return() {
+                        usedClosed = true;
+                        return { done: true };
+                    }
+                });
+            }
+            "#,
+        ),
+        TestAction::assert_eq("usedClosed", true),
+    ]);
+}
+
+#[test]
+#[cfg(feature = "experimental")]
+fn iterator_dispose_errors_and_edge_cases() {
+    run_test_actions([
+        TestAction::run(
+            "const IteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));",
+        ),
+        TestAction::assert_native_error(
+            "IteratorPrototype[Symbol.dispose].call(null)",
+            JsNativeErrorKind::Type,
+            "cannot convert 'null' or 'undefined' to object",
+        ),
+        TestAction::assert_native_error(
+            "IteratorPrototype[Symbol.dispose].call(undefined)",
+            JsNativeErrorKind::Type,
+            "cannot convert 'null' or 'undefined' to object",
+        ),
+        TestAction::assert_native_error(
+            "IteratorPrototype[Symbol.dispose].call({ return: 123 })",
+            JsNativeErrorKind::Type,
+            "value returned for property of object is not a function",
+        ),
+        TestAction::assert_eq(
+            "IteratorPrototype[Symbol.dispose].call({ return: null })",
+            JsValue::undefined(),
+        ),
+        TestAction::run(
+            r#"
+            let primitiveThis;
+            Number.prototype.return = function () {
+                'use strict';
+                primitiveThis = this;
+                return { done: true };
+            };
+            const primRes = IteratorPrototype[Symbol.dispose].call(42);
+            delete Number.prototype.return;
+            "#,
+        ),
+        TestAction::assert_eq("primitiveThis", 42),
+        TestAction::assert_eq("primRes", JsValue::undefined()),
+    ]);
+}
+
+#[test]
+#[cfg(feature = "experimental")]
+fn async_iterator_async_dispose() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+            async function* gen() {}
+            const AsyncIteratorPrototype = Object.getPrototypeOf(
+                Object.getPrototypeOf(gen.prototype)
+            );
+            let called = false;
+            let argCount = -1;
+            let resolvedValue = 'unset';
+            let missingReturnResolved = 'unset';
+            let nullishThisRejected = false;
+            let brokenPromiseCtorRejected = false;
+            let brokenSpeciesCount = 0;
+
+            const iter = Object.create(AsyncIteratorPrototype);
+            iter.return = async function () {
+                called = true;
+                argCount = arguments.length;
+                return { done: true, value: 99 };
+            };
+            iter[Symbol.asyncDispose]().then((v) => {
+                resolvedValue = v;
+            });
+
+            AsyncIteratorPrototype[Symbol.asyncDispose].call({ return: null }).then((v) => {
+                missingReturnResolved = v;
+            });
+
+            AsyncIteratorPrototype[Symbol.asyncDispose].call(null).catch((e) => {
+                nullishThisRejected = e instanceof TypeError;
+            });
+
+            const p = Promise.resolve(1);
+            Object.defineProperty(p, 'constructor', {
+                get() {
+                    throw new RangeError('broken constructor');
+                }
+            });
+            AsyncIteratorPrototype[Symbol.asyncDispose].call({
+                return() { return p; }
+            }).catch((e) => {
+                brokenPromiseCtorRejected = e instanceof RangeError;
+            });
+
+            const p2 = Promise.resolve(1);
+            const origSpecies = Object.getOwnPropertyDescriptor(Promise, Symbol.species);
+            Object.defineProperty(Promise, Symbol.species, {
+                configurable: true,
+                get() {
+                    brokenSpeciesCount++;
+                    return Promise;
+                }
+            });
+            AsyncIteratorPrototype[Symbol.asyncDispose].call({
+                return() { return p2; }
+            });
+            Object.defineProperty(Promise, Symbol.species, origSpecies);
+            "#,
+        ),
+        TestAction::inspect_context(|ctx| ctx.run_jobs().unwrap()),
+        TestAction::assert_eq("called", true),
+        TestAction::assert_eq("argCount", 0),
+        TestAction::assert_eq("resolvedValue", JsValue::undefined()),
+        TestAction::assert_eq("missingReturnResolved", JsValue::undefined()),
+        TestAction::assert_eq("nullishThisRejected", true),
+        TestAction::assert_eq("brokenPromiseCtorRejected", true),
+        TestAction::assert_eq("brokenSpeciesCount", 0),
+    ]);
+}
+
+#[test]
+#[cfg(not(feature = "experimental"))]
+fn iterator_dispose_not_exposed_without_experimental() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+            const IteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
+            async function* gen() {}
+            const AsyncIteratorPrototype = Object.getPrototypeOf(
+                Object.getPrototypeOf(gen.prototype)
+            );
+            "#,
+        ),
+        TestAction::assert_eq("IteratorPrototype[Symbol.dispose]", JsValue::undefined()),
+        TestAction::assert_eq(
+            "AsyncIteratorPrototype[Symbol.asyncDispose]",
+            JsValue::undefined(),
+        ),
+    ]);
+}
