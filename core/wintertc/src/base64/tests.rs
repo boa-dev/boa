@@ -127,6 +127,69 @@ fn atob_throws_on_invalid_input() {
 }
 
 #[test]
+fn atob_throws_an_error_object() {
+    let context = &mut Context::default();
+    crate::base64::register(None, context).unwrap();
+
+    run_test_actions_with(
+        [TestAction::run(indoc! {r#"
+            var threw = false;
+            try {
+                atob("!!!!");
+            } catch (e) {
+                threw = true;
+                if (!(e instanceof Error)) {
+                    throw new Error("atob must throw an Error object, got: " + typeof e);
+                }
+                if (e.name !== "InvalidCharacterError") {
+                    throw new Error("expected name InvalidCharacterError, got: " + e.name);
+                }
+                if (e.message !== "The string to be decoded is not correctly encoded.") {
+                    throw new Error("unexpected message: " + e.message);
+                }
+            }
+            if (!threw) {
+                throw new Error("atob should throw on invalid input");
+            }
+        "#})],
+        context,
+    );
+}
+
+#[test]
+fn btoa_throws_an_error_object() {
+    let context = &mut Context::default();
+    crate::base64::register(None, context).unwrap();
+
+    run_test_actions_with(
+        [TestAction::run(indoc! {r#"
+            var threw = false;
+            try {
+                btoa("\u{2713}");
+            } catch (e) {
+                threw = true;
+                if (!(e instanceof Error)) {
+                    throw new Error("btoa must throw an Error object, got: " + typeof e);
+                }
+                if (e.name !== "InvalidCharacterError") {
+                    throw new Error("expected name InvalidCharacterError, got: " + e.name);
+                }
+                if (
+                    e.message !==
+                    "The string to be encoded contains characters outside of the Latin1 range."
+                ) {
+                    throw new Error("unexpected message: " + e.message);
+                }
+            }
+            if (!threw) {
+                throw new Error("btoa should throw on non-Latin1 characters");
+            }
+        "#})],
+        context,
+    );
+}
+
+#[test]
 fn atob_ignores_whitespace() {
     let context = &mut Context::default();
     crate::base64::register(None, context).unwrap();
