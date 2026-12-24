@@ -955,6 +955,93 @@ fn array_sort() {
 }
 
 #[test]
+fn array_sort_inconsistent_comparator() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run(indoc! {r#"
+                let state = 1;
+                const random = () => (state = (state * 16807) % 2147483647) / 2147483647;
+                const numbers = Array.from({ length: 200 }, (_, i) => i);
+                const byValue = (a, b) => a - b;
+            "#}),
+        // The order is up to the implementation, but no element can be lost or repeated.
+        TestAction::assert(
+            "arrayEquals([...numbers].sort(() => random() - 0.5).sort(byValue), numbers)",
+        ),
+        TestAction::assert(
+            "arrayEquals(numbers.toSorted(() => random() - 0.5).sort(byValue), numbers)",
+        ),
+        TestAction::assert(
+            "arrayEquals([...Float64Array.from(numbers).sort(() => random() - 0.5).sort()], numbers)",
+        ),
+    ]);
+}
+
+#[test]
+fn array_sort_is_stable() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run(indoc! {r#"
+                const items = Array.from({ length: 200 }, (_, i) => ({ key: (i * 37) % 7, i }));
+                items.sort((a, b) => a.key - b.key);
+            "#}),
+        TestAction::assert(indoc! {r#"
+                items.every((x, n) => {
+                    const previous = items[n - 1];
+                    return n === 0 || previous.key < x.key || (previous.key === x.key && previous.i < x.i);
+                })
+            "#}),
+        // A comparator that returns a zero of either sign leaves every element where it is.
+        TestAction::assert("arrayEquals([4, 3, 2, 1].sort(() => 0), [4, 3, 2, 1])"),
+        TestAction::assert("arrayEquals([4, 3, 2, 1].sort(() => -0), [4, 3, 2, 1])"),
+        TestAction::assert(
+            "arrayEquals([...Uint8Array.of(4, 3, 2, 1).sort(() => 0)], [4, 3, 2, 1])",
+        ),
+        TestAction::assert(
+            "arrayEquals([...Uint8Array.of(4, 3, 2, 1).sort(() => -0)], [4, 3, 2, 1])",
+        ),
+    ]);
+}
+
+#[test]
+fn array_sort_keeps_runs_and_stops_at_the_first_error() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run(indoc! {r#"
+                let calls = 0;
+                const byValue = (a, b) => { calls++; return a - b; };
+                const numbers = Array.from({ length: 200 }, (_, i) => i);
+            "#}),
+        TestAction::assert("arrayEquals([...numbers].sort(byValue), numbers) && calls === 199"),
+        TestAction::run("calls = 0;"),
+        TestAction::assert(
+            "arrayEquals([...numbers].reverse().sort(byValue), numbers) && calls === 199",
+        ),
+        // A long run is not merged once for each of the short ones that follow it.
+        TestAction::run(indoc! {r#"
+                calls = 0;
+                const uneven = Array.from({ length: 4096 }, (_, i) => i < 4000 ? i : i ^ 1);
+            "#}),
+        TestAction::assert("uneven.sort(byValue).every((x, i) => x === i) && calls < 10000"),
+        // The first throws while looking for runs, and the last while merging.
+        TestAction::run(indoc! {r#"
+                function throwsAt(call) {
+                    let calls = 0;
+                    try {
+                        numbers.map(i => (i * 37) % 101).sort((a, b) => {
+                            if (++calls === call) throw "stop";
+                            return a - b;
+                        });
+                    } catch (e) {
+                        return e === "stop" && calls === call;
+                    }
+                }
+            "#}),
+        TestAction::assert("[1, 5, 541, 900].every(throwsAt)"),
+    ]);
+}
+
+#[test]
 fn array_of_neg_zero() {
     run_test_actions([
         TestAction::run("let arr = [-0, -0, -0, -0];"),
