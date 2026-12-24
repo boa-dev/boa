@@ -273,6 +273,11 @@ where
         self.last_linear_pos
     }
 
+    /// Sets the source text that comes before the input.
+    pub(super) fn set_preceding_source(&mut self, source: boa_ast::SourceText) {
+        self.lexer.set_preceding_source(source);
+    }
+
     pub(super) fn take_source(&mut self) -> boa_ast::SourceText {
         self.lexer.take_source()
     }

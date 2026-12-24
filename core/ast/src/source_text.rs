@@ -68,6 +68,12 @@ impl SourceText {
     }
 }
 
+impl From<Vec<u16>> for SourceText {
+    fn from(source_text: Vec<u16>) -> Self {
+        Self { source_text }
+    }
+}
+
 const DEFAULT_CAPACITY: usize = 4 * 1024;
 
 impl Default for SourceText {

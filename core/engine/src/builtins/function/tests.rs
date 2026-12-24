@@ -216,3 +216,55 @@ fn function_constructor_conditional_declaration_in_strict_context() {
         ),
     ]);
 }
+
+#[test]
+fn function_constructor_to_string() {
+    run_test_actions([
+        TestAction::assert_eq(
+            "new Function().toString()",
+            js_string!("function anonymous(\n) {\n\n}"),
+        ),
+        TestAction::assert_eq(
+            "new Function('a', ' b, c', 'return a + b + c').toString()",
+            js_string!("function anonymous(a, b, c\n) {\nreturn a + b + c\n}"),
+        ),
+        TestAction::assert_eq(
+            "new Function('/* a */ a', 'b //', '// body').toString()",
+            js_string!("function anonymous(/* a */ a,b //\n) {\n// body\n}"),
+        ),
+        TestAction::assert_eq(
+            "new (function* () {}).constructor('a', 'yield a').toString()",
+            js_string!("function* anonymous(a\n) {\nyield a\n}"),
+        ),
+        TestAction::assert_eq(
+            "new (async function () {}).constructor('a', 'await a').toString()",
+            js_string!("async function anonymous(a\n) {\nawait a\n}"),
+        ),
+        TestAction::assert_eq(
+            "new (async function* () {}).constructor('a', 'yield a').toString()",
+            js_string!("async function* anonymous(a\n) {\nyield a\n}"),
+        ),
+    ]);
+}
+
+#[test]
+fn function_constructor_inner_function_to_string() {
+    run_test_actions([
+        TestAction::assert_eq(
+            "new Function('return function inner(x) { return x }')().toString()",
+            js_string!("function inner(x) { return x }"),
+        ),
+        TestAction::assert_eq(
+            "new Function('s = \"\u{1F600}\"', 'f = (x) => x * 2', 'return f')().toString()",
+            js_string!("(x) => x * 2"),
+        ),
+        TestAction::assert_eq(
+            "new Function('a = 1', 'return { method( ) { return a } }')().method.toString()",
+            js_string!("method( ) { return a }"),
+        ),
+        TestAction::assert_eq(
+            "new Function('return new Function(\"b\", \"return () => b\")')()().toString()",
+            js_string!("() => b"),
+        ),
+    ]);
+}

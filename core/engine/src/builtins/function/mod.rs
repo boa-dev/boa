@@ -31,13 +31,14 @@ use crate::{
     },
     property::{Attribute, PropertyDescriptor, PropertyKey},
     realm::Realm,
+    spanned_source_text::SourceText,
     string::StaticJsStrings,
     symbol::JsSymbol,
     value::IntegerOrInfinity,
     vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock},
 };
 use boa_ast::{
-    Position, Span, Spanned, StatementList,
+    LinearPosition, LinearSpan, Position, Span, Spanned, StatementList,
     function::{FormalParameterList, FunctionBody},
     operations::{
         ContainsSymbol, all_private_identifiers_valid, bound_names, contains,
@@ -479,6 +480,17 @@ impl BuiltInFunctionObject {
             context,
         )?;
 
+        // 16. Let sourceString be the string-concatenation of prefix, " anonymous(", P, 0x000A (LINE FEED), ") {", bodyParseString, and "}".
+        // The parameters and the body are parsed with the text that comes before them, so the
+        // spans of the functions inside them are relative to the whole source text.
+        let prefix = match (r#async, generator) {
+            (false, false) => js_str!("function anonymous("),
+            (false, true) => js_str!("function* anonymous("),
+            (true, false) => js_str!("async function anonymous("),
+            (true, true) => js_str!("async function* anonymous("),
+        };
+        let mut source_text: Vec<u16> = prefix.iter().collect();
+
         let parameters = if param_list.is_empty() {
             FormalParameterList::default()
         } else {
@@ -501,6 +513,8 @@ impl BuiltInFunctionObject {
             .collect::<Vec<_>>();
             let mut parser = Parser::new(Source::from_utf16(&parameters));
             parser.set_identifier(context.next_parser_identifier());
+            parser.set_preceding_source(source_text.clone().into());
+            source_text.extend_from_slice(&parameters);
 
             // 17. Let parameters be ParseText(StringToCodePoints(P), parameterSym).
             // 18. If parameters is a List of errors, throw a SyntaxError exception.
@@ -537,19 +551,22 @@ impl BuiltInFunctionObject {
             parameters
         };
 
+        source_text.extend(js_str!("\n) {").iter());
+
+        // 14. Let bodyParseString be the string-concatenation of 0x000A (LINE FEED), bodyString, and 0x000A (LINE FEED).
+        let mut body_parse = Vec::with_capacity(body.len() + 2);
+        body_parse.push(u16::from(b'\n'));
+        body_parse.extend(body.iter());
+        body_parse.push(u16::from(b'\n'));
+
         let body = if body.is_empty() {
             FunctionBody::new(StatementList::default(), Span::new((1, 1), (1, 1)))
         } else {
-            // 14. Let bodyParseString be the string-concatenation of 0x000A (LINE FEED), bodyString, and 0x000A (LINE FEED).
-            let mut body_parse = Vec::with_capacity(body.len());
-            body_parse.push(u16::from(b'\n'));
-            body_parse.extend(body.iter());
-            body_parse.push(u16::from(b'\n'));
-
             // 19. Let body be ParseText(StringToCodePoints(bodyParseString), bodySym).
             // 20. If body is a List of errors, throw a SyntaxError exception.
             let mut parser = Parser::new(Source::from_utf16(&body_parse));
             parser.set_identifier(context.next_parser_identifier());
+            parser.set_preceding_source(source_text.clone().into());
 
             // 19. Let body be ParseText(StringToCodePoints(bodyParseString), bodySym).
             // 20. If body is a List of errors, throw a SyntaxError exception.
@@ -640,7 +657,8 @@ impl BuiltInFunctionObject {
             body
         };
 
-        // TODO: create SourceText : "anonymous(" parameters \n ") {" body_parse "}"
+        source_text.extend_from_slice(&body_parse);
+        source_text.push(u16::from(b'}'));
 
         let function_span_start = Position::new(1, 1);
         let function_span_end = body.span().end();
@@ -661,7 +679,12 @@ impl BuiltInFunctionObject {
         }
 
         let in_with = context.vm.frame().environments.has_object_environment();
-        let spanned_source_text = SpannedSourceText::new_empty();
+        let source_span = LinearSpan::new(
+            LinearPosition::default(),
+            LinearPosition::new(source_text.len()),
+        );
+        let spanned_source_text =
+            SpannedSourceText::new(SourceText::new(source_text.into()), Some(source_span));
 
         let code = FunctionCompiler::new(spanned_source_text)
             .name(js_string!("anonymous"))
