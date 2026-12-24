@@ -505,4 +505,4 @@ jobs:
       - name: Check Semver
         uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2
         with:
-          exclude: boa_wintertc
+          exclude: boa_wintertc, test262
