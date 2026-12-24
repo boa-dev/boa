@@ -1,4 +1,7 @@
-use crate::parser::tests::{check_invalid_script, check_script_parser};
+use crate::{
+    Parser, Source,
+    parser::tests::{check_invalid_script, check_script_parser},
+};
 use boa_ast::{
     Declaration, Span, Statement, StatementList, StatementListItem,
     declaration::{LexicalDeclaration, Variable},
@@ -10,6 +13,7 @@ use boa_ast::{
         ArrowFunction, FormalParameter, FormalParameterList, FormalParameterListFlags,
         FunctionBody, FunctionDeclaration,
     },
+    scope::Scope,
     statement::Return,
 };
 use boa_interner::Interner;
@@ -1245,4 +1249,47 @@ fn check_arrow_assignment_3arg_nobrackets() {
         ],
         interner,
     );
+}
+
+#[test]
+fn check_duplicate_lexical_names_in_body() {
+    let bodies = [
+        "let a; let a;",
+        "const a = 1; const a = 2;",
+        "class a {} let a;",
+        "let a; var a;",
+        "var a; let a;",
+        "let a; { var a; }",
+        "let a; for (;;) { var a; }",
+        "let a; function a() {}",
+    ];
+    for body in bodies {
+        check_invalid_script(&format!("function f() {{ {body} }}"));
+        check_invalid_script(&format!("(function () {{ {body} }})"));
+        check_invalid_script(&format!("(() => {{ {body} }})"));
+        check_invalid_script(&format!("(async function* () {{ {body} }})"));
+        check_invalid_script(&format!("({{ m() {{ {body} }} }})"));
+        check_invalid_script(&format!("class C {{ constructor() {{ {body} }} }}"));
+    }
+}
+
+#[test]
+fn check_valid_redeclarations_in_body() {
+    let bodies = [
+        "var a; var a;",
+        "function a() {} function a() {}",
+        "var a; function a() {}",
+        "let a; { let a; }",
+        "let a; function g() { var a; }",
+        "'use strict'; function a() {} function a() {}",
+    ];
+    for body in bodies {
+        let source = format!("function f(p) {{ var p; {body} }}");
+        assert!(
+            Parser::new(Source::from_bytes(&source))
+                .parse_script(&Scope::new_global(), &mut Interner::default())
+                .is_ok(),
+            "{source}"
+        );
+    }
 }
