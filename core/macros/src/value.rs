@@ -7,6 +7,7 @@ use syn::{Expr, Ident, LitStr, Token, braced, bracketed, parse2};
 
 /// The key can be an identifier (which will be stringified), or an actual string
 /// literal.
+#[allow(variant_size_differences, reason = "not visible at runtime")]
 enum Key {
     Bracketed(Expr),
     Ident(Ident),
@@ -31,6 +32,7 @@ impl Parse for Key {
 
 /// A value, which itself can recursively be an object, an array, a literal or
 /// an expression.
+#[allow(variant_size_differences, reason = "not visible at runtime")]
 enum Value {
     Object(Object),
     Array(Array),
