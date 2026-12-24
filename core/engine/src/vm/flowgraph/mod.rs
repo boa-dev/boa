@@ -377,8 +377,18 @@ impl CodeBlock {
                     let label = format!("AddDisposableResource value: {value}");
                     graph.add_node(previous_pc, NodeShape::None, label.into(), Color::None);
                 }
-                Instruction::DisposeResources { count } => {
-                    let label = format!("DisposeResources count: {count}");
+                Instruction::DisposeResources {
+                    base,
+                    error,
+                    has_error,
+                } => {
+                    let label = format!(
+                        "DisposeResources base: {base}, error: {error}, has_error: {has_error}"
+                    );
+                    graph.add_node(previous_pc, NodeShape::None, label.into(), Color::None);
+                }
+                Instruction::PushDisposalScope { dst } => {
+                    let label = format!("PushDisposalScope dst: {dst}");
                     graph.add_node(previous_pc, NodeShape::None, label.into(), Color::None);
                 }
                 Instruction::Reserved1
@@ -438,8 +448,7 @@ impl CodeBlock {
                 | Instruction::Reserved55
                 | Instruction::Reserved56
                 | Instruction::Reserved57
-                | Instruction::Reserved58
-                | Instruction::Reserved59 => unreachable!("Reserved opcodes are unreachable"),
+                | Instruction::Reserved58 => unreachable!("Reserved opcodes are unreachable"),
             }
         }
 

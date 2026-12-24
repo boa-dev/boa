@@ -3,9 +3,10 @@
 //! This module tests the core disposal mechanism for `using` declarations,
 //! verifying that resources are properly disposed when scopes exit.
 
+#![cfg(feature = "experimental")]
 #![allow(unused_crate_dependencies)]
 
-use boa_engine::{Context, JsValue, Source, js_string};
+use boa_engine::{Context, JsValue, Module, Source, builtins::promise::PromiseState, js_string};
 
 #[test]
 fn basic_disposal() {
@@ -25,10 +26,7 @@ fn basic_disposal() {
         ",
     ));
 
-    if let Err(ref e) = result {
-        eprintln!("Error: {e:?}");
-    }
-    assert!(result.is_ok());
+    assert!(result.is_ok(), "unexpected error: {result:?}");
     let value = result.unwrap();
     assert_eq!(value, JsValue::from(true));
 }
@@ -272,130 +270,278 @@ fn suppressed_error_on_multiple_dispose_errors() {
 
     let result = context.eval(Source::from_bytes(
         r"
-        let errors = [];
+        let err1 = new Error('first error');
+        let err2 = new Error('second error');
+        let caught;
         try {
             using x = {
                 [Symbol.dispose]() {
-                    throw new Error('first error');
+                    throw err1;
                 }
             };
             using y = {
                 [Symbol.dispose]() {
-                    throw new Error('second error');
+                    throw err2;
                 }
             };
         } catch (e) {
-            errors.push(e.name);
-            if (e.error) {
-                errors.push(e.error.message);
-            }
-            if (e.suppressed) {
-                errors.push(e.suppressed.message);
-            }
+            caught = e;
         }
-        errors.join('|');
+        caught instanceof SuppressedError
+            && caught.error === err1
+            && caught.suppressed === err2;
         ",
     ));
 
-    assert!(result.is_ok());
-    let value = result.unwrap();
-    let result_str = value.to_string(&mut context).unwrap();
-    let result_str = result_str.to_std_string().unwrap();
-    // Should have SuppressedError with first error and suppressed second error
-    assert!(result_str.contains("SuppressedError"));
-    assert!(result_str.contains("first error"));
-    assert!(result_str.contains("second error"));
+    assert_eq!(result.unwrap(), JsValue::from(true));
 }
 
 #[test]
-fn top_level_disposal() {
+fn suppressed_error_on_body_and_dispose_errors() {
     let mut context = Context::default();
 
     let result = context.eval(Source::from_bytes(
         r"
-        using x = {
-            [Symbol.dispose]() {
-                globalThis.disposed = true;
-            }
-        };
-        'done';
+        let bodyErr = new Error('body error');
+        let disposeErr = new Error('dispose error');
+        let caught;
+        try {
+            using x = {
+                [Symbol.dispose]() {
+                    throw disposeErr;
+                }
+            };
+            throw bodyErr;
+        } catch (e) {
+            caught = e;
+        }
+        caught instanceof SuppressedError
+            && caught.error === disposeErr
+            && caught.suppressed === bodyErr;
         ",
     ));
 
-    if let Err(ref e) = result {
-        eprintln!("Error: {e:?}");
-    }
-    assert!(result.is_ok());
-    // The completion value of the script must be preserved across disposal.
-    assert_eq!(result.unwrap(), JsValue::from(js_string!("done")));
-
-    let disposed = context
-        .eval(Source::from_bytes("globalThis.disposed"))
-        .unwrap();
-    assert_eq!(disposed, JsValue::from(true));
+    assert_eq!(result.unwrap(), JsValue::from(true));
 }
 
 #[test]
-fn top_level_disposal_order() {
+fn script_and_eval_top_level_using_rejected() {
     let mut context = Context::default();
 
-    let result = context.eval(Source::from_bytes(
-        r"
-        globalThis.order = [];
-        using a = { [Symbol.dispose]() { globalThis.order.push('a'); } };
-        using b = { [Symbol.dispose]() { globalThis.order.push('b'); } };
-        42;
-        ",
-    ));
+    let script_res = context.eval(Source::from_bytes("using x = { [Symbol.dispose]() {} };"));
+    assert!(script_res.is_err());
 
-    if let Err(ref e) = result {
-        eprintln!("Error: {e:?}");
-    }
-    assert!(result.is_ok());
-    assert_eq!(result.unwrap(), JsValue::from(42));
-
-    let order = context
-        .eval(Source::from_bytes("globalThis.order.join(',')"))
-        .unwrap();
-    assert_eq!(order, JsValue::from(js_string!("b,a")));
-}
-
-#[test]
-fn top_level_disposal_on_exception() {
-    let mut context = Context::default();
-
-    let result = context.eval(Source::from_bytes(
-        r"
-        using x = {
-            [Symbol.dispose]() {
-                globalThis.disposed = true;
-            }
-        };
-        throw new Error('boom');
-        ",
-    ));
-
-    assert!(result.is_err());
-    let disposed = context
-        .eval(Source::from_bytes("globalThis.disposed"))
-        .unwrap();
-    assert_eq!(disposed, JsValue::from(true));
-}
-
-#[test]
-fn eval_disposal() {
-    let mut context = Context::default();
-
-    let result = context.eval(Source::from_bytes(
+    let eval_res = context.eval(Source::from_bytes(
         r#"
-        eval("using x = { [Symbol.dispose]() { globalThis.evalDisposed = true; } };");
-        globalThis.evalDisposed;
+        let errName;
+        try {
+            eval("using x = { [Symbol.dispose]() {} };");
+        } catch (e) {
+            errName = e.name;
+        }
+        errName;
         "#,
     ));
+    assert_eq!(eval_res.unwrap(), JsValue::from(js_string!("SyntaxError")));
 
-    if let Err(ref e) = result {
-        eprintln!("Error: {e:?}");
-    }
-    assert!(result.is_ok());
-    assert_eq!(result.unwrap(), JsValue::from(true));
+    let eval_block_res = context.eval(Source::from_bytes(
+        r#"
+        globalThis.evalBlockDisposed = false;
+        eval("{ using x = { [Symbol.dispose]() { globalThis.evalBlockDisposed = true; } }; }");
+        globalThis.evalBlockDisposed;
+        "#,
+    ));
+    assert_eq!(eval_block_res.unwrap(), JsValue::from(true));
+}
+
+#[test]
+fn module_top_level_disposal() {
+    let mut context = Context::default();
+    let module = Module::parse(
+        Source::from_bytes(
+            r"
+            globalThis.modOrder = [];
+            using a = { [Symbol.dispose]() { globalThis.modOrder.push('a'); } };
+            using b = { [Symbol.dispose]() { globalThis.modOrder.push('b'); } };
+            globalThis.modOrder.push('body');
+            ",
+        ),
+        None,
+        &mut context,
+    )
+    .unwrap();
+
+    let promise = module.load_link_evaluate(&mut context);
+    context.run_jobs().unwrap();
+    assert!(matches!(promise.state(), PromiseState::Fulfilled(_)));
+
+    let order = context
+        .eval(Source::from_bytes("globalThis.modOrder.join(',')"))
+        .unwrap();
+    assert_eq!(order, JsValue::from(js_string!("body,b,a")));
+}
+
+#[test]
+fn for_loop_disposal_and_throwing_initializer() {
+    let mut context = Context::default();
+
+    let result = context.eval(Source::from_bytes(
+        r"
+        let log = [];
+        {
+            for (using a = { [Symbol.dispose]() { log.push('a'); } },
+                       b = { [Symbol.dispose]() { log.push('b'); } };
+                 log.length < 2;) {
+                log.push('iter');
+                if (log.length === 2) break;
+            }
+            log.push('after');
+        }
+        try {
+            for (using c = { [Symbol.dispose]() { log.push('c'); } },
+                       d = (() => { throw new Error('init'); })();
+                 false;) {
+            }
+        } catch (e) {
+            log.push(e.message);
+        }
+        log.join(',');
+        ",
+    ));
+
+    assert_eq!(
+        result.unwrap(),
+        JsValue::from(js_string!("iter,iter,b,a,after,c,init"))
+    );
+}
+
+#[test]
+fn for_of_loop_disposal() {
+    let mut context = Context::default();
+
+    let result = context.eval(Source::from_bytes(
+        r"
+        let log = [];
+        let make = (name) => ({ [Symbol.dispose]() { log.push(name); } });
+        for (using r of [make('1'), make('2'), make('3')]) {
+            if (r === undefined) break;
+            if (log.length === 0) {
+                continue;
+            }
+            break;
+        }
+        log.join(',');
+        ",
+    ));
+
+    assert_eq!(result.unwrap(), JsValue::from(js_string!("1,2")));
+}
+
+#[test]
+fn static_block_and_constructor_disposal() {
+    let mut context = Context::default();
+
+    let result = context.eval(Source::from_bytes(
+        r"
+        let log = [];
+        class C {
+            static {
+                using s = { [Symbol.dispose]() { log.push('static'); } };
+                log.push('static-body');
+            }
+            constructor() {
+                using c = { [Symbol.dispose]() { log.push('ctor'); } };
+                log.push('ctor-body');
+            }
+        }
+        new C();
+        log.join(',');
+        ",
+    ));
+
+    assert_eq!(
+        result.unwrap(),
+        JsValue::from(js_string!("static-body,static,ctor-body,ctor"))
+    );
+}
+
+#[test]
+fn throw_before_using_in_nested_block() {
+    let mut context = Context::default();
+
+    let result = context.eval(Source::from_bytes(
+        r"
+        let log = [];
+        {
+            using outer = { [Symbol.dispose]() { log.push('outer'); } };
+            try {
+                if (true) {
+                    throw new Error('early');
+                }
+                using inner = { [Symbol.dispose]() { log.push('inner'); } };
+            } catch (e) {
+                log.push('caught:' + log.length);
+            }
+            log.push('before-outer-end');
+        }
+        log.join(',');
+        ",
+    ));
+
+    assert_eq!(
+        result.unwrap(),
+        JsValue::from(js_string!("caught:0,before-outer-end,outer"))
+    );
+}
+
+#[test]
+fn generator_yield_and_return_disposal() {
+    let mut context = Context::default();
+
+    let result = context.eval(Source::from_bytes(
+        r"
+        let log = [];
+        function* gen() {
+            using g = { [Symbol.dispose]() { log.push('g'); } };
+            yield 1;
+            yield 2;
+        }
+        {
+            using outer = { [Symbol.dispose]() { log.push('outer'); } };
+            let it = gen();
+            log.push('n1:' + it.next().value);
+            let ret = it.return('done');
+            log.push('ret:' + ret.value + ':' + ret.done);
+        }
+        log.join(',');
+        ",
+    ));
+
+    assert_eq!(
+        result.unwrap(),
+        JsValue::from(js_string!("n1:1,g,ret:done:true,outer"))
+    );
+}
+
+#[test]
+fn non_object_initializer_throws_type_error() {
+    let mut context = Context::default();
+
+    let result = context.eval(Source::from_bytes(
+        r"
+        Number.prototype[Symbol.dispose] = () => {};
+        let errName;
+        try {
+            {
+                using x = 42;
+            }
+        } catch (e) {
+            errName = e.name;
+        }
+        delete Number.prototype[Symbol.dispose];
+        errName;
+        ",
+    ));
+
+    assert_eq!(result.unwrap(), JsValue::from(js_string!("TypeError")));
 }

@@ -1732,56 +1732,71 @@ impl<'ctx> ByteCompiler<'ctx> {
         }
     }
 
-    /// Compiles a statement list that may contain top-level `using` declarations,
-    /// wrapping it in try-finally semantics so that every registered resource is
-    /// disposed when the list completes, including abrupt completions.
-    ///
-    /// Used for the top level of scripts and `eval` code, where no block or
-    /// function body provides the disposal scope.
-    pub(crate) fn compile_statement_list_with_disposal(
-        &mut self,
-        list: &StatementList,
-        use_expr: bool,
-    ) {
+    /// Returns `true` if `list` contains any top-level synchronous `using` declaration.
+    #[must_use]
+    pub(crate) fn has_sync_using_declarations(list: &StatementList) -> bool {
         #[cfg(feature = "experimental")]
-        let using_count: u32 = {
-            use boa_ast::{
-                declaration::LexicalDeclaration,
-                operations::{LexicallyScopedDeclaration, lexically_scoped_declarations},
-            };
-
-            lexically_scoped_declarations(list)
-                .iter()
-                .filter_map(|decl| {
-                    if let LexicallyScopedDeclaration::LexicalDeclaration(
-                        LexicalDeclaration::Using(u) | LexicalDeclaration::AwaitUsing(u),
-                    ) = decl
-                    {
-                        Some(u.as_ref().len() as u32)
-                    } else {
-                        None
-                    }
-                })
-                .sum()
-        };
-
+        {
+            list.statements().iter().any(|item| {
+                matches!(
+                    item,
+                    StatementListItem::Declaration(decl)
+                        if matches!(
+                            decl.as_ref(),
+                            Declaration::Lexical(LexicalDeclaration::Using(_))
+                        )
+                )
+            })
+        }
         #[cfg(not(feature = "experimental"))]
-        let using_count: u32 = 0;
+        {
+            let _ = list;
+            false
+        }
+    }
 
-        if using_count == 0 {
-            self.compile_statement_list(list, use_expr, false);
+    /// Compiles `body` wrapped in a synchronous disposal scope when `has_using` is `true`.
+    ///
+    /// Records the active frame's disposal stack depth before entering `body` and
+    /// guarantees LIFO disposal on normal completion, jumps (`break`/`continue`/`return`),
+    /// thrown exceptions (chaining into `SuppressedError`), and generator `.return()`.
+    pub(crate) fn compile_with_disposal_scope(
+        &mut self,
+        has_using: bool,
+        use_expr: bool,
+        body: impl FnOnce(&mut Self),
+    ) {
+        if !has_using {
+            body(self);
+            return;
         }
 
+        #[cfg(not(feature = "experimental"))]
+        let _ = use_expr;
+
         #[cfg(feature = "experimental")]
-        if using_count > 0 {
+        {
             use crate::bytecompiler::jump_control::JumpControlInfoFlags;
 
-            // Same try-finally pattern as blocks and function bodies with `using`.
+            let base = self.register_allocator.alloc();
+            self.bytecode.emit_push_disposal_scope(base.variable());
+
             let finally_re_throw = self.register_allocator.alloc();
             let finally_jump_index = self.register_allocator.alloc();
+            let has_error = self.register_allocator.alloc();
+            let error = self.register_allocator.alloc();
 
             self.bytecode.emit_store_true(finally_re_throw.variable());
             self.bytecode.emit_store_zero(finally_jump_index.variable());
+            self.bytecode.emit_store_false(has_error.variable());
+
+            let re_throw_generator = if self.is_generator() {
+                let reg = self.register_allocator.alloc();
+                self.bytecode.emit_store_false(reg.variable());
+                Some(reg)
+            } else {
+                None
+            };
 
             self.push_try_with_finally_control_info(
                 &finally_re_throw,
@@ -1791,21 +1806,23 @@ impl<'ctx> ByteCompiler<'ctx> {
 
             let handler = self.push_handler();
 
-            self.compile_statement_list(list, use_expr, false);
+            body(self);
 
             self.bytecode.emit_store_false(finally_re_throw.variable());
-
             let finally_jump = self.jump();
 
             self.patch_handler(handler);
 
             let catch_handler = self.push_handler();
-            let error = self.register_allocator.alloc();
             self.bytecode.emit_exception(error.variable());
+            self.bytecode.emit_store_true(has_error.variable());
             self.bytecode.emit_store_true(finally_re_throw.variable());
 
             let no_throw = self.jump();
             self.patch_handler(catch_handler);
+            if let Some(re_throw_generator) = &re_throw_generator {
+                self.bytecode.emit_store_true(re_throw_generator.variable());
+            }
 
             self.patch_jump(no_throw);
             self.patch_jump(finally_jump);
@@ -1820,15 +1837,32 @@ impl<'ctx> ByteCompiler<'ctx> {
             self.bytecode
                 .emit_set_register_from_accumulator(value.variable());
 
-            self.bytecode.emit_dispose_resources(using_count.into());
+            self.bytecode.emit_dispose_resources(
+                base.variable(),
+                error.variable(),
+                has_error.variable(),
+            );
 
             self.bytecode.emit_set_accumulator(value.variable());
             self.register_allocator.dealloc(value);
+            self.register_allocator.dealloc(base);
+            self.register_allocator.dealloc(has_error);
 
             let do_not_throw_exit = self.jump_if_false(&finally_re_throw);
-            self.bytecode.emit_throw(error.variable());
+            if let Some(re_throw_generator) = &re_throw_generator {
+                let is_generator_exit = self.jump_if_true(re_throw_generator);
+                self.bytecode.emit_throw(error.variable());
+                self.patch_jump(is_generator_exit);
+                self.bytecode.emit_re_throw();
+            } else {
+                self.bytecode.emit_throw(error.variable());
+            }
             self.register_allocator.dealloc(error);
             self.patch_jump(do_not_throw_exit);
+
+            if let Some(re_throw_generator) = re_throw_generator {
+                self.register_allocator.dealloc(re_throw_generator);
+            }
 
             self.pop_try_with_finally_control_info(finally_start);
 
@@ -2429,108 +2463,40 @@ impl<'ctx> ByteCompiler<'ctx> {
                     }
                 }
             }
-            LexicalDeclaration::Using(decls) => {
-                // For each using declaration, we need to:
-                // 1. Evaluate the initializer
-                // 2. Add the resource to the disposal stack
-                // 3. Bind the variable
+            LexicalDeclaration::Using(decls) | LexicalDeclaration::AwaitUsing(decls) => {
+                let is_sync = matches!(decl, LexicalDeclaration::Using(_));
                 for variable in decls.as_ref() {
-                    match variable.binding() {
-                        Binding::Identifier(ident) => {
-                            let ident = ident.to_js_string(self.interner());
-                            let value = self.register_allocator.alloc();
+                    let Binding::Identifier(ident) = variable.binding() else {
+                        unreachable!(
+                            "destructuring patterns are not allowed in using declarations"
+                        );
+                    };
+                    let ident = ident.to_js_string(self.interner());
+                    let value = self.register_allocator.alloc();
 
-                            if let Some(init) = variable.init() {
-                                self.compile_expr(init, &value);
-                            } else {
-                                self.bytecode.emit_store_undefined(value.variable());
-                            }
-
-                            // Add resource to disposal stack
-                            #[cfg(feature = "experimental")]
-                            self.bytecode.emit_add_disposable_resource(value.variable());
-
-                            #[cfg(not(feature = "experimental"))]
-                            self.emit_type_error(
-                                "using declarations require the 'experimental' feature",
-                            );
-
-                            self.emit_binding(BindingOpcode::InitLexical, ident, &value);
-                            self.register_allocator.dealloc(value);
-                        }
-                        Binding::Pattern(pattern) => {
-                            let value = self.register_allocator.alloc();
-
-                            if let Some(init) = variable.init() {
-                                self.compile_expr(init, &value);
-                            } else {
-                                self.bytecode.emit_store_undefined(value.variable());
-                            }
-
-                            // Add resource to disposal stack
-                            #[cfg(feature = "experimental")]
-                            self.bytecode.emit_add_disposable_resource(value.variable());
-
-                            #[cfg(not(feature = "experimental"))]
-                            self.emit_type_error(
-                                "using declarations require the 'experimental' feature",
-                            );
-
-                            self.compile_declaration_pattern(
-                                pattern,
-                                BindingOpcode::InitLexical,
-                                &value,
-                            );
-                            self.register_allocator.dealloc(value);
-                        }
+                    if let Some(init) = variable.init() {
+                        self.compile_expr(init, &value);
+                    } else {
+                        self.bytecode.emit_store_undefined(value.variable());
                     }
-                }
-            }
-            LexicalDeclaration::AwaitUsing(decls) => {
-                for variable in decls.as_ref() {
-                    match variable.binding() {
-                        Binding::Identifier(ident) => {
-                            let ident = ident.to_js_string(self.interner());
-                            let value = self.register_allocator.alloc();
 
-                            if let Some(init) = variable.init() {
-                                self.compile_expr(init, &value);
-                            } else {
-                                self.bytecode.emit_store_undefined(value.variable());
-                            }
+                    if is_sync {
+                        #[cfg(feature = "experimental")]
+                        self.bytecode.emit_add_disposable_resource(value.variable());
 
-                            // await using is not yet implemented even under experimental
-                            #[cfg(not(feature = "experimental"))]
-                            self.emit_type_error(
-                                "await using declarations require the 'experimental' feature",
-                            );
-
-                            self.emit_binding(BindingOpcode::InitLexical, ident, &value);
-                            self.register_allocator.dealloc(value);
-                        }
-                        Binding::Pattern(pattern) => {
-                            let value = self.register_allocator.alloc();
-
-                            if let Some(init) = variable.init() {
-                                self.compile_expr(init, &value);
-                            } else {
-                                self.bytecode.emit_store_undefined(value.variable());
-                            }
-
-                            // await using is not yet implemented even under experimental
-                            #[cfg(not(feature = "experimental"))]
-                            self.emit_type_error(
-                                "await using declarations require the 'experimental' feature",
-                            );
-
-                            self.compile_declaration_pattern(
-                                pattern,
-                                BindingOpcode::InitLexical,
-                                &value,
-                            );
-                            self.register_allocator.dealloc(value);
-                        }
+                        #[cfg(not(feature = "experimental"))]
+                        self.emit_type_error(
+                            "using declarations require the 'experimental' feature",
+                        );
+                    } else {
+                        #[cfg(not(feature = "experimental"))]
+                        self.emit_type_error(
+                            "await using declarations require the 'experimental' feature",
+                        );
                     }
+
+                    self.emit_binding(BindingOpcode::InitLexical, ident, &value);
+                    self.register_allocator.dealloc(value);
                 }
             }
         }

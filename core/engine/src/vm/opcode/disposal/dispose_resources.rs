@@ -1,39 +1,87 @@
+#[cfg(feature = "experimental")]
+use crate::JsError;
 use crate::{
-    Context, JsError, JsValue,
-    vm::opcode::{IndexOperand, Operation},
+    Context, JsValue,
+    vm::opcode::{Operation, RegisterOperand},
 };
 
-/// `DisposeResources` implements the DisposeResources operation.
-///
-/// This opcode disposes the last `count` resources from the disposal stack.
-/// The count is statically determined by the bytecompiler.
+/// `PushDisposalScope` records the active frame's current disposal stack length.
 ///
 /// Operation:
 ///  - Stack: **=>**
+///  - Registers:
+///    - Output: `dst`
+pub(crate) struct PushDisposalScope;
+
+impl PushDisposalScope {
+    pub(crate) fn operation(dst: RegisterOperand, context: &mut Context) {
+        #[cfg(feature = "experimental")]
+        let len = context.vm.frame().disposal_stack.len() as u32;
+        #[cfg(not(feature = "experimental"))]
+        let len = 0_u32;
+
+        context.vm.set_register(dst.into(), JsValue::from(len));
+    }
+}
+
+impl Operation for PushDisposalScope {
+    const NAME: &'static str = "PushDisposalScope";
+    const INSTRUCTION: &'static str = "INST - PushDisposalScope";
+    const COST: u8 = 1;
+}
+
+/// `DisposeResources` implements the `DisposeResources` abstract operation.
+///
+/// It pops and disposes resources registered since `base`, chaining any thrown
+/// errors (along with a pending body exception when `has_error` is `true`) into
+/// a `SuppressedError`.
+///
+/// Operation:
+///  - Stack: **=>**
+///  - Registers:
+///    - Input: `base`, `error`, `has_error`
 pub(crate) struct DisposeResources;
 
 impl DisposeResources {
-    pub(crate) fn operation(count: IndexOperand, context: &mut Context) -> crate::JsResult<()> {
-        let count = u32::from(count) as usize;
-        let mut suppressed_error: Option<JsError> = None;
+    #[cfg_attr(not(feature = "experimental"), allow(clippy::unnecessary_wraps))]
+    pub(crate) fn operation(
+        (base, error, has_error): (RegisterOperand, RegisterOperand, RegisterOperand),
+        context: &mut Context,
+    ) -> crate::JsResult<()> {
+        #[cfg(feature = "experimental")]
+        {
+            let base_len = context
+                .vm
+                .get_register(base.into())
+                .as_number()
+                .map_or(0, |n| n.max(0.0) as usize);
+            let mut suppressed_error = context
+                .vm
+                .get_register(has_error.into())
+                .to_boolean()
+                .then(|| JsError::from_opaque(context.vm.get_register(error.into()).clone()));
+            let mut disposal_error = false;
 
-        // Dispose exactly `count` resources in reverse order (LIFO)
-        for _ in 0..count {
-            if let Some((value, method)) = context.vm.pop_disposable_resource() {
-                let result = method.call(&value, &[], context);
-
-                if let Err(err) = result {
+            // Dispose resources pushed in this scope in reverse order (LIFO).
+            while context.vm.frame().disposal_stack.len() > base_len {
+                let Some((value, method)) = context.vm.frame_mut().disposal_stack.pop() else {
+                    break;
+                };
+                if let Err(err) = method.call(&value, &[], context) {
+                    disposal_error = true;
                     suppressed_error = Some(match suppressed_error {
                         None => err,
                         Some(previous) => create_suppressed_error(err, &previous, context),
                     });
                 }
             }
-        }
 
-        if let Some(err) = suppressed_error {
-            return Err(err);
+            if disposal_error && let Some(err) = suppressed_error {
+                return Err(err);
+            }
         }
+        #[cfg(not(feature = "experimental"))]
+        let _ = (base, error, has_error, context);
 
         Ok(())
     }
@@ -45,7 +93,8 @@ impl Operation for DisposeResources {
     const COST: u8 = 5;
 }
 
-/// Helper function to create a SuppressedError
+/// Helper function to create a `SuppressedError`.
+#[cfg(feature = "experimental")]
 fn create_suppressed_error(error: JsError, suppressed: &JsError, context: &mut Context) -> JsError {
     // Create a proper SuppressedError using the builtin constructor
     // Call SuppressedError(error, suppressed)

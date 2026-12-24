@@ -159,7 +159,7 @@ impl Script {
             }
 
             compiler.global_declaration_instantiation(source);
-            compiler.compile_statement_list_with_disposal(source.statements(), true);
+            compiler.compile_statement_list(source.statements(), true, false);
 
             Gc::new(compiler.finish())
         };

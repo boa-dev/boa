@@ -870,7 +870,12 @@ impl CodeBlock {
             | Instruction::Generator
             | Instruction::AsyncGenerator => String::new(),
             Instruction::AddDisposableResource { value } => format!("value: {value}"),
-            Instruction::DisposeResources { count } => format!("count: {count}"),
+            Instruction::DisposeResources {
+                base,
+                error,
+                has_error,
+            } => format!("base: {base}, error: {error}, has_error: {has_error}"),
+            Instruction::PushDisposalScope { dst } => format!("dst: {dst}"),
             Instruction::Reserved1
             | Instruction::Reserved2
             | Instruction::Reserved3
@@ -928,8 +933,7 @@ impl CodeBlock {
             | Instruction::Reserved55
             | Instruction::Reserved56
             | Instruction::Reserved57
-            | Instruction::Reserved58
-            | Instruction::Reserved59 => unreachable!("Reserved opcodes are unreachable"),
+            | Instruction::Reserved58 => unreachable!("Reserved opcodes are unreachable"),
         }
     }
 }

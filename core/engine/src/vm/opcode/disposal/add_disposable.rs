@@ -22,6 +22,13 @@ impl AddDisposableResource {
             return Ok(());
         }
 
+        // Per spec: If Type(V) is not Object, throw a TypeError
+        if !value.is_object() {
+            return Err(crate::JsNativeError::typ()
+                .with_message("The value is not disposable")
+                .into());
+        }
+
         // Get the dispose method (value[Symbol.dispose])
         let key = crate::JsSymbol::dispose();
         let dispose_method = value.get_method(key, context)?;
@@ -33,10 +40,15 @@ impl AddDisposableResource {
                 .into());
         };
 
-        // Add to disposal stack
+        // Add to the active frame's disposal stack
+        #[cfg(feature = "experimental")]
         context
             .vm
-            .push_disposable_resource(value, dispose_method.into());
+            .frame_mut()
+            .disposal_stack
+            .push((value, dispose_method.into()));
+        #[cfg(not(feature = "experimental"))]
+        drop(dispose_method);
 
         Ok(())
     }

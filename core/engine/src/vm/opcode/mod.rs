@@ -2145,16 +2145,20 @@ generate_opcodes! {
     ///
     /// - Registers:
     ///   - Input: value
-    AddDisposableResource { #[allow(dead_code)] value: RegisterOperand },
+    AddDisposableResource { value: RegisterOperand },
 
-    /// Dispose all resources in the current disposal stack.
+    /// Dispose resources registered in the current `using` scope.
     ///
-    /// This opcode implements the DisposeResources abstract operation.
-    /// It calls the last `count` dispose methods in reverse order (LIFO).
-    /// The count is statically determined by the bytecompiler.
+    /// Pops resources down to `base` in LIFO order and chains errors into
+    /// `SuppressedError` when needed (including `error` if `has_error` is true).
     ///
-    /// - Stack: **=>**
-    DisposeResources { count: IndexOperand },
+    /// - Registers:
+    ///   - Input: `base`, `error`, `has_error`
+    DisposeResources {
+        base: RegisterOperand,
+        error: RegisterOperand,
+        has_error: RegisterOperand,
+    },
     /// Declare `var` type variable during eval declaration instantiation.
     ///
     /// - Operands:
@@ -2277,6 +2281,9 @@ generate_opcodes! {
     Reserved57 => Reserved,
     /// Reserved [`Opcode`].
     Reserved58 => Reserved,
-    /// Reserved [`Opcode`].
-    Reserved59 => Reserved,
+    /// Record the current disposal stack base depth in `dst`.
+    ///
+    /// - Registers:
+    ///   - Output: `dst`
+    PushDisposalScope { dst: RegisterOperand },
 }
