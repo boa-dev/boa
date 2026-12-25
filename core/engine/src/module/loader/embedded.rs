@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::str::FromStr;
 
 use boa_engine::module::{ModuleLoader, Referrer};
 use boa_engine::{Context, JsNativeError, JsResult, JsString, Module, Source};
@@ -93,6 +94,14 @@ impl TryFrom<&str> for CompressType {
             "lz4" => Ok(Self::Lz4),
             _ => Err("Invalid compression type"),
         }
+    }
+}
+
+impl FromStr for CompressType {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        CompressType::try_from(s)
     }
 }
 

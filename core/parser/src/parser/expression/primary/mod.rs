@@ -449,13 +449,9 @@ where
             }
         };
 
-        let is_arrow = if cursor.peek(0, interner)?.map(Token::kind)
+        let is_arrow = cursor.peek(0, interner)?.map(Token::kind)
             == Some(&TokenKind::Punctuator(Punctuator::Arrow))
-        {
-            !cursor.peek_is_line_terminator(0, interner).or_abrupt()?
-        } else {
-            false
-        };
+            && !cursor.peek_is_line_terminator(0, interner).or_abrupt()?;
 
         // If the next token is not an arrow, we know that we must parse a parenthesized expression.
         if !is_arrow {
