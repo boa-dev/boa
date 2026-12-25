@@ -41,6 +41,11 @@ use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
 static GLOBAL_SYMBOL_REGISTRY: LazyLock<GlobalSymbolRegistry> =
     LazyLock::new(GlobalSymbolRegistry::new);
 
+/// Returns `true` if `sym` is registered in the global symbol registry (`Symbol.for`).
+pub(crate) fn is_registered(sym: &JsSymbol) -> bool {
+    GLOBAL_SYMBOL_REGISTRY.get_key(sym).is_some()
+}
+
 type FxDashMap<K, V> = DashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 // We previously used `JsString` instead of `Box<[u16]>` for this, but since the glocal symbol

@@ -115,6 +115,14 @@ pub use boa_macros::js_value;
 /// let value = JsValue::new(3);
 /// assert_eq!(value.to_string(&mut context), Ok(js_string!("3")));
 /// ```
+/// A value that can be held weakly per ECMAScript `CanBeHeldWeakly`.
+pub(crate) enum WeakKey {
+    /// An object key/target.
+    Object(JsObject),
+    /// An unregistered symbol key/target.
+    Symbol(JsSymbol),
+}
+
 #[derive(Finalize, Debug, Clone, Trace)]
 pub struct JsValue(inner::InnerValue);
 
@@ -587,6 +595,20 @@ impl JsValue {
     #[must_use]
     pub fn as_symbol(&self) -> Option<JsSymbol> {
         self.0.as_symbol()
+    }
+
+    /// Returns `Some(WeakKey)` if the value satisfies `CanBeHeldWeakly(v)`
+    /// (an `Object` or an unregistered `Symbol`), or `None` otherwise.
+    #[inline]
+    #[must_use]
+    pub(crate) fn as_weak_key(&self) -> Option<WeakKey> {
+        match self.variant() {
+            JsVariant::Object(obj) => Some(WeakKey::Object(obj.clone())),
+            JsVariant::Symbol(sym) if !crate::builtins::symbol::is_registered(&sym) => {
+                Some(WeakKey::Symbol(sym))
+            }
+            _ => None,
+        }
     }
 
     /// Returns true if the value is undefined.

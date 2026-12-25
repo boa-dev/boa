@@ -35,7 +35,7 @@ use std::{
     hash::{Hash, Hasher},
     mem::ManuallyDrop,
     ptr::NonNull,
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, Mutex, OnceLock, atomic::Ordering},
 };
 
 use portable_atomic::AtomicU64;
@@ -131,11 +131,63 @@ impl WellKnown {
 }
 
 /// The inner representation of a JavaScript symbol.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct RawJsSymbol {
     hash: u64,
     // must be a `Box`, since this needs to be shareable between many threads.
     description: Option<Box<[u16]>>,
+    cleanup_notifiers: OnceLock<Mutex<Vec<async_channel::WeakSender<()>>>>,
+}
+
+impl Drop for RawJsSymbol {
+    fn drop(&mut self) {
+        if let Some(notifiers) = self.cleanup_notifiers.get_mut()
+            && let Ok(vec) = notifiers.get_mut()
+        {
+            for sender in vec.drain(..) {
+                if let Some(sender) = sender.upgrade() {
+                    let _ = sender.try_send(());
+                }
+            }
+        }
+    }
+}
+
+/// A weak reference to a [`JsSymbol`].
+#[derive(Clone, Debug, Trace, Finalize)]
+// SAFETY: `WeakJsSymbol` holds either a `std::sync::Weak` (non-GC) or a static tag,
+// neither of which contains GC pointers.
+#[boa_gc(unsafe_empty_trace)]
+pub(crate) enum WeakJsSymbol {
+    /// A weak pointer to a dynamically allocated `RawJsSymbol`.
+    Ptr(#[unsafe_ignore_trace] std::sync::Weak<RawJsSymbol>),
+    /// A well-known symbol tag, which is always alive.
+    WellKnown(usize),
+}
+
+impl WeakJsSymbol {
+    /// Upgrades the weak reference to a [`JsSymbol`] if it is still alive.
+    #[must_use]
+    pub(crate) fn upgrade(&self) -> Option<JsSymbol> {
+        match self {
+            Self::Ptr(weak) => weak.upgrade().map(|arc| JsSymbol {
+                // SAFETY: `Arc::into_raw` always returns a non-null pointer.
+                repr: unsafe { Tagged::from_ptr(Arc::into_raw(arc).cast_mut()) },
+            }),
+            Self::WellKnown(tag) => Some(JsSymbol {
+                repr: Tagged::from_tag(*tag),
+            }),
+        }
+    }
+
+    /// Returns `true` if the referenced [`JsSymbol`] is still alive.
+    #[must_use]
+    pub(crate) fn is_alive(&self) -> bool {
+        match self {
+            Self::Ptr(weak) => weak.strong_count() > 0,
+            Self::WellKnown(_) => true,
+        }
+    }
 }
 
 /// This represents a JavaScript symbol primitive.
@@ -177,12 +229,40 @@ impl JsSymbol {
         let arc = Arc::new(RawJsSymbol {
             hash,
             description: description.map(|s| s.iter().collect::<Vec<_>>().into_boxed_slice()),
+            cleanup_notifiers: OnceLock::new(),
         });
 
         Some(Self {
             // SAFETY: Pointers returned by `Arc::into_raw` must be non-null.
             repr: unsafe { Tagged::from_ptr(Arc::into_raw(arc).cast_mut()) },
         })
+    }
+
+    /// Creates a [`WeakJsSymbol`] pointing to this symbol.
+    #[inline]
+    #[must_use]
+    pub(crate) fn downgrade(&self) -> WeakJsSymbol {
+        match self.repr.unwrap() {
+            UnwrappedTagged::Ptr(ptr) => {
+                // SAFETY: `ptr` comes from `Arc`, which ensures the validity of the pointer
+                // as long as we do not drop the `Arc` without incrementing its refcount.
+                let arc = ManuallyDrop::new(unsafe { Arc::from_raw(ptr.as_ptr().cast_const()) });
+                WeakJsSymbol::Ptr(Arc::downgrade(&arc))
+            }
+            UnwrappedTagged::Tag(tag) => WeakJsSymbol::WellKnown(tag),
+        }
+    }
+
+    /// Registers a `FinalizationRegistry` cleanup notifier to be signaled when this symbol is dropped.
+    pub(crate) fn register_cleanup_notifier(&self, sender: async_channel::WeakSender<()>) {
+        if let UnwrappedTagged::Ptr(ptr) = self.repr.unwrap() {
+            // SAFETY: `ptr` comes from `Arc` and `self` keeps it alive for the duration of this call.
+            let raw = unsafe { ptr.as_ref() };
+            let lock = raw.cleanup_notifiers.get_or_init(|| Mutex::new(Vec::new()));
+            if let Ok(mut guard) = lock.lock() {
+                guard.push(sender);
+            }
+        }
     }
 
     /// Returns the `Symbol` description.

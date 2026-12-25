@@ -19,15 +19,71 @@ use crate::{
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
-    symbol::JsSymbol,
+    symbol::{JsSymbol, WeakJsSymbol},
+    value::WeakKey,
 };
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, Trace, custom_trace};
 use boa_macros::JsData;
+use rustc_hash::FxHashMap;
 
 pub(crate) type NativeWeakMap = boa_gc::WeakMap<ErasedVTableObject, JsValue>;
 
-#[derive(Trace, Finalize, JsData)]
-pub(crate) struct WeakMap(pub(crate) NativeWeakMap);
+/// A weak map keyed by [`WeakJsSymbol`], keyed by each symbol's unique `u64` hash.
+#[derive(Finalize)]
+pub(crate) struct SymbolWeakMap<V: Trace + 'static> {
+    entries: FxHashMap<u64, (WeakJsSymbol, V)>,
+}
+
+impl<V: Trace + 'static> Default for SymbolWeakMap<V> {
+    fn default() -> Self {
+        Self {
+            entries: FxHashMap::default(),
+        }
+    }
+}
+
+// SAFETY: Traces the values of all entries whose symbol key is still alive.
+unsafe impl<V: Trace + 'static> Trace for SymbolWeakMap<V> {
+    custom_trace!(this, mark, {
+        for (weak_sym, value) in this.entries.values() {
+            if weak_sym.is_alive() {
+                mark(value);
+            }
+        }
+    });
+}
+
+impl<V: Trace + 'static> SymbolWeakMap<V> {
+    pub(crate) fn insert(&mut self, sym: &JsSymbol, value: V) {
+        self.entries.retain(|_, (s, _)| s.is_alive());
+        self.entries.insert(sym.hash(), (sym.downgrade(), value));
+    }
+
+    pub(crate) fn remove(&mut self, sym: &JsSymbol) -> bool {
+        self.entries
+            .remove(&sym.hash())
+            .is_some_and(|(s, _)| s.is_alive())
+    }
+
+    pub(crate) fn contains_key(&self, sym: &JsSymbol) -> bool {
+        self.entries
+            .get(&sym.hash())
+            .is_some_and(|(s, _)| s.is_alive())
+    }
+
+    pub(crate) fn get(&self, sym: &JsSymbol) -> Option<&V> {
+        self.entries
+            .get(&sym.hash())
+            .filter(|(s, _)| s.is_alive())
+            .map(|(_, v)| v)
+    }
+}
+
+#[derive(Default, Trace, Finalize, JsData)]
+pub(crate) struct WeakMap {
+    pub(crate) objects: NativeWeakMap,
+    pub(crate) symbols: SymbolWeakMap<JsValue>,
+}
 
 #[cfg(test)]
 mod tests;
@@ -98,7 +154,7 @@ impl BuiltInConstructor for WeakMap {
         let map = JsObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
-            WeakMap(NativeWeakMap::new()),
+            WeakMap::default(),
         )
         .upcast();
 
@@ -147,18 +203,19 @@ impl WeakMap {
             })?;
 
         // 3. Let entries be M.[[WeakMapData]].
-        // 4. If key is not an Object, return false.
-        let Some(key) = args.get_or_undefined(0).as_object() else {
-            return Ok(false.into());
-        };
-
+        // 4. If CanBeHeldWeakly(key) is false, return false.
         // 5. For each Record { [[Key]], [[Value]] } p of entries, do
         // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, then
         // i. Set p.[[Key]] to empty.
         // ii. Set p.[[Value]] to empty.
         // iii. Return true.
         // 6. Return false.
-        Ok(map.0.remove(key.inner()).into())
+        let removed = match args.get_or_undefined(0).as_weak_key() {
+            Some(WeakKey::Object(key)) => map.objects.remove(key.inner()),
+            Some(WeakKey::Symbol(sym)) => map.symbols.remove(&sym),
+            None => false,
+        };
+        Ok(removed.into())
     }
 
     /// `WeakMap.prototype.get ( key )`
@@ -179,20 +236,26 @@ impl WeakMap {
         let map = this.require_internal_slot::<Self>()?;
 
         // 3. Let entries be M.[[WeakMapData]].
-        // 4. If key is not an Object, return undefined.
-        let Some(key) = args.get_or_undefined(0).as_object() else {
-            return Ok(JsValue::undefined());
-        };
-
+        // 4. If CanBeHeldWeakly(key) is false, return undefined.
         // 5. For each Record { [[Key]], [[Value]] } p of entries, do
         // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
         // 6. Return undefined.
-        if let Some(entry) = map.borrow().data().0.get(key.inner())
-            && let Some(val) = entry.value()
-        {
-            Ok(val.clone())
-        } else {
-            Ok(JsValue::undefined())
+        let map_ref = map.borrow();
+        let data = map_ref.data();
+        match args.get_or_undefined(0).as_weak_key() {
+            Some(WeakKey::Object(key)) => {
+                if let Some(entry) = data.objects.get(key.inner())
+                    && let Some(val) = entry.value()
+                {
+                    Ok(val.clone())
+                } else {
+                    Ok(JsValue::undefined())
+                }
+            }
+            Some(WeakKey::Symbol(sym)) => {
+                Ok(data.symbols.get(&sym).cloned().unwrap_or_default())
+            }
+            None => Ok(JsValue::undefined()),
         }
     }
 
@@ -214,15 +277,18 @@ impl WeakMap {
         let map = this.require_internal_slot::<Self>()?;
 
         // 3. Let entries be M.[[WeakMapData]].
-        // 4. If key is not an Object, return false.
-        let Some(key) = args.get_or_undefined(0).as_object() else {
-            return Ok(false.into());
-        };
-
+        // 4. If CanBeHeldWeakly(key) is false, return false.
         // 5. For each Record { [[Key]], [[Value]] } p of entries, do
         // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return true.
         // 6. Return false.
-        Ok(map.borrow().data().0.contains_key(key.inner()).into())
+        let map_ref = map.borrow();
+        let data = map_ref.data();
+        let has = match args.get_or_undefined(0).as_weak_key() {
+            Some(WeakKey::Object(key)) => data.objects.contains_key(key.inner()),
+            Some(WeakKey::Symbol(sym)) => data.symbols.contains_key(&sym),
+            None => false,
+        };
+        Ok(has.into())
     }
 
     /// `WeakMap.prototype.set ( key, value )`
@@ -250,22 +316,19 @@ impl WeakMap {
             })?;
 
         // 3. Let entries be M.[[WeakMapData]].
-        // 4. If key is not an Object, throw a TypeError exception.
+        // 4. If CanBeHeldWeakly(key) is false, throw a TypeError exception.
         let key = args.get_or_undefined(0);
-        let Some(key) = key.as_object() else {
-            return Err(js_error!(TypeError:
-                "WeakMap.set: expected target argument of type `object`, got target of type `{}`",
-                key.type_of()
-            ));
-        };
-
-        // 5. For each Record { [[Key]], [[Value]] } p of entries, do
-        // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, then
-        // i. Set p.[[Value]] to value.
-        // ii. Return M.
-        // 6. Let p be the Record { [[Key]]: key, [[Value]]: value }.
-        // 7. Append p to entries.
-        map.0.insert(key.inner(), args.get_or_undefined(1).clone());
+        let value = args.get_or_undefined(1).clone();
+        match key.as_weak_key() {
+            Some(WeakKey::Object(key)) => map.objects.insert(key.inner(), value),
+            Some(WeakKey::Symbol(sym)) => map.symbols.insert(&sym, value),
+            None => {
+                return Err(js_error!(TypeError:
+                    "WeakMap.set: key must be an object or unregistered symbol, got `{}`",
+                    key.type_of()
+                ));
+            }
+        }
 
         // 8. Return M.
         Ok(this.clone())
@@ -292,31 +355,38 @@ impl WeakMap {
         let map = this.require_internal_slot::<Self>()?;
 
         // 3. If CanBeHeldWeakly(key) is false, throw a TypeError exception.
-        // TODO: Implement proper CanBeHeldWeakly once available. For now, only
-        //       objects are accepted as keys; symbols should be allowed in the
-        //       future according to the proposal.
         let key_val = args.get_or_undefined(0);
-        let Some(key) = key_val.as_object() else {
+        let Some(weak_key) = key_val.as_weak_key() else {
             return Err(js_error!(TypeError:
-                "WeakMap.getOrInsert: expected target argument of type `object`, got target of type `{}`",
+                "WeakMap.getOrInsert: key must be an object or unregistered symbol, got `{}`",
                 key_val.type_of()
             ));
         };
 
         // 4. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]]
-        if let Some(existing) = map.borrow().data().0.get(key.inner())
-            && let Some(value) = existing.value()
-        {
-            // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
-            return Ok(value.clone());
+        match &weak_key {
+            WeakKey::Object(key) => {
+                if let Some(existing) = map.borrow().data().objects.get(key.inner())
+                    && let Some(value) = existing.value()
+                {
+                    return Ok(value.clone());
+                }
+            }
+            WeakKey::Symbol(sym) => {
+                if let Some(value) = map.borrow().data().symbols.get(sym) {
+                    return Ok(value.clone());
+                }
+            }
         }
 
         // 5-6. Insert the new record with provided value and return it.
         let value = args.get_or_undefined(1).clone();
-        map.borrow_mut()
-            .data_mut()
-            .0
-            .insert(key.inner(), value.clone());
+        let mut map_mut = map.borrow_mut();
+        let data = map_mut.data_mut();
+        match &weak_key {
+            WeakKey::Object(key) => data.objects.insert(key.inner(), value.clone()),
+            WeakKey::Symbol(sym) => data.symbols.insert(sym, value.clone()),
+        }
         Ok(value)
     }
 
@@ -341,13 +411,10 @@ impl WeakMap {
         let map = this.require_internal_slot::<Self>()?;
 
         // 3. If CanBeHeldWeakly(key) is false, throw a TypeError exception.
-        // TODO: Implement proper CanBeHeldWeakly once available. For now, only
-        //       objects are accepted as keys; symbols should be allowed in the
-        //       future according to the proposal.
         let key_value = args.get_or_undefined(0).clone();
-        let Some(key_obj) = key_value.as_object() else {
+        let Some(weak_key) = key_value.as_weak_key() else {
             return Err(js_error!(TypeError:
-                "WeakMap.getOrInsertComputed: expected target argument of type `object`, got target of type `{}`",
+                "WeakMap.getOrInsertComputed: key must be an object or unregistered symbol, got `{}`",
                 key_value.type_of()
             ));
         };
@@ -360,11 +427,19 @@ impl WeakMap {
         };
 
         // 5. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]]
-        if let Some(existing) = map.borrow().data().0.get(key_obj.inner())
-            && let Some(value) = existing.value()
-        {
-            // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
-            return Ok(value.clone());
+        match &weak_key {
+            WeakKey::Object(key_obj) => {
+                if let Some(existing) = map.borrow().data().objects.get(key_obj.inner())
+                    && let Some(value) = existing.value()
+                {
+                    return Ok(value.clone());
+                }
+            }
+            WeakKey::Symbol(sym) => {
+                if let Some(value) = map.borrow().data().symbols.get(sym) {
+                    return Ok(value.clone());
+                }
+            }
         }
 
         // 6. Let value be ? Call(callback, undefined, « key »).
@@ -376,10 +451,12 @@ impl WeakMap {
         )?;
 
         // 8-10. Insert or update the entry and return value.
-        map.borrow_mut()
-            .data_mut()
-            .0
-            .insert(key_obj.inner(), value.clone());
+        let mut map_mut = map.borrow_mut();
+        let data = map_mut.data_mut();
+        match &weak_key {
+            WeakKey::Object(key_obj) => data.objects.insert(key_obj.inner(), value.clone()),
+            WeakKey::Symbol(sym) => data.symbols.insert(sym, value.clone()),
+        }
         Ok(value)
     }
 }
