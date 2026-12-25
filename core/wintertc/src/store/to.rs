@@ -1,12 +1,14 @@
 //! All methods for deserializing a [`JsValueStore`] into a [`JsValue`].
-use crate::store::{JsValueStore, StringStore, ValueStoreInner, unsupported_type};
+use crate::store::{ErrorStore, JsValueStore, StringStore, ValueStoreInner, unsupported_type};
 use boa_engine::builtins::array_buffer::{AlignedVec, SharedArrayBuffer};
+use boa_engine::builtins::error::{Error, ErrorKind};
 use boa_engine::builtins::typed_array::TypedArrayKind;
 use boa_engine::object::builtins::{
     JsArray, JsArrayBuffer, JsDataView, JsDate, JsMap, JsRegExp, JsSet, JsSharedArrayBuffer,
     js_typed_array_from_kind,
 };
-use boa_engine::{Context, JsBigInt, JsObject, JsResult, JsString, JsValue, js_error};
+use boa_engine::property::CompletePropertyDescriptor;
+use boa_engine::{Context, JsBigInt, JsObject, JsResult, JsString, JsValue, js_string};
 use rustc_hash::FxHashMap;
 
 #[derive(Default)]
@@ -150,6 +152,54 @@ fn try_into_js_date(
     Ok(JsValue::from(date))
 }
 
+fn try_into_js_error(
+    store: &JsValueStore,
+    error: &ErrorStore,
+    seen: &mut ReverseSeenMap,
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let constructors = context.intrinsics().constructors();
+    let constructor = match error.kind {
+        ErrorKind::Eval => constructors.eval_error(),
+        ErrorKind::Range => constructors.range_error(),
+        ErrorKind::Reference => constructors.reference_error(),
+        ErrorKind::Syntax => constructors.syntax_error(),
+        ErrorKind::Type => constructors.type_error(),
+        ErrorKind::Uri => constructors.uri_error(),
+        _ => constructors.error(),
+    };
+    let dolly =
+        JsObject::from_proto_and_data(constructor.prototype(), Error::new(error.kind)).upcast();
+    seen.insert(store, dolly.clone());
+
+    let define = |key: JsString, value: JsValue| {
+        dolly.insert_property(
+            key,
+            CompletePropertyDescriptor::Data {
+                value,
+                writable: true,
+                enumerable: false,
+                configurable: true,
+            },
+        );
+    };
+
+    if let Some(stack) = &error.stack {
+        define(js_string!("stack"), stack.to_js_string().into());
+    }
+    if let Some(message) = &error.message {
+        define(js_string!("message"), message.to_js_string().into());
+    }
+    if let Some(cause) = &error.cause {
+        define(
+            js_string!("cause"),
+            try_value_into_js(cause, seen, context)?,
+        );
+    }
+
+    Ok(JsValue::from(dolly))
+}
+
 fn try_into_regexp(
     store: &JsValueStore,
     source: &str,
@@ -207,7 +257,7 @@ pub(super) fn try_value_into_js(
         ValueStoreInner::Set(values) => try_into_js_set(store, values, seen, context),
         ValueStoreInner::Array(items) => try_items_into_js_array(store, items, seen, context),
         ValueStoreInner::Date(msec) => try_into_js_date(store, *msec, seen, context),
-        ValueStoreInner::Error { .. } => Err(js_error!("Not yet implemented.")),
+        ValueStoreInner::Error(error) => try_into_js_error(store, error, seen, context),
         ValueStoreInner::RegExp { source, flags } => {
             try_into_regexp(store, source, flags, seen, context)
         }
