@@ -107,6 +107,10 @@ where
             }
         };
 
+        let init_starts_with_let = matches!(
+            cursor.peek(0, interner).or_abrupt()?.kind(),
+            TokenKind::Keyword((Keyword::Let, _))
+        );
         let mut init_is_async_of = false;
         let init = match cursor.peek(0, interner).or_abrupt()?.kind().clone() {
             TokenKind::Keyword((Keyword::Var, _)) => {
@@ -170,8 +174,8 @@ where
             }
             (Some(init), TokenKind::Keyword((kw @ (Keyword::In | Keyword::Of), false))) => {
                 if kw == &Keyword::Of
-                    && let ForLoopInitializer::Expression(ast::Expression::Identifier(ident)) = init
-                    && ident.sym() == Sym::LET
+                    && init_starts_with_let
+                    && matches!(init, ForLoopInitializer::Expression(_))
                 {
                     return Err(Error::general(
                         "'let' cannot be used as the iterable in a for-of loop",
@@ -369,6 +373,9 @@ fn initializer_to_iterable_loop_initializer(
                     .map(|obj| IterableLoopInitializer::Pattern(obj.into())),
                 ast::Expression::PropertyAccess(access) => {
                     Ok(IterableLoopInitializer::Access(access))
+                }
+                ast::Expression::Call(call) if cfg!(feature = "annex-b") && !strict => {
+                    Ok(IterableLoopInitializer::Call(call))
                 }
                 _ => Err(Error::lex(LexError::Syntax(
                     "invalid variable for iterable loop".into(),

@@ -52,13 +52,14 @@ impl UpdateExpression {
     }
 }
 
-/// Check if the assignment target type is simple and return the target as an `UpdateTarget`.
+/// Check if the assignment target type is `simple` or `web-compat` and return the target as an
+/// `UpdateTarget`.
 ///
 /// More information:
 ///  - [ECMAScript specification][spec]
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-static-semantics-assignmenttargettype
-fn as_simple(
+fn as_update_target(
     expr: &Expression,
     position: Position,
     strict: bool,
@@ -73,7 +74,10 @@ fn as_simple(
         Expression::PropertyAccess(access) => {
             Ok(Some(UpdateTarget::PropertyAccess(access.clone())))
         }
-        Expression::Parenthesized(p) => as_simple(p.expression(), position, strict),
+        Expression::Call(call) if cfg!(feature = "annex-b") && !strict => {
+            Ok(Some(UpdateTarget::Call(call.clone())))
+        }
+        Expression::Parenthesized(p) => as_update_target(p.expression(), position, strict),
         _ => Ok(None),
     }
 }
@@ -99,7 +103,7 @@ where
                 let target_span_end = target.span().end();
 
                 // https://tc39.es/ecma262/#sec-update-expressions-static-semantics-early-errors
-                return (as_simple(&target, position, cursor.strict())?).map_or_else(
+                return (as_update_target(&target, position, cursor.strict())?).map_or_else(
                     || {
                         Err(Error::lex(LexError::Syntax(
                             "Invalid left-hand side in assignment".into(),
@@ -127,7 +131,7 @@ where
                 let target_span_end = target.span().end();
 
                 // https://tc39.es/ecma262/#sec-update-expressions-static-semantics-early-errors
-                return (as_simple(&target, position, cursor.strict())?).map_or_else(
+                return (as_update_target(&target, position, cursor.strict())?).map_or_else(
                     || {
                         Err(Error::lex(LexError::Syntax(
                             "Invalid left-hand side in assignment".into(),
@@ -168,7 +172,7 @@ where
                         .expect("Punctuator::Inc token disappeared");
 
                     // https://tc39.es/ecma262/#sec-update-expressions-static-semantics-early-errors
-                    return (as_simple(&lhs, position, cursor.strict())?).map_or_else(
+                    return (as_update_target(&lhs, position, cursor.strict())?).map_or_else(
                         || {
                             Err(Error::lex(LexError::Syntax(
                                 "Invalid left-hand side in assignment".into(),
@@ -191,7 +195,7 @@ where
                         .expect("Punctuator::Dec token disappeared");
 
                     // https://tc39.es/ecma262/#sec-update-expressions-static-semantics-early-errors
-                    return (as_simple(&lhs, position, cursor.strict())?).map_or_else(
+                    return (as_update_target(&lhs, position, cursor.strict())?).map_or_else(
                         || {
                             Err(Error::lex(LexError::Syntax(
                                 "Invalid left-hand side in assignment".into(),

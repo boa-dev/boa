@@ -262,17 +262,23 @@ where
                 }
                 TokenKind::Punctuator(p) if p.as_assign_op().is_some() => {
                     cursor.advance(interner);
-                    if let Some(target) =
-                        AssignTarget::from_expression_simple(&lhs, cursor.strict())
-                    {
-                        let assignop = p.as_assign_op().expect("assignop disappeared");
+                    let assignop = p.as_assign_op().expect("assignop disappeared");
+                    let is_logical = matches!(
+                        assignop,
+                        AssignOp::BoolAnd | AssignOp::BoolOr | AssignOp::Coalesce
+                    );
 
+                    // Logical assignment requires a `simple` target, while the other operators
+                    // also accept a `web-compat` one.
+                    let target = if is_logical {
+                        AssignTarget::from_expression_simple(&lhs, cursor.strict())
+                    } else {
+                        AssignTarget::from_expression_web_compat(&lhs, cursor.strict())
+                    };
+
+                    if let Some(target) = target {
                         let mut rhs = self.parse(cursor, interner)?;
-                        if (assignop == AssignOp::BoolAnd
-                            || assignop == AssignOp::BoolOr
-                            || assignop == AssignOp::Coalesce)
-                            && let AssignTarget::Identifier(ident) = target
-                        {
+                        if is_logical && let AssignTarget::Identifier(ident) = target {
                             rhs.set_anonymous_function_definition_name(&ident);
                         }
                         lhs = Assign::new(assignop, target, rhs).into();

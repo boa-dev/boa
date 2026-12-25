@@ -603,7 +603,7 @@ fn expression_to_formal_parameters(
                     ));
                 }
             },
-            AssignTarget::Access(_) => {
+            AssignTarget::Access(_) | AssignTarget::Call(_) => {
                 return Err(Error::general(
                     "invalid initialization expression in formal parameter list",
                     span.start(),

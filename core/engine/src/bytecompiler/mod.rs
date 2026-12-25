@@ -408,6 +408,7 @@ pub(crate) struct HoistedOperand {
 enum Access<'a> {
     Variable { name: Identifier },
     Property { access: &'a PropertyAccess },
+    Call { call: &'a Call },
     This,
 }
 
@@ -417,6 +418,7 @@ impl Access<'_> {
             AssignTarget::Identifier(ident) => Ok(Access::Variable { name: *ident }),
             AssignTarget::Access(access) => Ok(Access::Property { access }),
             AssignTarget::Pattern(pat) => Err(pat),
+            AssignTarget::Call(call) => Ok(Access::Call { call }),
         }
     }
 
@@ -434,6 +436,7 @@ impl Access<'_> {
         match target {
             UpdateTarget::Identifier(name) => Access::Variable { name: *name },
             UpdateTarget::PropertyAccess(access) => Access::Property { access },
+            UpdateTarget::Call(call) => Access::Call { call },
         }
     }
 }
@@ -1566,6 +1569,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                     compiler.register_allocator.dealloc(value);
                 }
             },
+            Access::Call { call } => self.call(Callable::Call(call), CallResultDest::Register(dst)),
             Access::This => {
                 self.bytecode.emit_this(dst.variable());
             }
@@ -1690,12 +1694,31 @@ impl<'ctx> ByteCompiler<'ctx> {
                     }
                 },
             },
+            Access::Call { call } => self.throw_call_assignment(call),
             Access::This => {
                 // In non-strict code, assignment to `this` is a no-op per spec; we still evaluate
                 // the RHS for side effects (e.g. `this = foo()` must call foo()).
                 let _ = expr_fn(self);
             }
         }
+    }
+
+    /// Evaluates a function call used as an assignment target, then throws a `ReferenceError`.
+    ///
+    /// More information:
+    ///  - [ECMAScript specification][spec]
+    ///
+    /// [spec]: https://tc39.es/ecma262/#sec-runtime-errors-for-function-call-assignment-targets
+    fn throw_call_assignment(&mut self, call: &Call) {
+        let mut compiler = self.position_guard(call);
+        compiler.call(Callable::Call(call), CallResultDest::Discard);
+
+        let error_msg = compiler.get_or_insert_literal(Literal::String(js_string!(
+            "cannot assign to the result of a function call"
+        )));
+        compiler
+            .bytecode
+            .emit_throw_new_reference_error(error_msg.into());
     }
 
     fn access_delete(&mut self, access: Access<'_>, dst: &Register) {
@@ -1727,6 +1750,9 @@ impl<'ctx> ByteCompiler<'ctx> {
                 let binding = self.lexical_scope.get_identifier_reference(name);
                 let index = self.get_binding(&binding);
                 self.emit_binding_access(BindingAccessOpcode::DeleteName, &index, dst);
+            }
+            Access::Call { .. } => {
+                unreachable!("calls are only converted to an `Access` as assignment targets")
             }
             Access::This => self.bytecode.emit_store_true(dst.variable()),
         }
