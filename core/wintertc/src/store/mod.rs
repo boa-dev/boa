@@ -6,7 +6,7 @@ use boa_engine::builtins::typed_array::TypedArrayKind;
 use boa_engine::value::TryIntoJs;
 use boa_engine::{Context, JsError, JsResult, JsString, JsValue, JsVariant, js_error};
 use rustc_hash::FxHashSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 mod from;
 mod to;
@@ -50,11 +50,6 @@ impl From<StringStore> for JsString {
 /// Inner value for [`JsValueStore`].
 #[derive(Debug)]
 enum ValueStoreInner {
-    /// An Empty value that will be filled later. This is only used during
-    /// construction, and if encountered at other points will result
-    /// in an error.
-    Empty,
-
     /// Primitive values - `null`.
     Null,
 
@@ -147,7 +142,7 @@ enum ValueStoreInner {
 ///
 /// [sca]: https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm
 #[derive(Debug, Clone)]
-pub struct JsValueStore(Arc<ValueStoreInner>);
+pub struct JsValueStore(Arc<OnceLock<ValueStoreInner>>);
 
 impl TryIntoJs for JsValueStore {
     fn try_into_js(&self, context: &mut Context) -> JsResult<JsValue> {
@@ -157,38 +152,25 @@ impl TryIntoJs for JsValueStore {
 }
 
 impl JsValueStore {
-    /// Replace the inner content with a new inner. This is necessary as the inner
-    /// content holder must be allocated before its own inner content is created
-    /// (to allow for recursive data). Therefore, the pattern is to create the
-    /// store with an empty inner, then create the sub-content, and replace the
-    /// empty inner with the new inner.
+    /// Fill an empty store with its content. This is necessary as the content
+    /// holder must be allocated before its own content is created (to allow for
+    /// recursive data). Therefore, the pattern is to create an empty store,
+    /// then create the sub-content, and set it on the empty store. All clones of
+    /// the store will observe the new content.
     ///
-    /// # SAFETY
-    /// This should only be done if the inner content is [`ValueStoreInner::Empty`],
-    /// and only by the creator of the current [`JsValueStore`]. We enforce the first
-    /// rule at runtime (and will panic), and the second rule by requiring a mutable
-    /// reference. This is still unsafe and relies on unsafe pointer access.
-    unsafe fn replace(&mut self, other: ValueStoreInner) {
-        let ptr = Arc::as_ptr(&self.0).cast_mut();
-
-        assert!(!ptr.is_null());
-        unsafe {
-            assert!(
-                matches!(*ptr, ValueStoreInner::Empty),
-                "ValueStoreInner must be empty."
-            );
-
-            *ptr = other;
-        }
+    /// # Panics
+    /// Panics if the store already has content.
+    fn replace(&self, inner: ValueStoreInner) {
+        assert!(self.0.set(inner).is_ok(), "ValueStoreInner must be empty.");
     }
 
     /// A still-being-constructed value.
     fn empty() -> Self {
-        Self(Arc::new(ValueStoreInner::Empty))
+        Self(Arc::new(OnceLock::new()))
     }
 
     fn new(inner: ValueStoreInner) -> Self {
-        Self(Arc::new(inner))
+        Self(Arc::new(OnceLock::from(inner)))
     }
 
     /// Create a context-free [`JsValue`] equivalent from an existing `JsValue` and the
@@ -215,5 +197,27 @@ impl JsValueStore {
 
         let v = from::try_from_js_value(value, &transfer, &mut seen, context)?;
         Ok(v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JsValueStore, ValueStoreInner};
+
+    #[test]
+    fn replace_is_visible_to_existing_clones() {
+        let store = JsValueStore::empty();
+        let alias = store.clone();
+
+        store.replace(ValueStoreInner::Array(vec![Some(alias.clone())]));
+
+        assert!(matches!(alias.0.get(), Some(ValueStoreInner::Array(_))));
+    }
+
+    #[test]
+    #[should_panic(expected = "ValueStoreInner must be empty.")]
+    fn replace_panics_on_filled_store() {
+        let store = JsValueStore::new(ValueStoreInner::Null);
+        store.replace(ValueStoreInner::Undefined);
     }
 }
