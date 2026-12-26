@@ -131,7 +131,7 @@ intrusive-collections = "0.10.3"
 cfg-if = "1.0.5"
 either = "1.19.0"
 sys-locale = "0.3.2"
-timezone_provider = { version = "0.2.6" }
+timezone_provider = { version = "1.0.0" }
 temporal_rs = { version = "0.2.6", default-features = false, features = [
     "float64_representable_durations",
 ] }
