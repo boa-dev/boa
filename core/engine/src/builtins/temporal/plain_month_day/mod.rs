@@ -22,7 +22,7 @@ use temporal_rs::{
     Calendar, MonthCode, PlainMonthDay as InnerMonthDay,
     fields::CalendarFields,
     options::{DisplayCalendar, Overflow},
-    parsed_intermediates::ParsedDate,
+    parsers::intermediates::ParsedDate,
     partial::PartialDate,
 };
 
