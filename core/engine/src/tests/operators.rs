@@ -456,24 +456,25 @@ fn assignment_to_non_assignable() {
 
 #[test]
 fn assignment_to_non_assignable_ctd() {
+    // Strict code, since Annex B defers the error to runtime for sloppy call expressions.
     run_test_actions(
         [
-            "(()=>{})() -= 5",
-            "(()=>{})() *= 5",
-            "(()=>{})() /= 5",
-            "(()=>{})() %= 5",
-            "(()=>{})() &= 5",
-            "(()=>{})() ^= 5",
-            "(()=>{})() |= 5",
-            "(()=>{})() += 5",
-            "(()=>{})() = 5",
+            "'use strict'; (()=>{})() -= 5",
+            "'use strict'; (()=>{})() *= 5",
+            "'use strict'; (()=>{})() /= 5",
+            "'use strict'; (()=>{})() %= 5",
+            "'use strict'; (()=>{})() &= 5",
+            "'use strict'; (()=>{})() ^= 5",
+            "'use strict'; (()=>{})() |= 5",
+            "'use strict'; (()=>{})() += 5",
+            "'use strict'; (()=>{})() = 5",
         ]
         .into_iter()
         .map(|src| {
             TestAction::assert_native_error(
                 src,
                 JsNativeErrorKind::Syntax,
-                "Invalid left-hand side in assignment at line 1, col 12",
+                "Invalid left-hand side in assignment at line 1, col 26",
             )
         }),
     );
@@ -495,15 +496,20 @@ fn multicharacter_assignment_to_non_assignable() {
 #[test]
 fn multicharacter_assignment_to_non_assignable_ctd() {
     run_test_actions(
-        ["(()=>{})() **= 5", "(()=>{})() <<= 5", "(()=>{})() >>= 5"]
-            .into_iter()
-            .map(|src| {
-                TestAction::assert_native_error(
-                    src,
-                    JsNativeErrorKind::Syntax,
-                    "Invalid left-hand side in assignment at line 1, col 12",
-                )
-            }),
+        [
+            "'use strict'; (()=>{})() **= 5",
+            "'use strict'; (()=>{})() <<= 5",
+            "'use strict'; (()=>{})() >>= 5",
+            "'use strict'; (()=>{})() >>>= 5",
+        ]
+        .into_iter()
+        .map(|src| {
+            TestAction::assert_native_error(
+                src,
+                JsNativeErrorKind::Syntax,
+                "Invalid left-hand side in assignment at line 1, col 26",
+            )
+        }),
     );
 }
 
@@ -525,18 +531,112 @@ fn multicharacter_bitwise_assignment_to_non_assignable() {
 #[test]
 fn multicharacter_bitwise_assignment_to_non_assignable_ctd() {
     run_test_actions(
+        ["(()=>{})() &&= 5", "(()=>{})() ||= 5", "(()=>{})() ??= 5"]
+            .into_iter()
+            .map(|src| {
+                TestAction::assert_native_error(
+                    src,
+                    JsNativeErrorKind::Syntax,
+                    "Invalid left-hand side in assignment at line 1, col 12",
+                )
+            }),
+    );
+}
+
+// https://tc39.es/ecma262/#sec-runtime-errors-for-function-call-assignment-targets
+#[cfg(feature = "annex-b")]
+#[test]
+fn call_assignment_target_throws_at_runtime() {
+    const MESSAGE: &str = "cannot assign to the result of a function call";
+
+    run_test_actions(
+        [TestAction::run(indoc! {r#"
+            var calls = 0;
+            var rhs = 0;
+            function f() { calls++; return {}; }
+        "#})]
+        .into_iter()
+        .chain(
+            [
+                "f() = rhs++",
+                "(f()) = rhs++",
+                "f() += rhs++",
+                "f() >>>= rhs++",
+                "f()++",
+                "f()--",
+                "++f()",
+                "--(f())",
+                "for (f() in { a: 1, b: 2 }) rhs++;",
+                "for (f() of [1, 2]) rhs++;",
+            ]
+            .into_iter()
+            .map(|src| TestAction::assert_native_error(src, JsNativeErrorKind::Reference, MESSAGE)),
+        )
+        // Every call ran exactly once, and nothing after it was evaluated.
+        .chain([
+            TestAction::assert_eq("calls", 10),
+            TestAction::assert_eq("rhs", 0),
+        ]),
+    );
+}
+
+#[cfg(feature = "annex-b")]
+#[test]
+fn call_assignment_target_in_for_of_closes_iterator() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var closed = 0;
+            var iterable = {
+                [Symbol.iterator]() { return this; },
+                next() { return { value: 1, done: false }; },
+                return() { closed++; return {}; },
+            };
+            function f() {}
+        "#}),
+        TestAction::assert_native_error(
+            "for (f() of iterable) {}",
+            JsNativeErrorKind::Reference,
+            "cannot assign to the result of a function call",
+        ),
+        TestAction::assert_eq("closed", 1),
+        // The target is only evaluated once there is a value to assign.
+        TestAction::run("for (f() of []) {} for (f() in {}) {}"),
+        TestAction::run("for ((let)() of []) {} for (let() in {}) {}"),
+    ]);
+}
+
+#[test]
+fn call_assignment_target_early_errors() {
+    // These need a `simple` target, or are not a plain call, so Annex B does not apply.
+    run_test_actions(
         [
-            "(()=>{})() >>>= 5",
-            "(()=>{})() &&= 5",
-            "(()=>{})() ||= 5",
-            "(()=>{})() ??= 5",
+            "[f()] = []",
+            "[f() = 1] = []",
+            "[...f()] = []",
+            "({ a: f() } = {})",
+            "({ a: f() = 1 } = {})",
+            "for ([f()] of []) {}",
+            "(f() = 1) => {}",
+            "new f() = 1",
+            "f?.() = 1",
+            "f`` = 1",
+            "import('') = 1",
+            "'use strict'; f()++",
+            "'use strict'; --f()",
+            "'use strict'; for (f() in {}) {}",
+            "'use strict'; for (f() of []) {}",
+            "function g() { 'use strict'; f() = 1; }",
+            "class C { m() { f() = 1; } }",
+            "class C { [f() = 1]() {} }",
+            "class C { static [f()++] = 1; }",
+            "for (let() of []) {}",
+            "for (let.x of []) {}",
         ]
         .into_iter()
         .map(|src| {
-            TestAction::assert_native_error(
-                src,
-                JsNativeErrorKind::Syntax,
-                "Invalid left-hand side in assignment at line 1, col 12",
+            TestAction::assert_eq(
+                format!("try {{ (0, eval)({src:?}); 'no error' }} catch (e) {{ e.name }}"),
+                js_str!("SyntaxError"),
             )
         }),
     );

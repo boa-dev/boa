@@ -298,10 +298,9 @@ where
         let mut elements = Vec::new();
         let mut private_elements_names = FxHashMap::default();
 
-        // The identifier "static" is forbidden in strict mode but used as a keyword in classes.
-        // Because of this, strict mode has to temporarily be disabled while parsing class field names.
+        // All parts of a class are strict mode code, including computed element names.
         let strict = cursor.strict();
-        cursor.set_strict(false);
+        cursor.set_strict(true);
         loop {
             let token = cursor.peek(0, interner).or_abrupt()?;
             let position = token.span().start();

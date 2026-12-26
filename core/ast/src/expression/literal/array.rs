@@ -134,6 +134,7 @@ impl ArrayLiteral {
                                 });
                             }
                         },
+                        AssignTarget::Call(_) => return None,
                     }
                 }
                 Expression::ArrayLiteral(array) => {
