@@ -249,10 +249,11 @@ impl JsSymbol {
     /// [spec]: https://tc39.es/ecma262/#sec-symboldescriptivestring
     #[must_use]
     pub fn descriptive_string(&self) -> JsString {
-        self.description().as_ref().map_or_else(
-            || js_string!("Symbol()"),
-            |desc| js_string!(js_str!("Symbol("), desc, js_str!(")")),
-        )
+        self.description()
+            .as_ref()
+            .map_or(const { js_string!("Symbol()") }, |desc| {
+                js_string!(js_str!("Symbol("), desc, js_str!(")"))
+            })
     }
 
     /// Consumes the [`JsSymbol`], returning a pointer to `RawJsSymbol`.

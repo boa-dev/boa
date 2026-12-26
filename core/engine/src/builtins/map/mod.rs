@@ -733,7 +733,7 @@ impl Map {
 
         // 4. Return map.
         Ok(
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, map)
+            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, Map(map))
                 .into(),
         )
     }

@@ -867,7 +867,9 @@ impl<'ctx> ByteCompiler<'ctx> {
             }
             BindingOpcode::SetName => match self.lexical_scope.set_mutable_binding(name.clone()) {
                 Ok(binding) => {
-                    let index = self.insert_binding(binding);
+                    // Resolve without initializing. `insert_binding` would allocate a
+                    // register for an uninitialized local and leave the TDZ.
+                    let index = self.get_binding(&binding);
                     self.emit_binding_access(BindingAccessOpcode::SetName, &index, value);
                 }
                 Err(BindingLocatorError::MutateImmutable) => {
@@ -1373,7 +1375,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                 });
             }
             None => {
-                self.compile_expr_operand(binary.lhs(), |compiler, lhs| {
+                self.compile_expr_operand_ext(binary.lhs(), true, |compiler, lhs| {
                     compiler.compile_expr_operand(binary.rhs(), |compiler, rhs| {
                         label_index = compiler.next_opcode_location();
                         emit_fn(&mut compiler.bytecode, Self::DUMMY_ADDRESS, lhs, rhs);
@@ -1592,7 +1594,9 @@ impl<'ctx> ByteCompiler<'ctx> {
                 if is_lexical {
                     match self.lexical_scope.set_mutable_binding(name.clone()) {
                         Ok(binding) => {
-                            let index = self.insert_binding(binding);
+                            // Resolve without initializing. `insert_binding` would allocate a
+                            // register for an uninitialized local and leave the TDZ.
+                            let index = self.get_binding(&binding);
                             self.emit_binding_access(BindingAccessOpcode::SetName, &index, value);
                         }
                         Err(BindingLocatorError::MutateImmutable) => {
@@ -1813,6 +1817,18 @@ impl<'ctx> ByteCompiler<'ctx> {
         }
     }
 
+    fn compile_expr_operand_naive(
+        &mut self,
+        expr: &Expression,
+        inner_fn: impl FnOnce(&mut Self, RegisterOperand),
+    ) {
+        let reg = self.register_allocator.alloc();
+        self.compile_expr(expr, &reg);
+        let op = reg.variable();
+        inner_fn(self, op);
+        self.register_allocator.dealloc(reg);
+    }
+
     /// Compile an expression and return the operand where the result lives.
     ///
     /// For local variable references, this returns the local's persistent register
@@ -1825,26 +1841,51 @@ impl<'ctx> ByteCompiler<'ctx> {
         expr: &Expression,
         inner_fn: impl FnOnce(&mut Self, RegisterOperand),
     ) {
-        if let Expression::Identifier(name) = expr {
-            let name = self.resolve_identifier_expect(*name);
-            let binding = self.lexical_scope.get_identifier_reference(name);
-            let index = self.get_binding(&binding);
-            if let BindingKind::Local(Some(local_reg)) = &index {
-                inner_fn(self, RegisterOperand::from(*local_reg));
-                return;
-            }
-            if !self.in_with
+        self.compile_expr_operand_ext(expr, false, inner_fn);
+    }
+
+    /// Compile an expression and return the operand where the result lives,
+    /// optionally snapshotting local mutable variable expressions before
+    /// running `inner_fn`
+    pub(crate) fn compile_expr_operand_ext(
+        &mut self,
+        expr: &Expression,
+        snapshot_local_mut: bool,
+        inner_fn: impl FnOnce(&mut Self, RegisterOperand),
+    ) {
+        let Expression::Identifier(name) = expr else {
+            return self.compile_expr_operand_naive(expr, inner_fn);
+        };
+
+        let name = self.resolve_identifier_expect(*name);
+        let binding = self.lexical_scope.get_identifier_reference(name.clone());
+        let index = self.get_binding(&binding);
+
+        let BindingKind::Local(Some(local_reg)) = &index else {
+            return if !self.in_with
                 && let Some(&cached_reg) = self.const_binding_cache.get(&binding.locator())
             {
                 inner_fn(self, cached_reg.into());
-                return;
-            }
+            } else {
+                self.compile_expr_operand_naive(expr, inner_fn);
+            };
+        };
+        if !snapshot_local_mut || self.lexical_scope.is_binding_mutable(&name) == Some(false) {
+            return inner_fn(self, (*local_reg).into());
         }
-        let reg = self.register_allocator.alloc();
-        self.compile_expr(expr, &reg);
-        let op = reg.variable();
-        inner_fn(self, op);
-        self.register_allocator.dealloc(reg);
+
+        // at this point we have a local mutable binding as the target, so
+        // an operation inside `inner_fn` could mutate the local before
+        // trying to read its original value. We need to snapshot its old value
+        // for that case.
+        // TODO: elide this safeguard if the inner function doesn't contain
+        // references to the original identifier, possibly as a pass
+        // in a future bytecode optimizer?
+        let snapshot = self.register_allocator.alloc();
+        self.bytecode
+            .emit_move(snapshot.variable(), (*local_reg).into());
+        inner_fn(self, snapshot.variable());
+        self.register_allocator.dealloc(snapshot);
     }
 
     /// Compile a property access expression, prepending `this` to the property value in the stack.

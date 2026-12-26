@@ -1,9 +1,9 @@
-//! Boa's **boa_runtime** crate contains an example runtime and basic runtime features and
+//! Boa's **`boa_runtime`** crate contains an example runtime and basic runtime features and
 //! functionality for the `boa_engine` crate for runtime implementors.
 //!
 //! # Example: Adding Web API's Console Object
 //!
-//! 1. Add **boa_runtime** as a dependency to your project along with **boa_engine**.
+//! 1. Add **`boa_runtime`** as a dependency to your project along with **`boa_engine`**.
 //!
 //! ```
 //! use boa_engine::{js_string, property::Attribute, Context, Source};
