@@ -290,6 +290,40 @@ pub(crate) mod test {
                 op: Box::new(move |ctx| Box::pin(op(ctx))),
             })
         }
+
+        /// Asserts that evaluating `source` returns the `true` value.
+        #[allow(unused)]
+        pub(crate) fn assert(source: impl Into<Cow<'static, str>>) -> Self {
+            Self(Inner::Assert {
+                source: source.into(),
+            })
+        }
+
+        /// Asserts that the script returns `expected` when evaluating `source`.
+        #[allow(unused)]
+        pub(crate) fn assert_eq(
+            source: impl Into<Cow<'static, str>>,
+            expected: impl Into<JsValue>,
+        ) -> Self {
+            Self(Inner::AssertEq {
+                source: source.into(),
+                expected: expected.into(),
+            })
+        }
+
+        /// Asserts that evaluating `source` throws a native error of `kind` and `message`.
+        #[allow(unused)]
+        pub(crate) fn assert_native_error(
+            source: impl Into<Cow<'static, str>>,
+            kind: builtins::error::ErrorKind,
+            message: &'static str,
+        ) -> Self {
+            Self(Inner::AssertNativeError {
+                source: source.into(),
+                kind,
+                message,
+            })
+        }
     }
 
     /// Executes a list of test actions on a new, default context.
