@@ -309,3 +309,27 @@ fn shared_array_buffer_slice_empty() {
         TestAction::assert("result.length === 0"),
     ]);
 }
+
+#[cfg(feature = "experimental")]
+#[test]
+fn transfer_respects_max_buffer_size() {
+    use crate::JsNativeErrorKind;
+
+    run_test_actions([
+        TestAction::run("var buf = new ArrayBuffer(8);"),
+        // One byte over the default 1.5 GiB limit, which the constructor already rejects.
+        TestAction::assert_native_error(
+            "buf.transfer(1610612737)",
+            JsNativeErrorKind::Range,
+            "cannot allocate a buffer that exceeds the maximum buffer size",
+        ),
+        TestAction::assert_native_error(
+            "buf.transferToFixedLength(2 ** 40)",
+            JsNativeErrorKind::Range,
+            "cannot allocate a buffer that exceeds the maximum buffer size",
+        ),
+        // A failed transfer must leave the source buffer intact.
+        TestAction::assert_eq("buf.detached", false),
+        TestAction::assert_eq("buf.transfer(16).byteLength", 16),
+    ]);
+}
