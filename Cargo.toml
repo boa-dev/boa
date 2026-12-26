@@ -132,7 +132,7 @@ cfg-if = "1.0.5"
 either = "1.19.0"
 sys-locale = "0.3.2"
 timezone_provider = { version = "0.2.6" }
-temporal_rs = { version = "0.2.6", default-features = false, features = [
+temporal_rs = { version = "1.0.0", default-features = false, features = [
     "float64_representable_durations",
 ] }
 web-time = "1.1.0"
