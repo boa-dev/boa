@@ -705,9 +705,9 @@ fn import_non_string_attribute_value() {
 #[test]
 fn using_declaration() {
     let interner = &mut Interner::default();
-    check_script_parser(
+    check_module_parser(
         "using x = resource;",
-        vec![
+        vec![ModuleItem::StatementListItem(StatementListItem::from(
             Declaration::Lexical(LexicalDeclaration::Using(
                 vec![Variable::from_identifier(
                     Identifier::new(
@@ -724,9 +724,8 @@ fn using_declaration() {
                 )]
                 .try_into()
                 .unwrap(),
-            ))
-            .into(),
-        ],
+            )),
+        ))],
         interner,
     );
 }
@@ -735,9 +734,9 @@ fn using_declaration() {
 #[test]
 fn using_declaration_multiple() {
     let interner = &mut Interner::default();
-    check_script_parser(
+    check_module_parser(
         "using a = res1, b = res2;",
-        vec![
+        vec![ModuleItem::StatementListItem(StatementListItem::from(
             Declaration::Lexical(LexicalDeclaration::Using(
                 vec![
                     Variable::from_identifier(
@@ -769,9 +768,8 @@ fn using_declaration_multiple() {
                 ]
                 .try_into()
                 .unwrap(),
-            ))
-            .into(),
-        ],
+            )),
+        ))],
         interner,
     );
 }
@@ -779,7 +777,7 @@ fn using_declaration_multiple() {
 /// Checks that `using` declaration without initializer fails.
 #[test]
 fn using_declaration_no_init() {
-    check_invalid_script("using x;");
+    check_invalid_script("{ using x; }");
 }
 
 /// Checks `await using` declaration parsing in async function.
@@ -839,13 +837,13 @@ fn await_using_no_line_terminator() {
 /// The grammar uses ~Pattern parameter which means destructuring is NOT allowed.
 #[test]
 fn using_no_destructuring_object() {
-    check_invalid_script("using {x, y} = resource;");
+    check_invalid_script("{ using {x, y} = resource; }");
 }
 
 /// Checks that destructuring patterns are rejected for `using` declarations.
 #[test]
 fn using_no_destructuring_array() {
-    check_invalid_script("using [a, b] = resource;");
+    check_invalid_script("{ using x = resource, [a, b] = resource; }");
 }
 
 /// Checks that destructuring patterns are rejected for `await using` declarations.
@@ -857,19 +855,19 @@ fn await_using_no_destructuring_object() {
 /// Checks that destructuring patterns are rejected for `await using` declarations.
 #[test]
 fn await_using_no_destructuring_array() {
-    check_invalid_script("async function f() { await using [a, b] = resource; }");
+    check_invalid_script("async function f() { await using x = resource, [a, b] = resource; }");
 }
 
 /// Checks that `using let` is rejected (let is not allowed as a bound name).
 #[test]
 fn using_let_rejected() {
-    check_invalid_script("using let = resource;");
+    check_invalid_script("{ using let = resource; }");
 }
 
 /// Checks that duplicate names in `using` declarations are rejected.
 #[test]
 fn using_duplicate_names() {
-    check_invalid_script("using x = r1, x = r2;");
+    check_invalid_script("{ using x = r1, x = r2; }");
 }
 
 /// Checks that `await using` with duplicate names is rejected.
@@ -882,9 +880,9 @@ fn await_using_duplicate_names() {
 #[test]
 fn using_valid_identifiers() {
     let interner = &mut Interner::default();
-    check_script_parser(
+    check_module_parser(
         "using x = resource, y = resource2;",
-        vec![
+        vec![ModuleItem::StatementListItem(StatementListItem::from(
             Declaration::Lexical(LexicalDeclaration::Using(
                 vec![
                     Variable::from_identifier(
@@ -916,11 +914,59 @@ fn using_valid_identifiers() {
                 ]
                 .try_into()
                 .unwrap(),
-            ))
-            .into(),
-        ],
+            )),
+        ))],
         interner,
     );
+}
+
+/// Checks `using` early errors and contextual keyword edge cases.
+#[test]
+fn using_contextual_and_early_errors() {
+    check_invalid_script("using x = resource;");
+    check_invalid_script("switch (0) { case 0: using x = null; }");
+    check_invalid_script("switch (0) { default: using x = null; }");
+    check_invalid_script("for (using x;;) {}");
+    check_invalid_script("for (using x in {}) {}");
+    check_invalid_script("\\u0075sing x = null;");
+
+    assert!(
+        Parser::new(Source::from_bytes("using x = null;"))
+            .parse_eval(false, &mut Interner::default())
+            .is_err()
+    );
+    assert!(
+        Parser::new(Source::from_bytes("export using x = null;"))
+            .parse_module(
+                &boa_ast::scope::Scope::new_global(),
+                &mut Interner::default()
+            )
+            .is_err()
+    );
+
+    for valid_script in [
+        "using[x] = null;",
+        "using\nlet = 1;",
+        "\\u0075sing = 1;",
+        "let using = 1;",
+        "for (using x = null;;) {}",
+        "for (using of = null;;) {}",
+        "for (using of [1, 2]) {}",
+        "for (using x of [null]) {}",
+        "switch (0) { case 0: { using x = null; } default: { using y = null; } }",
+        "async function f() { await using[0]; }",
+        "async function f() { await using\nx = null; }",
+    ] {
+        Parser::new(Source::from_bytes(valid_script))
+            .parse_script(
+                &boa_ast::scope::Scope::new_global(),
+                &mut Interner::default(),
+            )
+            .unwrap_or_else(|e| panic!("expected valid script `{valid_script}`, got: {e}"));
+    }
+
+    check_valid_module("\nawait using x = null;");
+    check_valid_module("\nusing x = null;");
 }
 
 /// Checks that `await using` works with valid identifiers in async context.
