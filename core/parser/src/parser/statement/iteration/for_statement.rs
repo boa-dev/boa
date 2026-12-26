@@ -15,7 +15,10 @@ use crate::{
         expression::{AssignmentExpression, Expression},
         statement::{
             Statement,
-            declaration::{LexicalDeclaration, allowed_token_after_let},
+            declaration::{
+                LexicalDeclaration, allowed_token_after_let, peek_is_await_using_declaration,
+                peek_is_for_using_declaration,
+            },
             variable::VariableDeclarationList,
         },
     },
@@ -131,6 +134,24 @@ where
                     .parse(cursor, interner)?
                     .into(),
             ),
+            TokenKind::Keyword((Keyword::Using, false))
+                if peek_is_for_using_declaration(cursor, interner)? =>
+            {
+                Some(
+                    LexicalDeclaration::new(false, self.allow_yield, self.allow_await, true)
+                        .parse(cursor, interner)?
+                        .into(),
+                )
+            }
+            TokenKind::Keyword((Keyword::Await, false))
+                if self.allow_await.0 && peek_is_await_using_declaration(cursor, interner)? =>
+            {
+                Some(
+                    LexicalDeclaration::new(false, self.allow_yield, self.allow_await, true)
+                        .parse(cursor, interner)?
+                        .into(),
+                )
+            }
             TokenKind::Keyword((Keyword::Async, false)) if !r#await => {
                 if matches!(
                     cursor.peek(1, interner).or_abrupt()?.kind(),
@@ -190,6 +211,14 @@ where
                 }
 
                 let in_loop = kw == &Keyword::In;
+                let disposal = match &init {
+                    ForLoopInitializer::Lexical(lex) => match lex.declaration() {
+                        ast::declaration::LexicalDeclaration::Using(_) => Some(false),
+                        ast::declaration::LexicalDeclaration::AwaitUsing(_) => Some(true),
+                        _ => None,
+                    },
+                    _ => None,
+                };
                 let init = initializer_to_iterable_loop_initializer(
                     init,
                     position,
@@ -252,19 +281,32 @@ where
                 return Ok(if in_loop {
                     ForInLoop::new(init, expr, body).into()
                 } else {
-                    ForOfLoop::new(init, expr, body, r#await).into()
+                    let mut for_of = ForOfLoop::new(init, expr, body, r#await);
+                    if let Some(is_await) = disposal {
+                        for_of = if is_await {
+                            for_of.with_await_using()
+                        } else {
+                            for_of.with_using()
+                        };
+                    }
+                    for_of.into()
                 });
             }
             (init, _) => init,
         };
 
         if let Some(ForLoopInitializer::Lexical(initializer)) = &init
-            && let ast::declaration::LexicalDeclaration::Const(list) = initializer.declaration()
+            && matches!(
+                initializer.declaration(),
+                ast::declaration::LexicalDeclaration::Const(_)
+                    | ast::declaration::LexicalDeclaration::Using(_)
+                    | ast::declaration::LexicalDeclaration::AwaitUsing(_)
+            )
         {
-            for decl in list.as_ref() {
+            for decl in initializer.declaration().variable_list().as_ref() {
                 if decl.init().is_none() {
                     return Err(Error::general(
-                        "Expected initializer for const declaration",
+                        "Expected initializer for lexical declaration",
                         position,
                     ));
                 }
@@ -386,13 +428,26 @@ fn initializer_to_iterable_loop_initializer(
                         position,
                     )));
                     }
+                    if in_loop
+                        && matches!(
+                            initializer.declaration(),
+                            ast::declaration::LexicalDeclaration::Using(_)
+                                | ast::declaration::LexicalDeclaration::AwaitUsing(_)
+                        )
+                    {
+                        return Err(Error::lex(LexError::Syntax(
+                            "a using declaration is not allowed in the head of a for-in loop"
+                                .into(),
+                            position,
+                        )));
+                    }
                     Ok(match initializer.declaration() {
-                        ast::declaration::LexicalDeclaration::Const(_) => {
-                            IterableLoopInitializer::Const(decl.binding().clone())
-                        }
-                        ast::declaration::LexicalDeclaration::Let(_)
+                        ast::declaration::LexicalDeclaration::Const(_)
                         | ast::declaration::LexicalDeclaration::Using(_)
                         | ast::declaration::LexicalDeclaration::AwaitUsing(_) => {
+                            IterableLoopInitializer::Const(decl.binding().clone())
+                        }
+                        ast::declaration::LexicalDeclaration::Let(_) => {
                             IterableLoopInitializer::Let(decl.binding().clone())
                         }
                     })

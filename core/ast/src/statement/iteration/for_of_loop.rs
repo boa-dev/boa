@@ -8,6 +8,16 @@ use crate::{
 use boa_interner::{Interner, ToIndentedString, ToInternedString};
 use core::ops::ControlFlow;
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum IterableDisposal {
+    #[default]
+    None,
+    Sync,
+    Async,
+}
+
 /// A `for...of` loop statement, as defined by the [spec].
 ///
 /// [`for..of`][forof] statements loop over a sequence of values obtained from an iterable object (Array,
@@ -28,6 +38,8 @@ pub struct ForOfLoop {
     pub(crate) iterable: Expression,
     pub(crate) body: Box<Statement>,
     r#await: bool,
+    #[cfg_attr(feature = "serde", serde(default))]
+    disposal: IterableDisposal,
     pub(crate) iterable_contains_direct_eval: bool,
     pub(crate) contains_direct_eval: bool,
 
@@ -58,9 +70,40 @@ impl ForOfLoop {
             iterable_contains_direct_eval,
             contains_direct_eval,
             r#await,
+            disposal: IterableDisposal::None,
             iterable_scope: None,
             scope: None,
         }
+    }
+
+    /// Marks this `for...of` loop initializer as a synchronous `using` declaration.
+    #[inline]
+    #[must_use]
+    pub const fn with_using(mut self) -> Self {
+        self.disposal = IterableDisposal::Sync;
+        self
+    }
+
+    /// Marks this `for...of` loop initializer as an `await using` declaration.
+    #[inline]
+    #[must_use]
+    pub const fn with_await_using(mut self) -> Self {
+        self.disposal = IterableDisposal::Async;
+        self
+    }
+
+    /// Returns `true` if the loop head uses a synchronous `using` declaration.
+    #[inline]
+    #[must_use]
+    pub const fn is_using(&self) -> bool {
+        matches!(self.disposal, IterableDisposal::Sync)
+    }
+
+    /// Returns `true` if the loop head uses an `await using` declaration.
+    #[inline]
+    #[must_use]
+    pub const fn is_await_using(&self) -> bool {
+        matches!(self.disposal, IterableDisposal::Async)
     }
 
     /// Gets the initializer of the for...of loop.
@@ -108,9 +151,17 @@ impl ForOfLoop {
 
 impl ToIndentedString for ForOfLoop {
     fn to_indented_string(&self, interner: &Interner, indentation: usize) -> String {
+        let init = match (self.disposal, &self.init) {
+            (IterableDisposal::Sync, IterableLoopInitializer::Const(binding)) => {
+                format!("using {}", binding.to_interned_string(interner))
+            }
+            (IterableDisposal::Async, IterableLoopInitializer::Const(binding)) => {
+                format!("await using {}", binding.to_interned_string(interner))
+            }
+            _ => self.init.to_interned_string(interner),
+        };
         format!(
-            "for ({} of {}) {}",
-            self.init.to_interned_string(interner),
+            "for ({init} of {}) {}",
             self.iterable.to_interned_string(interner),
             self.body().to_indented_string(interner, indentation)
         )
