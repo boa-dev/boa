@@ -17,12 +17,12 @@ impl ByteCompiler<'_> {
     pub(crate) fn compile_binary(&mut self, binary: &Binary, dst: &Register) {
         match binary.op() {
             BinaryOp::Arithmetic(op) => {
-                self.compile_expr_operand_snapshot(binary.lhs(), |self_, lhs| {
+                self.compile_expr_operand_ext(binary.lhs(), true, |self_, lhs| {
                     self_.compile_binary_arithmetic(op, binary.rhs(), dst, lhs);
                 });
             }
             BinaryOp::Bitwise(op) => {
-                self.compile_expr_operand_snapshot(binary.lhs(), |self_, lhs| {
+                self.compile_expr_operand_ext(binary.lhs(), true, |self_, lhs| {
                     const MAX_UINT32_LITERAL: LiteralKind = LiteralKind::Num(u32::MAX as f64);
                     if let Expression::Literal(literal) = binary.rhs().flatten()
                         && (
@@ -40,7 +40,7 @@ impl ByteCompiler<'_> {
                 });
             }
             BinaryOp::Relational(op) => {
-                self.compile_expr_operand_snapshot(binary.lhs(), |self_, lhs| {
+                self.compile_expr_operand_ext(binary.lhs(), true, |self_, lhs| {
                     self_.compile_binary_relational(op, binary.rhs(), dst, lhs);
                 });
             }
