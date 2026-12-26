@@ -133,6 +133,57 @@ To only generate documentation for the workspace members, just add the `--no-dep
 cargo doc --all-features --document-private-items --workspace --no-deps
 ```
 
+## Unsafe Code Guidelines
+
+Boa aims to keep `unsafe` Rust to a minimum. Prefer safe abstractions whenever
+possible, and only introduce `unsafe` when necessary for FFI, low-level
+invariants (such as garbage collection, interning, or string/buffer internals),
+or verified performance needs.
+
+When writing or modifying `unsafe` code, follow these rules:
+
+1. **Keep `unsafe` blocks small and isolated:** Wrap only the specific
+   operations that require `unsafe` rather than marking large blocks or whole
+   functions as `unsafe`.
+2. **Document every `unsafe` block with `// SAFETY:`:** Every `unsafe { ... }`
+   block must have a `// SAFETY:` comment explaining *why* the operation's
+   preconditions hold at that call site (not just what the code is doing).
+
+   ```rust
+   // SAFETY: `idx` is checked to be within `0..self.len()`, so the pointer
+   // offset stays within the allocated slice.
+   let value = unsafe { *self.ptr.add(idx) };
+   ```
+
+3. **Document every `unsafe fn` and `unsafe trait` with `# Safety`:** Public
+   and private `unsafe` functions and traits must include a `# Safety` doc
+   section listing every invariant the caller or implementor must uphold.
+4. **Use explicit `unsafe` blocks inside `unsafe fn`:** Boa enables
+   `unsafe_op_in_unsafe_fn` across the workspace, so `unsafe` operations inside
+   an `unsafe fn` must still be wrapped in an explicit `unsafe { ... }` block
+   with its own `// SAFETY:` comment.
+
+   ```rust
+   /// Reads the element at `idx` without bounds checking.
+   ///
+   /// # Safety
+   ///
+   /// - `idx` must be strictly less than `self.len()`.
+   pub unsafe fn get_unchecked(&self, idx: usize) -> T {
+       // SAFETY: The caller guarantees `idx < self.len()`.
+       unsafe { *self.ptr.add(idx) }
+   }
+   ```
+
+5. **Verify and test thoroughly:**
+   - Run `cargo clippy --workspace --all-targets` to ensure there are no
+     `unsafe_op_in_unsafe_fn`, `clippy::missing_safety_doc`, or
+     `clippy::undocumented_unsafe_blocks` warnings or errors.
+   - Add unit tests covering boundary conditions and edge cases for any new or
+     changed `unsafe` code, and run tests under
+     [Miri](https://github.com/rust-lang/miri) (`cargo miri test`) when
+     applicable to check for undefined behavior.
+
 ## Reading and Understanding the ECMAScript Specification
 
 Many contributions to Boa involve implementing parts of the [ECMAScript
