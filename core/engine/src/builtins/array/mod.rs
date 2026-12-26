@@ -2676,21 +2676,8 @@ impl Array {
             // e. Set k to k + 1.
         }
         // 4. Sort items using an implementation-defined sequence of calls to SortCompare. If any such call returns an abrupt completion, stop before performing any further calls to SortCompare and return that Completion Record.
-        let mut sort_err = Ok(());
-        items.sort_by(|x, y| {
-            if sort_err.is_ok() {
-                sort_compare(x, y, context).unwrap_or_else(|err| {
-                    sort_err = Err(err);
-                    Ordering::Equal
-                })
-            } else {
-                Ordering::Equal
-            }
-        });
-        sort_err?;
-
         // 5. Return items.
-        Ok(items)
+        merge_sort(items, |x, y| sort_compare(x, y, context))
     }
 
     /// Array.prototype.sort ( comparefn )
@@ -3387,6 +3374,90 @@ fn compare_array_elements(
     // NOTE: skipped IsLessThan because it just makes a lexicographic comparison
     // when x and y are strings
     Ok(x_str.cmp(&y_str))
+}
+
+/// Stable merge sort that stops at the first abrupt completion of `compare`.
+///
+/// A script can pass a comparator that is not consistent, like `() => Math.random() - 0.5`. The
+/// [sort order][spec] is implementation-defined in that case, but [`slice::sort_by`] is allowed to
+/// panic if `compare` does not implement a total order.
+///
+/// [spec]: https://tc39.es/ecma262/#sec-sortindexedproperties
+fn merge_sort(
+    mut items: Vec<JsValue>,
+    mut compare: impl FnMut(&JsValue, &JsValue) -> JsResult<Ordering>,
+) -> JsResult<Vec<JsValue>> {
+    // Where each sorted run that is waiting for a merge starts. The last one ends at `end`.
+    let mut runs = Vec::new();
+    let mut end = 0;
+    let mut buffer = Vec::new();
+
+    while end < items.len() {
+        // Take the longest run that is already sorted, or sorted in reverse.
+        let start = end;
+        end += 1;
+        if end < items.len() {
+            let descending = compare(&items[start], &items[end])? == Ordering::Greater;
+            end += 1;
+            while end < items.len()
+                && (compare(&items[end - 1], &items[end])? == Ordering::Greater) == descending
+            {
+                end += 1;
+            }
+            if descending {
+                // Every item is greater than the next one, so this does not swap items that a
+                // consistent comparator takes as equal.
+                items[start..end].reverse();
+            }
+        }
+        runs.push(start);
+
+        // Leave a run waiting while it is much longer than the next one, and merge them all at the
+        // end.
+        while let [.., left, right] = runs[..]
+            && (end == items.len() || right - left <= 2 * (end - right))
+        {
+            merge_runs(
+                &mut items[left..end],
+                right - left,
+                &mut buffer,
+                &mut compare,
+            )?;
+            runs.pop();
+        }
+    }
+
+    Ok(items)
+}
+
+/// Merges the sorted runs `items[..middle]` and `items[middle..]`.
+fn merge_runs(
+    items: &mut [JsValue],
+    middle: usize,
+    buffer: &mut Vec<JsValue>,
+    compare: &mut impl FnMut(&JsValue, &JsValue) -> JsResult<Ordering>,
+) -> JsResult<()> {
+    buffer.clear();
+    buffer.extend(items[..middle].iter_mut().map(std::mem::take));
+
+    let (mut left, mut right) = (0, middle);
+    while left < buffer.len() && right < items.len() {
+        // Take from the left on a tie to keep the sort stable.
+        let to = left + right - middle;
+        if compare(&buffer[left], &items[right])? == Ordering::Greater {
+            items.swap(to, right);
+            right += 1;
+        } else {
+            items[to] = std::mem::take(&mut buffer[left]);
+            left += 1;
+        }
+    }
+    // What is left of the right run is already in its place.
+    for (left, item) in buffer.iter_mut().enumerate().skip(left) {
+        items[left + right - middle] = std::mem::take(item);
+    }
+
+    Ok(())
 }
 
 /// `FindViaPredicate ( O, len, direction, predicate, thisArg )`
