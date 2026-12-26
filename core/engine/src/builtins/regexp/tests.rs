@@ -596,3 +596,13 @@ fn sticky_exec() {
         TestAction::assert_eq("/a/y.exec('baa')", JsValue::null()),
     ]);
 }
+
+#[test]
+fn unicode_sets_replace_steps_by_code_point() {
+    // With the `v` flag, an empty match must advance past a whole surrogate pair,
+    // the same as with `u`.
+    run_test_actions([
+        TestAction::assert_eq(r#""💛".replace(/(?:)/gv, "-")"#, js_str!("-💛-")),
+        TestAction::assert_eq(r#""a💛".replaceAll(/(?:)/gv, "-")"#, js_str!("-a-💛-")),
+    ]);
+}
