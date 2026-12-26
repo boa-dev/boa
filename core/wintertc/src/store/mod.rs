@@ -47,6 +47,22 @@ impl From<StringStore> for JsString {
     }
 }
 
+/// The parts of an `Error` object that are kept when it is cloned.
+#[derive(Debug)]
+struct ErrorStore {
+    /// The native error type, selected by the `name` property.
+    kind: ErrorKind,
+
+    /// The own `message` property, if any.
+    message: Option<StringStore>,
+
+    /// The stack trace, if it is available.
+    stack: Option<StringStore>,
+
+    /// The own `cause` property, if any.
+    cause: Option<JsValueStore>,
+}
+
 /// Inner value for [`JsValueStore`].
 #[derive(Debug)]
 enum ValueStoreInner {
@@ -96,14 +112,7 @@ enum ValueStoreInner {
     Date(f64),
 
     /// Allowed error types (see the structured clone algorithm page).
-    #[expect(unused)]
-    Error {
-        kind: ErrorKind,
-        name: StringStore,
-        message: StringStore,
-        stack: StringStore,
-        cause: StringStore,
-    },
+    Error(ErrorStore),
 
     /// Regular expression. We store the expression and its flags. Everything else
     /// is reset. These are extracted as `String`, so we don't need to use the
