@@ -949,12 +949,62 @@ fn f64_to_exponential(n: f64) -> JsString {
     }
 }
 
+/// Formats `n` like `format!("{n:.prec$e}")` when `n` is exactly halfway between two candidates.
+///
+/// Rust rounds such ties to even, but `Number.prototype.toExponential` has to pick the larger
+/// candidate. Returns `None` if `n` is not an exact tie, so the caller can use the standard
+/// formatting.
+fn round_exact_tie_up(n: f64, prec: usize) -> Option<String> {
+    // A tie needs a 5 right after the last digit we keep. This is cheap to rule out, so the
+    // exact expansion below is only built when it can matter.
+    if n == 0.0
+        || !format!("{n:.p$e}", p = prec + 1)
+            .split('e')
+            .next()?
+            .ends_with('5')
+    {
+        return None;
+    }
+
+    // Every `f64` has a finite decimal expansion of at most 767 significant digits.
+    let exact = format!("{n:.1100e}");
+    let (mantissa, exponent) = exact.split_once('e')?;
+    let exponent: i32 = exponent.parse().ok()?;
+    let negative = mantissa.starts_with('-');
+    let digits = mantissa.trim_start_matches('-').cow_replace('.', "");
+    let (kept, rest) = digits.split_at(prec + 1);
+    if !rest.starts_with('5') || !rest[1..].bytes().all(|b| b == b'0') {
+        return None;
+    }
+
+    // Round the kept digits up, carrying into the exponent if they were all 9s.
+    let mut kept = kept.as_bytes().to_vec();
+    let mut exponent = exponent;
+    if let Some(i) = kept.iter().rposition(|&d| d != b'9') {
+        kept[i] += 1;
+        kept[i + 1..].fill(b'0');
+    } else {
+        kept.fill(b'0');
+        kept[0] = b'1';
+        exponent += 1;
+    }
+
+    let kept = String::from_utf8(kept).ok()?;
+    let sign = if negative { "-" } else { "" };
+    let point = if prec > 0 { "." } else { "" };
+    Some(format!(
+        "{sign}{}{point}{}e{exponent}",
+        &kept[..1],
+        &kept[1..]
+    ))
+}
+
 /// Helper function that formats a float as a ES6-style exponential number string with a given precision.
 // We can't use the same approach as in `f64_to_exponential`
 // because in cases like (0.999).toExponential(0) the result will be 1e0.
 // Instead we get the index of 'e', and if the next character is not '-' we insert the plus sign
 fn f64_to_exponential_with_precision(n: f64, prec: usize) -> JsString {
-    let mut res = format!("{n:.prec$e}");
+    let mut res = round_exact_tie_up(n, prec).unwrap_or_else(|| format!("{n:.prec$e}"));
     let idx = res.find('e').expect("'e' not found in exponential string");
     if res.as_bytes()[idx + 1] != b'-' {
         res.insert(idx + 1, '+');
