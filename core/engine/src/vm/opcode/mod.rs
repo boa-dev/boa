@@ -33,6 +33,7 @@ mod control_flow;
 mod copy;
 mod define;
 mod delete;
+mod disposal;
 mod environment;
 mod function;
 mod generator;
@@ -71,6 +72,8 @@ pub(crate) use copy::*;
 pub(crate) use define::*;
 #[doc(inline)]
 pub(crate) use delete::*;
+#[doc(inline)]
+pub(crate) use disposal::*;
 #[doc(inline)]
 pub(crate) use environment::*;
 #[doc(inline)]
@@ -2135,6 +2138,27 @@ generate_opcodes! {
     ///   - Output: dst
     CreateUnmappedArgumentsObject { dst: RegisterOperand },
 
+    /// Add a disposable resource to the disposal stack.
+    ///
+    /// This opcode implements the AddDisposableResource abstract operation.
+    /// It gets the dispose method from the value and adds it to the disposal stack.
+    ///
+    /// - Registers:
+    ///   - Input: value
+    AddDisposableResource { value: RegisterOperand },
+
+    /// Dispose resources registered in the current `using` scope.
+    ///
+    /// Pops resources down to `base` in LIFO order and chains errors into
+    /// `SuppressedError` when needed (including `error` if `has_error` is true).
+    ///
+    /// - Registers:
+    ///   - Input: `base`, `error`, `has_error`
+    DisposeResources {
+        base: RegisterOperand,
+        error: RegisterOperand,
+        has_error: RegisterOperand,
+    },
     /// Declare `var` type variable during eval declaration instantiation.
     ///
     /// - Operands:
@@ -2257,10 +2281,9 @@ generate_opcodes! {
     Reserved57 => Reserved,
     /// Reserved [`Opcode`].
     Reserved58 => Reserved,
-    /// Reserved [`Opcode`].
-    Reserved59 => Reserved,
-    /// Reserved [`Opcode`].
-    Reserved60 => Reserved,
-    /// Reserved [`Opcode`].
-    Reserved61 => Reserved,
+    /// Record the current disposal stack base depth in `dst`.
+    ///
+    /// - Registers:
+    ///   - Output: `dst`
+    PushDisposalScope { dst: RegisterOperand },
 }

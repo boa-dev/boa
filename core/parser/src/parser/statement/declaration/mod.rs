@@ -20,7 +20,10 @@ pub(in crate::parser) use self::{
         ClassDeclaration, FunctionDeclaration, HoistableDeclaration, class_decl::ClassTail,
     },
     import::ImportDeclaration,
-    lexical::{LexicalDeclaration, allowed_token_after_let},
+    lexical::{
+        LexicalDeclaration, allowed_token_after_let, peek_is_await_using_declaration,
+        peek_is_for_using_declaration, peek_is_using_declaration,
+    },
 };
 use crate::{
     Error,
@@ -75,18 +78,20 @@ where
                 HoistableDeclaration::new(self.allow_yield, self.allow_await, false)
                     .parse(cursor, interner)
             }
-            TokenKind::Keyword((Keyword::Const | Keyword::Let | Keyword::Using, _)) => {
+            TokenKind::Keyword((Keyword::Const | Keyword::Let, _)) => {
+                LexicalDeclaration::new(true, self.allow_yield, self.allow_await, false)
+                    .parse(cursor, interner)
+                    .map(Into::into)
+            }
+            TokenKind::Keyword((Keyword::Using, false))
+                if peek_is_using_declaration(cursor, interner)? =>
+            {
                 LexicalDeclaration::new(true, self.allow_yield, self.allow_await, false)
                     .parse(cursor, interner)
                     .map(Into::into)
             }
             TokenKind::Keyword((Keyword::Await, false)) => {
-                // Check if this is `await using`
-                // Per spec, there must be [no LineTerminator here] between `await` and `using`
-                if let Some(next_tok) = cursor.peek_no_skip_line_term(1, interner)?
-                    && next_tok.kind() != &TokenKind::LineTerminator
-                    && matches!(next_tok.kind(), TokenKind::Keyword((Keyword::Using, false)))
-                {
+                if self.allow_await.0 && peek_is_await_using_declaration(cursor, interner)? {
                     return LexicalDeclaration::new(
                         true,
                         self.allow_yield,

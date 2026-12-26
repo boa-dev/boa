@@ -7,7 +7,10 @@ use boa_macros::{Finalize, Trace};
 
 use crate::{
     JsString,
-    object::shape::{Shape, WeakShape, slot::Slot},
+    object::shape::{
+        Shape, WeakShape,
+        slot::{Slot, SlotAttributes},
+    },
 };
 
 #[cfg(test)]
@@ -20,6 +23,11 @@ pub(crate) const PIC_CAPACITY: usize = 4;
 pub(crate) struct CacheEntry {
     /// A weak reference is kept to the shape to avoid the shape preventing deallocation.
     pub(crate) shape: WeakShape,
+    /// For slots found on the prototype, the shape the prototype had when the entry was cached.
+    ///
+    /// The receiver's shape does not change when the prototype's properties do, so this is
+    /// what tells us that the cached slot index still points at the same property.
+    pub(crate) prototype_shape: Option<WeakShape>,
     #[unsafe_ignore_trace]
     pub(crate) slot: Slot,
 }
@@ -67,12 +75,21 @@ impl InlineCache {
             return;
         }
 
+        let prototype_shape = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
+            shape
+                .prototype()
+                .map(|prototype| prototype.borrow().shape().into())
+        } else {
+            None
+        };
+
         let mut entries = self.entries.borrow_mut();
 
         // Add a new entry if there's space.
         if entries
             .try_push(CacheEntry {
                 shape: shape.into(),
+                prototype_shape,
                 slot,
             })
             .is_err()
@@ -99,6 +116,22 @@ impl InlineCache {
         while i < entries.len() {
             if let Some(upgraded) = entries[i].shape.upgrade() {
                 if upgraded.to_addr_usize() == shape_addr {
+                    // The slot lives in the prototype, so it is only valid while the
+                    // prototype still has the shape it had when the entry was cached.
+                    //
+                    // NOTE: This is not a permanent solution. Ideally each prototype shape
+                    // would have a validity cell that we check here instead of checking the
+                    // prototype directly.
+                    // See: https://mathiasbynens.be/notes/prototypes
+                    if let Some(cached) = &entries[i].prototype_shape {
+                        let current = upgraded
+                            .prototype()
+                            .map(|prototype| prototype.borrow().shape().to_addr_usize());
+                        if current != Some(cached.to_addr_usize()) {
+                            entries.swap_remove(i);
+                            break;
+                        }
+                    }
                     result = Some((upgraded, entries[i].slot));
                     break;
                 }
