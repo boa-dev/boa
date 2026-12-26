@@ -48,7 +48,7 @@ impl ByteCompiler<'_> {
                             let class = self.register_allocator.alloc();
 
                             // 1. Let value be ? BindingClassDeclarationEvaluation of ClassDeclaration.
-                            self.compile_class(cl.as_ref().into(), Some(&class));
+                            self.compile_class(cl.as_ref().into(), Some(&class), None);
 
                             // a. Let env be the running execution context's LexicalEnvironment.
                             // b. Perform ? InitializeBoundName("*default*", value, env).
@@ -61,7 +61,7 @@ impl ByteCompiler<'_> {
                             self.register_allocator.dealloc(class);
                         } else {
                             // 1. Let value be ? BindingClassDeclarationEvaluation of ClassDeclaration.
-                            self.compile_class(cl.as_ref().into(), None);
+                            self.compile_class(cl.as_ref().into(), None, None);
                         }
                     }
                     ExportDeclaration::DefaultAssignmentExpression(expr) => {
