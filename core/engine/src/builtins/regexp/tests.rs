@@ -278,3 +278,16 @@ fn regexp_no_panic_on_empty_class_quantifier() {
     // It should return null without panicking.
     run_test_actions([TestAction::assert_eq("/[]*1/u.exec()", JsValue::null())]);
 }
+
+#[test]
+fn unicode_sets_replace_and_split_step_by_code_point() {
+    // With the `v` flag, an empty match must advance past a whole surrogate pair,
+    // the same as with `u`.
+    run_test_actions([
+        TestAction::assert_eq(r#""💛".replace(/(?:)/gv, "-")"#, js_str!("-💛-")),
+        TestAction::assert_eq(r#""a💛".replaceAll(/(?:)/gv, "-")"#, js_str!("-a-💛-")),
+        TestAction::assert_eq(r#""💛".split(/(?:)/v).length"#, 1),
+        TestAction::assert_eq(r#""💛".split(/(?:)/v)[0]"#, js_str!("💛")),
+        TestAction::assert_eq(r#""💛".split(/(?:)/u).length"#, 1),
+    ]);
+}
