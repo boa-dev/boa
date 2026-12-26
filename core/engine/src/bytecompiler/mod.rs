@@ -89,7 +89,7 @@ pub(crate) use declarations::{
     global_declaration_instantiation_context, prepare_eval_declaration_instantiation,
 };
 pub(crate) use function::FunctionCompiler;
-pub(crate) use jump_control::JumpControlInfo;
+pub(crate) use jump_control::{JumpControlInfo, ReturnValueLocation};
 pub(crate) use register::*;
 
 pub(crate) trait ToJsString {
@@ -545,6 +545,14 @@ pub struct ByteCompiler<'ctx> {
 
     jump_info: Vec<JumpControlInfo>,
 
+    /// Register that holds an explicit `return` value while `finally` blocks execute.
+    ///
+    /// Values are kept in a dedicated register instead of the value stack so that
+    /// abrupt completions inside a `finally` block (e.g. `break`) cannot leave
+    /// stale values behind for an outer pending `return` to read.
+    /// Allocated lazily by the first `return` that passes through a `finally`.
+    pending_return_slot: Option<u32>,
+
     /// Used to handle exception throws that escape the async function types.
     ///
     /// Async functions and async generator functions, need to be closed and resolved.
@@ -671,6 +679,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             bindings_map: FxHashMap::default(),
             const_binding_cache: FxHashMap::default(),
             jump_info: Vec::new(),
+            pending_return_slot: None,
             async_handler: None,
             json_parse,
             variable_scope,
@@ -712,6 +721,18 @@ impl<'ctx> ByteCompiler<'ctx> {
 
     pub(crate) fn interner(&self) -> &Interner {
         self.interner
+    }
+
+    /// Returns the register used to hold an explicit `return` value while
+    /// `finally` blocks execute, allocating it on first use.
+    pub(crate) fn pending_return_slot(&mut self) -> u32 {
+        if let Some(slot) = self.pending_return_slot {
+            slot
+        } else {
+            let slot = self.register_allocator.alloc_persistent().index();
+            self.pending_return_slot = Some(slot);
+            slot
+        }
     }
 
     fn get_or_insert_literal(&mut self, literal: Literal) -> u32 {
@@ -847,7 +868,9 @@ impl<'ctx> ByteCompiler<'ctx> {
             }
             BindingOpcode::SetName => match self.lexical_scope.set_mutable_binding(name.clone()) {
                 Ok(binding) => {
-                    let index = self.insert_binding(binding);
+                    // Resolve without initializing. `insert_binding` would allocate a
+                    // register for an uninitialized local and leave the TDZ.
+                    let index = self.get_binding(&binding);
                     self.emit_binding_access(BindingAccessOpcode::SetName, &index, value);
                 }
                 Err(BindingLocatorError::MutateImmutable) => {
@@ -1353,7 +1376,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                 });
             }
             None => {
-                self.compile_expr_operand(binary.lhs(), |compiler, lhs| {
+                self.compile_expr_operand_ext(binary.lhs(), true, |compiler, lhs| {
                     compiler.compile_expr_operand(binary.rhs(), |compiler, rhs| {
                         label_index = compiler.next_opcode_location();
                         emit_fn(&mut compiler.bytecode, Self::DUMMY_ADDRESS, lhs, rhs);
@@ -1572,7 +1595,9 @@ impl<'ctx> ByteCompiler<'ctx> {
                 if is_lexical {
                     match self.lexical_scope.set_mutable_binding(name.clone()) {
                         Ok(binding) => {
-                            let index = self.insert_binding(binding);
+                            // Resolve without initializing. `insert_binding` would allocate a
+                            // register for an uninitialized local and leave the TDZ.
+                            let index = self.get_binding(&binding);
                             self.emit_binding_access(BindingAccessOpcode::SetName, &index, value);
                         }
                         Err(BindingLocatorError::MutateImmutable) => {
@@ -1793,6 +1818,18 @@ impl<'ctx> ByteCompiler<'ctx> {
         }
     }
 
+    fn compile_expr_operand_naive(
+        &mut self,
+        expr: &Expression,
+        inner_fn: impl FnOnce(&mut Self, RegisterOperand),
+    ) {
+        let reg = self.register_allocator.alloc();
+        self.compile_expr(expr, &reg);
+        let op = reg.variable();
+        inner_fn(self, op);
+        self.register_allocator.dealloc(reg);
+    }
+
     /// Compile an expression and return the operand where the result lives.
     ///
     /// For local variable references, this returns the local's persistent register
@@ -1805,26 +1842,51 @@ impl<'ctx> ByteCompiler<'ctx> {
         expr: &Expression,
         inner_fn: impl FnOnce(&mut Self, RegisterOperand),
     ) {
-        if let Expression::Identifier(name) = expr {
-            let name = self.resolve_identifier_expect(*name);
-            let binding = self.lexical_scope.get_identifier_reference(name);
-            let index = self.get_binding(&binding);
-            if let BindingKind::Local(Some(local_reg)) = &index {
-                inner_fn(self, RegisterOperand::from(*local_reg));
-                return;
-            }
-            if !self.in_with
+        self.compile_expr_operand_ext(expr, false, inner_fn);
+    }
+
+    /// Compile an expression and return the operand where the result lives,
+    /// optionally snapshotting local mutable variable expressions before
+    /// running `inner_fn`
+    pub(crate) fn compile_expr_operand_ext(
+        &mut self,
+        expr: &Expression,
+        snapshot_local_mut: bool,
+        inner_fn: impl FnOnce(&mut Self, RegisterOperand),
+    ) {
+        let Expression::Identifier(name) = expr else {
+            return self.compile_expr_operand_naive(expr, inner_fn);
+        };
+
+        let name = self.resolve_identifier_expect(*name);
+        let binding = self.lexical_scope.get_identifier_reference(name.clone());
+        let index = self.get_binding(&binding);
+
+        let BindingKind::Local(Some(local_reg)) = &index else {
+            return if !self.in_with
                 && let Some(&cached_reg) = self.const_binding_cache.get(&binding.locator())
             {
                 inner_fn(self, cached_reg.into());
-                return;
-            }
+            } else {
+                self.compile_expr_operand_naive(expr, inner_fn);
+            };
+        };
+        if !snapshot_local_mut || self.lexical_scope.is_binding_mutable(&name) == Some(false) {
+            return inner_fn(self, (*local_reg).into());
         }
-        let reg = self.register_allocator.alloc();
-        self.compile_expr(expr, &reg);
-        let op = reg.variable();
-        inner_fn(self, op);
-        self.register_allocator.dealloc(reg);
+
+        // at this point we have a local mutable binding as the target, so
+        // an operation inside `inner_fn` could mutate the local before
+        // trying to read its original value. We need to snapshot its old value
+        // for that case.
+        // TODO: elide this safeguard if the inner function doesn't contain
+        // references to the original identifier, possibly as a pass
+        // in a future bytecode optimizer?
+        let snapshot = self.register_allocator.alloc();
+        self.bytecode
+            .emit_move(snapshot.variable(), (*local_reg).into());
+        inner_fn(self, snapshot.variable());
+        self.register_allocator.dealloc(snapshot);
     }
 
     /// Compile a property access expression, prepending `this` to the property value in the stack.
@@ -2660,19 +2722,31 @@ impl<'ctx> ByteCompiler<'ctx> {
                                 unreachable!("with binding cannot be local")
                             }
                         };
+                        // Resolve the binding exactly once. `GetNameAndLocator` fetches
+                        // the callee value and records the resolved locator on the
+                        // binding stack; `ThisForObjectEnvironmentName` then derives the
+                        // `this` value (`WithBaseObject`) from that same locator without
+                        // re-scanning the environment chain. This guarantees `HasBinding`
+                        // (and the binding object's `[[HasProperty]]` trap) runs once, as
+                        // required by the specification.
+                        let this = self.register_allocator.alloc();
                         let value = self.register_allocator.alloc();
                         self.bytecode
-                            .emit_this_for_object_environment_name(value.variable(), index.into());
+                            .emit_get_name_and_locator(value.variable(), index.into());
+                        self.bytecode
+                            .emit_this_for_object_environment_name(this.variable());
+                        self.push_from_register(&this);
                         self.push_from_register(&value);
                         self.register_allocator.dealloc(value);
+                        self.register_allocator.dealloc(this);
                     } else {
                         self.push_from_register(&CallFrame::undefined_register());
+                        self.compile_expr_to_stack(expr);
                     }
                 } else {
                     self.push_from_register(&CallFrame::undefined_register());
+                    self.compile_expr_to_stack(expr);
                 }
-
-                self.compile_expr_to_stack(expr);
             }
             expr => {
                 let value = self.register_allocator.alloc();
@@ -2758,7 +2832,7 @@ impl<'ctx> ByteCompiler<'ctx> {
         if let Some(async_handler) = self.async_handler {
             self.patch_handler(async_handler);
         }
-        self.r#return(false);
+        self.r#return(ReturnValueLocation::InAccumulator);
 
         let final_bytecode_len = self.next_opcode_location();
 

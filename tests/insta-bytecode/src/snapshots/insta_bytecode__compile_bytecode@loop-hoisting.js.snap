@@ -18,27 +18,28 @@ Location     Handler      Opcode                            Operands
   000044                    StoreZero                         dst:r05
   000049                    Jump                              address:000057
   00004e                    Inc                               src:r05, dst:r05
-  000057                    JumpIfNotLessThan                 lhs:r05, rhs:r04, address:00006a
-  000064                    IncrementLoopIteration            
-  000065                    Jump                              address:00004e
-  00006a                    StoreInt8                         value:100, dst:r06
-  000070                    PutLexicalValue                   src:r06, binding_index:1
-  000079                    Move                              src:r06, dst:r07
-  000082                    PushFromRegister                  src:r00
-  000087                    GetNameGlobal                     dst:r06, binding_index:2, ic_index:0
-  000094                    PushFromRegister                  src:r06
-  000099                    Call                              argument_count:0
-  00009e                    Pop                               
-  00009f                    StoreInt8                         value:100, dst:r06
-  0000a5                    PutLexicalValue                   src:r06, binding_index:3
-  0000ae                    PushFromRegister                  src:r00
-  0000b3                    GetNameGlobal                     dst:r08, binding_index:4, ic_index:1
-  0000c0                    PushFromRegister                  src:r08
-  0000c5                    Call                              argument_count:0
-  0000ca                    PopIntoRegister                   dst:r06
-  0000cf                    SetAccumulator                    src:r06
-  0000d4                    CheckReturn                       
-  0000d5                    Return                            
+  000057                    Move                              src:r05, dst:r06
+  000060                    JumpIfNotLessThan                 lhs:r06, rhs:r04, address:000073
+  00006d                    IncrementLoopIteration            
+  00006e                    Jump                              address:00004e
+  000073                    StoreInt8                         value:100, dst:r06
+  000079                    PutLexicalValue                   src:r06, binding_index:1
+  000082                    Move                              src:r06, dst:r07
+  00008b                    PushFromRegister                  src:r00
+  000090                    GetNameGlobal                     dst:r06, binding_index:2, ic_index:0
+  00009d                    PushFromRegister                  src:r06
+  0000a2                    Call                              argument_count:0
+  0000a7                    Pop                               
+  0000a8                    StoreInt8                         value:100, dst:r06
+  0000ae                    PutLexicalValue                   src:r06, binding_index:3
+  0000b7                    PushFromRegister                  src:r00
+  0000bc                    GetNameGlobal                     dst:r08, binding_index:4, ic_index:1
+  0000c9                    PushFromRegister                  src:r08
+  0000ce                    Call                              argument_count:0
+  0000d3                    PopIntoRegister                   dst:r06
+  0000d8                    SetAccumulator                    src:r06
+  0000dd                    CheckReturn                       
+  0000de                    Return                            
 
 Register Count: 9, Flags: CodeBlockFlags(HAS_PROTOTYPE_PROPERTY)
 Constants:
@@ -58,9 +59,9 @@ Bindings:
 Handlers: <empty>
 Source Map:
     0000: 16..78: (2, 26)
-    0001: 78..153: (5, 24)
-    0002: 153..197: (14, 4)
-    0003: 197..207: (23, 4)
+    0001: 78..162: (5, 24)
+    0002: 162..206: (14, 4)
+    0003: 206..216: (23, 4)
 
 ---------------------------- Compiled Output: 'bar' ----------------------------
 Location     Handler      Opcode                            Operands
@@ -89,14 +90,15 @@ Location     Handler      Opcode                            Operands
   000000                    StoreZero                         dst:r02
   000005                    Jump                              address:000013
   00000a                    Inc                               src:r02, dst:r02
-  000013                    GetName                           dst:r03, binding_index:0
-  00001c                    JumpIfNotLessThan                 lhs:r02, rhs:r03, address:00002f
-  000029                    IncrementLoopIteration            
-  00002a                    Jump                              address:00000a
-  00002f                    CheckReturn                       
-  000030                    Return                            
+  000013                    Move                              src:r02, dst:r03
+  00001c                    GetName                           dst:r04, binding_index:0
+  000025                    JumpIfNotLessThan                 lhs:r03, rhs:r04, address:000038
+  000032                    IncrementLoopIteration            
+  000033                    Jump                              address:00000a
+  000038                    CheckReturn                       
+  000039                    Return                            
 
-Register Count: 4, Flags: CodeBlockFlags(HAS_PROTOTYPE_PROPERTY)
+Register Count: 5, Flags: CodeBlockFlags(HAS_PROTOTYPE_PROPERTY)
 Constants: <empty>
 Bindings:
     0000: x, scope: GlobalDeclarative
@@ -104,6 +106,6 @@ Handlers: <empty>
 Source Map:
     0000: 0..10: (19, 16)
     0001: 10..19: (20, 26)
-    0002: 19..47: (19, 16)
+    0002: 19..56: (19, 16)
 
 Evaluation result: undefined

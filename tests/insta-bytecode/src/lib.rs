@@ -1,3 +1,6 @@
+#![allow(missing_docs)]
+#![allow(rustdoc::missing_crate_level_docs)]
+
 #[test]
 fn compile_bytecode() {
     use boa_engine::vm::{VirtualMachineTracer, trace::VirtualMachineEvent};
@@ -7,7 +10,7 @@ fn compile_bytecode() {
     use std::{cell::RefCell, rc::Rc};
 
     #[derive(Debug, Clone)]
-    pub struct SnapshotTracer {
+    struct SnapshotTracer {
         inner: Rc<RefCell<String>>,
     }
 

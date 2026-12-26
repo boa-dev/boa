@@ -198,7 +198,7 @@ bitflags! {
         /// captured substrings.
         const HAS_INDICES = 0b0100_0000;
 
-        /// Whether or not UnicodeSets features are enabled.
+        /// Whether or not `UnicodeSets` features are enabled.
         const UNICODE_SETS = 0b1000_0000;
     }
 }
@@ -353,7 +353,8 @@ impl From<RegExpFlags> for Flags {
             icase: value.contains(RegExpFlags::IGNORE_CASE),
             multiline: value.contains(RegExpFlags::MULTILINE),
             dot_all: value.contains(RegExpFlags::DOT_ALL),
-            unicode: value.contains(RegExpFlags::UNICODE),
+            // Regress uses `unicode` for Unicode-aware matching with either `u` or `v`.
+            unicode: value.intersects(RegExpFlags::UNICODE | RegExpFlags::UNICODE_SETS),
             unicode_sets: value.contains(RegExpFlags::UNICODE_SETS),
             ..Self::default()
         }

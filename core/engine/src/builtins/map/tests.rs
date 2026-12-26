@@ -351,7 +351,7 @@ fn get_or_insert_computed_this_not_map() {
     run_test_actions([TestAction::assert_native_error(
         "Map.prototype.getOrInsertComputed.call({}, 'k', x => x)",
         JsNativeErrorKind::Type,
-        "method `Map.prototype.getOrInsertComputed` called on incompatible receiver",
+        "object does not contain required internal slot `Map`",
     )]);
 }
 
@@ -394,5 +394,41 @@ fn get_or_insert_computed_this_is_undefined_and_key_canonicalized() {
         TestAction::assert_eq("v", js_str!("ok")),
         TestAction::assert("m.has(0)"),
         TestAction::assert_eq("m.get(0)", js_str!("ok")),
+    ]);
+}
+
+#[test]
+fn iterator_after_clear_and_set() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+            const map = new Map([[1, "first"]]);
+            const iterator = map.keys();
+            const first = iterator.next();
+            map.clear();
+            map.set(2, "second");
+            const second = iterator.next();
+            "#,
+        ),
+        TestAction::assert("first.value === 1 && !first.done"),
+        TestAction::assert("second.value === 2 && !second.done"),
+    ]);
+}
+
+#[test]
+fn group_by_returns_a_usable_map() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+            const empty = Map.groupBy([], x => x);
+            const grouped = Map.groupBy([1, 2, 3, 4, 5], x => (x % 2 ? "odd" : "even"));
+            "#,
+        ),
+        TestAction::assert("empty instanceof Map"),
+        TestAction::assert_eq("empty.size", 0),
+        TestAction::assert_eq("grouped.size", 2),
+        TestAction::assert_eq("grouped.get('odd').join()", js_str!("1,3,5")),
+        TestAction::assert_eq("grouped.get('even').join()", js_str!("2,4")),
+        TestAction::assert("grouped.has('odd')"),
     ]);
 }

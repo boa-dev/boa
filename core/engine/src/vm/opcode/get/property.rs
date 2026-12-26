@@ -111,17 +111,17 @@ fn get_by_value<const PUSH_KEY: bool>(
                     context.vm.set_register(dst.into(), element);
                     return Ok(());
                 }
-            } else if let Some(string) = base.as_string() {
-                let value = string
-                    .code_unit_at(index.get() as usize)
-                    .map_or_else(JsValue::undefined, |char| {
-                        js_string!([char].as_slice()).into()
-                    });
-
+            } else if let Some(string) = base.as_string()
+                && let Some(char) = string.code_unit_at(index.get() as usize)
+            {
+                // Out-of-range indices fall through to the slow path,
+                // so that the prototype chain is checked.
                 if PUSH_KEY {
                     context.vm.set_register(key.into(), key_value.into());
                 }
-                context.vm.set_register(dst.into(), value);
+                context
+                    .vm
+                    .set_register(dst.into(), js_string!([char].as_slice()).into());
                 return Ok(());
             }
         }

@@ -497,8 +497,7 @@ impl OperandsShape {
                 name: *name,
                 prefix: u32::from(*prefix) as u8,
             },
-            Instruction::ThisForObjectEnvironmentName { index, dst }
-            | Instruction::GetFunction { index, dst }
+            Instruction::GetFunction { index, dst }
             | Instruction::StoreLiteral { index, dst }
             | Instruction::GetArgument { index, dst } => OperandsShape::IndexDst {
                 index: *index,
@@ -939,7 +938,8 @@ impl OperandsShape {
             | Instruction::IteratorResult { dst }
             | Instruction::IteratorStackEmpty { dst }
             | Instruction::IteratorValue { dst }
-            | Instruction::StoreNewArray { dst } => OperandsShape::Dst { dst: *dst },
+            | Instruction::StoreNewArray { dst }
+            | Instruction::ThisForObjectEnvironmentName { dst } => OperandsShape::Dst { dst: *dst },
             Instruction::PushPrivateEnvironment {
                 class,
                 name_indices,

@@ -8,7 +8,7 @@ use std::{path::Path, time::Duration};
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 #[global_allocator]
-static ALLOC: jemallocator::Jemalloc = jemallocator::Jemalloc;
+static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 #[cfg(target_os = "macos")]
 #[global_allocator]
@@ -57,13 +57,13 @@ fn bench_scripts(c: &mut Criterion) {
 
     let scripts: Vec<_> = walkdir::WalkDir::new(&scripts_dir)
         .into_iter()
-        .filter_map(|e| e.ok())
+        .filter_map(Result::ok)
         .filter(|e| {
             let path = e.path();
             path.extension().is_some_and(|ext| ext == "js")
                 && path
                     .file_name()
-                    .is_some_and(|base| !base.display().to_string().starts_with("_"))
+                    .is_some_and(|base| !base.display().to_string().starts_with('_'))
         })
         .collect();
 
