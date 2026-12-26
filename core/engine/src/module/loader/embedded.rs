@@ -44,7 +44,7 @@ impl EmbeddedModuleEntry {
                 CompressType::None => source,
 
                 #[cfg(feature = "embedded_lz4")]
-                CompressType::Lz4 => &lz4_flex::decompress_size_prepended(source)
+                CompressType::Lz4 => &lz4_flex::block::decompress_size_prepended(source)
                     .map_err(|e| boa_engine::js_error!("Could not decompress module: {}", e))?,
             };
             let path = path.to_std_string_escaped();
