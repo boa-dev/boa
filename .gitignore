@@ -22,6 +22,7 @@ yarn-error.log
 
 # test262 testing suite
 test262
+!/core/test262/
 
 # wpt testing suite
 tests_wpt

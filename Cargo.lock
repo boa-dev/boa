@@ -676,21 +676,17 @@ dependencies = [
 name = "boa_tester"
 version = "0.22.0"
 dependencies = [
- "bitflags",
  "boa_engine",
  "boa_runtime",
  "clap",
  "color-eyre",
  "colored",
  "comfy-table",
- "cow-utils",
- "phf",
  "rayon",
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
- "serde_repr",
- "serde_yaml",
+ "test262",
  "toml 1.2.3+spec-1.1.0",
 ]
 
@@ -4102,6 +4098,20 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "test-case-core",
+]
+
+[[package]]
+name = "test262"
+version = "0.22.0"
+dependencies = [
+ "bitflags",
+ "cow-utils",
+ "phf",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_repr",
+ "serde_yaml",
+ "thiserror",
 ]
 
 [[package]]
