@@ -1,6 +1,6 @@
 ---
 source: tests/insta-bytecode/src/lib.rs
-expression: output
+expression: "*trace_sink.borrow()"
 input_file: tests/insta-bytecode/scripts/with-statement-call.js
 ---
 -------------------------- Compiled Output: '<main>' ---------------------------
@@ -31,3 +31,28 @@ Bindings:
 Handlers: <empty>
 Source Map:
     0000: 65..75: (14, 5)
+
+---------------------------- Compiled Output: 'fn' -----------------------------
+Location     Handler      Opcode                            Operands
+  000000                    This                              dst:r01
+  000005                    PushFromRegister                  src:r01
+  00000a                    PopIntoRegister                   dst:r01
+  00000f                    SetAccumulator                    src:r01
+  000014                    CheckReturn                       
+  000015                    Return                            
+  000016                    CheckReturn                       
+  000017                    Return                            
+
+Register Count: 2, Flags: CodeBlockFlags(0x0)
+Constants: <empty>
+Bindings: <empty>
+Handlers: <empty>
+Source Map:
+    0000: 0..22: (9, 10)
+
+Evaluation result: {
+    fn: Function {
+        length: 0,
+        name: "fn"
+    }
+}

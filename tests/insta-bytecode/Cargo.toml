@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 
 [dev-dependencies]
-boa_engine = { workspace = true }
+boa_engine = { workspace = true, features = ["trace"] }
 insta = { workspace = true, features = ["filters", "glob"] }
 
 [lints]

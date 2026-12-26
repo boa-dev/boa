@@ -1,6 +1,6 @@
 ---
 source: tests/insta-bytecode/src/lib.rs
-expression: output
+expression: "*trace_sink.borrow()"
 input_file: tests/insta-bytecode/scripts/try-finally.js
 ---
 -------------------------- Compiled Output: '<main>' ---------------------------
@@ -70,3 +70,5 @@ Source Map:
     0000: 30..208: (7, 24)
     0001: 208..303: (12, 5)
     0002: 303..340: (14, 3)
+
+Evaluation result: 310
