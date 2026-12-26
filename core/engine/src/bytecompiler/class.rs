@@ -130,7 +130,11 @@ impl ByteCompiler<'_> {
 
             {
                 let mut compiler = compiler.position_guard(expr);
-                compiler.compile_statement_list(expr.body().statement_list(), false, false);
+                let has_using =
+                    ByteCompiler::has_sync_using_declarations(expr.body().statement_list());
+                compiler.compile_with_disposal_scope(has_using, false, |compiler| {
+                    compiler.compile_statement_list(expr.body().statement_list(), false, false);
+                });
             }
 
             compiler.bytecode.emit_store_undefined(value.variable());
@@ -622,11 +626,16 @@ impl ByteCompiler<'_> {
 
                     {
                         let mut compiler = compiler.position_guard(block.statements());
-                        compiler.compile_statement_list(
+                        let has_using = ByteCompiler::has_sync_using_declarations(
                             block.statements().statement_list(),
-                            false,
-                            false,
                         );
+                        compiler.compile_with_disposal_scope(has_using, false, |compiler| {
+                            compiler.compile_statement_list(
+                                block.statements().statement_list(),
+                                false,
+                                false,
+                            );
+                        });
                     }
 
                     let code = Gc::new(compiler.finish());

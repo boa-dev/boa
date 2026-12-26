@@ -1,3 +1,5 @@
+#[cfg(feature = "experimental")]
+use boa_ast::declaration::LexicalDeclaration;
 use boa_ast::{
     declaration::Binding,
     operations::bound_names,
@@ -24,6 +26,7 @@ impl ByteCompiler<'_> {
         let mut let_binding_indices = None;
         let mut outer_scope_local = None;
         let mut outer_scope = None;
+        let mut lexical_init_decl = None;
 
         if let Some(init) = for_loop.init() {
             match init {
@@ -48,8 +51,7 @@ impl ByteCompiler<'_> {
                     };
 
                     let names = bound_names(decl.declaration());
-                    if decl.declaration().is_const() {
-                    } else {
+                    if !decl.declaration().is_immutable() {
                         let mut indices = Vec::with_capacity(names.len());
                         for name in &names {
                             let name = name.to_js_string(self.interner());
@@ -62,93 +64,104 @@ impl ByteCompiler<'_> {
                         }
                         let_binding_indices = Some((indices, scope_index));
                     }
-                    self.compile_lexical_decl(decl.declaration());
+                    lexical_init_decl = Some(decl.declaration());
                 }
             }
         }
 
-        self.push_empty_loop_jump_control(use_expr);
+        #[cfg(feature = "experimental")]
+        let has_for_using = matches!(lexical_init_decl, Some(LexicalDeclaration::Using(_)));
+        #[cfg(not(feature = "experimental"))]
+        let has_for_using = false;
 
-        // Hoist loop-invariant constants from the condition (e.g. `10` in `i < 10`)
-        // so the value is loaded into a register once, not on every iteration.
-        let hoisted = self.try_hoist_loop_condition(for_loop.condition());
-
-        // Per-iteration binding copy: for `for (let i = ...)`, each iteration needs
-        // a fresh binding per the spec (important for closures). When the scope requires
-        // a runtime environment (scope_index is Some), we must pop/push the environment
-        // and copy bindings. When all bindings are local (scope_index is None), the
-        // GetName/PutLexicalValue pair is a no-op (Move to temp, Move back) and can be skipped.
-        if let Some((let_binding_indices, Some(scope_index))) = &let_binding_indices {
-            let mut values = Vec::with_capacity(let_binding_indices.len());
-            for index in let_binding_indices {
-                let value = self.register_allocator.alloc();
-                self.emit_binding_access(BindingAccessOpcode::GetName, index, &value);
-                values.push((index, value));
+        self.compile_with_disposal_scope(has_for_using, use_expr, |this| {
+            if let Some(decl) = lexical_init_decl {
+                this.compile_lexical_decl(decl);
             }
 
-            self.bytecode.emit_pop_environment();
-            self.bytecode.emit_push_scope((*scope_index).into());
+            this.push_empty_loop_jump_control(use_expr);
 
-            for (index, value) in values {
-                self.emit_binding_access(BindingAccessOpcode::PutLexicalValue, index, &value);
-                self.register_allocator.dealloc(value);
+            // Hoist loop-invariant constants from the condition (e.g. `10` in `i < 10`)
+            // so the value is loaded into a register once, not on every iteration.
+            let hoisted = this.try_hoist_loop_condition(for_loop.condition());
+
+            // Per-iteration binding copy: for `for (let i = ...)`, each iteration needs
+            // a fresh binding per the spec (important for closures). When the scope requires
+            // a runtime environment (scope_index is Some), we must pop/push the environment
+            // and copy bindings. When all bindings are local (scope_index is None), the
+            // GetName/PutLexicalValue pair is a no-op (Move to temp, Move back) and can be skipped.
+            if let Some((let_binding_indices, Some(scope_index))) = &let_binding_indices {
+                let mut values = Vec::with_capacity(let_binding_indices.len());
+                for index in let_binding_indices {
+                    let value = this.register_allocator.alloc();
+                    this.emit_binding_access(BindingAccessOpcode::GetName, index, &value);
+                    values.push((index, value));
+                }
+
+                this.bytecode.emit_pop_environment();
+                this.bytecode.emit_push_scope((*scope_index).into());
+
+                for (index, value) in values {
+                    this.emit_binding_access(BindingAccessOpcode::PutLexicalValue, index, &value);
+                    this.register_allocator.dealloc(value);
+                }
             }
-        }
 
-        let initial_jump = self.jump();
-        let start_address = self.next_opcode_location();
+            let initial_jump = this.jump();
+            let start_address = this.next_opcode_location();
 
-        self.current_jump_control_mut()
-            .expect("jump_control must exist as it was just pushed")
-            .set_label(label);
-        self.current_jump_control_mut()
-            .expect("jump_control must exist as it was just pushed")
-            .set_start_address(start_address);
+            this.current_jump_control_mut()
+                .expect("jump_control must exist as it was just pushed")
+                .set_label(label);
+            this.current_jump_control_mut()
+                .expect("jump_control must exist as it was just pushed")
+                .set_start_address(start_address);
 
-        if let Some((let_binding_indices, Some(scope_index))) = &let_binding_indices {
-            let mut values = Vec::with_capacity(let_binding_indices.len());
-            for index in let_binding_indices {
-                let value = self.register_allocator.alloc();
-                self.emit_binding_access(BindingAccessOpcode::GetName, index, &value);
-                values.push((index, value));
+            if let Some((let_binding_indices, Some(scope_index))) = &let_binding_indices {
+                let mut values = Vec::with_capacity(let_binding_indices.len());
+                for index in let_binding_indices {
+                    let value = this.register_allocator.alloc();
+                    this.emit_binding_access(BindingAccessOpcode::GetName, index, &value);
+                    values.push((index, value));
+                }
+
+                this.bytecode.emit_pop_environment();
+                this.bytecode.emit_push_scope((*scope_index).into());
+
+                for (index, value) in values {
+                    this.emit_binding_access(BindingAccessOpcode::PutLexicalValue, index, &value);
+                    this.register_allocator.dealloc(value);
+                }
             }
 
-            self.bytecode.emit_pop_environment();
-            self.bytecode.emit_push_scope((*scope_index).into());
-
-            for (index, value) in values {
-                self.emit_binding_access(BindingAccessOpcode::PutLexicalValue, index, &value);
-                self.register_allocator.dealloc(value);
+            if let Some(final_expr) = for_loop.final_expr() {
+                this.compile_expr_for_side_effects(final_expr);
             }
-        }
 
-        if let Some(final_expr) = for_loop.final_expr() {
-            self.compile_expr_for_side_effects(final_expr);
-        }
+            this.patch_jump(initial_jump);
 
-        self.patch_jump(initial_jump);
+            let exit = for_loop
+                .condition()
+                .map(|condition| this.compile_condition_and_branch(condition, hoisted.as_ref()));
 
-        let exit = for_loop
-            .condition()
-            .map(|condition| self.compile_condition_and_branch(condition, hoisted.as_ref()));
+            // Count the iteration after the condition check but before the body, so the
+            // limit counts body executions (including the first, which skips the loop
+            // preamble via `initial_jump`) and loops that finish within the limit pass.
+            this.bytecode.emit_increment_loop_iteration();
 
-        // Count the iteration after the condition check but before the body, so the
-        // limit counts body executions (including the first, which skips the loop
-        // preamble via `initial_jump`) and loops that finish within the limit pass.
-        self.bytecode.emit_increment_loop_iteration();
+            this.compile_stmt(for_loop.body(), use_expr, true);
 
-        self.compile_stmt(for_loop.body(), use_expr, true);
+            this.bytecode.emit_jump(start_address);
 
-        self.bytecode.emit_jump(start_address);
+            if let Some(exit) = exit {
+                this.patch_jump(exit);
+            }
+            this.pop_loop_control_info();
 
-        if let Some(exit) = exit {
-            self.patch_jump(exit);
-        }
-        self.pop_loop_control_info();
-
-        if let Some(hoisted) = hoisted {
-            self.register_allocator.dealloc(hoisted.register);
-        }
+            if let Some(hoisted) = hoisted {
+                this.register_allocator.dealloc(hoisted.register);
+            }
+        });
 
         if let Some(outer_scope_local) = outer_scope_local {
             self.lexical_scope = outer_scope_local;
@@ -335,9 +348,7 @@ impl ByteCompiler<'_> {
 
         let outer_scope = self.push_declarative_scope(for_of_loop.scope());
 
-        // For let/const with a local identifier binding, emit iterator_value
-        // directly into the binding's persistent register to avoid a Move.
-        let handler_index = if let IterableLoopInitializer::Let(Binding::Identifier(ident))
+        let local_reg = if let IterableLoopInitializer::Let(Binding::Identifier(ident))
         | IterableLoopInitializer::Const(Binding::Identifier(ident)) =
             for_of_loop.initializer()
             && let ident = ident.to_js_string(self.interner())
@@ -347,75 +358,96 @@ impl ByteCompiler<'_> {
             let reg = self.register_allocator.alloc_persistent();
             self.local_binding_registers.insert(ident, reg.index());
             self.iterator_value(&reg, true);
-
-            self.push_handler()
+            Some(reg)
         } else {
-            let value = self.register_allocator.alloc();
-            self.iterator_value(&value, true);
-            let handler_index = self.push_handler();
-            match for_of_loop.initializer() {
-                IterableLoopInitializer::Identifier(ident) => {
-                    let ident = ident.to_js_string(self.interner());
-                    match self.lexical_scope.set_mutable_binding(ident.clone()) {
-                        Ok(binding) => {
-                            let index = self.insert_binding(binding);
-                            self.emit_binding_access(
-                                BindingAccessOpcode::DefInitVar,
-                                &index,
-                                &value,
-                            );
-                        }
-                        Err(BindingLocatorError::MutateImmutable) => {
-                            let index = self.get_or_insert_string(ident);
-                            self.bytecode.emit_throw_mutate_immutable(index.into());
-                        }
-                        Err(BindingLocatorError::Silent) => {}
-                    }
-                }
-                IterableLoopInitializer::Access(access) => {
-                    self.access_set(Access::Property { access }, |_| &value);
-                }
-                IterableLoopInitializer::Var(declaration) => {
-                    // ignore initializers since those aren't allowed on for-of loops.
-                    assert!(declaration.init().is_none());
-                    match declaration.binding() {
-                        Binding::Identifier(ident) => {
-                            let ident = ident.to_js_string(self.interner());
-                            self.emit_binding(BindingOpcode::InitVar, ident, &value);
-                        }
-                        Binding::Pattern(pattern) => {
-                            self.compile_declaration_pattern(
-                                pattern,
-                                BindingOpcode::InitVar,
-                                &value,
-                            );
-                        }
-                    }
-                }
-                IterableLoopInitializer::Let(declaration)
-                | IterableLoopInitializer::Const(declaration) => match declaration {
-                    Binding::Identifier(ident) => {
-                        let ident = ident.to_js_string(self.interner());
-                        self.emit_binding(BindingOpcode::InitLexical, ident, &value);
-                    }
-                    Binding::Pattern(pattern) => {
-                        self.compile_declaration_pattern(
-                            pattern,
-                            BindingOpcode::InitLexical,
-                            &value,
-                        );
-                    }
-                },
-                IterableLoopInitializer::Pattern(pattern) => {
-                    self.compile_declaration_pattern(pattern, BindingOpcode::SetName, &value);
-                }
-            }
-
-            self.register_allocator.dealloc(value);
-            handler_index
+            None
         };
 
-        self.compile_stmt(for_of_loop.body(), use_expr, true);
+        let non_local_value = if local_reg.is_none() {
+            let value = self.register_allocator.alloc();
+            self.iterator_value(&value, true);
+            Some(value)
+        } else {
+            None
+        };
+
+        let handler_index = self.push_handler();
+
+        #[cfg(feature = "experimental")]
+        let is_using = for_of_loop.is_using();
+        #[cfg(not(feature = "experimental"))]
+        let is_using = false;
+
+        self.compile_with_disposal_scope(is_using, use_expr, |this| {
+            if let Some(reg) = &local_reg {
+                this.emit_for_of_using_resource(for_of_loop, reg);
+            } else if let Some(value) = non_local_value {
+                match for_of_loop.initializer() {
+                    IterableLoopInitializer::Identifier(ident) => {
+                        let ident = ident.to_js_string(this.interner());
+                        match this.lexical_scope.set_mutable_binding(ident.clone()) {
+                            Ok(binding) => {
+                                let index = this.insert_binding(binding);
+                                this.emit_binding_access(
+                                    BindingAccessOpcode::DefInitVar,
+                                    &index,
+                                    &value,
+                                );
+                            }
+                            Err(BindingLocatorError::MutateImmutable) => {
+                                let index = this.get_or_insert_string(ident);
+                                this.bytecode.emit_throw_mutate_immutable(index.into());
+                            }
+                            Err(BindingLocatorError::Silent) => {}
+                        }
+                    }
+                    IterableLoopInitializer::Access(access) => {
+                        this.access_set(Access::Property { access }, |_| &value);
+                    }
+                    IterableLoopInitializer::Var(declaration) => {
+                        // ignore initializers since those aren't allowed on for-of loops.
+                        assert!(declaration.init().is_none());
+                        match declaration.binding() {
+                            Binding::Identifier(ident) => {
+                                let ident = ident.to_js_string(this.interner());
+                                this.emit_binding(BindingOpcode::InitVar, ident, &value);
+                            }
+                            Binding::Pattern(pattern) => {
+                                this.compile_declaration_pattern(
+                                    pattern,
+                                    BindingOpcode::InitVar,
+                                    &value,
+                                );
+                            }
+                        }
+                    }
+                    IterableLoopInitializer::Let(declaration)
+                    | IterableLoopInitializer::Const(declaration) => {
+                        this.emit_for_of_using_resource(for_of_loop, &value);
+                        match declaration {
+                            Binding::Identifier(ident) => {
+                                let ident = ident.to_js_string(this.interner());
+                                this.emit_binding(BindingOpcode::InitLexical, ident, &value);
+                            }
+                            Binding::Pattern(pattern) => {
+                                this.compile_declaration_pattern(
+                                    pattern,
+                                    BindingOpcode::InitLexical,
+                                    &value,
+                                );
+                            }
+                        }
+                    }
+                    IterableLoopInitializer::Pattern(pattern) => {
+                        this.compile_declaration_pattern(pattern, BindingOpcode::SetName, &value);
+                    }
+                }
+
+                this.register_allocator.dealloc(value);
+            }
+
+            this.compile_stmt(for_of_loop.body(), use_expr, true);
+        });
 
         {
             let exit = self.jump();
@@ -441,6 +473,26 @@ impl ByteCompiler<'_> {
         self.pop_loop_control_info();
 
         self.iterator_close(for_of_loop.r#await());
+    }
+
+    fn emit_for_of_using_resource(
+        &mut self,
+        for_of_loop: &ForOfLoop,
+        value: &crate::bytecompiler::Register,
+    ) {
+        if for_of_loop.is_using() {
+            #[cfg(feature = "experimental")]
+            self.bytecode.emit_add_disposable_resource(value.variable());
+            #[cfg(not(feature = "experimental"))]
+            {
+                let _ = value;
+                self.emit_type_error("using declarations require the 'experimental' feature");
+            }
+        } else if for_of_loop.is_await_using() {
+            #[cfg(not(feature = "experimental"))]
+            self.emit_type_error("await using declarations require the 'experimental' feature");
+            let _ = value;
+        }
     }
 
     pub(crate) fn compile_while_loop(
