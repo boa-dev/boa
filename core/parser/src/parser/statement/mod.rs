@@ -741,14 +741,21 @@ where
                 }
             }
 
-            if let Some(peek_token) = cursor.peek(0, interner)?
-                && peek_token.kind() == &TokenKind::Punctuator(Punctuator::Comma)
-            {
-                cursor.expect(
-                    TokenKind::Punctuator(Punctuator::Comma),
+            if let Some(token) = cursor.next_if(Punctuator::CloseBlock, interner)? {
+                return Ok(ObjectPattern::new(
+                    patterns.into_boxed_slice(),
+                    Span::new(start, token.span().end()),
+                ));
+            }
+
+            if cursor.next_if(Punctuator::Comma, interner)?.is_none() {
+                let next_token = cursor.next(interner).or_abrupt()?;
+                return Err(Error::expected(
+                    [",".to_owned(), "}".to_owned()],
+                    next_token.to_string(interner),
+                    next_token.span(),
                     "object binding pattern",
-                    interner,
-                )?;
+                ));
             }
         }
     }
@@ -949,19 +956,26 @@ where
                 }
             }
 
-            if let Some(peek_token) = cursor.peek(0, interner)?
-                && peek_token.kind() == &TokenKind::Punctuator(Punctuator::Comma)
-            {
-                cursor.expect(
-                    TokenKind::Punctuator(Punctuator::Comma),
+            if let Some(token) = cursor.next_if(Punctuator::CloseBracket, interner)? {
+                return Ok(ArrayPattern::new(
+                    patterns.into_boxed_slice(),
+                    Span::new(start, token.span().end()),
+                ));
+            }
+
+            if cursor.next_if(Punctuator::Comma, interner)?.is_none() {
+                let next_token = cursor.next(interner).or_abrupt()?;
+                return Err(Error::expected(
+                    [",".to_owned(), "]".to_owned()],
+                    next_token.to_string(interner),
+                    next_token.span(),
                     "array binding pattern",
-                    interner,
-                )?;
-                if last_elision_or_first {
-                    patterns.push(ArrayPatternElement::Elision);
-                } else {
-                    last_elision_or_first = true;
-                }
+                ));
+            }
+            if last_elision_or_first {
+                patterns.push(ArrayPatternElement::Elision);
+            } else {
+                last_elision_or_first = true;
             }
         }
     }
