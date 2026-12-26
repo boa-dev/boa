@@ -198,7 +198,7 @@ bitflags! {
         /// captured substrings.
         const HAS_INDICES = 0b0100_0000;
 
-        /// Whether or not UnicodeSets features are enabled.
+        /// Whether or not `UnicodeSets` features are enabled.
         const UNICODE_SETS = 0b1000_0000;
     }
 }
