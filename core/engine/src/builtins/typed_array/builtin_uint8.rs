@@ -93,8 +93,8 @@ impl BuiltinUint8Array {
                 BufferObject::Buffer(buffer),
                 TypedArrayKind::Uint8,
                 0,
-                Some(output_len as u64),
-                Some(output_len as u64),
+                Some(output_len),
+                Some(output_len),
             ),
         );
 
@@ -141,7 +141,7 @@ impl BuiltinUint8Array {
         }
 
         let array_length = uint8array_data.array_length(buf_len);
-        let byte_offset = uint8array_data.byte_offset() as usize;
+        let byte_offset = uint8array_data.byte_offset();
         drop(uint8array_borrow);
 
         // 3. If string is not a String, throw a TypeError exception.
@@ -171,7 +171,7 @@ impl BuiltinUint8Array {
             &mut output,
             alphabet,
             last_chunk_handling,
-            Some(array_length as usize),
+            Some(array_length),
         );
 
         // FromBase64 does not invoke user code, so the backing buffer cannot be detached or shrunk
@@ -186,7 +186,7 @@ impl BuiltinUint8Array {
                     .into());
             };
 
-            let mut subslice = data.subslice_mut(byte_offset..byte_offset + array_length as usize);
+            let mut subslice = data.subslice_mut(byte_offset..byte_offset + array_length);
             match &mut subslice {
                 SliceRefMut::Slice(slice) => {
                     slice[..result.written].copy_from_slice(&output[..result.written]);
@@ -236,7 +236,7 @@ impl BuiltinUint8Array {
         }
 
         // Get buffer info but don't check detached yet
-        let byte_offset = uint8array_data.byte_offset() as usize;
+        let byte_offset = uint8array_data.byte_offset();
         drop(uint8array_borrow);
 
         // 3. Let opts be ? GetOptionsObject(options).
@@ -260,7 +260,7 @@ impl BuiltinUint8Array {
                 .into());
         }
 
-        let byte_length = uint8array_data.array_length(buf_len) as usize;
+        let byte_length = uint8array_data.array_length(buf_len);
 
         // Get the data
         let buffer_data = buffer.as_buffer();
@@ -346,8 +346,8 @@ impl BuiltinUint8Array {
                 BufferObject::Buffer(buffer),
                 TypedArrayKind::Uint8,
                 0,
-                Some(output_len as u64),
-                Some(output_len as u64),
+                Some(output_len),
+                Some(output_len),
             ),
         );
 
@@ -394,7 +394,7 @@ impl BuiltinUint8Array {
         }
 
         let array_length = uint8array_data.array_length(buf_len);
-        let byte_offset = uint8array_data.byte_offset() as usize;
+        let byte_offset = uint8array_data.byte_offset();
         drop(uint8array_borrow);
 
         // 3. If string is not a String, throw a TypeError exception.
@@ -441,9 +441,9 @@ impl BuiltinUint8Array {
         // 16. Perform ! CreateDataPropertyOrThrow(resultObject, "written", 𝔽(written)).
         // 17. Return resultObject.
 
-        let output_len = min(input_len / 2, array_length as usize);
+        let output_len = min(input_len / 2, array_length);
         let mut output = vec![0; output_len];
-        let result = hex::decode_mut(&input_bytes, &mut output, Some(array_length as usize));
+        let result = hex::decode_mut(&input_bytes, &mut output, Some(array_length));
 
         {
             let uint8array_mut = uint8array.borrow_mut();
@@ -455,7 +455,7 @@ impl BuiltinUint8Array {
                     .into());
             };
 
-            let mut subslice = data.subslice_mut(byte_offset..byte_offset + array_length as usize);
+            let mut subslice = data.subslice_mut(byte_offset..byte_offset + array_length);
             match &mut subslice {
                 SliceRefMut::Slice(slice) => {
                     slice[..result.written].copy_from_slice(&output[..result.written]);
@@ -518,8 +518,8 @@ impl BuiltinUint8Array {
                 .into());
         }
 
-        let byte_offset = uint8array_data.byte_offset() as usize;
-        let byte_length = uint8array_data.array_length(buf_len) as usize;
+        let byte_offset = uint8array_data.byte_offset();
+        let byte_length = uint8array_data.array_length(buf_len);
 
         // Get the data
         let buffer_data = buffer.as_buffer();
