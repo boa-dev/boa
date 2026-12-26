@@ -219,6 +219,10 @@ pub struct OpcodeExecutionMessage {
 
 /// The various events that are emitted from Boa's virtual machine.
 #[derive(Debug, Clone)]
+#[allow(
+    variant_size_differences,
+    reason = "only a transient type that users are not supposed to store"
+)]
 pub enum VirtualMachineEvent {
     /// This event is the first event triggered.
     ///
