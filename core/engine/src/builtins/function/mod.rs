@@ -206,6 +206,13 @@ impl JsData for OrdinaryFunction {
             &FUNCTION_METHODS
         }
     }
+
+    fn type_name() -> &'static str
+    where
+        Self: Sized,
+    {
+        "OrdinaryFunction"
+    }
 }
 
 impl OrdinaryFunction {
@@ -1081,7 +1088,7 @@ pub(crate) fn function_call(
     }
 
     if has_function_scope {
-        let scope = context.vm.frame().code_block().constant_scope(last_env);
+        let scope = context.vm.frame().code_block().function_scope(last_env);
         let frame = context.vm.frame_mut();
         let global = frame.realm.environment();
         frame.environments.push_function(
@@ -1189,7 +1196,7 @@ fn function_construct(
     }
 
     if has_function_scope {
-        let scope = context.vm.frame().code_block().constant_scope(last_env);
+        let scope = context.vm.frame().code_block().function_scope(last_env);
         let frame = context.vm.frame_mut();
         let global = frame.realm.environment();
         frame.environments.push_function(
@@ -1213,7 +1220,7 @@ fn function_construct(
     let context = context.context();
     context.vm.stack.set_this(
         context.vm.frames.last().js_expect("frame must exist")?,
-        this.map(JsValue::new).unwrap_or_default(),
+        this.map_or_default(JsValue::new),
     );
 
     Ok(CallValue::Ready)

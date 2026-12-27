@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::str::FromStr;
 
 use boa_engine::module::{ModuleLoader, Referrer};
 use boa_engine::{Context, JsNativeError, JsResult, JsString, Module, Source};
@@ -43,7 +44,7 @@ impl EmbeddedModuleEntry {
                 CompressType::None => source,
 
                 #[cfg(feature = "embedded_lz4")]
-                CompressType::Lz4 => &lz4_flex::decompress_size_prepended(source)
+                CompressType::Lz4 => &lz4_flex::block::decompress_size_prepended(source)
                     .map_err(|e| boa_engine::js_error!("Could not decompress module: {}", e))?,
             };
             let path = path.to_std_string_escaped();
@@ -93,6 +94,14 @@ impl TryFrom<&str> for CompressType {
             "lz4" => Ok(Self::Lz4),
             _ => Err("Invalid compression type"),
         }
+    }
+}
+
+impl FromStr for CompressType {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        CompressType::try_from(s)
     }
 }
 
