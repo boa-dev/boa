@@ -7,9 +7,27 @@ impl ByteCompiler<'_> {
     /// Compiles a [`ModuleItemList`].
     #[inline]
     pub fn compile_module_item_list(&mut self, list: &ModuleItemList) {
-        for node in list.items() {
-            self.compile_module_item(node);
-        }
+        #[cfg(feature = "experimental")]
+        let has_using = list.items().iter().any(|item| {
+            matches!(
+                item,
+                ModuleItem::StatementListItem(boa_ast::StatementListItem::Declaration(decl))
+                    if matches!(
+                        decl.as_ref(),
+                        boa_ast::Declaration::Lexical(
+                            boa_ast::declaration::LexicalDeclaration::Using(_)
+                        )
+                    )
+            )
+        });
+        #[cfg(not(feature = "experimental"))]
+        let has_using = false;
+
+        self.compile_with_disposal_scope(has_using, false, |this| {
+            for node in list.items() {
+                this.compile_module_item(node);
+            }
+        });
     }
 
     /// Compiles a [`ModuleItem`].
