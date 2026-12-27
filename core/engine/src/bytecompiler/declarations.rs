@@ -1100,9 +1100,13 @@ impl ByteCompiler<'_> {
                         // 4. Else,
                         else {
                             // a. Let initialValue be ! env.GetBindingValue(n, false).
-                            let binding = scope
+                            //
+                            // `scope` here is varEnv. The parameter binding lives on `env`
+                            // (`parameter_scope`), which does not contain the shadowed `var`.
+                            let param_binding = scopes
+                                .parameter_scope()
                                 .get_binding_reference(&n_string)
-                                .expect("must have binding");
+                                .expect("parameter binding must exist");
                             let index = self.get_binding(&binding);
                             self.emit_binding_access_opt(
                                 BindingAccessOpcode::GetName,
@@ -1113,9 +1117,6 @@ impl ByteCompiler<'_> {
 
                         // 5. Perform ! varEnv.InitializeBinding(n, initialValue).
                         let index = self.insert_binding(binding);
-
-                        // TODO: What?
-                        self.bytecode.emit_store_undefined(value.variable());
                         self.emit_binding_access(BindingAccessOpcode::DefInitVar, &index, &value);
                         self.register_allocator.dealloc(value);
 
