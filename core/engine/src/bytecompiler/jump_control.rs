@@ -276,7 +276,7 @@ bitflags! {
         const ITERATOR_LOOP = 0b0010_0000;
         const FOR_AWAIT_OF_LOOP = 0b0100_0000;
 
-        /// Is the statement compiled with use_expr set to true.
+        /// Is the statement compiled with `use_expr` set to true.
         ///
         /// This bitflag is inherited if the previous [`JumpControlInfo`].
         const USE_EXPR = 0b1000_0000;

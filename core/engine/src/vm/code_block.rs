@@ -51,6 +51,8 @@ bitflags! {
         /// If the function requires a function scope.
         const HAS_FUNCTION_SCOPE = 0b1_0000_0000;
 
+        const CONTAINS_DIRECT_EVAL = 0b10_0000_0000;
+
         /// Trace instruction execution to `stdout`.
         #[cfg(feature = "trace")]
         const TRACEABLE = 0b1000_0000_0000_0000;
@@ -350,6 +352,21 @@ impl CodeBlock {
         }
 
         panic!("expected scope constant at index {index}")
+    }
+
+    /// Returns a private scope if direct `eval` can add bindings to it.
+    pub(crate) fn function_scope(&self, index: usize) -> Scope {
+        let scope = self.constant_scope(index);
+        if self
+            .flags
+            .get()
+            .contains(CodeBlockFlags::CONTAINS_DIRECT_EVAL)
+            && !self.strict()
+        {
+            scope.clone_for_eval()
+        } else {
+            scope
+        }
     }
 
     pub(crate) fn source_info(&self) -> &SourceInfo {
@@ -869,6 +886,13 @@ impl CodeBlock {
             | Instruction::PopPrivateEnvironment
             | Instruction::Generator
             | Instruction::AsyncGenerator => String::new(),
+            Instruction::AddDisposableResource { value } => format!("value: {value}"),
+            Instruction::DisposeResources {
+                base,
+                error,
+                has_error,
+            } => format!("base: {base}, error: {error}, has_error: {has_error}"),
+            Instruction::PushDisposalScope { dst } => format!("dst: {dst}"),
             Instruction::Reserved1
             | Instruction::Reserved2
             | Instruction::Reserved3
@@ -926,10 +950,7 @@ impl CodeBlock {
             | Instruction::Reserved55
             | Instruction::Reserved56
             | Instruction::Reserved57
-            | Instruction::Reserved58
-            | Instruction::Reserved59
-            | Instruction::Reserved60
-            | Instruction::Reserved61 => unreachable!("Reserved opcodes are unreachable"),
+            | Instruction::Reserved58 => unreachable!("Reserved opcodes are unreachable"),
         }
     }
 }

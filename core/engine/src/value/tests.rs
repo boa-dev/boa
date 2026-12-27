@@ -343,6 +343,28 @@ fn pow_number_and_number() {
 }
 
 #[test]
+fn pow_number_and_nan() {
+    run_test_actions([
+        TestAction::assert_eq("1 ** NaN", f64::NAN),
+        TestAction::assert_eq("1.0 ** NaN", f64::NAN),
+        TestAction::assert_eq("(-1) ** NaN", f64::NAN),
+        TestAction::assert_eq("1.5 ** NaN", f64::NAN),
+    ]);
+}
+
+#[test]
+fn assign_pow_number_and_nan() {
+    run_test_actions([TestAction::assert_eq(
+        indoc! {r"
+            let a = 1;
+            a **= NaN;
+            a
+        "},
+        f64::NAN,
+    )]);
+}
+
+#[test]
 fn pow_number_and_string() {
     run_test_actions([TestAction::assert_eq("3 ** 'Hello'", f64::NAN)]);
 }
