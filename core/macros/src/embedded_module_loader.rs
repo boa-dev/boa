@@ -204,7 +204,7 @@ pub(crate) fn embed_module_impl(input: TokenStream) -> TokenStream {
             CompressType::None => bytes.as_bytes().to_vec(),
 
             #[cfg(feature = "embedded_lz4")]
-            CompressType::Lz4 => lz4_flex::compress_prepend_size(bytes.as_bytes()),
+            CompressType::Lz4 => lz4_flex::block::compress_prepend_size(bytes.as_bytes()),
         };
 
         Ok(quote! {
