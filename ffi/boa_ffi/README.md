@@ -41,15 +41,7 @@ host explicitly in `target/<host>/debug/`, honors `CARGO_TARGET_DIR`, and runs
 against that build's library; `--ci` reuses Cargo's `ci` profile build. Windows
 support is not covered by this runner.
 
-Rust tests cover initialization failure, context cleanup, value types, numeric
-round trips, retained error data, inspection without JavaScript execution,
-each kind of evaluation result and error conversion with every failure reason.
-Object retention is checked across garbage collection. The C tests exercise
-context/value/error lifecycle, numeric edge cases, message encoding, and
-evaluation and error conversion (`tests/c/eval.c`) through the generated
-headers and shared library. They check results explicitly, so
-defining `NDEBUG` does not disable the tests. A dedicated CI job runs header
-regeneration and the C tests across macOS and Linux.
+A dedicated CI job runs header regeneration and the C tests across macOS and Linux.
 
 ## Regenerate headers
 
@@ -142,23 +134,17 @@ int main(void) {
   handle that is never `NULL`: empty source and source that only declares
   evaluate to undefined. Failure carries `err`, an owned error handle. Destroy
   whichever handle was returned, exactly once.
-- `eval` preserves Boa's error representation, which you can check with
-  `boa_JsError_get_representation()`.
-  `throw 7` and `throw new Error('boom')` both return `Opaque` errors holding
-  the thrown value. A syntax error such as `1 +` is `Native`. In a fresh
-  context, `missingName` produces a `Native` reference error. The same lookup
-  in `try { missingName } finally {}` can reach C as an `Opaque` error holding a
-  `ReferenceError` object. Exceeding the recursion limit returns an `Engine`
-  error, and the context remains usable afterward. See [Errors](#errors).
+- `throw 7` and `throw new Error('boom')` both return `Opaque` errors holding
+  the thrown value. A syntax error such as `1 +` is `Native`. Exceeding the
+  recursion limit returns an `Engine` error, and the context remains usable
+  afterward. See [Errors](#errors).
 - Source that is not valid UTF-8 fails with a `Native` type error, and nothing
   is evaluated.
 - Calls on one context see globals defined by earlier calls, including changes
   made before a script threw.
 - The context discards promise jobs as they are scheduled. A `then` callback
   never runs. Evaluating a rejected promise returns the promise as a value.
-- When `eval` or `try_native` finishes running JavaScript, it releases the
-  temporary references Boa keeps for `WeakRef`. An owned value handle still
-  keeps its object alive until the caller destroys the handle.
+- The target of a `WeakRef` stays alive until the context is destroyed.
 - There is no time limit. A script that never finishes never returns.
 - Returned handles do not borrow from the context. Each one may be inspected
   and destroyed before or after the context is destroyed.
@@ -254,42 +240,20 @@ of the error. Object identity is preserved. A payload may outlive both the
 error and the context it came from.
 
 `boa_JsError_try_native()` converts an error into a new owned `Native` error, so
-that C can read the category and message of a thrown Error object. A script's
-`throw new Error('boom')` arrives as `Opaque`; converting it gives the category
-`Error` and the message `boom`:
+that C can read the category and message of a thrown Error object. If `error`
+came from evaluating `throw new Error('boom')`, this prints `boom`:
 
 ```c
-#include <stdio.h>
-#include "BoaContext.h"
-#include "JsError.h"
-#include "JsValue.h"
-
-int main(void) {
-    BoaContext *context = boa_BoaContext_new();
-    if (context == NULL) {
-        return 1;
+boa_JsError_try_native_result converted = boa_JsError_try_native(error, context);
+if (converted.is_ok) {
+    boa_JsError_as_native_result info = boa_JsError_as_native(converted.ok);
+    if (info.is_ok) {
+        fwrite(info.ok.message.data, 1, info.ok.message.len, stdout);
+        fputc('\n', stdout);
     }
-    const char source[] = "throw new Error('boom')";
-    boa_BoaContext_eval_result result = boa_BoaContext_eval(context,
-        (DiplomatStringView){.data = source, .len = sizeof(source) - 1});
-    if (result.is_ok) {
-        boa_JsValue_destroy(result.ok);
-    } else {
-        boa_JsError_try_native_result converted =
-            boa_JsError_try_native(result.err, context);
-        if (converted.is_ok) {
-            boa_JsError_as_native_result info = boa_JsError_as_native(converted.ok);
-            if (info.is_ok) {
-                fwrite(info.ok.message.data, 1, info.ok.message.len, stdout);
-                fputc('\n', stdout);
-            }
-            boa_JsError_destroy(converted.ok);
-        }
-        boa_JsError_destroy(result.err);
-    }
-    boa_BoaContext_destroy(context);
-    return 0;
+    boa_JsError_destroy(converted.ok);
 }
+boa_JsError_destroy(error);
 ```
 
 - Unlike the other error functions, it can run JavaScript. It reads properties

@@ -72,10 +72,7 @@ pub mod ffi {
                 let error = BoaJsNativeError::typ().with_message("source text is not valid UTF-8");
                 return Err(Box::new(JsError(error.into())));
             };
-            let result = self.context.eval(Source::from_bytes(source));
-            // Release the temporary WeakRef roots even if the script threw.
-            self.context.clear_kept_objects();
-            match result {
+            match self.context.eval(Source::from_bytes(source)) {
                 Ok(value) => Ok(Box::new(JsValue(value))),
                 Err(error) => Err(Box::new(JsError(error))),
             }
@@ -326,9 +323,7 @@ pub mod ffi {
             if self.0.as_native().is_some() {
                 return Ok(Box::new(Self(self.0.clone())));
             }
-            let result = self.0.try_native(&mut context.context);
-            context.context.clear_kept_objects();
-            match result {
+            match self.0.try_native(&mut context.context) {
                 Ok(native) => Ok(Box::new(JsError(native.into()))),
                 Err(error) => Err(match error {
                     TryNativeError::NotAnErrorObject(_) => JsTryNativeError::NotAnErrorObject,
@@ -789,35 +784,6 @@ pub mod ffi {
             gc::force_collect();
         }
 
-        fn eval_after_gc(context: &mut BoaContext, source: &str) -> Box<JsValue> {
-            gc::force_collect();
-            context
-                .eval(source.as_bytes())
-                .expect("source should evaluate")
-        }
-
-        #[test]
-        fn eval_releases_weak_ref_targets_on_return_and_throw() {
-            let mut context = BoaContext::new().expect("context should initialize");
-            let owned = context
-                .eval(b"var weak = new WeakRef({}); weak.deref()")
-                .expect("target should be returned");
-            let deref = "weak.deref()";
-            let target = eval_after_gc(&mut context, deref);
-            assert!(BoaJsValue::same_value(&owned.0, &target.0));
-            drop((owned, target));
-            assert_eq!(
-                eval_after_gc(&mut context, deref).get_type(),
-                JsValueType::Undefined
-            );
-
-            eval_error(&mut context, "weak = new WeakRef({}); throw 7");
-            assert_eq!(
-                eval_after_gc(&mut context, deref).get_type(),
-                JsValueType::Undefined
-            );
-        }
-
         #[test]
         fn eval_discards_promise_jobs() {
             let mut context = BoaContext::new().expect("context should initialize");
@@ -948,25 +914,6 @@ pub mod ffi {
             let info = native.as_native().expect("native details");
             assert_eq!(info.message.as_bytes(), b"boom");
             assert_eq!(eval_number(&mut context, "reads"), Some(1.0));
-        }
-
-        #[test]
-        fn try_native_releases_weak_ref_targets_after_getters() {
-            let mut context = BoaContext::new().expect("context should initialize");
-            let error = eval_error(
-                &mut context,
-                "var weak, reads = 0;
-                 throw Object.defineProperty(new Error(), 'message', { get() {
-                     weak = new WeakRef({});
-                     if (++reads === 2) throw 7;
-                     return 'boom';
-                 } });",
-            );
-            for failure in [None, Some(JsTryNativeError::InaccessibleProperty)] {
-                assert_eq!(error.try_native(&mut context).err(), failure);
-                let target = eval_after_gc(&mut context, "weak.deref()");
-                assert_eq!(target.get_type(), JsValueType::Undefined);
-            }
         }
 
         #[test]
