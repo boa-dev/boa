@@ -105,6 +105,14 @@ impl<'a> Iterator for Windows<'a> {
             WindowsInner::U16(iter) => iter.nth(n).map(JsStr::utf16),
         }
     }
+
+    #[inline]
+    fn count(self) -> usize {
+        match self.inner {
+            WindowsInner::U8(iter) => iter.count(),
+            WindowsInner::U16(iter) => iter.count(),
+        }
+    }
 }
 
 impl FusedIterator for Windows<'_> {}
