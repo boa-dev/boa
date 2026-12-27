@@ -101,3 +101,22 @@ for (const Type of [
   error.code = 5;
   assertEq(Object.hasOwn(structuredClone(error), "code"), false);
 }
+
+// Exceptions thrown by user code propagate.
+{
+  const badName = new Error("x");
+  Object.defineProperty(badName, "name", {
+    get() {
+      throw new RangeError("name");
+    },
+  });
+  assertThrows(() => structuredClone(badName));
+
+  const badMessage = new Error();
+  badMessage.message = {
+    toString() {
+      throw new RangeError("message");
+    },
+  };
+  assertThrows(() => structuredClone(badMessage));
+}
