@@ -449,7 +449,7 @@ impl JsDate {
     /// Returns a string representing the Date based on the GMT timezone.
     ///
     /// Same as JavaScript's legacy `Date.prototype.toGMTString()`
-    #[deprecated]
+    #[deprecated(since = "0.17.0")]
     #[inline]
     pub fn to_gmt_string(&self, context: &mut Context) -> JsResult<JsValue> {
         Date::to_utc_string(&self.inner.clone().into(), &[JsValue::null()], context)
