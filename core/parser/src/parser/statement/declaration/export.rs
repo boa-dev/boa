@@ -241,9 +241,22 @@ where
                     }
                 }
             }
-            _ => AstExportDeclaration::Declaration(
-                Declaration::new(false, true).parse(cursor, interner)?,
-            ),
+            _ => {
+                let decl = Declaration::new(false, true).parse(cursor, interner)?;
+                if matches!(
+                    decl,
+                    boa_ast::Declaration::Lexical(
+                        boa_ast::declaration::LexicalDeclaration::Using(_)
+                            | boa_ast::declaration::LexicalDeclaration::AwaitUsing(_)
+                    )
+                ) {
+                    return Err(Error::general(
+                        "`using` and `await using` declarations cannot be exported directly",
+                        span.start(),
+                    ));
+                }
+                AstExportDeclaration::Declaration(decl)
+            }
         };
 
         Ok(export_clause)
