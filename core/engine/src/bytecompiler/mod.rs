@@ -2886,6 +2886,7 @@ impl<'ctx> ByteCompiler<'ctx> {
 
         match kind {
             CallKind::CallEval => {
+                compiler.code_block_flags |= CodeBlockFlags::CONTAINS_DIRECT_EVAL;
                 let scope_index = compiler.constants.len() as u32;
                 let lexical_scope = compiler.lexical_scope.clone();
                 compiler.constants.push(Constant::Scope(lexical_scope));
