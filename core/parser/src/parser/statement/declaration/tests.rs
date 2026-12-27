@@ -1,19 +1,57 @@
 use crate::parser::tests::{check_invalid_script, check_module_parser, check_script_parser};
 use crate::{Parser, Source};
 use boa_ast::{
-    Declaration, ModuleItem, Span, Statement,
+    Declaration, LinearPosition, LinearSpan, ModuleItem, Span, Statement, StatementList,
+    StatementListItem,
     declaration::{
         ExportDeclaration, ExportSpecifier, ImportAttribute, ImportDeclaration, ImportKind,
         LexicalDeclaration, ModuleSpecifier, ReExportKind, VarDeclaration, Variable,
     },
     expression::{
-        Identifier,
+        Await, Call, Identifier, Parenthesized,
         literal::{Literal, LiteralKind},
+        operator::{Binary, binary::ArithmeticOp},
     },
+    function::{
+        AsyncArrowFunction, AsyncFunctionDeclaration, FormalParameter, FormalParameterList,
+        FunctionBody,
+    },
+    pattern::{ArrayPattern, ArrayPatternElement, ObjectPattern, ObjectPatternElement, Pattern},
+    statement::Return,
 };
 use boa_interner::{Interner, Sym};
 use boa_macros::utf16;
 use indoc::indoc;
+
+const EMPTY_LINEAR_SPAN: LinearSpan =
+    LinearSpan::new(LinearPosition::new(0), LinearPosition::new(0));
+const PSEUDO_LINEAR_POS: LinearPosition = LinearPosition::new(0);
+
+#[track_caller]
+fn check_valid_module(js: &str) {
+    assert!(
+        Parser::new(Source::from_bytes(js))
+            .parse_module(
+                &boa_ast::scope::Scope::new_global(),
+                &mut Interner::default()
+            )
+            .is_ok(),
+        "expected module to parse successfully:\n{js}"
+    );
+}
+
+#[track_caller]
+fn check_invalid_module(js: &str) {
+    assert!(
+        Parser::new(Source::from_bytes(js))
+            .parse_module(
+                &boa_ast::scope::Scope::new_global(),
+                &mut Interner::default()
+            )
+            .is_err(),
+        "expected module to fail parsing:\n{js}"
+    );
+}
 
 /// Checks `var` declaration parsing.
 #[test]
@@ -667,9 +705,9 @@ fn import_non_string_attribute_value() {
 #[test]
 fn using_declaration() {
     let interner = &mut Interner::default();
-    check_script_parser(
+    check_module_parser(
         "using x = resource;",
-        vec![
+        vec![ModuleItem::StatementListItem(StatementListItem::from(
             Declaration::Lexical(LexicalDeclaration::Using(
                 vec![Variable::from_identifier(
                     Identifier::new(
@@ -686,9 +724,8 @@ fn using_declaration() {
                 )]
                 .try_into()
                 .unwrap(),
-            ))
-            .into(),
-        ],
+            )),
+        ))],
         interner,
     );
 }
@@ -697,9 +734,9 @@ fn using_declaration() {
 #[test]
 fn using_declaration_multiple() {
     let interner = &mut Interner::default();
-    check_script_parser(
+    check_module_parser(
         "using a = res1, b = res2;",
-        vec![
+        vec![ModuleItem::StatementListItem(StatementListItem::from(
             Declaration::Lexical(LexicalDeclaration::Using(
                 vec![
                     Variable::from_identifier(
@@ -731,9 +768,8 @@ fn using_declaration_multiple() {
                 ]
                 .try_into()
                 .unwrap(),
-            ))
-            .into(),
-        ],
+            )),
+        ))],
         interner,
     );
 }
@@ -741,7 +777,7 @@ fn using_declaration_multiple() {
 /// Checks that `using` declaration without initializer fails.
 #[test]
 fn using_declaration_no_init() {
-    check_invalid_script("using x;");
+    check_invalid_script("{ using x; }");
 }
 
 /// Checks `await using` declaration parsing in async function.
@@ -801,13 +837,13 @@ fn await_using_no_line_terminator() {
 /// The grammar uses ~Pattern parameter which means destructuring is NOT allowed.
 #[test]
 fn using_no_destructuring_object() {
-    check_invalid_script("using {x, y} = resource;");
+    check_invalid_script("{ using {x, y} = resource; }");
 }
 
 /// Checks that destructuring patterns are rejected for `using` declarations.
 #[test]
 fn using_no_destructuring_array() {
-    check_invalid_script("using [a, b] = resource;");
+    check_invalid_script("{ using x = resource, [a, b] = resource; }");
 }
 
 /// Checks that destructuring patterns are rejected for `await using` declarations.
@@ -819,19 +855,19 @@ fn await_using_no_destructuring_object() {
 /// Checks that destructuring patterns are rejected for `await using` declarations.
 #[test]
 fn await_using_no_destructuring_array() {
-    check_invalid_script("async function f() { await using [a, b] = resource; }");
+    check_invalid_script("async function f() { await using x = resource, [a, b] = resource; }");
 }
 
 /// Checks that `using let` is rejected (let is not allowed as a bound name).
 #[test]
 fn using_let_rejected() {
-    check_invalid_script("using let = resource;");
+    check_invalid_script("{ using let = resource; }");
 }
 
 /// Checks that duplicate names in `using` declarations are rejected.
 #[test]
 fn using_duplicate_names() {
-    check_invalid_script("using x = r1, x = r2;");
+    check_invalid_script("{ using x = r1, x = r2; }");
 }
 
 /// Checks that `await using` with duplicate names is rejected.
@@ -844,9 +880,9 @@ fn await_using_duplicate_names() {
 #[test]
 fn using_valid_identifiers() {
     let interner = &mut Interner::default();
-    check_script_parser(
+    check_module_parser(
         "using x = resource, y = resource2;",
-        vec![
+        vec![ModuleItem::StatementListItem(StatementListItem::from(
             Declaration::Lexical(LexicalDeclaration::Using(
                 vec![
                     Variable::from_identifier(
@@ -878,11 +914,59 @@ fn using_valid_identifiers() {
                 ]
                 .try_into()
                 .unwrap(),
-            ))
-            .into(),
-        ],
+            )),
+        ))],
         interner,
     );
+}
+
+/// Checks `using` early errors and contextual keyword edge cases.
+#[test]
+fn using_contextual_and_early_errors() {
+    check_invalid_script("using x = resource;");
+    check_invalid_script("switch (0) { case 0: using x = null; }");
+    check_invalid_script("switch (0) { default: using x = null; }");
+    check_invalid_script("for (using x;;) {}");
+    check_invalid_script("for (using x in {}) {}");
+    check_invalid_script("\\u0075sing x = null;");
+
+    assert!(
+        Parser::new(Source::from_bytes("using x = null;"))
+            .parse_eval(false, &mut Interner::default())
+            .is_err()
+    );
+    assert!(
+        Parser::new(Source::from_bytes("export using x = null;"))
+            .parse_module(
+                &boa_ast::scope::Scope::new_global(),
+                &mut Interner::default()
+            )
+            .is_err()
+    );
+
+    for valid_script in [
+        "using[x] = null;",
+        "using\nlet = 1;",
+        "\\u0075sing = 1;",
+        "let using = 1;",
+        "for (using x = null;;) {}",
+        "for (using of = null;;) {}",
+        "for (using of [1, 2]) {}",
+        "for (using x of [null]) {}",
+        "switch (0) { case 0: { using x = null; } default: { using y = null; } }",
+        "async function f() { await using[0]; }",
+        "async function f() { await using\nx = null; }",
+    ] {
+        Parser::new(Source::from_bytes(valid_script))
+            .parse_script(
+                &boa_ast::scope::Scope::new_global(),
+                &mut Interner::default(),
+            )
+            .unwrap_or_else(|e| panic!("expected valid script `{valid_script}`, got: {e}"));
+    }
+
+    check_valid_module("\nawait using x = null;");
+    check_valid_module("\nusing x = null;");
 }
 
 /// Checks that `await using` works with valid identifiers in async context.
@@ -897,5 +981,458 @@ fn await_using_valid_identifiers() {
         result.is_ok(),
         "Failed to parse await using with multiple bindings: {:?}",
         result.err()
+    );
+}
+
+/// `export default async (x) => x;` must parse as a default `AssignmentExpression`.
+#[test]
+fn export_default_async_arrow_parenthesized_param() {
+    let interner = &mut Interner::default();
+    let x = interner.get_or_intern_static("x", utf16!("x"));
+    check_module_parser(
+        "export default async (x) => x;",
+        vec![ModuleItem::ExportDeclaration(Box::new(
+            ExportDeclaration::DefaultAssignmentExpression(
+                AsyncArrowFunction::new(
+                    None,
+                    FormalParameterList::from(FormalParameter::new(
+                        Variable::from_identifier(
+                            Identifier::new(x, Span::new((1, 23), (1, 24))),
+                            None,
+                        ),
+                        false,
+                    )),
+                    FunctionBody::new(
+                        StatementList::new(
+                            [StatementListItem::Statement(
+                                Statement::Return(Return::new(Some(
+                                    Identifier::new(x, Span::new((1, 29), (1, 30))).into(),
+                                )))
+                                .into(),
+                            )],
+                            PSEUDO_LINEAR_POS,
+                            false,
+                        ),
+                        Span::new((1, 29), (1, 30)),
+                    ),
+                    EMPTY_LINEAR_SPAN,
+                    Span::new((1, 16), (1, 30)),
+                )
+                .into(),
+            ),
+        ))],
+        interner,
+    );
+}
+
+/// `export default async x => x;` must parse as a default `AssignmentExpression`.
+#[test]
+fn export_default_async_arrow_identifier_param() {
+    let interner = &mut Interner::default();
+    let x = interner.get_or_intern_static("x", utf16!("x"));
+    check_module_parser(
+        "export default async x => x;",
+        vec![ModuleItem::ExportDeclaration(Box::new(
+            ExportDeclaration::DefaultAssignmentExpression(
+                AsyncArrowFunction::new(
+                    None,
+                    FormalParameterList::from(FormalParameter::new(
+                        Variable::from_identifier(
+                            Identifier::new(x, Span::new((1, 22), (1, 23))),
+                            None,
+                        ),
+                        false,
+                    )),
+                    FunctionBody::new(
+                        StatementList::new(
+                            [StatementListItem::Statement(
+                                Statement::Return(Return::new(Some(
+                                    Identifier::new(x, Span::new((1, 27), (1, 28))).into(),
+                                )))
+                                .into(),
+                            )],
+                            PSEUDO_LINEAR_POS,
+                            false,
+                        ),
+                        Span::new((1, 27), (1, 28)),
+                    ),
+                    EMPTY_LINEAR_SPAN,
+                    Span::new((1, 16), (1, 28)),
+                )
+                .into(),
+            ),
+        ))],
+        interner,
+    );
+}
+
+/// `export default async () => 1;` must parse as a default `AssignmentExpression`.
+#[test]
+fn export_default_async_arrow_no_params() {
+    let interner = &mut Interner::default();
+    check_module_parser(
+        "export default async () => 1;",
+        vec![ModuleItem::ExportDeclaration(Box::new(
+            ExportDeclaration::DefaultAssignmentExpression(
+                AsyncArrowFunction::new(
+                    None,
+                    FormalParameterList::default(),
+                    FunctionBody::new(
+                        StatementList::new(
+                            [StatementListItem::Statement(
+                                Statement::Return(Return::new(Some(
+                                    Literal::new(1, Span::new((1, 28), (1, 29))).into(),
+                                )))
+                                .into(),
+                            )],
+                            PSEUDO_LINEAR_POS,
+                            false,
+                        ),
+                        Span::new((1, 28), (1, 29)),
+                    ),
+                    EMPTY_LINEAR_SPAN,
+                    Span::new((1, 16), (1, 29)),
+                )
+                .into(),
+            ),
+        ))],
+        interner,
+    );
+}
+
+/// Parenthesized async arrows remain default export expressions.
+#[test]
+fn export_default_parenthesized_async_arrow() {
+    let interner = &mut Interner::default();
+    let x = interner.get_or_intern_static("x", utf16!("x"));
+    check_module_parser(
+        "export default (async (x)=>x);",
+        vec![ModuleItem::ExportDeclaration(Box::new(
+            ExportDeclaration::DefaultAssignmentExpression(
+                Parenthesized::new(
+                    AsyncArrowFunction::new(
+                        None,
+                        FormalParameterList::from(FormalParameter::new(
+                            Variable::from_identifier(
+                                Identifier::new(x, Span::new((1, 24), (1, 25))),
+                                None,
+                            ),
+                            false,
+                        )),
+                        FunctionBody::new(
+                            StatementList::new(
+                                [StatementListItem::Statement(
+                                    Statement::Return(Return::new(Some(
+                                        Identifier::new(x, Span::new((1, 28), (1, 29))).into(),
+                                    )))
+                                    .into(),
+                                )],
+                                PSEUDO_LINEAR_POS,
+                                false,
+                            ),
+                            Span::new((1, 28), (1, 29)),
+                        ),
+                        EMPTY_LINEAR_SPAN,
+                        Span::new((1, 17), (1, 29)),
+                    )
+                    .into(),
+                    Span::new((1, 16), (1, 30)),
+                )
+                .into(),
+            ),
+        ))],
+        interner,
+    );
+}
+
+/// Regression: `export default async function() {}` must remain a hoistable declaration.
+#[test]
+fn export_default_async_function_declaration() {
+    let interner = &mut Interner::default();
+    check_module_parser(
+        "export default async function() {}",
+        vec![ModuleItem::ExportDeclaration(Box::new(
+            ExportDeclaration::DefaultAsyncFunctionDeclaration(AsyncFunctionDeclaration::new(
+                Identifier::new(Sym::DEFAULT, Span::new((1, 30), (1, 31))),
+                FormalParameterList::default(),
+                FunctionBody::new(StatementList::default(), Span::new((1, 33), (1, 35))),
+                EMPTY_LINEAR_SPAN,
+            )),
+        ))],
+        interner,
+    );
+}
+
+/// Valid `export default` async arrow forms.
+#[test]
+fn export_default_async_arrow_forms_valid() {
+    check_valid_module("export default async () => 1;");
+    check_valid_module("export default async x => x;");
+    check_valid_module("export default async (x) => x;");
+    check_valid_module("export default async (a,b)=>a+b;");
+    check_valid_module("export default async (...args)=>args;");
+    check_valid_module("export default async ({a})=>a;");
+    check_valid_module("export default async ([a])=>a;");
+    check_valid_module("export default async ({a}, [b])=>a+b;");
+    check_valid_module("export default async (\na,\nb\n)=>a+b;");
+    check_valid_module("export default async x=>{\nawait foo();\n};");
+    check_valid_module("export default async ()=>await foo();");
+    check_valid_module("export default (async (x)=>x);");
+    check_valid_module("export default (async ()=>1);");
+    check_valid_module("export default async /* comment */ (x)=>x;");
+    check_valid_module("export default\nasync (x)=>x;");
+    check_valid_module("export default async (a, b) => a + b;");
+    check_valid_module("export default async (...args) => args.length;");
+    check_valid_module("export default async ({a}) => a;");
+    check_valid_module("export default async ([a]) => a;");
+    check_valid_module("export default async ({a, b}, [c]) => a + b + c;");
+    check_valid_module(
+        "export default async (
+    a,
+    b,
+    c
+) => a + b + c;",
+    );
+    check_valid_module(
+        "export default async x => {
+    await foo(x);
+};",
+    );
+}
+
+/// Malformed `export default` async / arrow forms must still fail.
+#[test]
+fn export_default_async_arrow_forms_invalid() {
+    check_invalid_module("export default async");
+    check_invalid_module("export default async (");
+    check_invalid_module("export default async =>");
+    check_invalid_module("export default async (x)");
+    check_invalid_module("export default async (x,");
+    check_invalid_module("export default async function");
+    check_invalid_module("export default async function (");
+    check_invalid_module("export default async function {}");
+    check_invalid_module("export default async () >");
+    check_invalid_module("export default async () =");
+    check_invalid_module("export default async () ->");
+}
+
+/// Existing default-export and async forms must keep working.
+#[test]
+fn export_default_async_arrow_regressions() {
+    check_valid_module("export default async function () {}");
+    check_valid_module("export default async function foo() {}");
+    check_valid_module("export default async function*() {}");
+    check_valid_module("export default async function* bar() {}");
+    check_valid_module("const fn = async (x) => x;\nexport default fn;");
+    check_valid_module("export const fn = async (x) => x;");
+    check_valid_module("export default function(){}");
+    check_valid_module("export default class {}");
+    check_valid_module("export default 123;");
+    check_valid_module("export default foo;");
+    check_valid_module("export default foo()");
+    check_valid_module("export default foo ? a : b;");
+    check_valid_module("export default (a + b);");
+    check_valid_module("export default new Foo();");
+    check_valid_module("export default async;");
+
+    check_valid_module("const fn = async ()=>{};");
+    check_valid_module("const fn = async function(){};");
+    check_valid_module("export const fn = async ()=>{};");
+    check_valid_module("({ async m() {} });");
+    check_valid_module("({ async *g() {} });");
+    check_valid_module("async function* gen() {}");
+    check_valid_module("() => {};");
+    check_valid_module("async () => {};");
+}
+
+/// Object/array parameter async arrows keep the expected AST shape.
+#[test]
+fn export_default_async_arrow_destructuring_params() {
+    let interner = &mut Interner::default();
+    let a = interner.get_or_intern_static("a", utf16!("a"));
+    check_module_parser(
+        "export default async ({a})=>a;",
+        vec![ModuleItem::ExportDeclaration(Box::new(
+            ExportDeclaration::DefaultAssignmentExpression(
+                AsyncArrowFunction::new(
+                    None,
+                    FormalParameterList::from(FormalParameter::new(
+                        Variable::from_pattern(
+                            Pattern::from(ObjectPattern::new(
+                                vec![ObjectPatternElement::SingleName {
+                                    ident: Identifier::new(a, Span::new((1, 24), (1, 25))),
+                                    name: Identifier::new(a, Span::new((1, 24), (1, 25))).into(),
+                                    default_init: None,
+                                }]
+                                .into(),
+                                Span::new((1, 23), (1, 26)),
+                            )),
+                            None,
+                        ),
+                        false,
+                    )),
+                    FunctionBody::new(
+                        StatementList::new(
+                            [StatementListItem::Statement(
+                                Statement::Return(Return::new(Some(
+                                    Identifier::new(a, Span::new((1, 29), (1, 30))).into(),
+                                )))
+                                .into(),
+                            )],
+                            PSEUDO_LINEAR_POS,
+                            false,
+                        ),
+                        Span::new((1, 29), (1, 30)),
+                    ),
+                    EMPTY_LINEAR_SPAN,
+                    Span::new((1, 16), (1, 30)),
+                )
+                .into(),
+            ),
+        ))],
+        interner,
+    );
+
+    let interner = &mut Interner::default();
+    let a = interner.get_or_intern_static("a", utf16!("a"));
+    check_module_parser(
+        "export default async ([a])=>a;",
+        vec![ModuleItem::ExportDeclaration(Box::new(
+            ExportDeclaration::DefaultAssignmentExpression(
+                AsyncArrowFunction::new(
+                    None,
+                    FormalParameterList::from(FormalParameter::new(
+                        Variable::from_pattern(
+                            Pattern::from(ArrayPattern::new(
+                                vec![ArrayPatternElement::SingleName {
+                                    ident: Identifier::new(a, Span::new((1, 24), (1, 25))),
+                                    default_init: None,
+                                }]
+                                .into(),
+                                Span::new((1, 23), (1, 26)),
+                            )),
+                            None,
+                        ),
+                        false,
+                    )),
+                    FunctionBody::new(
+                        StatementList::new(
+                            [StatementListItem::Statement(
+                                Statement::Return(Return::new(Some(
+                                    Identifier::new(a, Span::new((1, 29), (1, 30))).into(),
+                                )))
+                                .into(),
+                            )],
+                            PSEUDO_LINEAR_POS,
+                            false,
+                        ),
+                        Span::new((1, 29), (1, 30)),
+                    ),
+                    EMPTY_LINEAR_SPAN,
+                    Span::new((1, 16), (1, 30)),
+                )
+                .into(),
+            ),
+        ))],
+        interner,
+    );
+}
+
+/// Concise await body and binary multi-param async arrows.
+#[test]
+fn export_default_async_arrow_await_and_multi_param() {
+    let interner = &mut Interner::default();
+    let foo = interner.get_or_intern_static("foo", utf16!("foo"));
+    check_module_parser(
+        "export default async ()=>await foo();",
+        vec![ModuleItem::ExportDeclaration(Box::new(
+            ExportDeclaration::DefaultAssignmentExpression(
+                AsyncArrowFunction::new(
+                    None,
+                    FormalParameterList::default(),
+                    FunctionBody::new(
+                        StatementList::new(
+                            [StatementListItem::Statement(
+                                Statement::Return(Return::new(Some(
+                                    Await::new(
+                                        Box::new(
+                                            Call::new(
+                                                Identifier::new(foo, Span::new((1, 32), (1, 35)))
+                                                    .into(),
+                                                Box::default(),
+                                                Span::new((1, 35), (1, 37)),
+                                            )
+                                            .into(),
+                                        ),
+                                        Span::new((1, 26), (1, 37)),
+                                    )
+                                    .into(),
+                                )))
+                                .into(),
+                            )],
+                            PSEUDO_LINEAR_POS,
+                            false,
+                        ),
+                        Span::new((1, 26), (1, 37)),
+                    ),
+                    EMPTY_LINEAR_SPAN,
+                    Span::new((1, 16), (1, 37)),
+                )
+                .into(),
+            ),
+        ))],
+        interner,
+    );
+
+    let interner = &mut Interner::default();
+    let a = interner.get_or_intern_static("a", utf16!("a"));
+    let b = interner.get_or_intern_static("b", utf16!("b"));
+    check_module_parser(
+        "export default async (a,b)=>a+b;",
+        vec![ModuleItem::ExportDeclaration(Box::new(
+            ExportDeclaration::DefaultAssignmentExpression(
+                AsyncArrowFunction::new(
+                    None,
+                    FormalParameterList::from(vec![
+                        FormalParameter::new(
+                            Variable::from_identifier(
+                                Identifier::new(a, Span::new((1, 23), (1, 24))),
+                                None,
+                            ),
+                            false,
+                        ),
+                        FormalParameter::new(
+                            Variable::from_identifier(
+                                Identifier::new(b, Span::new((1, 25), (1, 26))),
+                                None,
+                            ),
+                            false,
+                        ),
+                    ]),
+                    FunctionBody::new(
+                        StatementList::new(
+                            [StatementListItem::Statement(
+                                Statement::Return(Return::new(Some(
+                                    Binary::new(
+                                        ArithmeticOp::Add.into(),
+                                        Identifier::new(a, Span::new((1, 29), (1, 30))).into(),
+                                        Identifier::new(b, Span::new((1, 31), (1, 32))).into(),
+                                    )
+                                    .into(),
+                                )))
+                                .into(),
+                            )],
+                            PSEUDO_LINEAR_POS,
+                            false,
+                        ),
+                        Span::new((1, 29), (1, 32)),
+                    ),
+                    EMPTY_LINEAR_SPAN,
+                    Span::new((1, 16), (1, 32)),
+                )
+                .into(),
+            ),
+        ))],
+        interner,
     );
 }
