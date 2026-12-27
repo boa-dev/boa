@@ -307,7 +307,9 @@ where
                 }
                 TokenKind::StringLiteral(_)
                 | TokenKind::IdentifierName(_)
-                | TokenKind::Keyword(_) => {
+                | TokenKind::Keyword(_)
+                | TokenKind::BooleanLiteral(_)
+                | TokenKind::NullLiteral(_) => {
                     list.push(ExportSpecifier.parse(cursor, interner)?);
                 }
                 _ => {

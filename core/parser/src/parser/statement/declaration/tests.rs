@@ -564,6 +564,32 @@ fn module_export_reserved() {
     );
 }
 
+#[test]
+fn module_import_export_literal_names() {
+    // Valid named imports with true/false/null exported names.
+    check_valid_module(indoc! {r#"
+        import { true as t, false as f, null as n } from "./m.mjs";
+        import { a, "str" as s, default as d, true as t2 } from "./m.mjs";
+    "#});
+
+    // Valid named re-exports with true/false/null exported names (aliased and unaliased).
+    check_valid_module(r#"export { true, false, null } from "./m.mjs";"#);
+    check_valid_module(indoc! {r#"
+        export { true as t, false as f, null as n } from "./m.mjs";
+        export { a, "str" as s, default as d } from "./m.mjs";
+    "#});
+    check_valid_module(r#"export { true as false } from "./m.mjs";"#);
+
+    // Invalid local bindings without `as` or `from`.
+    check_invalid_module(r#"import { true } from "./m.mjs";"#);
+    check_invalid_module(r#"import { false } from "./m.mjs";"#);
+    check_invalid_module(r#"import { null } from "./m.mjs";"#);
+    check_invalid_module("export { true };");
+    check_invalid_module("export { false };");
+    check_invalid_module("export { null };");
+    check_invalid_module("export { true as t };");
+}
+
 /// Checks import declaration with a single attribute.
 #[test]
 fn import_with_single_attribute() {
