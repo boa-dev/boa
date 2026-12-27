@@ -10,7 +10,7 @@ impl ByteCompiler<'_> {
 
                 if let Some(access) = Access::from_expression(unary.target()) {
                     compiler.access_delete(access, dst);
-                } else if let Expression::Optional(opt) = unary.target() {
+                } else if let Expression::Optional(opt) = unary.target().flatten() {
                     compiler.compile_optional_delete(opt, dst);
                 } else {
                     compiler.compile_expr(unary.target(), dst);

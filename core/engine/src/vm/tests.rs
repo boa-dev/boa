@@ -514,6 +514,23 @@ fn super_construction_with_parameter_expression() {
 }
 
 #[test]
+fn binary_operands_preserve_left_to_right_evaluation() {
+    run_test_actions([
+        TestAction::assert_eq("(function() { let x = 1; return x + (x = 2); })()", 3),
+        TestAction::assert_eq("(function() { let x = 1; return x | (x = 2); })()", 3),
+        TestAction::assert_eq("(function() { let x = 1; return x === (x = 2); })()", false),
+        TestAction::assert_eq(
+            "(function() { let x = 1; return x < (x = 2) ? 1 : 0; })()",
+            1,
+        ),
+        TestAction::assert_eq(
+            "(function() { const x = 1; let y = 0; return x + (y = 2); })()",
+            3,
+        ),
+    ]);
+}
+
+#[test]
 fn cross_context_function_call() {
     let context1 = &mut Context::default();
     let result = context1.eval(Source::from_bytes(indoc! {r"
@@ -679,4 +696,66 @@ fn with_object_environment_binding_deleted_in_unscopables() {
         TestAction::assert("sloppyResult === undefined"),
         TestAction::assert("strictThrew === true"),
     ]);
+}
+
+#[test_case::test_case("++", "2", "1"; "increment")]
+#[test_case::test_case("--", "0", "-1"; "decrement")]
+fn local_postfix_update_returns_numeric_value(op: &str, updated_one: &str, updated_zero: &str) {
+    for (initial, old, updated) in [
+        ("'1'", "1", updated_one),
+        ("true", "1", updated_one),
+        ("null", "0", updated_zero),
+        ("1", "1", updated_one),
+        ("1n", "1n", if op == "++" { "2n" } else { "0n" }),
+        ("undefined", "NaN", "NaN"),
+        ("-0", "-0", if op == "++" { "1" } else { "-1" }),
+        ("({ valueOf() { return 1; } })", "1", updated_one),
+    ] {
+        let body =
+            format!("const old = n{op}; return Object.is(old, {old}) && Object.is(n, {updated});");
+        for source in [
+            format!("(() => {{ var n = {initial}; {body} }})()"),
+            format!("(() => {{ let n = {initial}; {body} }})()"),
+            format!("(function(n) {{ {body} }})({initial})"),
+            format!("(function(n) {{ 'use strict'; {body} }})({initial})"),
+        ] {
+            run_test_actions([TestAction::assert(source)]);
+        }
+    }
+}
+
+#[test_case::test_case("++"; "increment")]
+#[test_case::test_case("--"; "decrement")]
+fn local_postfix_update_converts_once(op: &str) {
+    run_test_actions([TestAction::assert(format!(
+        "(() => {{
+            let calls = 0;
+            let n = {{ [Symbol.toPrimitive]() {{ calls++; return 1n; }} }};
+            const old = n{op};
+            return old === 1n && n === {}n && calls === 1;
+        }})()",
+        if op == "++" { 2 } else { 0 },
+    ))]);
+}
+
+#[test_case::test_case("++"; "increment")]
+#[test_case::test_case("--"; "decrement")]
+fn local_postfix_update_preserves_binding_on_conversion_error(op: &str) {
+    for stmt in [
+        format!("const old = n{op};"),
+        format!("n{op};"),
+        format!("const next = {op}n;"),
+        format!("{op}n;"),
+    ] {
+        run_test_actions([TestAction::assert(format!(
+            "(() => {{
+                let n = {{ [Symbol.toPrimitive]() {{ throw 42; }} }};
+                const original = n;
+                try {{ {stmt} }} catch (error) {{
+                    return error === 42 && n === original;
+                }}
+                return false;
+            }})()"
+        ))]);
+    }
 }

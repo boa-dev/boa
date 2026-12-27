@@ -69,6 +69,10 @@ pub struct CallFrame {
     #[unsafe_ignore_trace]
     pub(crate) binding_stack: ThinVec<BindingLocator>,
 
+    /// Stack of synchronous disposable resources `(value, dispose_method)` for this frame.
+    #[cfg(feature = "experimental")]
+    pub(crate) disposal_stack: ThinVec<(JsValue, JsValue)>,
+
     /// How many iterations a loop has done.
     pub(crate) loop_iteration_count: u64,
 
@@ -153,6 +157,8 @@ impl CallFrame {
             rp: 0,
             iterators: ThinVec::new(),
             binding_stack: ThinVec::new(),
+            #[cfg(feature = "experimental")]
+            disposal_stack: ThinVec::new(),
             code_block,
             loop_iteration_count: 0,
             active_runnable,

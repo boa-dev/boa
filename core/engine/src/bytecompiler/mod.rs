@@ -867,7 +867,9 @@ impl<'ctx> ByteCompiler<'ctx> {
             }
             BindingOpcode::SetName => match self.lexical_scope.set_mutable_binding(name.clone()) {
                 Ok(binding) => {
-                    let index = self.insert_binding(binding);
+                    // Resolve without initializing. `insert_binding` would allocate a
+                    // register for an uninitialized local and leave the TDZ.
+                    let index = self.get_binding(&binding);
                     self.emit_binding_access(BindingAccessOpcode::SetName, &index, value);
                 }
                 Err(BindingLocatorError::MutateImmutable) => {
@@ -1373,7 +1375,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                 });
             }
             None => {
-                self.compile_expr_operand(binary.lhs(), |compiler, lhs| {
+                self.compile_expr_operand_ext(binary.lhs(), true, |compiler, lhs| {
                     compiler.compile_expr_operand(binary.rhs(), |compiler, rhs| {
                         label_index = compiler.next_opcode_location();
                         emit_fn(&mut compiler.bytecode, Self::DUMMY_ADDRESS, lhs, rhs);
@@ -1592,7 +1594,9 @@ impl<'ctx> ByteCompiler<'ctx> {
                 if is_lexical {
                     match self.lexical_scope.set_mutable_binding(name.clone()) {
                         Ok(binding) => {
-                            let index = self.insert_binding(binding);
+                            // Resolve without initializing. `insert_binding` would allocate a
+                            // register for an uninitialized local and leave the TDZ.
+                            let index = self.get_binding(&binding);
                             self.emit_binding_access(BindingAccessOpcode::SetName, &index, value);
                         }
                         Err(BindingLocatorError::MutateImmutable) => {
@@ -1728,7 +1732,149 @@ impl<'ctx> ByteCompiler<'ctx> {
         }
     }
 
-    /// Compile a [`StatementList`].
+    /// Returns `true` if `list` contains any top-level synchronous `using` declaration.
+    #[must_use]
+    pub(crate) fn has_sync_using_declarations(list: &StatementList) -> bool {
+        #[cfg(feature = "experimental")]
+        {
+            list.statements().iter().any(|item| {
+                matches!(
+                    item,
+                    StatementListItem::Declaration(decl)
+                        if matches!(
+                            decl.as_ref(),
+                            Declaration::Lexical(LexicalDeclaration::Using(_))
+                        )
+                )
+            })
+        }
+        #[cfg(not(feature = "experimental"))]
+        {
+            let _ = list;
+            false
+        }
+    }
+
+    /// Compiles `body` wrapped in a synchronous disposal scope when `has_using` is `true`.
+    ///
+    /// Records the active frame's disposal stack depth before entering `body` and
+    /// guarantees LIFO disposal on normal completion, jumps (`break`/`continue`/`return`),
+    /// thrown exceptions (chaining into `SuppressedError`), and generator `.return()`.
+    pub(crate) fn compile_with_disposal_scope(
+        &mut self,
+        has_using: bool,
+        use_expr: bool,
+        body: impl FnOnce(&mut Self),
+    ) {
+        if !has_using {
+            body(self);
+            return;
+        }
+
+        #[cfg(not(feature = "experimental"))]
+        let _ = use_expr;
+
+        #[cfg(feature = "experimental")]
+        {
+            use crate::bytecompiler::jump_control::JumpControlInfoFlags;
+
+            let base = self.register_allocator.alloc();
+            self.bytecode.emit_push_disposal_scope(base.variable());
+
+            let finally_re_throw = self.register_allocator.alloc();
+            let finally_jump_index = self.register_allocator.alloc();
+            let has_error = self.register_allocator.alloc();
+            let error = self.register_allocator.alloc();
+
+            self.bytecode.emit_store_true(finally_re_throw.variable());
+            self.bytecode.emit_store_zero(finally_jump_index.variable());
+            self.bytecode.emit_store_false(has_error.variable());
+
+            let re_throw_generator = if self.is_generator() {
+                let reg = self.register_allocator.alloc();
+                self.bytecode.emit_store_false(reg.variable());
+                Some(reg)
+            } else {
+                None
+            };
+
+            self.push_try_with_finally_control_info(
+                &finally_re_throw,
+                &finally_jump_index,
+                use_expr,
+            );
+
+            let handler = self.push_handler();
+
+            body(self);
+
+            self.bytecode.emit_store_false(finally_re_throw.variable());
+            let finally_jump = self.jump();
+
+            self.patch_handler(handler);
+
+            let catch_handler = self.push_handler();
+            self.bytecode.emit_exception(error.variable());
+            self.bytecode.emit_store_true(has_error.variable());
+            self.bytecode.emit_store_true(finally_re_throw.variable());
+
+            let no_throw = self.jump();
+            self.patch_handler(catch_handler);
+            if let Some(re_throw_generator) = &re_throw_generator {
+                self.bytecode.emit_store_true(re_throw_generator.variable());
+            }
+
+            self.patch_jump(no_throw);
+            self.patch_jump(finally_jump);
+
+            let finally_start = self.next_opcode_location();
+            self.jump_info
+                .last_mut()
+                .expect("there should be a jump control info")
+                .flags |= JumpControlInfoFlags::IN_FINALLY;
+
+            let value = self.register_allocator.alloc();
+            self.bytecode
+                .emit_set_register_from_accumulator(value.variable());
+
+            self.bytecode.emit_dispose_resources(
+                base.variable(),
+                error.variable(),
+                has_error.variable(),
+            );
+
+            self.bytecode.emit_set_accumulator(value.variable());
+            self.register_allocator.dealloc(value);
+            self.register_allocator.dealloc(base);
+            self.register_allocator.dealloc(has_error);
+
+            let do_not_throw_exit = self.jump_if_false(&finally_re_throw);
+            if let Some(re_throw_generator) = &re_throw_generator {
+                let is_generator_exit = self.jump_if_true(re_throw_generator);
+                self.bytecode.emit_throw(error.variable());
+                self.patch_jump(is_generator_exit);
+                self.bytecode.emit_re_throw();
+            } else {
+                self.bytecode.emit_throw(error.variable());
+            }
+            self.register_allocator.dealloc(error);
+            self.patch_jump(do_not_throw_exit);
+
+            if let Some(re_throw_generator) = re_throw_generator {
+                self.register_allocator.dealloc(re_throw_generator);
+            }
+
+            self.pop_try_with_finally_control_info(finally_start);
+
+            self.register_allocator.dealloc(finally_re_throw);
+            self.register_allocator.dealloc(finally_jump_index);
+        }
+    }
+
+    /// Compiles a statement list, optionally as an expression.
+    ///
+    /// When `block` is `true` the list is compiled as a block scope, which also
+    /// disposes any `using` declarations when the scope exits.
     pub fn compile_statement_list(&mut self, list: &StatementList, use_expr: bool, block: bool) {
         if use_expr || self.jump_control_info_has_use_expr() {
             let mut use_expr_index = 0;
@@ -1813,6 +1959,18 @@ impl<'ctx> ByteCompiler<'ctx> {
         }
     }
 
+    fn compile_expr_operand_naive(
+        &mut self,
+        expr: &Expression,
+        inner_fn: impl FnOnce(&mut Self, RegisterOperand),
+    ) {
+        let reg = self.register_allocator.alloc();
+        self.compile_expr(expr, &reg);
+        let op = reg.variable();
+        inner_fn(self, op);
+        self.register_allocator.dealloc(reg);
+    }
+
     /// Compile an expression and return the operand where the result lives.
     ///
     /// For local variable references, this returns the local's persistent register
@@ -1825,26 +1983,51 @@ impl<'ctx> ByteCompiler<'ctx> {
         expr: &Expression,
         inner_fn: impl FnOnce(&mut Self, RegisterOperand),
     ) {
-        if let Expression::Identifier(name) = expr {
-            let name = self.resolve_identifier_expect(*name);
-            let binding = self.lexical_scope.get_identifier_reference(name);
-            let index = self.get_binding(&binding);
-            if let BindingKind::Local(Some(local_reg)) = &index {
-                inner_fn(self, RegisterOperand::from(*local_reg));
-                return;
-            }
-            if !self.in_with
+        self.compile_expr_operand_ext(expr, false, inner_fn);
+    }
+
+    /// Compile an expression and return the operand where the result lives,
+    /// optionally snapshotting local mutable variable expressions before
+    /// running `inner_fn`
+    pub(crate) fn compile_expr_operand_ext(
+        &mut self,
+        expr: &Expression,
+        snapshot_local_mut: bool,
+        inner_fn: impl FnOnce(&mut Self, RegisterOperand),
+    ) {
+        let Expression::Identifier(name) = expr else {
+            return self.compile_expr_operand_naive(expr, inner_fn);
+        };
+
+        let name = self.resolve_identifier_expect(*name);
+        let binding = self.lexical_scope.get_identifier_reference(name.clone());
+        let index = self.get_binding(&binding);
+
+        let BindingKind::Local(Some(local_reg)) = &index else {
+            return if !self.in_with
                 && let Some(&cached_reg) = self.const_binding_cache.get(&binding.locator())
             {
                 inner_fn(self, cached_reg.into());
-                return;
-            }
+            } else {
+                self.compile_expr_operand_naive(expr, inner_fn);
+            };
+        };
+        if !snapshot_local_mut || self.lexical_scope.is_binding_mutable(&name) == Some(false) {
+            return inner_fn(self, (*local_reg).into());
         }
-        let reg = self.register_allocator.alloc();
-        self.compile_expr(expr, &reg);
-        let op = reg.variable();
-        inner_fn(self, op);
-        self.register_allocator.dealloc(reg);
+
+        // at this point we have a local mutable binding as the target, so
+        // an operation inside `inner_fn` could mutate the local before
+        // trying to read its original value. We need to snapshot its old value
+        // for that case.
+        // TODO: elide this safeguard if the inner function doesn't contain
+        // references to the original identifier, possibly as a pass
+        // in a future bytecode optimizer?
+        let snapshot = self.register_allocator.alloc();
+        self.bytecode
+            .emit_move(snapshot.variable(), (*local_reg).into());
+        inner_fn(self, snapshot.variable());
+        self.register_allocator.dealloc(snapshot);
     }
 
     /// Compile a property access expression, prepending `this` to the property value in the stack.
@@ -2317,89 +2500,40 @@ impl<'ctx> ByteCompiler<'ctx> {
                     }
                 }
             }
-            LexicalDeclaration::Using(decls) => {
-                // For each using declaration, we need to:
-                // 1. Evaluate the initializer
-                // 2. Add the resource to the disposal stack
-                // 3. Bind the variable
+            LexicalDeclaration::Using(decls) | LexicalDeclaration::AwaitUsing(decls) => {
+                let is_sync = matches!(decl, LexicalDeclaration::Using(_));
                 for variable in decls.as_ref() {
-                    match variable.binding() {
-                        Binding::Identifier(ident) => {
-                            let ident = ident.to_js_string(self.interner());
-                            let value = self.register_allocator.alloc();
+                    let Binding::Identifier(ident) = variable.binding() else {
+                        unreachable!(
+                            "destructuring patterns are not allowed in using declarations"
+                        );
+                    };
+                    let ident = ident.to_js_string(self.interner());
+                    let value = self.register_allocator.alloc();
 
-                            if let Some(init) = variable.init() {
-                                self.compile_expr(init, &value);
-                            } else {
-                                self.bytecode.emit_store_undefined(value.variable());
-                            }
-
-                            // TODO(@abhinavs1920): Add resource to disposal stack
-                            // For now, we just bind the variable like a let declaration
-                            // Full implementation will add: AddDisposableResource opcode
-
-                            self.emit_binding(BindingOpcode::InitLexical, ident, &value);
-                            self.register_allocator.dealloc(value);
-                        }
-                        Binding::Pattern(pattern) => {
-                            let value = self.register_allocator.alloc();
-
-                            if let Some(init) = variable.init() {
-                                self.compile_expr(init, &value);
-                            } else {
-                                self.bytecode.emit_store_undefined(value.variable());
-                            }
-
-                            // TODO: Same as above
-
-                            self.compile_declaration_pattern(
-                                pattern,
-                                BindingOpcode::InitLexical,
-                                &value,
-                            );
-                            self.register_allocator.dealloc(value);
-                        }
+                    if let Some(init) = variable.init() {
+                        self.compile_expr(init, &value);
+                    } else {
+                        self.bytecode.emit_store_undefined(value.variable());
                     }
-                }
-            }
-            LexicalDeclaration::AwaitUsing(decls) => {
-                for variable in decls.as_ref() {
-                    match variable.binding() {
-                        Binding::Identifier(ident) => {
-                            let ident = ident.to_js_string(self.interner());
-                            let value = self.register_allocator.alloc();
 
-                            if let Some(init) = variable.init() {
-                                self.compile_expr(init, &value);
-                            } else {
-                                self.bytecode.emit_store_undefined(value.variable());
-                            }
+                    if is_sync {
+                        #[cfg(feature = "experimental")]
+                        self.bytecode.emit_add_disposable_resource(value.variable());
 
-                            // TODO: Add resource to async disposal stack
-                            // For now, we just bind the variable like a let declaration
-                            // Full implementation will add: AddAsyncDisposableResource opcode
-
-                            self.emit_binding(BindingOpcode::InitLexical, ident, &value);
-                            self.register_allocator.dealloc(value);
-                        }
-                        Binding::Pattern(pattern) => {
-                            let value = self.register_allocator.alloc();
-
-                            if let Some(init) = variable.init() {
-                                self.compile_expr(init, &value);
-                            } else {
-                                self.bytecode.emit_store_undefined(value.variable());
-                            }
-
-                            // TODO: SAME
-                            self.compile_declaration_pattern(
-                                pattern,
-                                BindingOpcode::InitLexical,
-                                &value,
-                            );
-                            self.register_allocator.dealloc(value);
-                        }
+                        #[cfg(not(feature = "experimental"))]
+                        self.emit_type_error(
+                            "using declarations require the 'experimental' feature",
+                        );
+                    } else {
+                        #[cfg(not(feature = "experimental"))]
+                        self.emit_type_error(
+                            "await using declarations require the 'experimental' feature",
+                        );
                     }
+
+                    self.emit_binding(BindingOpcode::InitLexical, ident, &value);
+                    self.register_allocator.dealloc(value);
                 }
             }
         }
