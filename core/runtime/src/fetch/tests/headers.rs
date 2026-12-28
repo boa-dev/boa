@@ -26,6 +26,44 @@ fn headers_are_iterable() {
 }
 
 #[test]
+fn headers_for_each_allows_mutation() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const setHeaders = new Headers([["x-test", "1"]]);
+                setHeaders.forEach((value, name) => {
+                    assertEq(value, "1");
+                    setHeaders.set(name, "2");
+                });
+                assertEq(setHeaders.get("x-test"), "2");
+
+                const appendHeaders = new Headers([["a", "1"]]);
+                const appended = [];
+                appendHeaders.forEach((value, name) => {
+                    appended.push(`${name}:${value}`);
+                    if (name === "a") {
+                        appendHeaders.append("b", "2");
+                    }
+                });
+                assertEq(appended[0], "a:1");
+                assertEq(appendHeaders.get("b"), "2");
+
+                const deleteHeaders = new Headers([["a", "1"]]);
+                let calls = 0;
+                deleteHeaders.forEach(() => {
+                    calls++;
+                    deleteHeaders.delete("a");
+                });
+                assertEq(calls, 1);
+                assertEq(deleteHeaders.has("a"), false);
+            "#,
+        ),
+    ]);
+}
+
+#[test]
 fn headers_get_combines_duplicate_values_with_comma_space() {
     run_test_actions([
         TestAction::harness(),

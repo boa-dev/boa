@@ -191,10 +191,20 @@ impl JsHeaders {
     ) -> JsResult<()> {
         let object = this.inner().upcast();
         let this_arg = this_arg.unwrap_or_default();
-        for (k, v) in this.clone_inner().headers.borrow().iter() {
-            let k = JsString::from(k.as_str());
-            let v = header_value_to_js_string(v);
+        let headers = this.clone_inner();
+        let mut index = 0;
+        loop {
+            let next = headers
+                .headers
+                .borrow()
+                .iter()
+                .nth(index)
+                .map(|(k, v)| (JsString::from(k.as_str()), header_value_to_js_string(v)));
+            let Some((k, v)) = next else {
+                break;
+            };
             callback.call_with_this(&this_arg, context, (v, k, object.clone()))?;
+            index += 1;
         }
         Ok(())
     }
