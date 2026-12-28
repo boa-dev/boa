@@ -337,7 +337,7 @@ fn extract_body(val: &JsValue, context: &mut Context) -> JsResult<(Vec<u8>, Opti
     //
     // For a USVString, the type is "text/plain;charset=UTF-8".
     // See https://fetch.spec.whatwg.org/#concept-bodyinit-extract step 6.
-    let bytes = val.to_string(context)?.to_std_string_escaped().into_bytes();
+    let bytes = val.to_string(context)?.to_std_string_lossy().into_bytes();
     Ok((bytes, Some("text/plain;charset=UTF-8")))
 }
 

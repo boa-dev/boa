@@ -142,6 +142,35 @@ fn response_bytes() {
 }
 
 #[test]
+fn response_string_body_replaces_unpaired_surrogates() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(|ctx| register(&[], ctx)),
+        TestAction::run(
+            r#"
+                globalThis.p = (async () => {
+                    for (const [input, expected] of [
+                        ["\uD800", "239,191,189"],
+                        ["\uDC00", "239,191,189"],
+                        ["\uD83D\uDE00", "240,159,152,128"],
+                        ["\\uD800", "92,117,68,56,48,48"],
+                    ]) {
+                        const response = new Response(input);
+                        assertEq(response.headers.get("content-type"), "text/plain;charset=UTF-8");
+                        const bytes = await response.bytes();
+                        assertEq(Array.from(bytes).join(","), expected);
+                    }
+                })();
+            "#,
+        ),
+        TestAction::inspect_context(|ctx| {
+            let p = ctx.global_object().get(js_str!("p"), ctx).unwrap();
+            p.as_promise().unwrap().await_blocking(ctx).unwrap();
+        }),
+    ]);
+}
+
+#[test]
 fn response_getter() {
     run_test_actions([
         TestAction::harness(),
