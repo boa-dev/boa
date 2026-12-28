@@ -192,7 +192,7 @@ impl Logger for NullLogger {
 
 /// This represents the `console` formatter.
 ///
-/// See Also: https://console.spec.whatwg.org/
+/// See also: <https://console.spec.whatwg.org>
 fn formatter(data: &[JsValue], context: &mut Context) -> JsResult<String> {
     fn to_string(value: &JsValue, _context: &mut Context) -> String {
         match value.variant() {
