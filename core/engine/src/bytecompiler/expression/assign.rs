@@ -1,6 +1,6 @@
 use crate::{
     bytecompiler::{Access, BindingAccessOpcode, ByteCompiler, Label, Register, ToJsString},
-    vm::opcode::BindingOpcode,
+    vm::bytecode::BindingOpcode,
 };
 use boa_ast::{
     Expression,
@@ -142,11 +142,15 @@ impl ByteCompiler<'_> {
                     let index = compiler.get_binding(&binding);
 
                     if is_lexical {
-                        compiler.emit_binding_access(BindingAccessOpcode::GetName, &index, dst);
+                        compiler.emit_binding_access_opt(
+                            BindingAccessOpcode::GetName,
+                            index.as_ref(),
+                            dst,
+                        );
                     } else {
-                        compiler.emit_binding_access(
+                        compiler.emit_binding_access_opt(
                             BindingAccessOpcode::GetNameAndLocator,
-                            &index,
+                            index.as_ref(),
                             dst,
                         );
                     }
@@ -156,10 +160,12 @@ impl ByteCompiler<'_> {
                     if is_lexical {
                         match compiler.lexical_scope.set_mutable_binding(name.clone()) {
                             Ok(binding) => {
-                                let index = compiler.insert_binding(binding);
-                                compiler.emit_binding_access(
+                                // Resolve without initializing. `insert_binding` would allocate a
+                                // register for an uninitialized local and leave the TDZ.
+                                let index = compiler.get_binding(&binding);
+                                compiler.emit_binding_access_opt(
                                     BindingAccessOpcode::SetName,
-                                    &index,
+                                    index.as_ref(),
                                     dst,
                                 );
                             }
@@ -170,9 +176,9 @@ impl ByteCompiler<'_> {
                             Err(BindingLocatorError::Silent) => {}
                         }
                     } else {
-                        compiler.emit_binding_access(
+                        compiler.emit_binding_access_opt(
                             BindingAccessOpcode::SetNameByLocator,
-                            &index,
+                            index.as_ref(),
                             dst,
                         );
                     }
