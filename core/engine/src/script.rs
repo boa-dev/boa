@@ -43,6 +43,8 @@ impl std::fmt::Debug for Script {
     }
 }
 
+// TODO: address size differences on the AST
+#[allow(variant_size_differences)]
 #[derive(Trace, Debug, Finalize)]
 enum ScriptPhase {
     Ast(#[unsafe_ignore_trace] boa_ast::Script),
