@@ -4,10 +4,12 @@ on:
   pull_request:
     branches:
       - main
+      - dev/windowed-gc
       - releases/**
   push:
     branches:
       - main
+      - dev/windowed-gc
       - releases/**
   merge_group:
     types: [checks_requested]
