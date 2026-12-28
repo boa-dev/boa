@@ -120,3 +120,23 @@ for (const Type of [
   };
   assertThrows(() => structuredClone(badMessage));
 }
+
+// A long chain of causes is subject to the same depth limit as other objects.
+{
+  function makeCauseChain(depth) {
+    let error = new Error("root");
+    for (let i = 0; i < depth; i++) {
+      error = new Error("wrapper", { cause: error });
+    }
+    return error;
+  }
+
+  let error = structuredClone(makeCauseChain(100));
+  for (let i = 0; i < 100; i++) {
+    error = error.cause;
+  }
+  assertEq(error.message, "root");
+
+  assertThrows(() => structuredClone(makeCauseChain(300)));
+  assertThrows(() => structuredClone(makeCauseChain(10000)));
+}
