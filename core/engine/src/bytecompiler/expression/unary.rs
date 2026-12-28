@@ -10,7 +10,7 @@ impl ByteCompiler<'_> {
 
                 if let Some(access) = Access::from_expression(unary.target()) {
                     compiler.access_delete(access, dst);
-                } else if let Expression::Optional(opt) = unary.target() {
+                } else if let Expression::Optional(opt) = unary.target().flatten() {
                     compiler.compile_optional_delete(opt, dst);
                 } else {
                     compiler.compile_expr(unary.target(), dst);
@@ -39,9 +39,9 @@ impl ByteCompiler<'_> {
                         let identifier = identifier.to_js_string(self.interner());
                         let binding = self.lexical_scope.get_identifier_reference(identifier);
                         let index = self.get_binding(&binding);
-                        self.emit_binding_access(
+                        self.emit_binding_access_opt(
                             BindingAccessOpcode::GetNameOrUndefined,
-                            &index,
+                            index.as_ref(),
                             dst,
                         );
                     }

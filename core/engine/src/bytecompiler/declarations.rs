@@ -1107,7 +1107,11 @@ impl ByteCompiler<'_> {
                                 .get_binding_reference(&n_string)
                                 .expect("parameter binding must exist");
                             let index = self.get_binding(&param_binding);
-                            self.emit_binding_access(BindingAccessOpcode::GetName, &index, &value);
+                            self.emit_binding_access_opt(
+                                BindingAccessOpcode::GetName,
+                                index.as_ref(),
+                                &value,
+                            );
                         }
 
                         // 5. Perform ! varEnv.InitializeBinding(n, initialValue).

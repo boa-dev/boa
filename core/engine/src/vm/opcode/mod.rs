@@ -31,6 +31,7 @@ mod control_flow;
 mod copy;
 mod define;
 mod delete;
+mod disposal;
 mod environment;
 mod function;
 mod generator;
@@ -69,6 +70,8 @@ pub(crate) use copy::*;
 pub(crate) use define::*;
 #[doc(inline)]
 pub(crate) use delete::*;
+#[doc(inline)]
+pub(crate) use disposal::*;
 #[doc(inline)]
 pub(crate) use environment::*;
 #[doc(inline)]

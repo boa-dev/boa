@@ -1961,11 +1961,37 @@ macro_rules! for_each_opcode {
             ///   - Output: dst
             CreateUnmappedArgumentsObject { dst: RegisterOperand },
 
+            /// Add a disposable resource to the disposal stack.
+            ///
+            /// This opcode implements the AddDisposableResource abstract operation.
+            /// It gets the dispose method from the value and adds it to the disposal stack.
+            ///
+            /// - Registers:
+            ///   - Input: value
+            AddDisposableResource { value: RegisterOperand },
+
+            /// Dispose resources registered in the current `using` scope.
+            ///
+            /// Pops resources down to `base` in LIFO order and chains errors into
+            /// `SuppressedError` when needed (including `error` if `has_error` is true).
+            ///
+            /// - Registers:
+            ///   - Input: `base`, `error`, `has_error`
+            DisposeResources {
+                base: RegisterOperand,
+                error: RegisterOperand,
+                has_error: RegisterOperand,
+            },
             /// Declare `var` type variable during eval declaration instantiation.
             ///
             /// - Operands:
             ///   - binding_index: `IndexOperand`
             DefEvalVar { binding_index: IndexOperand },
+            /// Record the current disposal stack base depth in `dst`.
+            ///
+            /// - Registers:
+            ///   - Output: `dst`
+            PushDisposalScope { dst: RegisterOperand },
 
             /// Reserved [`Opcode`].
             Reserved1 => Reserved,
@@ -2083,12 +2109,6 @@ macro_rules! for_each_opcode {
             Reserved57 => Reserved,
             /// Reserved [`Opcode`].
             Reserved58 => Reserved,
-            /// Reserved [`Opcode`].
-            Reserved59 => Reserved,
-            /// Reserved [`Opcode`].
-            Reserved60 => Reserved,
-            /// Reserved [`Opcode`].
-            Reserved61 => Reserved,
         }
     };
 }
