@@ -443,8 +443,12 @@ fn console_log_non_string_first_argument() {
     assert_eq!(
         *logger.log.borrow(),
         indoc! {r#"
-            [] { hello: "world" }
-            { hello: "world" } tail
+            [] {
+                hello: "world"
+            }
+            {
+                hello: "world"
+            } tail
             Symbol(test) tail
             [ "%s" ] tail
             String { "%s" } tail
