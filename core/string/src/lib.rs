@@ -13,6 +13,7 @@
 #![allow(clippy::module_name_repetitions)]
 
 mod builder;
+mod byte_string;
 mod code_point;
 mod common;
 mod display;
@@ -33,6 +34,7 @@ use crate::vtable::{SequenceString, SliceString};
 #[doc(inline)]
 pub use crate::{
     builder::{CommonJsStringBuilder, Latin1JsStringBuilder, Utf16JsStringBuilder},
+    byte_string::ByteString,
     code_point::CodePoint,
     common::StaticJsStrings,
     iter::Iter,
