@@ -96,7 +96,7 @@ impl<'a> arbitrary::Arbitrary<'a> for Scope {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Inner {
     unique_id: u32,
     outer: Option<Scope>,
@@ -139,6 +139,14 @@ impl Scope {
                 context: parent.inner.context.clone(),
                 outer: Some(parent),
             }),
+        }
+    }
+
+    /// Copies this scope's bindings and shares the outer scope.
+    #[must_use]
+    pub fn clone_for_eval(&self) -> Self {
+        Self {
+            inner: Rc::new((*self.inner).clone()),
         }
     }
 
