@@ -1005,35 +1005,35 @@ impl JsValue {
                 .intrinsics()
                 .templates()
                 .boolean()
-                .create(boolean, Vec::default())),
+                .create(context.mc(), boolean, ObjectStorage::default())),
             JsVariant::Integer32(integer) => Ok(context
                 .intrinsics()
                 .templates()
                 .number()
-                .create(f64::from(integer), Vec::default())),
+                .create(context.mc(), f64::from(integer), ObjectStorage::default())),
             JsVariant::Float64(rational) => Ok(context
                 .intrinsics()
                 .templates()
                 .number()
-                .create(rational, Vec::default())),
+                .create(context.mc(), rational, ObjectStorage::default())),
             JsVariant::String(string) => {
                 let len = string.len();
-                Ok(context
-                    .intrinsics()
-                    .templates()
-                    .string()
-                    .create(string, vec![len.into()]))
+                Ok(context.internal_intrinsics().templates().string().create(
+                    context.mc(),
+                    string,
+                    [JsValue::from(len)].into(),
+                ))
             }
             JsVariant::Symbol(symbol) => Ok(context
                 .intrinsics()
                 .templates()
                 .symbol()
-                .create(symbol, Vec::default())),
+                .create(context.mc(), symbol, ObjectStorage::default())),
             JsVariant::BigInt(bigint) => Ok(context
                 .intrinsics()
                 .templates()
                 .bigint()
-                .create(bigint, Vec::default())),
+                .create(context.mc(), bigint, ObjectStorage::default())),
             JsVariant::Object(jsobject) => Ok(jsobject),
         }
     }

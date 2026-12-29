@@ -66,7 +66,8 @@ impl JsValue {
                 Ok(Array::create_array_from_list(arr, context).into())
             }
             Value::Object(obj) => {
-                let js_obj = JsObject::with_object_proto(context.intrinsics());
+                let js_obj =
+                    JsObject::with_object_proto(context.mc(), context.internal_intrinsics());
                 for (key, value) in obj {
                     let property = CompletePropertyDescriptor::Data {
                         value: Self::from_json(value, context)?,
@@ -76,7 +77,7 @@ impl JsValue {
                     };
                     js_obj
                         .borrow_mut()
-                        .insert(js_string!(key.clone()), property);
+                        .insert(context.mc(), js_string!(key.clone()), property);
                 }
 
                 Ok(js_obj.into())
@@ -311,9 +312,10 @@ mod tests {
         let mut context = Context::default();
         context.runtime_limits_mut().set_recursion_limit(128);
         // Built iteratively, so constructing it is not what gets limited.
-        let mut value = JsValue::from(JsObject::with_null_proto());
+        // No JS runs while it is built, so nothing collects the unrooted chain.
+        let mut value = JsValue::from(JsObject::with_null_proto(context.mc()));
         for _ in 0..100_000 {
-            let outer = JsObject::with_null_proto();
+            let outer = JsObject::with_null_proto(context.mc());
             outer
                 .set(js_string!("a"), value, true, &mut context)
                 .unwrap();
@@ -331,7 +333,7 @@ mod tests {
     #[test]
     fn to_json_cyclic() {
         let mut context = Context::default();
-        let obj = JsObject::with_null_proto();
+        let obj = JsObject::with_null_proto(context.mc());
         obj.create_data_property(js_string!("a"), obj.clone(), &mut context)
             .expect("should create data property");
 
@@ -362,7 +364,7 @@ mod tests {
             //     "outer_c": [2, undefined, 3, { "inner_a": undefined }]
             // }
 
-            let inner = JsObject::with_null_proto();
+            let inner = JsObject::with_null_proto(context.mc());
             inner
                 .create_data_property(js_string!("inner_a"), JsValue::undefined(), &mut context)
                 .expect("should add property");
@@ -375,7 +377,7 @@ mod tests {
             array.push(3, &mut context).expect("should push");
             array.push(inner, &mut context).expect("should push");
 
-            let outer = JsObject::with_null_proto();
+            let outer = JsObject::with_null_proto(context.mc());
             outer
                 .create_data_property(js_string!("outer_a"), JsValue::new(1), &mut context)
                 .expect("should add property");

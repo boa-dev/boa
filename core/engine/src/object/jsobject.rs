@@ -20,7 +20,7 @@ use crate::{
     property::{CompletePropertyDescriptor, PropertyDescriptor, PropertyKey},
     value::PreferredType,
 };
-use boa_gc::{self, Finalize, Gc, GcRef, GcRefCell, GcRefMut, Trace};
+use boa_gc::{self, Finalize, Gc, GcRef, GcRefCell, GcRefMut, Trace, Write, field};
 use core::ptr::fn_addr_eq;
 use std::collections::HashSet;
 use std::{
@@ -67,7 +67,7 @@ impl JsData for ErasedObjectData {
 #[derive(Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
 pub struct JsObject<T: NativeObject = ErasedObjectData> {
-    inner: Gc<VTableObject<T>>,
+    inner: Gc<'static, VTableObject<T>>,
 }
 
 impl<T: NativeObject> Clone for JsObject<T> {
@@ -131,10 +131,11 @@ impl JsObject {
 
     /// Creates a new `JsObject` from its inner object and its vtable.
     pub(crate) fn from_object_and_vtable<T: NativeObject>(
+        mc: &boa_gc::MutationContext<'static>,
         object: Object<T>,
         vtable: &'static InternalObjectMethods,
     ) -> Self {
-        let inner = Gc::new(VTableObject {
+        let inner = mc.alloc(VTableObject {
             object: GcRefCell::new(object),
             vtable,
         });
@@ -161,8 +162,12 @@ impl JsObject {
     /// ```
     #[inline]
     #[must_use]
-    pub fn with_object_proto(intrinsics: &Intrinsics) -> Self {
+    pub(crate) fn with_object_proto(
+        mc: &boa_gc::MutationContext<'static>,
+        intrinsics: &Intrinsics,
+    ) -> Self {
         Self::from_proto_and_data(
+            mc,
             intrinsics.constructors().object().prototype(),
             OrdinaryObject,
         )
@@ -185,8 +190,8 @@ impl JsObject {
     /// ```
     #[inline]
     #[must_use]
-    pub fn with_null_proto() -> Self {
-        Self::from_proto_and_data(None, OrdinaryObject)
+    pub(crate) fn with_null_proto(mc: &boa_gc::MutationContext<'static>) -> Self {
+        Self::from_proto_and_data(mc, None, OrdinaryObject)
     }
 
     /// Creates a new object with the provided prototype and object data.
@@ -216,14 +221,15 @@ impl JsObject {
     /// assert!(null_obj.prototype().is_none());
     /// ```
     pub fn from_proto_and_data<O: Into<Option<Self>>, T: NativeObject>(
+        mc: &boa_gc::MutationContext<'static>,
         prototype: O,
         data: T,
     ) -> Self {
         let internal_methods = data.internal_methods();
-        let inner = Gc::new(VTableObject {
+        let inner = mc.alloc(VTableObject {
             object: GcRefCell::new(Object {
                 data: ObjectData::new(data),
-                properties: PropertyMap::from_prototype_unique_shape(prototype.into()),
+                properties: PropertyMap::from_prototype_unique_shape(mc, prototype.into()),
                 extensible: true,
                 private_elements: ThinVec::new(),
             }),
@@ -241,6 +247,7 @@ impl JsObject {
     ///
     /// [`OrdinaryObjectCreate`]: https://tc39.es/ecma262/#sec-ordinaryobjectcreate
     pub(crate) fn from_proto_and_data_with_shared_shape<O: Into<Option<Self>>, T: NativeObject>(
+        mc: &boa_gc::MutationContext<'static>,
         root_shape: &RootShape,
         prototype: O,
         data: T,
@@ -250,6 +257,7 @@ impl JsObject {
             object: GcRefCell::new(Object {
                 data: ObjectData::new(data),
                 properties: PropertyMap::from_prototype_with_shared_shape(
+                    mc,
                     root_shape,
                     prototype.into(),
                 ),
@@ -257,7 +265,8 @@ impl JsObject {
                 private_elements: ThinVec::new(),
             }),
             vtable: internal_methods,
-        });
+        };
+        let inner = mc.alloc(object);
 
         JsObject { inner }
     }
@@ -907,10 +916,14 @@ impl<T: NativeObject> JsObject<T> {
     /// ```
     #[inline]
     pub fn try_borrow_mut(&self) -> StdResult<RefMut<'_, Object<T>>, BorrowMutError> {
-        self.inner
-            .object
+        field!(self.inner.write(), VTableObject, object)
             .try_borrow_mut()
             .map_err(|_| BorrowMutError)
+    }
+
+    #[inline]
+    pub(crate) fn write(&self) -> &Write<GcRefCell<Object<T>>> {
+        field!(self.inner.write(), VTableObject, object)
     }
 
     /// Checks if the garbage collected memory is the same.
@@ -992,30 +1005,44 @@ impl<T: NativeObject> JsObject<T> {
     #[inline]
     #[track_caller]
     #[allow(clippy::must_use_candidate)]
-    pub fn set_prototype(&self, prototype: JsPrototype) -> bool {
-        self.borrow_mut().set_prototype(prototype)
+    pub(crate) fn set_prototype(
+        &self,
+        mc: &boa_gc::MutationContext<'static>,
+        prototype: JsPrototype,
+    ) -> bool {
+        self.borrow_mut().set_prototype(mc, prototype)
     }
 
     /// Helper function for property insertion.
     #[track_caller]
-    pub(crate) fn insert<K, P>(&self, key: K, property: P) -> bool
+    pub(crate) fn insert<K, P>(
+        &self,
+        mc: &boa_gc::MutationContext<'static>,
+        key: K,
+        property: P,
+    ) -> bool
     where
         K: Into<PropertyKey>,
         P: Into<CompletePropertyDescriptor>,
     {
-        self.borrow_mut().insert(key, property)
+        self.borrow_mut().insert(mc, key, property)
     }
 
     /// Inserts a field in the object `properties` without checking if it's writable.
     ///
     /// If a field was already in the object with the same name, than `true` is returned
     /// with that field, otherwise `false` is returned.
-    pub fn insert_property<K, P>(&self, key: K, property: P) -> bool
+    pub(crate) fn insert_property<K, P>(
+        &self,
+        mc: &boa_gc::MutationContext<'static>,
+        key: K,
+        property: P,
+    ) -> bool
     where
         K: Into<PropertyKey>,
         P: Into<CompletePropertyDescriptor>,
     {
-        self.insert(key.into(), property)
+        self.insert(mc, key.into(), property)
     }
 
     /// It determines if Object is a callable function with a `[[Call]]` internal method.
@@ -1052,12 +1079,30 @@ impl<T: NativeObject> JsObject<T> {
         self.inner.vtable
     }
 
-    pub(crate) fn inner(&self) -> &Gc<VTableObject<T>> {
+    pub(crate) fn inner(&self) -> &Gc<'static, VTableObject<T>> {
         &self.inner
     }
 
-    pub(crate) fn from_inner(inner: Gc<VTableObject<T>>) -> Self {
+    pub(crate) fn from_inner(inner: Gc<'static, VTableObject<T>>) -> Self {
         Self { inner }
+    /// # Safety
+    ///
+    /// The object must stay alive and in place for `'a`.
+    pub(crate) unsafe fn cell_unbounded<'a>(&self) -> &'a GcRefCell<Object<T>> {
+        let object: *const VTableObject<T> = &raw const *self.inner;
+        // SAFETY: the caller keeps the object alive and unmoved for `'a`.
+        unsafe { &(*object).object }
+    }
+
+    /// # Safety
+    ///
+    /// As [`cell_unbounded`](Self::cell_unbounded), and no collection runs
+    /// for `'a`.
+    pub(crate) unsafe fn write_unbounded<'a>(&self) -> &'a Write<GcRefCell<Object<T>>> {
+        let cell: *const Write<GcRefCell<Object<T>>> = self.write();
+        // SAFETY: the caller keeps the object alive and unmoved, and the
+        // barrier valid, for `'a`.
+        unsafe { &*cell }
     }
 
     /// Create a new private name with this object as the unique identifier.
@@ -1068,37 +1113,48 @@ impl<T: NativeObject> JsObject<T> {
 }
 
 impl<T: NativeObject> JsObject<T> {
+    /// Creates a new `JsObject` from a `RootShape`, prototype, and data using the given context.
+    pub(crate) fn new<O: Into<Option<JsObject>>>(
+        mc: &boa_gc::MutationContext<'static>,
+        root_shape: &RootShape,
+        prototype: O,
+        data: T,
+    ) -> Self {
+        let internal_methods = data.internal_methods();
+        let inner = mc.alloc(VTableObject {
+            object: GcRefCell::new(Object {
+                data: ObjectData::new(data),
+                properties: PropertyMap::from_prototype_with_shared_shape(
+                    mc,
+                    root_shape,
+                    prototype.into(),
+                ),
+                extensible: true,
+                private_elements: ThinVec::new(),
+            }),
+            vtable: internal_methods,
+        });
+
+        Self { inner }
+    }
+
     /// Creates a new `JsObject` from its root shape, prototype, and data.
     ///
     /// Note that the returned object will not be erased to be convertible to a
     /// `JsValue`. To erase the pointer, call [`JsObject::upcast`].
     ///
     /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{Context, JsObject};
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// let context = &mut Context::default();
-    ///
-    /// let typed_obj = JsObject::new(
-    ///     context.root_shape(),
-    ///     context.intrinsics().constructors().object().prototype(),
-    ///     OrdinaryObject,
-    /// );
-    ///
-    /// // Upcast to an erased JsObject to use with JsValue.
-    /// let obj = typed_obj.upcast();
-    /// assert!(obj.is_ordinary());
-    /// ```
-    pub fn new<O: Into<Option<JsObject>>>(root_shape: &RootShape, prototype: O, data: T) -> Self {
+    /// Creates a new `JsObject` from prototype, and data using the given context.
+    pub(crate) fn new_unique<O: Into<Option<JsObject>>>(
+        mc: &boa_gc::MutationContext<'static>,
+        prototype: O,
+        data: T,
+    ) -> Self {
         let internal_methods = data.internal_methods();
-        let inner = Gc::new(VTableObject {
+        let inner = mc.alloc(VTableObject {
             object: GcRefCell::new(Object {
                 data: ObjectData::new(data),
-                properties: PropertyMap::from_prototype_with_shared_shape(
-                    root_shape,
-                    prototype.into(),
-                ),
+                properties: PropertyMap::from_prototype_unique_shape(mc, prototype.into()),
                 extensible: true,
                 private_elements: ThinVec::new(),
             }),
@@ -1165,16 +1221,9 @@ impl<T: NativeObject> JsObject<T> {
     }
 }
 
-impl<T: NativeObject> AsRef<GcRefCell<Object<T>>> for JsObject<T> {
+impl<T: NativeObject> From<Gc<'static, VTableObject<T>>> for JsObject<T> {
     #[inline]
-    fn as_ref(&self) -> &GcRefCell<Object<T>> {
-        &self.inner.object
-    }
-}
-
-impl<T: NativeObject> From<Gc<VTableObject<T>>> for JsObject<T> {
-    #[inline]
-    fn from(inner: Gc<VTableObject<T>>) -> Self {
+    fn from(inner: Gc<'static, VTableObject<T>>) -> Self {
         Self { inner }
     }
 }

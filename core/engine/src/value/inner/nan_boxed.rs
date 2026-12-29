@@ -345,6 +345,10 @@ impl fmt::Debug for NanBoxedValue {
 }
 
 impl Finalize for NanBoxedValue {
+    fn custom() -> bool {
+        <JsObject as Finalize>::custom()
+    }
+
     fn finalize(&self) {
         if let Some(o) = self.as_object() {
             o.finalize();
@@ -354,11 +358,47 @@ impl Finalize for NanBoxedValue {
 
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe impl Trace for NanBoxedValue {
-    custom_trace! {this, mark, {
-        if let Some(o) = this.as_object() {
-            mark(&o);
+    #[inline]
+    fn trace(&self, tracer: &mut boa_gc::Tracer<'_>) {
+        if self.is_object() {
+            // SAFETY: the tag says the address is a live `JsObject`.
+            tracer.trace_child(&*unsafe { self.as_object_unchecked() });
         }
-    }}
+    }
+
+    #[inline]
+    fn is_relocatable(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn needs_finalize() -> bool {
+        <Self as Finalize>::custom()
+    }
+
+    #[inline]
+    fn relocate(&mut self, relocator: &mut boa_gc::Relocator<'_>) {
+        if !self.is_object() {
+            return;
+        }
+        let addr = bits::untag_pointer(self.value());
+        // SAFETY: an object-tagged value holds a non-null `GcBox` address.
+        let old = unsafe { NonNull::new_unchecked(self.ptr.with_addr(addr)) }.cast::<u8>();
+        let new = relocator.forward(old);
+        if new != old {
+            // Overwrite in place: the value owns no drop obligation beyond
+            // the handle, which is the same object at a new address.
+            let moved = ManuallyDrop::new(Self::from_object_like(
+                new,
+                bits::tag_pointer(new, bits::MASK_OBJECT),
+            ));
+            self.ptr = moved.ptr;
+            #[cfg(target_pointer_width = "32")]
+            {
+                self.half = moved.half;
+            }
+        }
+    }
 }
 
 impl Clone for NanBoxedValue {
@@ -1018,7 +1058,9 @@ fn bigint() {
 
 #[test]
 fn object() {
-    let object = JsObject::with_null_proto();
+    let gc = boa_gc::GcContext::new();
+    // SAFETY: the handles drop before `gc` and stay in its heap.
+    let object = JsObject::with_null_proto(unsafe { gc.mc() });
     let v = NanBoxedValue::object(object.clone());
     assert_type!(v is object(object));
 }

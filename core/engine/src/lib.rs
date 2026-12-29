@@ -78,7 +78,15 @@ extern crate self as boa_engine;
 compile_error!("Boa requires a lock free `AtomicUsize` in order to work properly.");
 
 pub use boa_ast as ast;
-pub use boa_gc as gc;
+/// What an embedder needs from the garbage collector: the traits and macros
+/// for implementing [`Trace`](gc::Trace) on data stored in the heap, the
+/// cells for mutable heap data, and the collector's config.
+pub mod gc {
+    pub use boa_gc::{
+        CollectTrigger, Finalize, GcConfig, GcRef, GcRefCell, GcRefMut, Relocator, Trace, Tracer,
+        custom_trace, empty_trace,
+    };
+}
 pub use boa_interner as interner;
 pub use boa_parser as parser;
 

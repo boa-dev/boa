@@ -42,6 +42,8 @@ use crate::context::time::StdClock;
 pub use time::Clock;
 
 mod hooks;
+mod gc;
+pub use gc::{CollectKind, Collected};
 #[cfg(feature = "intl")]
 pub(crate) mod icu;
 pub mod intrinsics;
@@ -132,6 +134,17 @@ pub struct Context {
     parser_identifier: u32,
 
     data: HostDefined<dyn Any>,
+    /// Owned GC heap, with the live mutation window (`Context::mc`).
+    ///
+    /// The heap lives behind a pointer, so moving the `Context` cannot
+    /// invalidate the window.
+    ///
+    /// **Declared last on purpose.** Rust drops fields in declaration
+    /// order, and `GcContext::drop` runs every object's destructor. Any
+    /// field above still holding a `Gc` -- `vm`, `kept_alive`, `root_shape`
+    /// -- must therefore be dropped *before* the heap, or its `Drop` reads
+    /// freed memory. Moving this field up corrupts the system allocator.
+    pub(crate) gc: boa_gc::GcContext,
 }
 
 impl std::fmt::Debug for Context {
@@ -1047,7 +1060,8 @@ impl std::fmt::Debug for ContextBuilder {
                 "module_loader",
                 &self.module_loader.as_ref().map(|_| ModuleLoader),
             )
-            .field("can_block", &self.can_block);
+            .field("can_block", &self.can_block)
+            .field("gc_config", &self.gc_config);
 
         #[cfg(feature = "intl")]
         out.field("icu", &self.icu);
@@ -1208,12 +1222,15 @@ impl ContextBuilder {
             CANNOT_BLOCK_COUNTER.set(CANNOT_BLOCK_COUNTER.get() + 1);
         }
 
-        let root_shape = RootShape::default();
+        let gc = boa_gc::GcContext::with_config(self.gc_config.unwrap_or_else(default_gc_config));
+        // SAFETY: as in `Context::mc`; the context built here owns `gc`.
+        let mc = unsafe { gc.mc() };
+        let root_shape = RootShape::new(mc);
 
         let host_hooks = self.host_hooks.unwrap_or(Rc::new(DefaultHooks));
         let clock = self.clock.unwrap_or_else(|| Rc::new(StdClock::new()));
         let realm = Realm::create(host_hooks.as_ref(), &root_shape)?;
-        let vm = Vm::new(realm);
+        let vm = Vm::new(realm, mc);
 
         let module_loader: Rc<dyn DynModuleLoader> = if let Some(loader) = self.module_loader {
             loader
@@ -1262,6 +1279,7 @@ impl ContextBuilder {
             optimizer_options: OptimizerOptions::OPTIMIZE_ALL,
             root_shape,
             parser_identifier: 0,
+            gc,
             can_block: self.can_block,
             data: HostDefined::default(),
         };

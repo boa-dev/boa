@@ -37,6 +37,23 @@ unsafe impl<T: ?Sized + Trace> Trace for HostDefined<T> {
 impl<T: ?Sized + Finalize> Finalize for HostDefined<T> {}
 
 impl HostDefined<dyn Any> {
+    /// Conservatively roots every stored value.
+    ///
+    /// Entries are `Box<dyn Any>`, and `dyn Any` is not [`Trace`], so a
+    /// host-defined slot holding a `JsObject` cannot be traced precisely.
+    /// Each box is a single allocation of known extent, so it is scanned
+    /// word by word; see
+    /// [`Tracer::visit_conservative`](boa_gc::Tracer::visit_conservative).
+    pub(crate) fn trace_conservatively(&self, tracer: &mut boa_gc::Tracer<'_>) {
+        for value in self.types.values() {
+            let ptr = core::ptr::from_ref(&**value).cast::<u8>();
+            let len = size_of_val(&**value);
+            // SAFETY: a live, initialised box allocation.
+            let bytes = unsafe { core::slice::from_raw_parts(ptr, len) };
+            trace_bytes(bytes, tracer);
+        }
+    }
+
     /// Insert a type into the [`HostDefined`].
     #[track_caller]
     pub fn insert_default<T: Any + Default>(&mut self) -> Option<Box<T>> {
@@ -234,3 +251,24 @@ impl_native_tuple!(9, A, B, C, D, E, F, G, H, I);
 impl_native_tuple!(10, A, B, C, D, E, F, G, H, I, J);
 impl_native_tuple!(11, A, B, C, D, E, F, G, H, I, J, K);
 impl_native_tuple!(12, A, B, C, D, E, F, G, H, I, J, K, L);
+/// Conservatively roots every GC pointer a byte range might hold.
+///
+/// Scans the range word by word, offering each word both raw and
+/// with the NaN-box payload mask applied: a stored `JsValue` holds an
+/// object as `tag | (addr & 0x0000_FFFF_FFFF_FFFF)`, so the raw word never
+/// matches a live slot and the untagged form is the one that does.
+fn trace_bytes(bytes: &[u8], tracer: &mut boa_gc::Tracer<'_>) {
+    const NAN_BOX_PAYLOAD: usize = 0x0000_FFFF_FFFF_FFFF;
+
+    let base = bytes.as_ptr() as usize;
+    let align = align_of::<usize>();
+    let mut addr = base.next_multiple_of(align);
+    let end = base + bytes.len();
+    while addr + size_of::<usize>() <= end {
+        // SAFETY: `addr` is in range and aligned for `usize`.
+        let word = unsafe { core::ptr::read(addr as *const usize) };
+        tracer.visit_conservative_word(word);
+        tracer.visit_conservative_word(word & NAN_BOX_PAYLOAD);
+        addr += size_of::<usize>();
+    }
+}

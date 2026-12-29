@@ -88,7 +88,8 @@ pub struct NativeFunctionObject {
 
 // SAFETY: this traces all fields that need to be traced by the GC.
 unsafe impl Trace for NativeFunctionObject {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark, needs_finalize: <NativeFunction as Trace>::needs_finalize()
+        || <Option<Realm> as Trace>::needs_finalize(), {
         mark(&this.f);
         mark(&this.realm);
     });
@@ -149,7 +150,8 @@ enum Inner {
 // Manual implementation because deriving `Trace` triggers the `single_use_lifetimes` lint.
 // SAFETY: Only closures can contain `Trace` captures, so this implementation is safe.
 unsafe impl Trace for NativeFunction {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark,
+        needs_finalize: <Gc<'static, dyn TraceableClosure> as Trace>::needs_finalize(), {
         if let Inner::Closure(c) = &this.inner {
             mark(c);
         }
@@ -233,22 +235,29 @@ impl NativeFunction {
     }
 
     /// Creates a `NativeFunction` from a `Copy` closure.
-    pub fn from_copy_closure<F>(closure: F) -> Self
+    pub(crate) fn internal_from_copy_closure<F>(
+        mc: &boa_gc::MutationContext<'static>,
+        closure: F,
+    ) -> Self
     where
         F: Fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue> + Copy + 'static,
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
-        unsafe { Self::from_closure(closure) }
+        unsafe { Self::internal_from_closure(mc, closure) }
     }
 
     /// Creates a `NativeFunction` from a `Copy` closure and a list of traceable captures.
-    pub fn from_copy_closure_with_captures<F, T>(closure: F, captures: T) -> Self
+    pub(crate) fn internal_from_copy_closure_with_captures<F, T>(
+        mc: &boa_gc::MutationContext<'static>,
+        closure: F,
+        captures: T,
+    ) -> Self
     where
         F: Fn(&JsValue, &[JsValue], &T, &mut Context) -> JsResult<JsValue> + Copy + 'static,
         T: Trace + 'static,
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
-        unsafe { Self::from_closure_with_captures(closure, captures) }
+        unsafe { Self::internal_from_closure_with_captures(mc, closure, captures) }
     }
 
     /// Creates a new `NativeFunction` from a closure.
@@ -259,13 +268,17 @@ impl NativeFunction {
     /// collector could cause an use after free, memory corruption or other kinds of **Undefined
     /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
     /// on why that is the case.
-    pub unsafe fn from_closure<F>(closure: F) -> Self
+    pub(crate) unsafe fn internal_from_closure<F>(
+        mc: &boa_gc::MutationContext<'static>,
+        closure: F,
+    ) -> Self
     where
         F: Fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue> + 'static,
     {
         // SAFETY: The caller must ensure the invariants of the closure hold.
         unsafe {
-            Self::from_closure_with_captures(
+            Self::internal_from_closure_with_captures(
+                mc,
                 move |this, args, (), context| closure(this, args, context),
                 (),
             )
@@ -280,23 +293,21 @@ impl NativeFunction {
     /// collector could cause an use after free, memory corruption or other kinds of **Undefined
     /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
     /// on why that is the case.
-    pub unsafe fn from_closure_with_captures<F, T>(closure: F, captures: T) -> Self
+    pub(crate) unsafe fn internal_from_closure_with_captures<F, T>(
+        mc: &boa_gc::MutationContext<'static>,
+        closure: F,
+        captures: T,
+    ) -> Self
     where
         F: Fn(&JsValue, &[JsValue], &T, &mut Context) -> JsResult<JsValue> + 'static,
         T: Trace + 'static,
     {
-        // Hopefully, this unsafe operation will be replaced by the `CoerceUnsized` API in the
-        // future: https://github.com/rust-lang/rust/issues/18598
-        let ptr = Gc::into_raw(Gc::new(Closure {
+        let closure = mc.alloc(Closure {
             f: closure,
             captures,
-        }));
-        // SAFETY: The pointer returned by `into_raw` is only used to coerce to a trait object,
-        // meaning this is safe.
-        unsafe {
-            Self {
-                inner: Inner::Closure(Gc::from_raw(ptr)),
-            }
+        });
+        Self {
+            inner: Inner::Closure(unsize!(closure => dyn TraceableClosure)),
         }
     }
 
@@ -467,6 +478,7 @@ fn native_function_construct(
                         &mut scope,
                     )?;
                     Ok(JsObject::from_proto_and_data_with_shared_shape(
+                        scope.mc(),
                         scope.root_shape(),
                         prototype,
                         OrdinaryObject,

@@ -22,7 +22,7 @@ use crate::{
 use boa_ast::scope::Scope;
 use boa_engine::JsValue;
 use boa_engine::property::{Attribute, PropertyDescriptor, PropertyKey};
-use boa_gc::{Finalize, Gc, GcRef, GcRefCell, GcRefMut, Trace};
+use boa_gc::{Finalize, Gc, GcRefCell, Trace, Write, field};
 use rustc_hash::FxHashMap;
 
 /// Representation of a Realm.
@@ -30,7 +30,7 @@ use rustc_hash::FxHashMap;
 /// In the specification these are called Realm Records.
 #[derive(Clone, Trace, Finalize)]
 pub struct Realm {
-    inner: Gc<Inner>,
+    inner: Gc<'static, Inner>,
 }
 
 impl Eq for Realm {}
@@ -57,7 +57,7 @@ struct Inner {
     intrinsics: Intrinsics,
 
     /// The global declarative environment of this realm.
-    environment: Gc<DeclarativeEnvironment>,
+    environment: Gc<'static, DeclarativeEnvironment>,
 
     /// The global scope of this realm.
     /// This is directly related to the global declarative environment.
@@ -82,15 +82,13 @@ impl Realm {
             JsNativeError::typ().with_message("failed to create the realm intrinsics")
         })?;
 
-        let global_object = hooks.create_global_object(&intrinsics);
-        let global_this = hooks
-            .create_global_this(&intrinsics)
-            .unwrap_or_else(|| global_object.clone());
-        let environment = Gc::new(DeclarativeEnvironment::global());
+        let global_object = JsObject::with_object_proto(mc, &intrinsics);
+        let global_this = global_object.clone();
+        let environment = mc.alloc(DeclarativeEnvironment::global());
         let scope = Scope::new_global();
 
         let realm = Self {
-            inner: Gc::new(Inner {
+            inner: mc.alloc(Inner {
                 intrinsics,
                 environment,
                 scope,
@@ -103,7 +101,7 @@ impl Realm {
             }),
         };
 
-        realm.initialize();
+        realm.initialize(mc);
 
         Ok(realm)
     }
@@ -162,7 +160,7 @@ impl Realm {
             .cloned()
     }
 
-    pub(crate) fn environment(&self) -> &Gc<DeclarativeEnvironment> {
+    pub(crate) fn environment(&self) -> &Gc<'static, DeclarativeEnvironment> {
         &self.inner.environment
     }
 
@@ -180,8 +178,8 @@ impl Realm {
         &self.inner.global_this
     }
 
-    pub(crate) fn loaded_modules(&self) -> &GcRefCell<FxHashMap<JsString, Module>> {
-        &self.inner.loaded_modules
+    pub(crate) fn write_loaded_modules(&self) -> &Write<GcRefCell<FxHashMap<JsString, Module>>> {
+        field!(self.inner.write(), Inner, loaded_modules)
     }
 
     /// Resizes the number of bindings on the global environment.
@@ -200,7 +198,9 @@ impl Realm {
     }
 
     pub(crate) fn push_template(&self, site: u64, template: JsObject) {
-        self.inner.template_map.borrow_mut().insert(site, template);
+        field!(self.inner.write(), Inner, template_map)
+            .borrow_mut()
+            .insert(site, template);
     }
 
     pub(crate) fn lookup_template(&self, site: u64) -> Option<JsObject> {
@@ -235,8 +235,7 @@ impl Realm {
 
     /// Register a class `C` in this realm.
     pub fn register_class<C: Class>(&self, spec: StandardConstructor) {
-        self.inner
-            .host_classes
+        field!(self.inner.write(), Inner, host_classes)
             .borrow_mut()
             .insert(TypeId::of::<C>(), spec);
     }
@@ -244,8 +243,7 @@ impl Realm {
     /// Unregister a class `C` in this realm.
     #[must_use]
     pub fn unregister_class<C: Class>(&self) -> Option<StandardConstructor> {
-        self.inner
-            .host_classes
+        field!(self.inner.write(), Inner, host_classes)
             .borrow_mut()
             .remove(&TypeId::of::<C>())
     }
@@ -253,5 +251,35 @@ impl Realm {
     pub(crate) fn addr(&self) -> *const () {
         let ptr: *const _ = &raw const *self.inner;
         ptr.cast()
+    }
+    pub(crate) const fn from_gc(inner: Gc<'static, Inner>) -> Self {
+        Self { inner }
+    }
+
+    pub(crate) fn gc(&self) -> Gc<'static, Inner> {
+        self.inner
+    }
+
+    /// # Safety
+    ///
+    /// The realm must stay alive and in place for `'a`.
+    pub(crate) unsafe fn host_defined_unbounded<'a>(&self) -> &'a GcRefCell<HostDefined> {
+        let inner: *const Inner = &raw const *self.inner;
+        // SAFETY: the caller keeps the realm alive and unmoved for `'a`.
+        unsafe { &(*inner).host_defined }
+    }
+
+    /// # Safety
+    ///
+    /// As [`host_defined_unbounded`](Self::host_defined_unbounded), and no
+    /// collection runs for `'a`.
+    pub(crate) unsafe fn write_host_defined_unbounded<'a>(
+        &self,
+    ) -> &'a Write<GcRefCell<HostDefined>> {
+        let cell: *const Write<GcRefCell<HostDefined>> =
+            field!(self.inner.write(), Inner, host_defined);
+        // SAFETY: the caller keeps the realm alive and unmoved, and the
+        // barrier valid, for `'a`.
+        unsafe { &*cell }
     }
 }

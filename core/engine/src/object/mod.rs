@@ -91,6 +91,34 @@ impl<T: Any + Trace + JsData> NativeObject for T {
     }
 }
 
+// The collector's `Box<T>` impl covers sized `T` only, since
+// `needs_finalize` must name the boxed type; a boxed native object needs
+// its own. `needs_finalize` keeps the conservative default: the concrete
+// type is unknown here.
+//
+// SAFETY: forwards every operation to the boxed value.
+unsafe impl Trace for Box<dyn NativeObject> {
+    #[inline]
+    fn trace(&self, tracer: &mut boa_gc::Tracer<'_>) {
+        tracer.trace_child(&**self);
+    }
+
+    #[inline]
+    fn is_relocatable(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn relocate(&mut self, relocator: &mut boa_gc::Relocator<'_>) {
+        relocator.relocate_child(&mut **self);
+    }
+
+    #[inline]
+    fn run_finalizer(&self) {
+        (**self).run_finalizer();
+    }
+}
+
 // TODO: Use super trait casting in Rust 1.75
 impl dyn NativeObject {
     /// Returns `true` if the inner type is the same as `T`.
@@ -179,10 +207,10 @@ pub struct Object<T: ?Sized> {
     data: ObjectData<T>,
 }
 
-impl<T: Default> Default for Object<T> {
-    fn default() -> Self {
+impl<T: Default> Object<T> {
+    pub(crate) fn empty_in(mc: &boa_gc::MutationContext<'static>) -> Self {
         Self {
-            properties: PropertyMap::default(),
+            properties: PropertyMap::empty_in(mc),
             extensible: true,
             private_elements: ThinVec::new(),
             data: ObjectData::default(),
@@ -260,10 +288,14 @@ impl<T: ?Sized> Object<T> {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-invariants-of-the-essential-internal-methods
     #[track_caller]
-    pub fn set_prototype<O: Into<JsPrototype>>(&mut self, prototype: O) -> bool {
+    pub(crate) fn set_prototype<O: Into<JsPrototype>>(
+        &mut self,
+        mc: &boa_gc::MutationContext<'static>,
+        prototype: O,
+    ) -> bool {
         let prototype = prototype.into();
         if self.extensible {
-            self.properties.shape = self.properties.shape.change_prototype_transition(prototype);
+            self.properties.change_prototype(mc, prototype);
             true
         } else {
             // If target is non-extensible, [[SetPrototypeOf]] must return false
@@ -288,20 +320,29 @@ impl<T: ?Sized> Object<T> {
     ///
     /// If a field was already in the object with the same name, then `true` is returned
     /// otherwise, `false` is returned.
-    pub(crate) fn insert<K, P>(&mut self, key: K, property: P) -> bool
+    pub(crate) fn insert<K, P>(
+        &mut self,
+        mc: &boa_gc::MutationContext<'static>,
+        key: K,
+        property: P,
+    ) -> bool
     where
         K: Into<PropertyKey>,
         P: Into<CompletePropertyDescriptor>,
     {
-        self.properties.insert(&key.into(), property.into())
+        self.properties.insert(mc, &key.into(), property.into())
     }
 
     /// Helper function for property removal without checking if it's configurable.
     ///
     /// Returns `true` if the property was removed, `false` otherwise.
     #[inline]
-    pub(crate) fn remove(&mut self, key: &PropertyKey) -> bool {
-        self.properties.remove(key)
+    pub(crate) fn remove(
+        &mut self,
+        mc: &boa_gc::MutationContext<'static>,
+        key: &PropertyKey,
+    ) -> bool {
+        self.properties.remove(mc, key)
     }
 
     /// Append a private element to an object.
@@ -633,13 +674,13 @@ impl<'ctx> ConstructorBuilder<'ctx> {
             function,
             constructor_object: Object {
                 data: ObjectData::new(OrdinaryObject),
-                properties: PropertyMap::default(),
+                properties: PropertyMap::empty_in(&mc),
                 extensible: true,
                 private_elements: ThinVec::new(),
             },
             prototype: Object {
                 data: ObjectData::new(OrdinaryObject),
-                properties: PropertyMap::default(),
+                properties: PropertyMap::empty_in(&mc),
                 extensible: true,
                 private_elements: ThinVec::new(),
             },
@@ -897,19 +938,20 @@ impl<'ctx> ConstructorBuilder<'ctx> {
         };
 
         let prototype = {
-            if let Some(proto) = self.inherit.take() {
-                self.prototype.set_prototype(proto);
-            } else {
-                self.prototype.set_prototype(
-                    self.context
-                        .intrinsics()
-                        .constructors()
-                        .object()
-                        .prototype(),
-                );
-            }
+            let proto = self.inherit.or_default(|| {
+                self.context
+                    .internal_intrinsics()
+                    .constructors()
+                    .object()
+                    .prototype()
+            });
+            self.prototype.set_prototype(self.context.mc(), proto);
 
-            JsObject::from_object_and_vtable(self.prototype, &ORDINARY_INTERNAL_METHODS)
+            JsObject::from_object_and_vtable(
+                self.context.mc(),
+                self.prototype,
+                &ORDINARY_INTERNAL_METHODS,
+            )
         };
 
         let constructor = {
@@ -927,23 +969,21 @@ impl<'ctx> ConstructorBuilder<'ctx> {
                 data: ObjectData::new(data),
             };
 
-            constructor.insert(StaticJsStrings::LENGTH, length);
-            constructor.insert(js_string!("name"), name);
+            constructor.insert(self.context.mc(), StaticJsStrings::LENGTH, length);
+            constructor.insert(self.context.mc(), js_string!("name"), name);
 
-            if let Some(proto) = self.custom_prototype.take() {
-                constructor.set_prototype(proto);
-            } else {
-                constructor.set_prototype(
-                    self.context
-                        .intrinsics()
-                        .constructors()
-                        .function()
-                        .prototype(),
-                );
-            }
+            let proto = self.custom_prototype.or_default(|| {
+                self.context
+                    .internal_intrinsics()
+                    .constructors()
+                    .function()
+                    .prototype()
+            });
+            constructor.set_prototype(self.context.mc(), proto);
 
             if self.has_prototype_property {
                 constructor.insert(
+                    self.context.mc(),
                     PROTOTYPE,
                     CompletePropertyDescriptor::Data {
                         value: prototype.clone().into(),
@@ -954,12 +994,13 @@ impl<'ctx> ConstructorBuilder<'ctx> {
                 );
             }
 
-            JsObject::from_object_and_vtable(constructor, internal_methods)
+            JsObject::from_object_and_vtable(self.context.mc(), constructor, internal_methods)
         };
 
         {
             let mut prototype = prototype.borrow_mut();
             prototype.insert(
+                self.context.mc(),
                 CONSTRUCTOR,
                 CompletePropertyDescriptor::Data {
                     value: constructor.clone().into(),

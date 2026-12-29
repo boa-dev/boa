@@ -236,6 +236,33 @@ enum Repr {
     Opaque(JsValue),
     Native(Box<JsNativeError>),
     Engine(EngineError),
+// SAFETY: marks every field.
+unsafe impl Trace for Repr {
+    // `JsError`, `Repr`, `JsNativeError` and its kind hold each other by
+    // value, so asking any of them recurses back here. This answer stops
+    // that: it asks every type in the cycle for its own `custom()` and every
+    // other field type the cycle holds directly.
+    custom_trace!(
+        this,
+        mark,
+        needs_finalize: <JsError as Finalize>::custom()
+            || <JsNativeError as Finalize>::custom()
+            || <JsNativeErrorKind as Finalize>::custom()
+            || <JsValue as Trace>::needs_finalize()
+            || <EngineError as Trace>::needs_finalize()
+            || <PanicError as Trace>::needs_finalize()
+            || <Option<Backtrace> as Trace>::needs_finalize()
+            || <Option<Realm> as Trace>::needs_finalize(),
+        match this {
+            Self::Opaque(value) => mark(value),
+            Self::Native(error) => mark(error),
+            Self::Engine(error) => mark(error),
+            Self::Panic { panic, source } => {
+                mark(panic);
+                mark(source);
+            }
+        }
+    );
 }
 
 impl error::Error for JsError {
@@ -863,6 +890,7 @@ impl fmt::Display for JsError {
         match &self.inner {
             Repr::Native(e) => e.fmt(f)?,
             Repr::Engine(e) => e.fmt(f)?,
+            Repr::Panic { panic, .. } => write!(f, "EnginePanic: {panic}")?,
             Repr::Opaque(v) => v.display().fmt(f)?,
         }
 
@@ -950,11 +978,18 @@ impl fmt::Display for JsNativeError {
 
 // SAFETY: just mirroring the default derive to allow destructuring.
 unsafe impl Trace for JsNativeError {
-    custom_trace!(this, mark, {
-        mark(&this.kind);
-        mark(&this.cause);
-        mark(&this.realm);
-    });
+    custom_trace!(
+        this,
+        mark,
+        needs_finalize: <JsNativeErrorKind as Trace>::needs_finalize()
+            || <Option<Box<JsError>> as Trace>::needs_finalize()
+            || <Option<Realm> as Trace>::needs_finalize(),
+        {
+            mark(&this.kind);
+            mark(&this.cause);
+            mark(&this.realm);
+        }
+    );
 }
 
 impl fmt::Debug for JsNativeError {
@@ -1348,6 +1383,7 @@ impl JsNativeError {
         };
 
         let o = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             Error::with_stack(tag, stack.0.clone()),
@@ -1497,11 +1533,12 @@ pub enum JsNativeErrorKind {
 }
 
 // SAFETY: just mirroring the default derive to allow destructuring.
-unsafe impl Trace for JsNativeErrorKind {
+unsafe impl<E: Trace> Trace for JsNativeErrorKind<E> {
     custom_trace!(
         this,
         mark,
-        match &this {
+        needs_finalize: <Vec<E> as Trace>::needs_finalize(),
+        match this {
             Self::Aggregate(errors) => mark(errors),
             Self::Error
             | Self::Eval

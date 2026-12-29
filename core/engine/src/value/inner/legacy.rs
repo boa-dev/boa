@@ -23,6 +23,10 @@ pub(crate) enum EnumBasedValue {
 }
 
 impl Finalize for EnumBasedValue {
+    fn custom() -> bool {
+        <JsObject as Finalize>::custom()
+    }
+
     fn finalize(&self) {
         if let Some(o) = self.as_object() {
             o.finalize();
@@ -32,9 +36,16 @@ impl Finalize for EnumBasedValue {
 
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe impl Trace for EnumBasedValue {
-    custom_trace! {this, mark, {
-        if let Some(o) = this.as_object() {
-            mark(&o);
+    custom_trace! {this, mark, needs_finalize: <JsObject as Trace>::needs_finalize()
+        || <JsSymbol as Trace>::needs_finalize()
+        || <JsString as Trace>::needs_finalize()
+        || <JsBigInt as Trace>::needs_finalize(), {
+        match this {
+            Self::Object(o) => mark(o),
+            Self::Symbol(s) => mark(s),
+            Self::String(s) => mark(s),
+            Self::BigInt(b) => mark(b),
+            _ => {}
         }
     }}
 }
