@@ -219,7 +219,10 @@ impl FunctionCompiler {
 
         {
             let mut compiler = compiler.position_guard(body);
-            compiler.compile_statement_list(body.statement_list(), false, false);
+            let has_using = ByteCompiler::has_sync_using_declarations(body.statement_list());
+            compiler.compile_with_disposal_scope(has_using, false, |compiler| {
+                compiler.compile_statement_list(body.statement_list(), false, false);
+            });
         }
 
         compiler.params = parameters.clone();
