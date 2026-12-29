@@ -2204,17 +2204,19 @@ impl String {
             }
         };
 
-        let s = s.iter().collect::<Vec<_>>();
-
-        let result = match normalization {
-            Normalization::Nfc => normalizers.nfc.as_borrowed().normalize_utf16(&s),
-            Normalization::Nfd => normalizers.nfd.as_borrowed().normalize_utf16(&s),
-            Normalization::Nfkc => normalizers.nfkc.as_borrowed().normalize_utf16(&s),
-            Normalization::Nfkd => normalizers.nfkd.as_borrowed().normalize_utf16(&s),
-        };
+        // Unpaired surrogates are not changed by the normalization.
+        let result = s.map_valid_segments(|segment| {
+            match normalization {
+                Normalization::Nfc => normalizers.nfc.as_borrowed().normalize(&segment),
+                Normalization::Nfd => normalizers.nfd.as_borrowed().normalize(&segment),
+                Normalization::Nfkc => normalizers.nfkc.as_borrowed().normalize(&segment),
+                Normalization::Nfkd => normalizers.nfkd.as_borrowed().normalize(&segment),
+            }
+            .into_owned()
+        });
 
         // 7. Return ns.
-        Ok(js_string!(&result[..]).into())
+        Ok(result.into())
     }
 
     /// `String.prototype.search( regexp )`
