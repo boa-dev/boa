@@ -230,6 +230,26 @@ impl FormatOptions {
         self.fractional_second_digits
     }
 
+    /// The displayed fields of a time without an hour, which the field sets of ICU4X cannot express.
+    pub(super) fn hourless_time(&self) -> Option<HourlessTime> {
+        if self.has_date_defaults()
+            || self.era.is_some()
+            || self.time_zone_name.is_some()
+            || self.day_period.is_some()
+            || self.hour.is_some()
+        {
+            return None;
+        }
+
+        let fraction = self.fractional_second_digits.map(|_| "fractionalSecond");
+        let second = self.second.map(|_| "second");
+        let minute = self.minute.map(|_| "minute");
+        Some(HourlessTime {
+            first: minute.or(second).or(fraction)?,
+            last: fraction.or(second).or(minute)?,
+        })
+    }
+
     pub(super) fn set_date_defaults(&mut self) {
         self.year = Some(Year::Numeric);
         self.month = Some(Month::Numeric);
@@ -470,6 +490,13 @@ impl OptionType for Day {
             _ => Err(js_error!(RangeError: "unknown day option")),
         }
     }
+}
+
+/// The part types of the first and last field of a time that is displayed without the hour.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct HourlessTime {
+    pub(super) first: &'static str,
+    pub(super) last: &'static str,
 }
 
 #[derive(Debug, Clone, Copy)]
