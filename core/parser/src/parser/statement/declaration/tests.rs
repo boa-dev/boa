@@ -677,6 +677,42 @@ fn reexport_with_attributes() {
     );
 }
 
+/// Checks all valid forms of a namespace re-export name.
+#[test]
+fn namespace_reexport_names() {
+    let interner = &mut Interner::default();
+    let foo_js = interner.get_or_intern_static("./foo.js", utf16!("./foo.js"));
+    let namespace = interner.get_or_intern_static("ns", utf16!("ns"));
+    let quoted = interner.get_or_intern_static("quoted-name", utf16!("quoted-name"));
+
+    for (source, name) in [
+        (r#"export * as true from "./foo.js";"#, Sym::TRUE),
+        (r#"export * as false from "./foo.js";"#, Sym::FALSE),
+        (r#"export * as null from "./foo.js";"#, Sym::NULL),
+        (r#"export * as ns from "./foo.js";"#, namespace),
+        (r#"export * as default from "./foo.js";"#, Sym::DEFAULT),
+        (r#"export * as "quoted-name" from "./foo.js";"#, quoted),
+    ] {
+        check_module_parser(
+            source,
+            vec![ModuleItem::ExportDeclaration(Box::new(
+                ExportDeclaration::ReExport {
+                    kind: ReExportKind::Namespaced { name: Some(name) },
+                    specifier: ModuleSpecifier::new(foo_js),
+                    attributes: Box::default(),
+                },
+            ))],
+            interner,
+        );
+    }
+}
+
+#[test]
+fn namespace_reexport_invalid_name() {
+    check_invalid_module(r#"export * as 1 from "./foo.js";"#);
+    check_invalid_module(r#"export * as "\uD800" from "./foo.js";"#);
+}
+
 /// Checks import attributes with string literal key.
 #[test]
 fn import_with_string_literal_key() {
