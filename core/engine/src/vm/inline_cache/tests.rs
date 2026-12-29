@@ -2,7 +2,7 @@ use boa_gc::Gc;
 use boa_parser::Source;
 
 use crate::{
-    Context, JsObject, JsResult, JsValue,
+    Context, JsObject, JsResult, JsValue, TestAction,
     builtins::{OrdinaryObject, function::OrdinaryFunction},
     js_string,
     object::{
@@ -10,6 +10,7 @@ use crate::{
         shape::slot::SlotAttributes,
     },
     property::{Attribute, PropertyDescriptor, PropertyKey},
+    run_test_actions,
     vm::CodeBlock,
 };
 
@@ -464,4 +465,122 @@ fn test_megamorphic_inline_cache() -> JsResult<()> {
     assert!(code.ic[0].megamorphic.get());
 
     Ok(())
+}
+
+#[test]
+fn prototype_property_deleted_after_cached_load() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+                var p = { a: 1, x: 50 };
+                var o = Object.create(p);
+                function get(v) { return v.x; }
+                get(o);
+                delete p.a;
+            "#,
+        ),
+        // The cached slot index now points past the end of the prototype's storage.
+        TestAction::assert_eq("get(o)", 50),
+        TestAction::run("delete p.x"),
+        TestAction::assert_eq("get(o) === undefined", true),
+    ]);
+}
+
+#[test]
+fn prototype_property_redefined_after_cached_load() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+                var p = { x: 1 };
+                var o = Object.create(p);
+                function get(v) { return v.x; }
+                get(o);
+                Object.defineProperty(p, "x", { get() { return 2; }, configurable: true });
+            "#,
+        ),
+        TestAction::assert_eq("get(o)", 2),
+        TestAction::run(r#"Object.defineProperty(p, "x", { value: 3, configurable: true });"#),
+        TestAction::assert_eq("get(o)", 3),
+    ]);
+}
+
+/// `super.x = v` looks `x` up from the home object's prototype but stores to
+/// `this`. A store that wrote the found slot because `this` was its holder
+/// must not be replayed for another `this`.
+#[test]
+fn super_store_writes_found_slot_only_for_its_holder() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+                var p = { x: 1 };
+                var o = Object.create(p);
+                var home = { __proto__: o, m() { super.x = 5; } };
+                home.m.call(p);
+                p.x = 1;
+                home.m.call(p);
+                p.x = 1;
+                var q = {};
+                home.m.call(q);
+            "#,
+        ),
+        TestAction::assert_eq("p.x", 1),
+        TestAction::assert("Object.hasOwn(q, 'x')"),
+        TestAction::assert_eq("q.x", 5),
+        TestAction::run(
+            r#"
+                var own = { x: 1 };
+                var home2 = { __proto__: own, m() { super.x = 5; } };
+                home2.m.call(own);
+                own.x = 1;
+                home2.m.call(own);
+                own.x = 1;
+                var r = {};
+                home2.m.call(r);
+            "#,
+        ),
+        TestAction::assert_eq("own.x", 1),
+        TestAction::assert("Object.hasOwn(r, 'x')"),
+        TestAction::assert_eq("r.x", 5),
+    ]);
+}
+
+#[test]
+fn prototype_load_not_cached_for_unique_receiver() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+                function f() { return Math.toString; }
+                var g = new Function('return hasOwnProperty;');
+            "#,
+        ),
+        TestAction::assert("f() === Object.prototype.toString"),
+        TestAction::assert("f() === Object.prototype.toString"),
+        TestAction::run("Math.toString = 5;"),
+        TestAction::assert_eq("f()", 5),
+        TestAction::assert("g() === Object.prototype.hasOwnProperty"),
+        TestAction::assert("g() === Object.prototype.hasOwnProperty"),
+        TestAction::run("globalThis.hasOwnProperty = 6;"),
+        TestAction::assert_eq("g()", 6),
+    ]);
+}
+
+#[test]
+fn lookup_that_changes_layout_is_not_cached() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+                var o = { a: 1, get x() { delete this.x; return 'first'; }, b: 'b' };
+                function f(q) { return q.x; }
+            "#,
+        ),
+        TestAction::assert_eq("[f(o), f(o), f(o)].join()", js_string!("first,,")),
+        TestAction::run(
+            r#"
+                var p = { a: 1, get x() { delete p.a; return 'got'; }, b: 'b' };
+                var c = Object.create(p);
+                function g(q) { return q.x; }
+            "#,
+        ),
+        TestAction::assert_eq("[g(c), g(c), g(c)].join()", js_string!("got,got,got")),
+    ]);
 }

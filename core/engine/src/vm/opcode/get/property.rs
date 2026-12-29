@@ -4,7 +4,10 @@ use crate::{
     Context, JsExpect, JsResult, JsValue, js_string,
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::PropertyKey,
-    vm::opcode::{IndexOperand, Operation, RegisterOperand},
+    vm::{
+        inline_cache::Layout,
+        opcode::{IndexOperand, Operation, RegisterOperand},
+    },
 };
 
 fn get_by_name<const LENGTH: bool>(
@@ -59,6 +62,7 @@ fn get_by_name<const LENGTH: bool>(
         return Ok(());
     }
 
+    let before = Layout::of(object_borrowed.shape());
     drop(object_borrowed);
 
     let key: PropertyKey = ic.name.clone().into();
@@ -72,7 +76,7 @@ fn get_by_name<const LENGTH: bool>(
         let ic = &context.vm.frame().code_block.ic[usize::from(index)];
         let object_borrowed = object.borrow();
         let shape = object_borrowed.shape();
-        ic.set(shape, slot);
+        ic.set(shape, slot, before);
     }
 
     context.vm.set_register(dst.into(), result);
@@ -111,17 +115,17 @@ fn get_by_value<const PUSH_KEY: bool>(
                     context.vm.set_register(dst.into(), element);
                     return Ok(());
                 }
-            } else if let Some(string) = base.as_string() {
-                let value = string
-                    .code_unit_at(index.get() as usize)
-                    .map_or_else(JsValue::undefined, |char| {
-                        js_string!([char].as_slice()).into()
-                    });
-
+            } else if let Some(string) = base.as_string()
+                && let Some(char) = string.code_unit_at(index.get() as usize)
+            {
+                // Out-of-range indices fall through to the slow path,
+                // so that the prototype chain is checked.
                 if PUSH_KEY {
                     context.vm.set_register(key.into(), key_value.into());
                 }
-                context.vm.set_register(dst.into(), value);
+                context
+                    .vm
+                    .set_register(dst.into(), js_string!([char].as_slice()).into());
                 return Ok(());
             }
         }
@@ -170,7 +174,6 @@ impl GetLengthProperty {
 }
 
 impl Operation for GetLengthProperty {
-    const NAME: &'static str = "GetLengthProperty";
     const INSTRUCTION: &'static str = "INST - GetLengthProperty";
     const COST: u8 = 4;
 }
@@ -194,7 +197,6 @@ impl GetPropertyByName {
 }
 
 impl Operation for GetPropertyByName {
-    const NAME: &'static str = "GetPropertyByName";
     const INSTRUCTION: &'static str = "INST - GetPropertyByName";
     const COST: u8 = 4;
 }
@@ -224,7 +226,6 @@ impl GetPropertyByNameWithThis {
 }
 
 impl Operation for GetPropertyByNameWithThis {
-    const NAME: &'static str = "GetPropertyByNameWithThis";
     const INSTRUCTION: &'static str = "INST - GetPropertyByNameWithThis";
     const COST: u8 = 4;
 }
@@ -252,7 +253,6 @@ impl GetPropertyByValue {
 }
 
 impl Operation for GetPropertyByValue {
-    const NAME: &'static str = "GetPropertyByValue";
     const INSTRUCTION: &'static str = "INST - GetPropertyByValue";
     const COST: u8 = 4;
 }
@@ -280,7 +280,6 @@ impl GetPropertyByValuePush {
 }
 
 impl Operation for GetPropertyByValuePush {
-    const NAME: &'static str = "GetPropertyByValuePush";
     const INSTRUCTION: &'static str = "INST - GetPropertyByValuePush";
     const COST: u8 = 4;
 }

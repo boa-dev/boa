@@ -22,7 +22,7 @@ use crate::{
     js_string,
     realm::Realm,
     spanned_source_text::SourceText,
-    vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock},
+    vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock, restore_frame_depth_on_drop},
 };
 
 /// ECMAScript's [**Script Record**][spec].
@@ -43,6 +43,8 @@ impl std::fmt::Debug for Script {
     }
 }
 
+// TODO: address size differences on the AST
+#[allow(variant_size_differences)]
 #[derive(Trace, Debug, Finalize)]
 enum ScriptPhase {
     Ast(#[unsafe_ignore_trace] boa_ast::Script),
@@ -174,12 +176,9 @@ impl Script {
     ///
     /// [`JobExecutor::run_jobs`]: crate::job::JobExecutor::run_jobs
     pub fn evaluate(&self, context: &mut Context) -> JsResult<JsValue> {
-        self.prepare_run(context)?;
-        let record = context.run();
-
-        context.vm.pop_frame();
-
-        record.consume()
+        let mut context = restore_frame_depth_on_drop(context);
+        self.prepare_run(&mut context)?;
+        context.run().consume()
     }
 
     /// Evaluates this script and returns its result, periodically yielding to the executor
@@ -206,13 +205,9 @@ impl Script {
         context: &mut Context,
         budget: u32,
     ) -> JsResult<JsValue> {
-        self.prepare_run(context)?;
-
-        let record = context.run_async_with_budget(budget).await;
-
-        context.vm.pop_frame();
-
-        record.consume()
+        let mut context = restore_frame_depth_on_drop(context);
+        self.prepare_run(&mut context)?;
+        context.run_async_with_budget(budget).await.consume()
     }
 
     fn prepare_run(&self, context: &mut Context) -> JsResult<()> {
@@ -234,13 +229,7 @@ impl Script {
 
         self.realm().resize_global_env();
 
-        context
-            .global_declaration_instantiation(&codeblock)
-            .inspect_err(|_| {
-                context.vm.pop_frame();
-            })?;
-
-        Ok(())
+        context.global_declaration_instantiation(&codeblock)
     }
 
     pub(super) fn path(&self) -> Option<&Path> {
