@@ -1267,7 +1267,7 @@ impl Drop for RecursionLimiter {
 
 thread_local! {
     /// The map of pointers to `JsObject` that have been visited during the current `Debug::fmt` graph,
-    /// and the current state of their RecursionLimiter (dropped or live -- see `RecursionValueState`)
+    /// and the current state of their `RecursionLimiter` (dropped or live -- see `RecursionValueState`)
     static SEEN: RefCell<HashMap<usize, RecursionValueState>> = RefCell::new(HashMap::new());
 }
 
