@@ -14,7 +14,7 @@ use crate::{
     Error,
     lexer::{Error as LexError, InputElement, TokenKind},
     parser::{
-        AllowAwait, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser,
+        AllowAwait, AllowYield, Cursor, ParseResult, TokenParser,
         expression::{BindingIdentifier, Initializer},
         statement::{ArrayBindingPattern, ObjectBindingPattern, StatementList},
     },
@@ -61,6 +61,16 @@ impl FormalParameters {
             allow_await: allow_await.into(),
         }
     }
+}
+
+/// Checks whether an initializer follows; the end of input means there is none.
+fn has_initializer<R: ReadChar>(
+    cursor: &mut Cursor<R>,
+    interner: &mut Interner,
+) -> ParseResult<bool> {
+    Ok(cursor
+        .peek(0, interner)?
+        .is_some_and(|tok| tok.kind() == &TokenKind::Punctuator(Punctuator::Assign)))
 }
 
 impl<R> TokenParser<R> for FormalParameters
@@ -350,58 +360,50 @@ where
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
         if let Some(t) = cursor.peek(0, interner)? {
-            let declaration =
-                match *t.kind() {
-                    TokenKind::Punctuator(Punctuator::OpenBlock) => {
-                        let bindings =
-                            ObjectBindingPattern::new(self.allow_yield, self.allow_await)
-                                .parse(cursor, interner)?;
-                        let init = if cursor.peek(0, interner)?.is_some_and(|tok| {
-                            tok.kind() == &TokenKind::Punctuator(Punctuator::Assign)
-                        }) {
-                            Some(
-                                Initializer::new(true, self.allow_yield, self.allow_await)
-                                    .parse(cursor, interner)?,
-                            )
-                        } else {
-                            None
-                        };
+            let declaration = match *t.kind() {
+                TokenKind::Punctuator(Punctuator::OpenBlock) => {
+                    let bindings = ObjectBindingPattern::new(self.allow_yield, self.allow_await)
+                        .parse(cursor, interner)?;
+                    let init = if has_initializer(cursor, interner)? {
+                        Some(
+                            Initializer::new(true, self.allow_yield, self.allow_await)
+                                .parse(cursor, interner)?,
+                        )
+                    } else {
+                        None
+                    };
 
-                        Variable::from_pattern(bindings.into(), init)
-                    }
-                    TokenKind::Punctuator(Punctuator::OpenBracket) => {
-                        let bindings = ArrayBindingPattern::new(self.allow_yield, self.allow_await)
-                            .parse(cursor, interner)?;
-                        let init = if cursor.peek(0, interner)?.is_some_and(|tok| {
-                            tok.kind() == &TokenKind::Punctuator(Punctuator::Assign)
-                        }) {
-                            Some(
-                                Initializer::new(true, self.allow_yield, self.allow_await)
-                                    .parse(cursor, interner)?,
-                            )
-                        } else {
-                            None
-                        };
+                    Variable::from_pattern(bindings.into(), init)
+                }
+                TokenKind::Punctuator(Punctuator::OpenBracket) => {
+                    let bindings = ArrayBindingPattern::new(self.allow_yield, self.allow_await)
+                        .parse(cursor, interner)?;
+                    let init = if has_initializer(cursor, interner)? {
+                        Some(
+                            Initializer::new(true, self.allow_yield, self.allow_await)
+                                .parse(cursor, interner)?,
+                        )
+                    } else {
+                        None
+                    };
 
-                        Variable::from_pattern(bindings.into(), init)
-                    }
-                    _ => {
-                        let ident = BindingIdentifier::new(self.allow_yield, self.allow_await)
-                            .parse(cursor, interner)?;
-                        let init = if cursor.peek(0, interner)?.is_some_and(|tok| {
-                            tok.kind() == &TokenKind::Punctuator(Punctuator::Assign)
-                        }) {
-                            Some(
-                                Initializer::new(true, self.allow_yield, self.allow_await)
-                                    .parse(cursor, interner)?,
-                            )
-                        } else {
-                            None
-                        };
+                    Variable::from_pattern(bindings.into(), init)
+                }
+                _ => {
+                    let ident = BindingIdentifier::new(self.allow_yield, self.allow_await)
+                        .parse(cursor, interner)?;
+                    let init = if has_initializer(cursor, interner)? {
+                        Some(
+                            Initializer::new(true, self.allow_yield, self.allow_await)
+                                .parse(cursor, interner)?,
+                        )
+                    } else {
+                        None
+                    };
 
-                        Variable::from_identifier(ident, init)
-                    }
-                };
+                    Variable::from_identifier(ident, init)
+                }
+            };
             Ok(Self::Output::new(declaration, false))
         } else {
             Ok(Self::Output::new(
@@ -509,6 +511,14 @@ where
         }
 
         let end = if self.parse_full_input {
+            // The statement list stops at an unmatched `}`, which a full input must not contain.
+            if let Some(token) = cursor.peek(0, interner)? {
+                return Err(Error::unexpected(
+                    token.to_string(interner),
+                    token.span(),
+                    "expected end of input",
+                ));
+            }
             end.unwrap_or(start)
         } else {
             cursor

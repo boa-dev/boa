@@ -247,9 +247,7 @@ impl<'a, R: ReadChar> Parser<'a, R> {
     ) -> ParseResult<FunctionBody> {
         let mut parser = FunctionStatementList::new(allow_yield, allow_await, "function body");
         parser.parse_full_input(true);
-        let body = parser.parse(&mut self.cursor, interner)?;
-        self.expect_end_of_input(interner)?;
-        Ok(body)
+        parser.parse(&mut self.cursor, interner)
     }
 
     /// Parses the full input as an [ECMAScript `FormalParameterList`][spec] into the boa AST representation.
