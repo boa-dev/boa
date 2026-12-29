@@ -25,7 +25,6 @@ impl StoreNewArray {
 }
 
 impl Operation for StoreNewArray {
-    const NAME: &'static str = "StoreNewArray";
     const INSTRUCTION: &'static str = "INST - StoreNewArray";
     const COST: u8 = 3;
 }
@@ -73,7 +72,6 @@ impl PushValueToArray {
 }
 
 impl Operation for PushValueToArray {
-    const NAME: &'static str = "PushValueToArray";
     const INSTRUCTION: &'static str = "INST - PushValueToArray";
     const COST: u8 = 3;
 }
@@ -103,7 +101,6 @@ impl PushElisionToArray {
 }
 
 impl Operation for PushElisionToArray {
-    const NAME: &'static str = "PushElisionToArray";
     const INSTRUCTION: &'static str = "INST - PushElisionToArray";
     const COST: u8 = 3;
 }
@@ -119,6 +116,7 @@ impl PushIteratorToArray {
     #[inline(always)]
     pub(crate) fn operation(array: RegisterOperand, context: &mut Context) -> JsResult<()> {
         let array = context.vm.get_register(array.into()).clone();
+        let array = array.as_object().js_expect("should always be an object")?;
         let mut iterator = context
             .vm
             .frame_mut()
@@ -126,14 +124,15 @@ impl PushIteratorToArray {
             .pop()
             .js_expect("iterator stack should have at least an iterator")?;
         while let Some(next) = iterator.step_value(context)? {
-            Array::push(&array, &[next], context)?;
+            // Spec: ArrayAccumulation uses CreateDataPropertyOrThrow, not [[Set]].
+            let len = array.length_of_array_like(context)?;
+            array.create_data_property_or_throw(len, next, context)?;
         }
         Ok(())
     }
 }
 
 impl Operation for PushIteratorToArray {
-    const NAME: &'static str = "PushIteratorToArray";
     const INSTRUCTION: &'static str = "INST - PushIteratorToArray";
     const COST: u8 = 8;
 }

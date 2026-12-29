@@ -1,7 +1,7 @@
 use super::{BindingAccessOpcode, ByteCompiler, Literal, Register, ToJsString};
 use crate::{
     js_string,
-    vm::{CodeBlock, CodeBlockFlags, opcode::BindingOpcode},
+    vm::{CodeBlock, CodeBlockFlags, bytecode::BindingOpcode},
 };
 use boa_ast::{
     Expression,
@@ -130,7 +130,11 @@ impl ByteCompiler<'_> {
 
             {
                 let mut compiler = compiler.position_guard(expr);
-                compiler.compile_statement_list(expr.body().statement_list(), false, false);
+                let has_using =
+                    ByteCompiler::has_sync_using_declarations(expr.body().statement_list());
+                compiler.compile_with_disposal_scope(has_using, false, |compiler| {
+                    compiler.compile_statement_list(expr.body().statement_list(), false, false);
+                });
             }
 
             compiler.bytecode.emit_store_undefined(value.variable());
@@ -340,6 +344,13 @@ impl ByteCompiler<'_> {
                     ClassElementName::PrivateName(name) => {
                         let index = self.get_or_insert_private_name(*name);
                         let method = self.method(m.into());
+                        let home_register = if m.is_static() {
+                            &class_register
+                        } else {
+                            &proto_register
+                        };
+                        self.bytecode
+                            .emit_set_home_object(method.variable(), home_register.variable());
                         match (m.is_static(), m.kind()) {
                             (true, MethodDefinitionKind::Get) => {
                                 self.bytecode.emit_set_private_getter(
@@ -445,6 +456,8 @@ impl ByteCompiler<'_> {
 
                     let dst = self.register_allocator.alloc();
                     self.emit_get_function(&dst, index);
+                    self.bytecode
+                        .emit_set_home_object(dst.variable(), proto_register.variable());
                     self.bytecode.emit_push_class_field(
                         class_register.variable(),
                         name.variable(),
@@ -490,6 +503,8 @@ impl ByteCompiler<'_> {
                     let index = self.push_function_to_constants(code);
                     let dst = self.register_allocator.alloc();
                     self.emit_get_function(&dst, index);
+                    self.bytecode
+                        .emit_set_home_object(dst.variable(), proto_register.variable());
                     self.bytecode.emit_push_class_field_private(
                         class_register.variable(),
                         dst.variable(),
@@ -622,11 +637,16 @@ impl ByteCompiler<'_> {
 
                     {
                         let mut compiler = compiler.position_guard(block.statements());
-                        compiler.compile_statement_list(
+                        let has_using = ByteCompiler::has_sync_using_declarations(
                             block.statements().statement_list(),
-                            false,
-                            false,
                         );
+                        compiler.compile_with_disposal_scope(has_using, false, |compiler| {
+                            compiler.compile_statement_list(
+                                block.statements().statement_list(),
+                                false,
+                                false,
+                            );
+                        });
                     }
 
                     let code = Gc::new(compiler.finish());

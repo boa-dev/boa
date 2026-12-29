@@ -8,7 +8,8 @@ use boa_engine::interop::JsClass;
 use boa_engine::object::builtins::TypedJsFunction;
 use boa_engine::value::{Convert, TryFromJs};
 use boa_engine::{
-    Context, Finalize, JsData, JsObject, JsResult, JsString, JsValue, Trace, boa_class, js_error,
+    Context, Finalize, JsData, JsObject, JsResult, JsStr, JsString, JsValue, Trace, boa_class,
+    js_error,
 };
 use http::header::HeaderMap as HttpHeaderMap;
 use http::{HeaderName, HeaderValue};
@@ -41,9 +42,16 @@ fn normalize_header_value(value: &str) -> &str {
 /// If the value is not a valid header value, an error is returned.
 #[inline]
 fn to_header_value(value: impl AsRef<str>) -> JsResult<HeaderValue> {
-    normalize_header_value(value.as_ref())
-        .parse()
-        .map_err(|_| js_error!(TypeError: "Invalid header value."))
+    let bytes = normalize_header_value(value.as_ref())
+        .chars()
+        .map(|ch| u8::try_from(u32::from(ch)))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| js_error!(TypeError: "Header value contains a character above 0xFF."))?;
+    HeaderValue::from_bytes(&bytes).map_err(|_| js_error!(TypeError: "Invalid header value."))
+}
+
+pub(super) fn header_value_to_js_string(value: &HeaderValue) -> JsString {
+    JsString::from(JsStr::latin1(value.as_bytes()))
 }
 
 /// A JavaScript wrapper for the `Headers` object.
@@ -90,20 +98,20 @@ impl JsHeaders {
         let mut pairs = Vec::new();
         for name in names {
             let values = headers.get_all(name);
+            let key = JsString::from(name.as_str());
             if name == http::header::SET_COOKIE {
                 for value in values {
-                    pairs.push((
-                        JsString::from(name.as_str()),
-                        JsString::from(value.to_str().unwrap_or("")),
-                    ));
+                    pairs.push((key.clone(), header_value_to_js_string(value)));
                 }
             } else {
-                let value = values
-                    .iter()
-                    .map(|value| value.to_str().unwrap_or(""))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                pairs.push((JsString::from(name.as_str()), JsString::from(value)));
+                let mut combined = Vec::new();
+                for (index, value) in values.iter().enumerate() {
+                    if index != 0 {
+                        combined.extend_from_slice(b", ");
+                    }
+                    combined.extend_from_slice(value.as_bytes());
+                }
+                pairs.push((key, JsString::from(JsStr::latin1(&combined))));
             }
         }
         pairs
@@ -167,7 +175,7 @@ impl JsHeaders {
     /// or adds the header if it does not already exist.
     ///
     /// # Errors
-    /// If the key or value is not valid ASCII, an error is returned.
+    /// If the key or value is not a valid HTTP header byte string, an error is returned.
     pub fn append(&mut self, key: Convert<String>, value: Convert<String>) -> JsResult<()> {
         let key = to_header_name(key.as_ref())?;
         let value = to_header_value(value.as_ref())?;
@@ -236,13 +244,18 @@ impl JsHeaders {
             .borrow()
             .get_all(name.clone())
             .into_iter()
-            .map(|v| v.to_str().unwrap_or(""))
+            .map(|v| {
+                v.as_bytes()
+                    .iter()
+                    .map(|&byte| char::from(byte))
+                    .collect::<String>()
+            })
             .fold(None, |mut acc, v| {
                 let str = acc.get_or_insert_with(String::new);
                 if !str.is_empty() {
                     str.push_str(", ");
                 }
-                str.push_str(v);
+                str.push_str(&v);
                 acc
             });
 
@@ -255,7 +268,7 @@ impl JsHeaders {
             .borrow()
             .get_all("Set-Cookie")
             .into_iter()
-            .map(|v| JsString::from(v.to_str().unwrap_or("")))
+            .map(header_value_to_js_string)
             .collect()
     }
 
