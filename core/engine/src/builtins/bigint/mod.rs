@@ -275,18 +275,14 @@ impl BigInt {
         args: &[JsValue],
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        let (modulo, bits) = Self::calculate_as_uint_n(args, context)?;
+        // 1. Set bits to ? ToIndex(bits).
+        let bits = args.get_or_undefined(0).to_index(context)?;
+        // 2. Set bigint to ? ToBigInt(bigint).
+        let bigint = args.get_or_undefined(1).to_bigint(context)?;
 
-        if bits > 0
-            && modulo >= JsBigInt::pow(&JsBigInt::new(2), &JsBigInt::new(i64::from(bits) - 1))?
-        {
-            Ok(JsValue::new(JsBigInt::sub(
-                &modulo,
-                &JsBigInt::pow(&JsBigInt::new(2), &JsBigInt::new(i64::from(bits)))?,
-            )))
-        } else {
-            Ok(JsValue::new(modulo))
-        }
+        // 3. Let mod be ℝ(bigint) modulo 2^bits.
+        // 4. If mod ≥ 2^(bits - 1), return ℤ(mod - 2^bits); otherwise, return ℤ(mod).
+        Ok(JsValue::new(bigint.as_int_n(bits)))
     }
 
     /// `BigInt.asUintN()`
@@ -301,31 +297,12 @@ impl BigInt {
         args: &[JsValue],
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        let (modulo, _) = Self::calculate_as_uint_n(args, context)?;
+        // 1. Set bits to ? ToIndex(bits).
+        let bits = args.get_or_undefined(0).to_index(context)?;
+        // 2. Set bigint to ? ToBigInt(bigint).
+        let bigint = args.get_or_undefined(1).to_bigint(context)?;
 
-        Ok(JsValue::new(modulo))
-    }
-
-    /// Helper function to wrap the value of a `BigInt` to an unsigned integer.
-    ///
-    /// This function expects the same arguments as `as_uint_n` and wraps the value of a `BigInt`.
-    /// Additionally to the wrapped unsigned value it returns the converted `bits` argument, so it
-    /// can be reused from the `as_int_n` method.
-    fn calculate_as_uint_n(args: &[JsValue], context: &mut Context) -> JsResult<(JsBigInt, u32)> {
-        let bits_arg = args.get_or_undefined(0);
-        let bigint_arg = args.get_or_undefined(1);
-
-        let bits = bits_arg.to_index(context)?;
-        let bits = u32::try_from(bits).unwrap_or(u32::MAX);
-
-        let bigint = bigint_arg.to_bigint(context)?;
-
-        Ok((
-            JsBigInt::mod_floor(
-                &bigint,
-                &JsBigInt::pow(&JsBigInt::new(2), &JsBigInt::new(i64::from(bits)))?,
-            ),
-            bits,
-        ))
+        // 3. Return ℤ(ℝ(bigint) modulo 2^bits).
+        Ok(JsValue::new(bigint.as_uint_n(bits)?))
     }
 }

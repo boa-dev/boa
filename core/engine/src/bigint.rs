@@ -2,7 +2,7 @@
 
 use crate::{JsData, JsResult, JsString, builtins::Number, error::JsNativeError};
 use boa_gc::{Finalize, Trace};
-use num_bigint::Sign;
+use num_bigint::{BigUint, Sign};
 use num_integer::Integer;
 use num_traits::{FromPrimitive, One, ToPrimitive, Zero, pow::Pow};
 use std::{
@@ -32,6 +32,9 @@ pub struct JsBigInt {
 }
 
 impl JsBigInt {
+    /// Maximum size of a `BigInt` in bits.
+    const MAX_BITS: u64 = 1_000_000_000;
+
     /// Create a new [`JsBigInt`].
     #[must_use]
     pub fn new<T: Into<Self>>(value: T) -> Self {
@@ -205,7 +208,7 @@ impl JsBigInt {
         .floor()
             + 1f64;
 
-        if num_bits > 1_000_000_000f64 {
+        if num_bits > Self::MAX_BITS as f64 {
             return Err(JsNativeError::range()
                 .with_message("Maximum BigInt size exceeded")
                 .into());
@@ -280,6 +283,105 @@ impl JsBigInt {
     #[must_use]
     pub fn mod_floor(x: &Self, y: &Self) -> Self {
         Self::new(x.inner.mod_floor(&y.inner))
+    }
+
+    /// Wraps this `BigInt` to a signed integer in `[-2^(bits - 1), 2^(bits - 1) - 1]`.
+    ///
+    /// Implements the core math of `BigInt.asIntN ( bits, bigint )`:
+    /// <https://tc39.es/ecma262/#sec-bigint.asintn>
+    #[must_use]
+    pub(crate) fn as_int_n(&self, bits: u64) -> Self {
+        if bits == 0 || self.is_zero() {
+            return Self::zero();
+        }
+
+        let mag = self.inner.magnitude();
+        match self.inner.sign() {
+            Sign::NoSign => Self::zero(),
+            Sign::Plus => {
+                // Fits in [0, 2^(bits - 1) - 1] iff mag.bits() < bits.
+                if mag.bits() < bits {
+                    return self.clone();
+                }
+
+                // Truncation is needed; bits <= mag.bits(), so the result cannot overflow.
+                if mag.bit(bits - 1) {
+                    Self::from(RawBigInt::from_biguint(
+                        Sign::Minus,
+                        twos_complement_low_bits(mag, bits),
+                    ))
+                } else {
+                    Self::from(RawBigInt::from_biguint(Sign::Plus, low_bits(mag, bits)))
+                }
+            }
+            Sign::Minus => {
+                let tz = mag.trailing_zeros().unwrap_or(0);
+                // Fits in [-2^(bits - 1), -1] iff |x| <= 2^(bits - 1).
+                if mag.bits() < bits || (mag.bits() == bits && tz == bits - 1) {
+                    return self.clone();
+                }
+
+                // Divisible by 2^bits => modulo is 0.
+                if tz >= bits {
+                    return Self::zero();
+                }
+
+                // Let rem = |x| mod 2^bits (0 < rem < 2^bits).
+                // If rem > 2^(bits - 1), result is +(2^bits - rem); otherwise -rem.
+                if mag.bit(bits - 1) && tz < bits - 1 {
+                    Self::from(RawBigInt::from_biguint(
+                        Sign::Plus,
+                        twos_complement_low_bits(mag, bits),
+                    ))
+                } else {
+                    Self::from(RawBigInt::from_biguint(Sign::Minus, low_bits(mag, bits)))
+                }
+            }
+        }
+    }
+
+    /// Wraps this `BigInt` to an unsigned integer in `[0, 2^bits - 1]`.
+    ///
+    /// Implements the core math of `BigInt.asUintN ( bits, bigint )`:
+    /// <https://tc39.es/ecma262/#sec-bigint.asuintn>
+    pub(crate) fn as_uint_n(&self, bits: u64) -> JsResult<Self> {
+        if bits == 0 || self.is_zero() {
+            return Ok(Self::zero());
+        }
+
+        let mag = self.inner.magnitude();
+        match self.inner.sign() {
+            Sign::NoSign => Ok(Self::zero()),
+            Sign::Plus => {
+                // Fits in [0, 2^bits - 1] iff mag.bits() <= bits.
+                if mag.bits() <= bits {
+                    return Ok(self.clone());
+                }
+
+                Ok(Self::from(RawBigInt::from_biguint(
+                    Sign::Plus,
+                    low_bits(mag, bits),
+                )))
+            }
+            Sign::Minus => {
+                // Divisible by 2^bits => modulo is 0.
+                if mag.trailing_zeros().is_none_or(|tz| tz >= bits) {
+                    return Ok(Self::zero());
+                }
+
+                // Result is 2^bits - (|x| mod 2^bits), which requires up to `bits` bits.
+                if bits > Self::MAX_BITS {
+                    return Err(JsNativeError::range()
+                        .with_message("Maximum BigInt size exceeded")
+                        .into());
+                }
+
+                Ok(Self::from(RawBigInt::from_biguint(
+                    Sign::Plus,
+                    twos_complement_low_bits(mag, bits),
+                )))
+            }
+        }
     }
 
     /// Performs the `+` operation.
@@ -578,4 +680,57 @@ impl PartialEq<JsBigInt> for f64 {
         self.fract().is_zero()
             && RawBigInt::from_f64(*self).is_some_and(|bigint| other.inner.as_ref() == &bigint)
     }
+}
+
+/// Returns `mag mod 2^bits` by extracting the lowest `bits` bits of `mag`.
+fn low_bits(mag: &BigUint, bits: u64) -> BigUint {
+    if bits == 0 {
+        return BigUint::ZERO;
+    }
+    if mag.bits() <= bits {
+        return mag.clone();
+    }
+
+    let full_digits = (bits / 32) as usize;
+    let rem_bits = (bits % 32) as u32;
+    let digit_count = full_digits + usize::from(rem_bits > 0);
+
+    let mut digits: Vec<u32> = mag.iter_u32_digits().take(digit_count).collect();
+    if rem_bits > 0
+        && let Some(last) = digits.get_mut(full_digits)
+    {
+        *last &= (1u32 << rem_bits) - 1;
+    }
+
+    BigUint::new(digits)
+}
+
+/// Returns `2^bits - (mag mod 2^bits)` using two's complement on the lowest `bits` bits of `mag`.
+///
+/// Caller must ensure `bits > 0`, `mag` is not divisible by `2^bits`, and `bits` is within
+/// allocation bounds.
+fn twos_complement_low_bits(mag: &BigUint, bits: u64) -> BigUint {
+    let full_digits = (bits / 32) as usize;
+    let rem_bits = (bits % 32) as u32;
+    let total_digits = full_digits + usize::from(rem_bits > 0);
+
+    let mut out = Vec::with_capacity(total_digits);
+    let mut digits = mag.iter_u32_digits();
+    let mut carry = 1u64;
+
+    for _ in 0..full_digits {
+        let digit = digits.next().unwrap_or(0);
+        let sum = u64::from(!digit) + carry;
+        out.push(sum as u32);
+        carry = sum >> 32;
+    }
+
+    if rem_bits > 0 {
+        let mask = (1u32 << rem_bits) - 1;
+        let digit = digits.next().unwrap_or(0) & mask;
+        let sum = u64::from(!digit & mask) + carry;
+        out.push((sum as u32) & mask);
+    }
+
+    BigUint::new(out)
 }
