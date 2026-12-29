@@ -37,10 +37,11 @@ impl ByteCompiler<'_> {
                 //   Inc(dst, local); Move(local, dst) → 2 ops
                 //
                 // Post-increment (i++):
-                //   Move(dst, local); Inc(local, local) → 2 ops
+                //   Move(dst, local); Inc(local, dst) → 2 ops
                 //
-                // Inc(local, local) works because Inc writes new to dst AFTER old to src,
-                // so when dst==src the new value wins.
+                // Inc/Dec leave the numeric old value in their source register and
+                // write the new value to their destination register. When the result
+                // is discarded, both operands can use the local register.
                 //
                 // Skip for const bindings — they must fall through to emit ThrowMutateImmutable.
                 if is_lexical
@@ -48,7 +49,7 @@ impl ByteCompiler<'_> {
                         .lexical_scope
                         .set_mutable_binding(name.clone())
                         .is_ok()
-                    && let BindingKind::Local(Some(local_reg)) = &index
+                    && let Some(BindingKind::Local(local_reg)) = &index
                 {
                     let local_op = (*local_reg).into();
 
@@ -63,13 +64,13 @@ impl ByteCompiler<'_> {
                     }
 
                     if post {
-                        // Save old value to dst (post-increment returns old value).
+                        // Postfix updates return ToNumeric(oldValue), not the original value.
+                        // See https://github.com/boa-dev/boa/pull/1913.
                         compiler.bytecode.emit_move(dst.variable(), local_op);
-                        // Increment in-place.
                         if increment {
-                            compiler.bytecode.emit_inc(local_op, local_op);
+                            compiler.bytecode.emit_inc(local_op, dst.variable());
                         } else {
-                            compiler.bytecode.emit_dec(local_op, local_op);
+                            compiler.bytecode.emit_dec(local_op, dst.variable());
                         }
                     } else {
                         if increment {
@@ -84,11 +85,15 @@ impl ByteCompiler<'_> {
                 }
 
                 if is_lexical {
-                    compiler.emit_binding_access(BindingAccessOpcode::GetName, &index, dst);
+                    compiler.emit_binding_access_opt(
+                        BindingAccessOpcode::GetName,
+                        index.as_ref(),
+                        dst,
+                    );
                 } else {
-                    compiler.emit_binding_access(
+                    compiler.emit_binding_access_opt(
                         BindingAccessOpcode::GetNameAndLocator,
-                        &index,
+                        index.as_ref(),
                         dst,
                     );
                 }
@@ -106,9 +111,9 @@ impl ByteCompiler<'_> {
                             // Resolve without initializing. `insert_binding` would allocate a
                             // register for an uninitialized local and leave the TDZ.
                             let index = compiler.get_binding(&binding);
-                            compiler.emit_binding_access(
+                            compiler.emit_binding_access_opt(
                                 BindingAccessOpcode::SetName,
-                                &index,
+                                index.as_ref(),
                                 &value,
                             );
                         }
@@ -119,9 +124,9 @@ impl ByteCompiler<'_> {
                         Err(BindingLocatorError::Silent) => {}
                     }
                 } else {
-                    compiler.emit_binding_access(
+                    compiler.emit_binding_access_opt(
                         BindingAccessOpcode::SetNameByLocator,
-                        &index,
+                        index.as_ref(),
                         &value,
                     );
                 }
