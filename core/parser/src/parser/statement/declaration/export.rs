@@ -60,21 +60,7 @@ where
                 let (kind, specifier) = match next.kind() {
                     TokenKind::IdentifierName((Sym::AS, _)) => {
                         cursor.advance(interner);
-                        let tok = cursor.next(interner).or_abrupt()?;
-
-                        let alias = match tok.kind() {
-                            TokenKind::StringLiteral((export_name, _))
-                            | TokenKind::IdentifierName((export_name, _)) => *export_name,
-                            TokenKind::Keyword((kw, _)) => kw.to_sym(),
-                            _ => {
-                                return Err(Error::expected(
-                                    ["identifier name".to_owned(), "string literal".to_owned()],
-                                    tok.to_string(interner),
-                                    tok.span(),
-                                    "export declaration",
-                                ));
-                            }
-                        };
+                        let (alias, _) = ModuleExportName.parse(cursor, interner)?;
 
                         let specifier =
                             FromClause::new("export declaration").parse(cursor, interner)?;
