@@ -28,6 +28,19 @@ const EMPTY_LINEAR_SPAN: LinearSpan =
 const PSEUDO_LINEAR_POS: LinearPosition = LinearPosition::new(0);
 
 #[track_caller]
+fn check_valid_script(js: &str) {
+    assert!(
+        Parser::new(Source::from_bytes(js))
+            .parse_script(
+                &boa_ast::scope::Scope::new_global(),
+                &mut Interner::default()
+            )
+            .is_ok(),
+        "expected script to parse successfully:\n{js}"
+    );
+}
+
+#[track_caller]
 fn check_valid_module(js: &str) {
     assert!(
         Parser::new(Source::from_bytes(js))
@@ -1435,4 +1448,40 @@ fn export_default_async_arrow_await_and_multi_param() {
         ))],
         interner,
     );
+}
+
+#[test]
+fn destructuring_binding_pattern_commas_valid() {
+    check_valid_script("let { a, b } = o;");
+    check_valid_script("let { a, } = o;");
+    check_valid_script("let { a, b, } = o;");
+    check_valid_script("let { a, ...b } = o;");
+    check_valid_script("let { a: x = 1, b: [y, , z = 2] = [], ...rest } = o;");
+    check_valid_script("let { a: { c, d, }, } = o;");
+    check_valid_script("let [a, b] = arr;");
+    check_valid_script("let [a,] = arr;");
+    check_valid_script("let [,] = arr;");
+    check_valid_script("let [, a, , b, ...rest] = arr;");
+    check_valid_script("let [a = 1, [b, ...c], { d = 2, },] = arr;");
+    check_valid_script("function f({ a, b, }, [c, , ...d]) {}");
+    check_valid_script("try {} catch ({ a, b = 1 }) {}");
+    check_valid_script("for (const [a, , b] of arr) {}");
+}
+
+#[test]
+fn destructuring_binding_pattern_missing_commas_invalid() {
+    check_invalid_script("let { a b } = o;");
+    check_invalid_script("let { a ...b } = o;");
+    check_invalid_script("let { a: x b: y } = o;");
+    check_invalid_script("let { a = 1 b = 2 } = o;");
+    check_invalid_script("let { a: { c d } } = o;");
+    check_invalid_script("let [a b] = arr;");
+    check_invalid_script("let [a ...b] = arr;");
+    check_invalid_script("let [a = 1 b = 2] = arr;");
+    check_invalid_script("let [[a] [b]] = arr;");
+    check_invalid_script("let [{ a } { b }] = arr;");
+    check_invalid_script("function f({ a b }) {}");
+    check_invalid_script("function g([a b]) {}");
+    check_invalid_script("try {} catch ({ a b }) {}");
+    check_invalid_script("for (const [a b] of arr) {}");
 }

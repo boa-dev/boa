@@ -144,6 +144,11 @@ fn operations() {
         TestAction::assert_eq("1000n << (-1000000000000000n)", JsBigInt::zero()),
         TestAction::assert_eq("(-1000n) << (-1000000000000000n)", JsBigInt::from(-1)),
         TestAction::assert_eq("0n << (-1000000000000000n)", JsBigInt::zero()),
+        // Zero remains zero even when the shift amount exceeds the i32 range.
+        TestAction::assert_eq("0n << 2147483647n", JsBigInt::zero()),
+        TestAction::assert_eq("0n << 2147483648n", JsBigInt::zero()),
+        TestAction::assert_eq("0n >> (-2147483648n)", JsBigInt::zero()),
+        TestAction::assert_eq("0n >> (-2147483649n)", JsBigInt::zero()),
     ]);
 }
 
