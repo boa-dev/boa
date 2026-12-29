@@ -22,7 +22,9 @@
     clippy::cognitive_complexity,
     clippy::let_unit_value,
     clippy::redundant_pub_crate,
-    clippy::struct_field_names
+    clippy::struct_field_names,
+    // TODO: address size differences on AST
+    variant_size_differences
 )]
 
 pub mod error;
