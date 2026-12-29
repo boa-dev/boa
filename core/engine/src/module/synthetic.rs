@@ -4,7 +4,7 @@ use rustc_hash::FxHashSet;
 
 use super::{BindingName, ResolveExportError, ResolvedBinding};
 use crate::{
-    Context, JsExpect, JsNativeError, JsResult, JsString, JsValue, Module, SpannedSourceText,
+    Context, JsExpect, JsNativeError, JsString, Module, RawResult, RawValue, SpannedSourceText,
     builtins::promise::ResolvingFunctions,
     bytecompiler::ByteCompiler,
     class::{Class, ClassBuilder},
@@ -15,13 +15,13 @@ use crate::{
 };
 
 trait TraceableCallback: Trace {
-    fn call(&self, module: &SyntheticModule, context: &mut Context) -> JsResult<()>;
+    fn call(&self, module: &SyntheticModule, context: &mut Context) -> RawResult<()>;
 }
 
 #[derive(Trace, Finalize)]
 struct Callback<F, T>
 where
-    F: Fn(&SyntheticModule, &T, &mut Context) -> JsResult<()>,
+    F: Fn(&SyntheticModule, &T, &mut Context) -> RawResult<()>,
     T: Trace,
 {
     // SAFETY: `SyntheticModuleInitializer`'s safe API ensures only `Copy` closures are stored; its unsafe API,
@@ -34,10 +34,10 @@ where
 
 impl<F, T> TraceableCallback for Callback<F, T>
 where
-    F: Fn(&SyntheticModule, &T, &mut Context) -> JsResult<()>,
+    F: Fn(&SyntheticModule, &T, &mut Context) -> RawResult<()>,
     T: Trace,
 {
-    fn call(&self, module: &SyntheticModule, context: &mut Context) -> JsResult<()> {
+    fn call(&self, module: &SyntheticModule, context: &mut Context) -> RawResult<()> {
         (self.f)(module, &self.captures, context)
     }
 }
@@ -67,7 +67,7 @@ impl SyntheticModuleInitializer {
     /// Creates a `SyntheticModuleInitializer` from a [`Copy`] closure.
     pub fn from_copy_closure<F>(closure: F) -> Self
     where
-        F: Fn(&SyntheticModule, &mut Context) -> JsResult<()> + Copy + 'static,
+        F: Fn(&SyntheticModule, &mut Context) -> RawResult<()> + Copy + 'static,
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
         unsafe { Self::from_closure(closure) }
@@ -76,7 +76,7 @@ impl SyntheticModuleInitializer {
     /// Creates a `SyntheticModuleInitializer` from a [`Copy`] closure and a list of traceable captures.
     pub fn from_copy_closure_with_captures<F, T>(closure: F, captures: T) -> Self
     where
-        F: Fn(&SyntheticModule, &T, &mut Context) -> JsResult<()> + Copy + 'static,
+        F: Fn(&SyntheticModule, &T, &mut Context) -> RawResult<()> + Copy + 'static,
         T: Trace + 'static,
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
@@ -93,7 +93,7 @@ impl SyntheticModuleInitializer {
     /// on why that is the case.
     pub unsafe fn from_closure<F>(closure: F) -> Self
     where
-        F: Fn(&SyntheticModule, &mut Context) -> JsResult<()> + 'static,
+        F: Fn(&SyntheticModule, &mut Context) -> RawResult<()> + 'static,
     {
         // SAFETY: The caller must ensure the invariants of the closure hold.
         unsafe {
@@ -114,7 +114,7 @@ impl SyntheticModuleInitializer {
     /// on why that is the case.
     pub unsafe fn from_closure_with_captures<F, T>(closure: F, captures: T) -> Self
     where
-        F: Fn(&SyntheticModule, &T, &mut Context) -> JsResult<()> + 'static,
+        F: Fn(&SyntheticModule, &T, &mut Context) -> RawResult<()> + 'static,
         T: Trace + 'static,
     {
         // Hopefully, this unsafe operation will be replaced by the `CoerceUnsized` API in the
@@ -135,7 +135,7 @@ impl SyntheticModuleInitializer {
 
     /// Calls this `SyntheticModuleInitializer`, forwarding the arguments to the corresponding function.
     #[inline]
-    pub(crate) fn call(&self, module: &SyntheticModule, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn call(&self, module: &SyntheticModule, context: &mut Context) -> RawResult<()> {
         self.inner.call(module, context)
     }
 }
@@ -198,7 +198,7 @@ impl SyntheticModule {
     /// be passed to the list of exported names in [`Module::synthetic`] beforehand.
     ///
     /// [spec]: https://tc39.es/proposal-json-modules/#sec-createsyntheticmodule
-    pub fn set_export(&self, export_name: &JsString, export_value: JsValue) -> JsResult<()> {
+    pub fn set_export(&self, export_name: &JsString, export_value: RawValue) -> RawResult<()> {
         let env = self.environment().ok_or_else(|| {
             JsNativeError::typ().with_message(format!(
                 "cannot set name `{}` in an unlinked synthetic module",
@@ -224,7 +224,7 @@ impl SyntheticModule {
 
     /// Sets or changes the exported value for `C::NAME` in the synthetic module
     /// to the Class's constructor.
-    pub fn export_class<C: Class>(&self, context: &mut Context) -> JsResult<()> {
+    pub fn export_class<C: Class>(&self, context: &mut Context) -> RawResult<()> {
         self.export_named_class::<C>(&JsString::from(C::NAME), context)
     }
 
@@ -234,7 +234,7 @@ impl SyntheticModule {
         &self,
         export_name: &JsString,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let mut class_builder = ClassBuilder::new::<C>(context);
         C::init(&mut class_builder)?;
 
@@ -257,7 +257,7 @@ impl SyntheticModule {
     ///
     /// [spec]: https://tc39.es/proposal-json-modules/#sec-smr-LoadRequestedModules
     pub(super) fn load(context: &mut Context) -> JsPromise {
-        JsPromise::resolve(JsValue::undefined(), context)
+        JsPromise::resolve(RawValue::undefined(), context)
             .expect("default resolve functions cannot throw and must return a promise")
     }
 
@@ -345,7 +345,7 @@ impl SyntheticModule {
             envs.put_lexical_value(
                 locator.scope(),
                 locator.binding_index(),
-                JsValue::undefined(),
+                RawValue::undefined(),
                 &global_env,
             );
         }
@@ -372,13 +372,13 @@ impl SyntheticModule {
         &self,
         module_self: &Module,
         context: &mut Context,
-    ) -> JsResult<JsPromise> {
+    ) -> RawResult<JsPromise> {
         let (environments, codeblock) = match &*self.state.borrow() {
             ModuleStatus::Unlinked => {
                 let (promise, ResolvingFunctions { reject, .. }) = JsPromise::new_pending(context);
                 reject
                     .call(
-                        &JsValue::undefined(),
+                        &RawValue::undefined(),
                         &[JsNativeError::typ()
                             .with_message("cannot evaluate unlinked synthetic module")
                             .into_opaque(context)
@@ -413,7 +413,7 @@ impl SyntheticModule {
         // 8. Push moduleContext on to the execution context stack; moduleContext is now the running execution context.
         context
             .vm
-            .push_frame_with_stack(callframe, JsValue::undefined(), JsValue::null());
+            .push_frame_with_stack(callframe, RawValue::undefined(), RawValue::null());
 
         // 9. Let steps be module.[[EvaluationSteps]].
         // 10. Let result be Completion(steps(module)).
@@ -432,9 +432,13 @@ impl SyntheticModule {
 
         match result {
             // 15. Perform ! pc.[[Resolve]](result).
-            Ok(()) => resolve.call(&JsValue::undefined(), &[], context),
+            Ok(()) => resolve.call(&RawValue::undefined(), &[], context),
             // 14. IfAbruptRejectPromise(result, pc).
-            Err(err) => reject.call(&JsValue::undefined(), &[err.into_opaque(context)?], context),
+            Err(err) => reject.call(
+                &RawValue::undefined(),
+                &[err.into_opaque(context)?],
+                context,
+            ),
         }
         .js_expect("default resolving functions cannot throw")?;
 

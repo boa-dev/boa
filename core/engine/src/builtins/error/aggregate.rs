@@ -8,14 +8,14 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AggregateError
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsString, JsValue,
+    Context, JsArgs, JsExpect, JsString, RawResult, RawValue,
     builtins::{
         Array, BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         iterable::IteratorHint,
     },
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     property::{Attribute, PropertyDescriptorBuilder},
     realm::Realm,
     string::StaticJsStrings,
@@ -37,7 +37,7 @@ impl IntrinsicObject for AggregateError {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -60,10 +60,10 @@ impl BuiltInConstructor for AggregateError {
     ///
     /// [spec]: AggregateError ( errors, message [ , options ] )
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, let newTarget be the active function object; else let newTarget be NewTarget.
         let new_target = &if new_target.is_undefined() {
             context
@@ -85,7 +85,7 @@ impl BuiltInConstructor for AggregateError {
             StandardConstructors::aggregate_error,
             context,
         )?;
-        let o = JsObject::from_proto_and_data_with_shared_shape(
+        let o = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             Error::with_caller_position(ErrorKind::Aggregate, context),

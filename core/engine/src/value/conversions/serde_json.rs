@@ -1,18 +1,18 @@
 //! This module implements the conversions from and into [`serde_json::Value`].
 
-use super::JsValue;
+use super::RawValue;
 use crate::{
-    Context, JsResult, JsVariant,
+    Context, JsVariant, RawResult,
     builtins::Array,
     error::JsNativeError,
     js_string,
-    object::JsObject,
+    object::RawObject,
     property::{CompletePropertyDescriptor, PropertyKey},
 };
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
-impl JsValue {
+impl RawValue {
     /// Converts a [`serde_json::Value`] to a `JsValue`.
     ///
     /// # Example
@@ -37,7 +37,7 @@ impl JsValue {
     /// #
     /// # assert_eq!(Some(json), value.to_json(&mut context).unwrap());
     /// ```
-    pub fn from_json(json: &Value, context: &mut Context) -> JsResult<Self> {
+    pub fn from_json(json: &Value, context: &mut Context) -> RawResult<Self> {
         /// Biggest possible integer, as i64.
         const MAX_INT: i64 = i32::MAX as i64;
 
@@ -66,7 +66,7 @@ impl JsValue {
                 Ok(Array::create_array_from_list(arr, context).into())
             }
             Value::Object(obj) => {
-                let js_obj = JsObject::with_object_proto(context.intrinsics());
+                let js_obj = RawObject::with_object_proto(context.intrinsics());
                 for (key, value) in obj {
                     let property = CompletePropertyDescriptor::Data {
                         value: Self::from_json(value, context)?,
@@ -113,7 +113,7 @@ impl JsValue {
     /// #
     /// # assert_eq!(Some(json), back_to_json);
     /// ```
-    pub fn to_json(&self, context: &mut Context) -> JsResult<Option<Value>> {
+    pub fn to_json(&self, context: &mut Context) -> RawResult<Option<Value>> {
         let mut seen_objects = HashSet::new();
         self.to_json_inner(context, &mut seen_objects)
     }
@@ -121,8 +121,8 @@ impl JsValue {
     fn to_json_inner(
         &self,
         context: &mut Context,
-        seen_objects: &mut HashSet<JsObject>,
-    ) -> JsResult<Option<Value>> {
+        seen_objects: &mut HashSet<RawObject>,
+    ) -> RawResult<Option<Value>> {
         match self.variant() {
             JsVariant::Null => Ok(Some(Value::Null)),
             JsVariant::Undefined => Ok(None),
@@ -215,7 +215,7 @@ mod tests {
     use serde_json::json;
 
     use crate::{
-        Context, JsObject, JsValue, TestAction, js_string, object::JsArray, run_test_actions,
+        Context, RawObject, RawValue, TestAction, js_string, object::JsArray, run_test_actions,
     };
 
     #[test]
@@ -245,7 +245,7 @@ mod tests {
             let json: serde_json::Value = serde_json::from_str(DATA).unwrap();
             assert!(json.is_object());
 
-            let value = JsValue::from_json(&json, ctx).unwrap();
+            let value = RawValue::from_json(&json, ctx).unwrap();
             let obj = value.as_object().unwrap();
             assert_eq!(
                 obj.get(js_str!("name"), ctx).unwrap(),
@@ -273,7 +273,7 @@ mod tests {
 
                 let arr = JsArray::from_object(phones.clone()).unwrap();
                 assert_eq!(arr.at(0, ctx).unwrap(), js_str!("+44 1234567").into());
-                assert_eq!(arr.at(1, ctx).unwrap(), JsValue::from(-45_i32));
+                assert_eq!(arr.at(1, ctx).unwrap(), RawValue::from(-45_i32));
                 assert!(arr.at(2, ctx).unwrap().is_object());
                 assert_eq!(arr.at(3, ctx).unwrap(), true.into());
             }
@@ -311,9 +311,9 @@ mod tests {
         let mut context = Context::default();
         context.runtime_limits_mut().set_recursion_limit(128);
         // Built iteratively, so constructing it is not what gets limited.
-        let mut value = JsValue::from(JsObject::with_null_proto());
+        let mut value = RawValue::from(RawObject::with_null_proto());
         for _ in 0..100_000 {
-            let outer = JsObject::with_null_proto();
+            let outer = RawObject::with_null_proto();
             outer
                 .set(js_string!("a"), value, true, &mut context)
                 .unwrap();
@@ -331,12 +331,12 @@ mod tests {
     #[test]
     fn to_json_cyclic() {
         let mut context = Context::default();
-        let obj = JsObject::with_null_proto();
+        let obj = RawObject::with_null_proto();
         obj.create_data_property(js_string!("a"), obj.clone(), &mut context)
             .expect("should create data property");
 
         assert!(
-            JsValue::from(obj)
+            RawValue::from(obj)
                 .to_json(&mut context)
                 .unwrap_err()
                 .to_string()
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn to_json_undefined() {
         let mut context = Context::default();
-        let undefined_value = JsValue::undefined();
+        let undefined_value = RawValue::undefined();
         assert!(undefined_value.to_json(&mut context).unwrap().is_none());
     }
 
@@ -362,31 +362,31 @@ mod tests {
             //     "outer_c": [2, undefined, 3, { "inner_a": undefined }]
             // }
 
-            let inner = JsObject::with_null_proto();
+            let inner = RawObject::with_null_proto();
             inner
-                .create_data_property(js_string!("inner_a"), JsValue::undefined(), &mut context)
+                .create_data_property(js_string!("inner_a"), RawValue::undefined(), &mut context)
                 .expect("should add property");
 
             let array = JsArray::new(&mut context).expect("creating array in test must not fail");
             array.push(2, &mut context).expect("should push");
             array
-                .push(JsValue::undefined(), &mut context)
+                .push(RawValue::undefined(), &mut context)
                 .expect("should push");
             array.push(3, &mut context).expect("should push");
             array.push(inner, &mut context).expect("should push");
 
-            let outer = JsObject::with_null_proto();
+            let outer = RawObject::with_null_proto();
             outer
-                .create_data_property(js_string!("outer_a"), JsValue::new(1), &mut context)
+                .create_data_property(js_string!("outer_a"), RawValue::new(1), &mut context)
                 .expect("should add property");
             outer
-                .create_data_property(js_string!("outer_b"), JsValue::undefined(), &mut context)
+                .create_data_property(js_string!("outer_b"), RawValue::undefined(), &mut context)
                 .expect("should add property");
             outer
                 .create_data_property(js_string!("outer_c"), array, &mut context)
                 .expect("should add property");
 
-            JsValue::from(outer)
+            RawValue::from(outer)
         };
 
         assert_eq!(

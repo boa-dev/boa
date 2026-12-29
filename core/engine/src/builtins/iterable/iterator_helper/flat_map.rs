@@ -3,7 +3,7 @@ use std::cell::Cell;
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    JsValue,
+    RawValue,
     builtins::iterable::{IteratorRecord, get_iterator_flattenable},
     native_function::{CoroutineBranch, CoroutineState, NativeCoroutine},
     object::JsFunction,
@@ -101,7 +101,7 @@ impl FlatMap {
 
                             let mapped_value = if_abrupt_close_iterator!(
                                 mapper.call(
-                                    &JsValue::undefined(),
+                                    &RawValue::undefined(),
                                     &[value, counter.into()],
                                     context
                                 ),

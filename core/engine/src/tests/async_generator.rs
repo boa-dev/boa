@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsValue, Source, TestAction, builtins::promise::PromiseState, object::JsPromise,
+    Context, RawValue, Source, TestAction, builtins::promise::PromiseState, object::JsPromise,
     run_test_actions,
 };
 use boa_macros::js_str;
@@ -7,8 +7,8 @@ use indoc::indoc;
 
 #[track_caller]
 fn assert_promise_iter_value(
-    promise: &JsValue,
-    target: &JsValue,
+    promise: &RawValue,
+    target: &RawValue,
     done: bool,
     context: &mut Context,
 ) {
@@ -74,7 +74,7 @@ fn return_on_then_single() {
         TestAction::inspect_context(|ctx| ctx.run_jobs().unwrap()),
         TestAction::assert_eq("first", false),
         TestAction::assert_with_op("ret", |ret, context| {
-            assert_promise_iter_value(&ret, &JsValue::undefined(), true, context);
+            assert_promise_iter_value(&ret, &RawValue::undefined(), true, context);
             true
         }),
     ]);
@@ -106,18 +106,18 @@ fn return_on_then_queue() {
         "#}),
         TestAction::inspect_context(|ctx| ctx.run_jobs().unwrap()),
         TestAction::assert_with_op("first", |first, context| {
-            assert_promise_iter_value(&first, &JsValue::from(1), false, context);
+            assert_promise_iter_value(&first, &RawValue::from(1), false, context);
             true
         }),
         TestAction::assert_with_op("second", |second, context| {
-            assert_promise_iter_value(&second, &JsValue::from(2), false, context);
+            assert_promise_iter_value(&second, &RawValue::from(2), false, context);
             true
         }),
         TestAction::assert_with_op("ret", |ret, context| {
-            assert_promise_iter_value(&ret, &JsValue::undefined(), true, context);
+            assert_promise_iter_value(&ret, &RawValue::undefined(), true, context);
             true
         }),
-        TestAction::assert_eq("count", JsValue::from(2)),
+        TestAction::assert_eq("count", RawValue::from(2)),
     ]);
 }
 
@@ -154,7 +154,7 @@ fn cross_realm_async_generator_yield() {
         .get(js_str!("next"), &mut context)
         .unwrap();
 
-    let call_next = |ctx: &mut Context| -> JsValue {
+    let call_next = |ctx: &mut Context| -> RawValue {
         let result = next_fn
             .as_callable()
             .unwrap()
@@ -166,7 +166,7 @@ fn cross_realm_async_generator_yield() {
 
     // First yield: value 42
     let first = call_next(&mut context);
-    assert_promise_iter_value(&first, &JsValue::from(42), false, &mut context);
+    assert_promise_iter_value(&first, &RawValue::from(42), false, &mut context);
 
     // Verify the iter result was created in the generator's realm (previousRealm).
     let first_promise = JsPromise::from_object(first.as_object().unwrap().clone()).unwrap();
@@ -181,7 +181,7 @@ fn cross_realm_async_generator_yield() {
 
     // Second yield: value 99
     let second = call_next(&mut context);
-    assert_promise_iter_value(&second, &JsValue::from(99), false, &mut context);
+    assert_promise_iter_value(&second, &RawValue::from(99), false, &mut context);
 
     // Verify the iter result was created in the generator's realm (previousRealm).
     let second_promise = JsPromise::from_object(second.as_object().unwrap().clone()).unwrap();

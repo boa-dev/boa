@@ -1,7 +1,7 @@
 use std::ops::ControlFlow;
 
 use crate::{
-    Context, JsError, JsNativeError, JsResult,
+    Context, JsNativeError, RawError, RawResult,
     vm::{
         CompletionRecord,
         opcode::{IndexOperand, Operation, RegisterOperand},
@@ -22,7 +22,7 @@ impl Throw {
         context: &mut Context,
     ) -> ControlFlow<CompletionRecord> {
         let value = context.vm.get_register(value.into());
-        let error = JsError::from_opaque(value.clone());
+        let error = RawError::from_opaque(value.clone());
         context.vm.pending_exception = Some(error);
 
         // Note: -1 because we increment after fetching the opcode.
@@ -125,7 +125,7 @@ impl MaybeException {
     pub(crate) fn operation(
         (has_exception, exception): (RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         if let Some(error) = context.vm.pending_exception.take() {
             let error = error.into_opaque(context)?;
             context.vm.set_register(exception.into(), error);
@@ -152,7 +152,7 @@ pub(crate) struct ThrowNewTypeError;
 
 impl ThrowNewTypeError {
     #[inline(always)]
-    pub(crate) fn operation(index: IndexOperand, context: &mut Context) -> JsError {
+    pub(crate) fn operation(index: IndexOperand, context: &mut Context) -> RawError {
         let msg = context
             .vm
             .frame()
@@ -180,7 +180,7 @@ pub(crate) struct ThrowNewReferenceError;
 
 impl ThrowNewReferenceError {
     #[inline(always)]
-    pub(crate) fn operation(index: IndexOperand, context: &mut Context) -> JsError {
+    pub(crate) fn operation(index: IndexOperand, context: &mut Context) -> RawError {
         let msg = context
             .vm
             .frame()

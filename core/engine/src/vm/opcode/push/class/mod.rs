@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
+    Context, JsExpect, RawResult, RawValue,
     error::JsNativeError,
     object::PROTOTYPE,
     vm::opcode::{Operation, RegisterOperand},
@@ -23,7 +23,7 @@ impl StoreClassPrototype {
     pub(crate) fn operation(
         (dst, class, superclass): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let class = context.vm.get_register(class.into()).clone();
         let superclass = context.vm.get_register(superclass.into()).clone();
 
@@ -37,7 +37,7 @@ impl StoreClassPrototype {
             // ii. Let constructorParent be %Function.prototype%.
             //
             // NOTE(HalidOdat): We set constructorParent to None, it is resolved in `SetClassPrototype` opcode.
-            (JsValue::null(), None)
+            (RawValue::null(), None)
 
         // h. Else,
         } else if let Some(superclass) = superclass.as_constructor() {

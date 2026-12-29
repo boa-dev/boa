@@ -16,14 +16,14 @@ use crate::object::internal_methods::InternalMethodCallContext;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::JsVariant;
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString, RawResult, RawValue,
     builtins::{BuiltInObject, array},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
     native_function::NativeFunction,
     object::{
-        JsData, JsFunction, JsObject, JsPrototype,
+        JsData, JsFunction, JsPrototype, RawObject,
         internal_methods::{
             CallValue, InternalMethodPropertyContext, InternalObjectMethods,
             ORDINARY_INTERNAL_METHODS, is_compatible_property_descriptor,
@@ -41,7 +41,7 @@ use rustc_hash::FxHashSet;
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct Proxy {
     // (target, handler)
-    data: Option<(JsObject, JsObject)>,
+    data: Option<(RawObject, RawObject)>,
 }
 
 impl JsData for Proxy {
@@ -101,7 +101,7 @@ impl IntrinsicObject for Proxy {
             .build_without_prototype();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -125,10 +125,10 @@ impl BuiltInConstructor for Proxy {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-proxy-target-handler
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(JsNativeError::typ()
@@ -137,12 +137,13 @@ impl BuiltInConstructor for Proxy {
         }
 
         // 2. Return ? ProxyCreate(target, handler).
-        Self::create(args.get_or_undefined(0), args.get_or_undefined(1), context).map(JsValue::from)
+        Self::create(args.get_or_undefined(0), args.get_or_undefined(1), context)
+            .map(RawValue::from)
     }
 }
 
 impl Proxy {
-    pub(crate) fn new(target: JsObject, handler: JsObject) -> Self {
+    pub(crate) fn new(target: RawObject, handler: RawObject) -> Self {
         Self {
             data: Some((target, handler)),
         }
@@ -151,7 +152,7 @@ impl Proxy {
     /// This is an internal method only built for usage in the proxy internal methods.
     ///
     /// It returns the (target, handler) of the proxy.
-    pub(crate) fn try_data(&self) -> JsResult<(JsObject, JsObject)> {
+    pub(crate) fn try_data(&self) -> RawResult<(RawObject, RawObject)> {
         self.data.clone().ok_or_else(|| {
             JsNativeError::typ()
                 .with_message("Proxy object has empty handler and target")
@@ -166,10 +167,10 @@ impl Proxy {
     //
     // [spec]: https://tc39.es/ecma262/#sec-proxycreate
     pub(crate) fn create(
-        target: &JsValue,
-        handler: &JsValue,
+        target: &RawValue,
+        handler: &RawValue,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 1. If Type(target) is not Object, throw a TypeError exception.
         let target = target.as_object().ok_or_else(|| {
             JsNativeError::typ().with_message("Proxy constructor called with non-object target")
@@ -188,7 +189,7 @@ impl Proxy {
         // i. Set P.[[Construct]] as specified in 10.5.13.
         // 6. Set P.[[ProxyTarget]] to target.
         // 7. Set P.[[ProxyHandler]] to handler.
-        let p = JsObject::from_proto_and_data_with_shared_shape(
+        let p = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().object().prototype(),
             Self::new(target.clone(), handler.clone()),
@@ -199,7 +200,7 @@ impl Proxy {
         Ok(p)
     }
 
-    pub(crate) fn revoker(proxy: JsObject, context: &mut Context) -> JsFunction {
+    pub(crate) fn revoker(proxy: RawObject, context: &mut Context) -> JsFunction {
         // 3. Let revoker be ! CreateBuiltinFunction(revokerClosure, 0, "", « [[RevocableProxy]] »).
         // 4. Set revoker.[[RevocableProxy]] to p.
 
@@ -219,7 +220,7 @@ impl Proxy {
 
                 // c. If p is null, return undefined.
                 // h. Return undefined.
-                Ok(JsValue::undefined())
+                Ok(RawValue::undefined())
             },
             GcRefCell::new(Some(proxy)),
         )
@@ -232,7 +233,7 @@ impl Proxy {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-proxy.revocable
-    fn revocable(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn revocable(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let p be ? ProxyCreate(target, handler).
         let p = Self::create(args.get_or_undefined(0), args.get_or_undefined(1), context)?;
 
@@ -240,7 +241,7 @@ impl Proxy {
         let revoker = Self::revoker(p.clone(), context);
 
         // 5. Let result be ! OrdinaryObjectCreate(%Object.prototype%).
-        let result = JsObject::with_object_proto(context.intrinsics());
+        let result = RawObject::with_object_proto(context.intrinsics());
 
         // 6. Perform ! CreateDataPropertyOrThrow(result, "proxy", p).
         result
@@ -264,9 +265,9 @@ impl Proxy {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-getprototypeof
 pub(crate) fn proxy_exotic_get_prototype_of(
-    obj: &JsObject,
+    obj: &RawObject,
     context: &mut Context,
-) -> JsResult<JsPrototype> {
+) -> RawResult<JsPrototype> {
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.
@@ -324,10 +325,10 @@ pub(crate) fn proxy_exotic_get_prototype_of(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-setprototypeof-v
 pub(crate) fn proxy_exotic_set_prototype_of(
-    obj: &JsObject,
+    obj: &RawObject,
     val: JsPrototype,
     context: &mut Context,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.
@@ -351,7 +352,7 @@ pub(crate) fn proxy_exotic_set_prototype_of(
             &handler.into(),
             &[
                 target.clone().into(),
-                val.clone().map_or(JsValue::null(), Into::into),
+                val.clone().map_or(RawValue::null(), Into::into),
             ],
             context,
         )?
@@ -386,7 +387,10 @@ pub(crate) fn proxy_exotic_set_prototype_of(
 ///  - [ECMAScript reference][spec]
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-isextensible
-pub(crate) fn proxy_exotic_is_extensible(obj: &JsObject, context: &mut Context) -> JsResult<bool> {
+pub(crate) fn proxy_exotic_is_extensible(
+    obj: &RawObject,
+    context: &mut Context,
+) -> RawResult<bool> {
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.
@@ -429,9 +433,9 @@ pub(crate) fn proxy_exotic_is_extensible(obj: &JsObject, context: &mut Context) 
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-preventextensions
 pub(crate) fn proxy_exotic_prevent_extensions(
-    obj: &JsObject,
+    obj: &RawObject,
     context: &mut Context,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.
@@ -473,10 +477,10 @@ pub(crate) fn proxy_exotic_prevent_extensions(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-getownproperty-p
 pub(crate) fn proxy_exotic_get_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<Option<CompletePropertyDescriptor>> {
+) -> RawResult<Option<CompletePropertyDescriptor>> {
     context.slot().attributes |= SlotAttributes::NOT_CACHEABLE;
 
     // 1. Let handler be O.[[ProxyHandler]].
@@ -601,11 +605,11 @@ pub(crate) fn proxy_exotic_get_own_property(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-defineownproperty-p-desc
 pub(crate) fn proxy_exotic_define_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     desc: PropertyDescriptor,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     context.slot().attributes |= SlotAttributes::NOT_CACHEABLE;
 
     // 1. Let handler be O.[[ProxyHandler]].
@@ -717,10 +721,10 @@ pub(crate) fn proxy_exotic_define_own_property(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-hasproperty-p
 pub(crate) fn proxy_exotic_has_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     context.slot().attributes |= SlotAttributes::NOT_CACHEABLE;
 
     // 1. Let handler be O.[[ProxyHandler]].
@@ -787,11 +791,11 @@ pub(crate) fn proxy_exotic_has_property(
 /// [spec0]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-hasproperty-p
 /// [spec1]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-get-p-receiver
 pub(crate) fn proxy_exotic_try_get(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
-    receiver: JsValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<Option<JsValue>> {
+) -> RawResult<Option<RawValue>> {
     // Note: For now, this just calls the normal methods. Could be optimized further.
     if proxy_exotic_has_property(obj, key, context)? {
         Ok(Some(proxy_exotic_get(obj, key, receiver, context)?))
@@ -807,11 +811,11 @@ pub(crate) fn proxy_exotic_try_get(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-get-p-receiver
 pub(crate) fn proxy_exotic_get(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
-    receiver: JsValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     // Proxy object can't be cached.
     context.slot().attributes |= SlotAttributes::NOT_CACHEABLE;
 
@@ -853,7 +857,7 @@ pub(crate) fn proxy_exotic_get(
                 ..
             } => {
                 // i. If SameValue(trapResult, targetDesc.[[Value]]) is false, throw a TypeError exception.
-                if !JsValue::same_value(&trap_result, &target_value) {
+                if !RawValue::same_value(&trap_result, &target_value) {
                     return Err(JsNativeError::typ()
                         .with_message("Proxy trap returned unexpected data descriptor")
                         .into());
@@ -884,12 +888,12 @@ pub(crate) fn proxy_exotic_get(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-set-p-v-receiver
 pub(crate) fn proxy_exotic_set(
-    obj: &JsObject,
+    obj: &RawObject,
     key: PropertyKey,
-    value: JsValue,
-    receiver: JsValue,
+    value: RawValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     context.slot().attributes |= SlotAttributes::NOT_CACHEABLE;
 
     // 1. Let handler be O.[[ProxyHandler]].
@@ -941,7 +945,7 @@ pub(crate) fn proxy_exotic_set(
                 ..
             } => {
                 // i. If SameValue(V, targetDesc.[[Value]]) is false, throw a TypeError exception.
-                if !JsValue::same_value(&value, &target_value) {
+                if !RawValue::same_value(&value, &target_value) {
                     return Err(JsNativeError::typ()
                         .with_message("Proxy trap set unexpected data descriptor")
                         .into());
@@ -971,10 +975,10 @@ pub(crate) fn proxy_exotic_set(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-delete-p
 pub(crate) fn proxy_exotic_delete(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.
@@ -1037,9 +1041,9 @@ pub(crate) fn proxy_exotic_delete(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-ownpropertykeys
 pub(crate) fn proxy_exotic_own_property_keys(
-    obj: &JsObject,
+    obj: &RawObject,
     context: &mut Context,
-) -> JsResult<Vec<PropertyKey>> {
+) -> RawResult<Vec<PropertyKey>> {
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.
@@ -1170,10 +1174,10 @@ pub(crate) fn proxy_exotic_own_property_keys(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-call-thisargument-argumentslist
 fn proxy_exotic_call(
-    obj: &JsObject,
+    obj: &RawObject,
     argument_count: usize,
     context: &mut InternalMethodCallContext<'_>,
-) -> JsResult<CallValue> {
+) -> RawResult<CallValue> {
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.
@@ -1218,10 +1222,10 @@ fn proxy_exotic_call(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-construct-argumentslist-newtarget
 fn proxy_exotic_construct(
-    obj: &JsObject,
+    obj: &RawObject,
     argument_count: usize,
     context: &mut InternalMethodCallContext<'_>,
-) -> JsResult<CallValue> {
+) -> RawResult<CallValue> {
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.

@@ -1,4 +1,4 @@
-use crate::{JsNativeErrorKind, JsValue, TestAction, run_test_actions};
+use crate::{JsNativeErrorKind, RawValue, TestAction, run_test_actions};
 use boa_macros::js_str;
 use indoc::indoc;
 
@@ -172,7 +172,7 @@ fn define_symbol_property() {
 fn get_own_property_descriptor_1_arg_returns_undefined() {
     run_test_actions([TestAction::assert_eq(
         "Object.getOwnPropertyDescriptor({a: 2})",
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 

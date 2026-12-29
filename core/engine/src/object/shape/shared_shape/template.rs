@@ -2,9 +2,9 @@ use boa_gc::{Finalize, Trace};
 use thin_vec::ThinVec;
 
 use crate::{
-    JsValue,
+    RawValue,
     object::{
-        IndexedProperties, JsObject, NativeObject, Object, ObjectData, PropertyMap,
+        IndexedProperties, NativeObject, Object, ObjectData, PropertyMap, RawObject,
         shape::slot::SlotAttributes,
     },
     property::{Attribute, PropertyKey},
@@ -28,20 +28,20 @@ impl ObjectTemplate {
     }
 
     /// Create and [`ObjectTemplate`] with a prototype.
-    pub(crate) fn with_prototype(shape: &SharedShape, prototype: JsObject) -> Self {
+    pub(crate) fn with_prototype(shape: &SharedShape, prototype: RawObject) -> Self {
         let shape = shape.change_prototype_transition(Some(prototype));
         Self { shape }
     }
 
     /// Check if the shape has a specific, prototype.
-    pub(crate) fn has_prototype(&self, prototype: &JsObject) -> bool {
+    pub(crate) fn has_prototype(&self, prototype: &RawObject) -> bool {
         self.shape.has_prototype(prototype)
     }
 
     /// Set the prototype of the [`ObjectTemplate`].
     ///
     /// This assumes that the prototype has not been set yet.
-    pub(crate) fn set_prototype(&mut self, prototype: JsObject) -> &mut Self {
+    pub(crate) fn set_prototype(&mut self, prototype: RawObject) -> &mut Self {
         self.shape = self.shape.change_prototype_transition(Some(prototype));
         self
     }
@@ -107,7 +107,7 @@ impl ObjectTemplate {
     /// Create an object from the [`ObjectTemplate`]
     ///
     /// The storage must match the properties provided.
-    pub(crate) fn create<T: NativeObject>(&self, data: T, storage: Vec<JsValue>) -> JsObject {
+    pub(crate) fn create<T: NativeObject>(&self, data: T, storage: Vec<RawValue>) -> RawObject {
         let internal_methods = data.internal_methods();
 
         let mut object = Object {
@@ -119,7 +119,7 @@ impl ObjectTemplate {
 
         object.properties.storage = storage;
 
-        JsObject::from_object_and_vtable(object, internal_methods)
+        RawObject::from_object_and_vtable(object, internal_methods)
     }
 
     /// Create an object from the [`ObjectTemplate`]
@@ -129,9 +129,9 @@ impl ObjectTemplate {
     pub(crate) fn create_with_indexed_properties<T: NativeObject>(
         &self,
         data: T,
-        storage: Vec<JsValue>,
+        storage: Vec<RawValue>,
         indexed_properties: IndexedProperties,
-    ) -> JsObject {
+    ) -> RawObject {
         let internal_methods = data.internal_methods();
         let mut object = Object {
             data: ObjectData::new(data),
@@ -142,6 +142,6 @@ impl ObjectTemplate {
 
         object.properties.storage = storage;
 
-        JsObject::from_object_and_vtable(object, internal_methods)
+        RawObject::from_object_and_vtable(object, internal_methods)
     }
 }

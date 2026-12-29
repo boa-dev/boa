@@ -13,7 +13,7 @@ use icu_provider::{
 };
 
 use crate::{
-    Context, JsNativeError, JsResult, JsValue,
+    Context, JsNativeError, RawResult, RawValue,
     builtins::{
         intl::{ServicePreferences, locale::validate_extension},
         options::{OptionType, ParsableOptionType},
@@ -97,7 +97,7 @@ impl FromStr for Usage {
 impl ParsableOptionType for Usage {}
 
 impl OptionType for CollationCaseFirst {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_str() {
             "upper" => Ok(Self::Upper),
             "lower" => Ok(Self::Lower),

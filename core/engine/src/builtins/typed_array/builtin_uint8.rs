@@ -16,7 +16,7 @@ use super::{
     hex,
 };
 use crate::{
-    Context, JsArgs, JsNativeError, JsObject, JsResult, JsString, JsValue,
+    Context, JsArgs, JsNativeError, JsString, RawObject, RawResult, RawValue,
     builtins::array_buffer::{ArrayBuffer, BufferObject, utils::SliceRefMut},
     js_string,
 };
@@ -32,10 +32,10 @@ impl BuiltinUint8Array {
     ///
     /// [spec]: https://tc39.es/proposal-arraybuffer-base64/spec/#sec-uint8array.frombase64
     pub(crate) fn from_base64(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If string is not a String, throw a TypeError exception.
         let input = args.get_or_undefined(0);
         // Check if input is a string (not a string object) - match V8's behavior
@@ -82,7 +82,7 @@ impl BuiltinUint8Array {
         }
 
         // Create Uint8Array
-        let uint8_array = JsObject::from_proto_and_data_with_shared_shape(
+        let uint8_array = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context
                 .intrinsics()
@@ -108,10 +108,10 @@ impl BuiltinUint8Array {
     ///
     /// [spec]: https://tc39.es/proposal-arraybuffer-base64/spec/#sec-uint8array.prototype.setfrombase64
     pub(crate) fn set_from_base64(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let into be the this value.
         // 2. Perform ? ValidateUint8Array(into).
         let uint8array = this.require_internal_slot::<TypedArray>()?;
@@ -159,8 +159,8 @@ impl BuiltinUint8Array {
 
         // If array length is 0, return early
         if array_length == 0 {
-            let read = JsValue::from(0);
-            let written = JsValue::from(0);
+            let read = RawValue::from(0);
+            let written = RawValue::from(0);
             return Self::create_set_from_result(read, written, context);
         }
 
@@ -205,8 +205,8 @@ impl BuiltinUint8Array {
                 .into());
         }
 
-        let read = JsValue::from(result.read as u64);
-        let written = JsValue::from(result.written as u64);
+        let read = RawValue::from(result.read as u64);
+        let written = RawValue::from(result.written as u64);
         Self::create_set_from_result(read, written, context)
     }
 
@@ -217,10 +217,10 @@ impl BuiltinUint8Array {
     ///
     /// [spec]: https://tc39.es/proposal-arraybuffer-base64/spec/#sec-uint8array.prototype.tobase64
     pub(crate) fn to_base64(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? ValidateUint8Array(O).
         let uint8array = this.require_internal_slot::<TypedArray>()?;
@@ -283,10 +283,10 @@ impl BuiltinUint8Array {
     ///
     /// [spec]: https://tc39.es/proposal-arraybuffer-base64/spec/#sec-uint8array.fromhex
     pub(crate) fn from_hex(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If string is not a String, throw a TypeError exception.
         let input = args.get_or_undefined(0);
         // Check if input is a string (not a string object) - match V8's behavior
@@ -335,7 +335,7 @@ impl BuiltinUint8Array {
         }
 
         // Create Uint8Array
-        let uint8_array = JsObject::from_proto_and_data_with_shared_shape(
+        let uint8_array = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context
                 .intrinsics()
@@ -361,10 +361,10 @@ impl BuiltinUint8Array {
     ///
     /// [spec]: https://tc39.es/proposal-arraybuffer-base64/spec/#sec-uint8array.prototype.setfromhex
     pub(crate) fn set_from_hex(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let into be the this value.
         // 2. Perform ? ValidateUint8Array(into).
         let uint8array = this.require_internal_slot::<TypedArray>()?;
@@ -419,8 +419,8 @@ impl BuiltinUint8Array {
 
         // If array length is 0, return early (after checking for odd length)
         if array_length == 0 {
-            let read = JsValue::from(0);
-            let written = JsValue::from(0);
+            let read = RawValue::from(0);
+            let written = RawValue::from(0);
             return Self::create_set_from_result(read, written, context);
         }
 
@@ -474,8 +474,8 @@ impl BuiltinUint8Array {
                 .into());
         }
 
-        let read = JsValue::from(result.read as u64);
-        let written = JsValue::from(result.written as u64);
+        let read = RawValue::from(result.read as u64);
+        let written = RawValue::from(result.written as u64);
         Self::create_set_from_result(read, written, context)
     }
 
@@ -486,10 +486,10 @@ impl BuiltinUint8Array {
     ///
     /// [spec]: https://tc39.es/proposal-arraybuffer-base64/spec/#sec-uint8array.prototype.tohex
     pub(crate) fn to_hex(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? ValidateUint8Array(O).
         let uint8array = this.require_internal_slot::<TypedArray>()?;
@@ -555,9 +555,9 @@ impl BuiltinUint8Array {
     }
 
     fn get_base64_options(
-        options: &JsValue,
+        options: &RawValue,
         context: &mut Context,
-    ) -> JsResult<(Base64Alphabet, Base64LastChunkHandling)> {
+    ) -> RawResult<(Base64Alphabet, Base64LastChunkHandling)> {
         let mut alphabet = Base64Alphabet::Base64;
         let mut last_chunk_handling = Base64LastChunkHandling::Loose;
 
@@ -609,9 +609,9 @@ impl BuiltinUint8Array {
     }
 
     fn get_base64_encode_options(
-        options: &JsValue,
+        options: &RawValue,
         context: &mut Context,
-    ) -> JsResult<(Base64Alphabet, bool)> {
+    ) -> RawResult<(Base64Alphabet, bool)> {
         let mut alphabet = Base64Alphabet::Base64;
         let mut omit_padding = false;
 
@@ -647,12 +647,12 @@ impl BuiltinUint8Array {
     }
 
     fn create_set_from_result(
-        read: JsValue,
-        written: JsValue,
+        read: RawValue,
+        written: RawValue,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // Create { read, written } object
-        let obj = JsObject::with_object_proto(context.intrinsics());
+        let obj = RawObject::with_object_proto(context.intrinsics());
         obj.set(js_string!("read"), read, false, context)?;
         obj.set(js_string!("written"), written, false, context)?;
         Ok(obj.into())

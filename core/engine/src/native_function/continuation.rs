@@ -2,18 +2,18 @@ use std::ops::ControlFlow;
 
 use boa_gc::{Finalize, Gc, Trace};
 
-use crate::{Context, JsError, JsResult, JsValue, vm::CompletionRecord};
+use crate::{Context, RawError, RawResult, RawValue, vm::CompletionRecord};
 
 /// Utility trait to make it easy to break from a coroutine using the `?` operator.
 pub(crate) trait CoroutineBranch<T> {
-    fn branch(self) -> ControlFlow<JsResult<()>, T>;
+    fn branch(self) -> ControlFlow<RawResult<()>, T>;
 }
 
 impl<T, E> CoroutineBranch<T> for Result<T, E>
 where
-    E: Into<JsError>,
+    E: Into<RawError>,
 {
-    fn branch(self) -> ControlFlow<JsResult<()>, T> {
+    fn branch(self) -> ControlFlow<RawResult<()>, T> {
         match self {
             Ok(v) => ControlFlow::Continue(v),
             Err(e) => ControlFlow::Break(Err(e.into())),
@@ -21,8 +21,8 @@ where
     }
 }
 
-impl CoroutineBranch<JsValue> for CompletionRecord {
-    fn branch(self) -> ControlFlow<JsResult<()>, JsValue> {
+impl CoroutineBranch<RawValue> for CompletionRecord {
+    fn branch(self) -> ControlFlow<RawResult<()>, RawValue> {
         match self {
             CompletionRecord::Normal(val) => ControlFlow::Continue(val),
             CompletionRecord::Return(_) => ControlFlow::Break(Ok(())),
@@ -31,7 +31,7 @@ impl CoroutineBranch<JsValue> for CompletionRecord {
     }
 }
 
-pub(crate) type CoroutineState = ControlFlow<JsResult<()>, JsValue>;
+pub(crate) type CoroutineState = ControlFlow<RawResult<()>, RawValue>;
 
 trait TraceableCoroutine: Trace {
     fn call(&self, completion: CompletionRecord, context: &mut Context) -> CoroutineState;

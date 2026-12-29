@@ -9,7 +9,7 @@ use icu_plurals::{
 };
 
 use crate::{
-    Context, JsArgs, JsData, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsArgs, JsData, JsNativeError, JsString, JsSymbol, RawObject, RawResult, RawValue,
     builtins::{
         Array, BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         intl::options::EmptyPreferences, options::get_option,
@@ -65,7 +65,7 @@ impl IntrinsicObject for PluralRules {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -83,10 +83,10 @@ impl BuiltInConstructor for PluralRules {
         StandardConstructors::plural_rules;
 
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(JsNativeError::typ()
@@ -150,7 +150,7 @@ impl BuiltInConstructor for PluralRules {
         .map_err(|e| JsNativeError::typ().with_message(e.to_string()))?;
 
         // 12. Return pluralRules.
-        Ok(JsObject::from_proto_and_data_with_shared_shape(
+        Ok(RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             proto,
             Self {
@@ -175,7 +175,7 @@ impl PluralRules {
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-intl.pluralrules.prototype.select
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/PluralRules/select
-    fn select(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn select(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let pr be the this value.
         // 2. Perform ? RequireInternalSlot(pr, [[InitializedPluralRules]]).
         let object = this.as_object();
@@ -202,7 +202,11 @@ impl PluralRules {
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-intl.pluralrules.prototype.selectrange
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/PluralRules/selectRange
-    fn select_range(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn select_range(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let pr be the this value.
         // 2. Perform ? RequireInternalSlot(pr, [[InitializedPluralRules]]).
         let object = this.as_object();
@@ -271,10 +275,10 @@ impl PluralRules {
     /// [spec]: https://tc39.es/ecma402/#sec-intl.pluralrules.supportedlocalesof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/PluralRules/supportedLocalesOf
     fn supported_locales_of(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let locales = args.get_or_undefined(0);
         let options = args.get_or_undefined(1);
 
@@ -283,7 +287,7 @@ impl PluralRules {
         let requested_locales = canonicalize_locale_list(locales, context)?;
 
         // 3. Return ? FilterLocales(availableLocales, requestedLocales, options).
-        filter_locales::<Self>(requested_locales, options, context).map(JsValue::from)
+        filter_locales::<Self>(requested_locales, options, context).map(RawValue::from)
     }
 
     /// [`Intl.PluralRules.prototype.resolvedOptions ( )`][spec].
@@ -296,7 +300,11 @@ impl PluralRules {
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-intl.pluralrules.prototype.resolvedoptions
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/PluralRules/resolvedOptions
-    fn resolved_options(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn resolved_options(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let pr be the this value.
         // 2. Perform ? RequireInternalSlot(pr, [[InitializedPluralRules]]).
         let object = this.as_object();

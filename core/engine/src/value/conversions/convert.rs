@@ -10,7 +10,7 @@ use boa_engine::JsNativeError;
 use boa_gc::{Finalize, Trace};
 
 use crate::value::TryFromJs;
-use crate::{Context, JsData, JsResult, JsString, JsValue};
+use crate::{Context, JsData, JsString, RawResult, RawValue};
 
 /// A wrapper type that allows converting a `JsValue` to a specific type.
 /// This is useful when you want to convert a `JsValue` to a Rust type.
@@ -63,7 +63,7 @@ macro_rules! decl_convert_to_int {
     ($($ty:ty),*) => {
         $(
             impl TryFromJs for Convert<$ty> {
-                fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
+                fn try_from_js(value: &RawValue, context: &mut Context) -> RawResult<Self> {
                     value.to_numeric_number(context).and_then(|num| {
                         if num.is_finite() {
                             if num >= f64::from(<$ty>::MAX) {
@@ -106,7 +106,7 @@ macro_rules! decl_convert_to_float {
     ($($ty:ty),*) => {
         $(
             impl TryFromJs for Convert<$ty> {
-                fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
+                fn try_from_js(value: &RawValue, context: &mut Context) -> RawResult<Self> {
                     value.to_numeric_number(context).and_then(|num| Ok(Convert(<$ty>::try_from(num).map_err(|_| {
                         JsNativeError::typ()
                             .with_message("cannot convert value to float")
@@ -120,7 +120,7 @@ macro_rules! decl_convert_to_float {
 decl_convert_to_float!(f64);
 
 impl TryFromJs for Convert<String> {
-    fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, context: &mut Context) -> RawResult<Self> {
         value
             .to_string(context)
             .and_then(|s| s.to_std_string().map_err(|_| JsNativeError::typ().into()))
@@ -129,13 +129,13 @@ impl TryFromJs for Convert<String> {
 }
 
 impl TryFromJs for Convert<JsString> {
-    fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, context: &mut Context) -> RawResult<Self> {
         value.to_string(context).map(Convert)
     }
 }
 
 impl TryFromJs for Convert<bool> {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         Ok(Self(value.to_boolean()))
     }
 }

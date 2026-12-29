@@ -3,7 +3,7 @@ use std::str::FromStr;
 use icu_list::options::ListLength;
 
 use crate::{
-    Context, JsNativeError, JsResult, JsValue,
+    Context, JsNativeError, RawResult, RawValue,
     builtins::options::{OptionType, ParsableOptionType},
 };
 
@@ -40,7 +40,7 @@ impl FromStr for ListFormatType {
 impl ParsableOptionType for ListFormatType {}
 
 impl OptionType for ListLength {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_str() {
             "long" => Ok(Self::Wide),
             "short" => Ok(Self::Short),

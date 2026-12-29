@@ -1,6 +1,6 @@
 //! This module contains the [`TryFromJs`] trait, and conversions to basic Rust types.
 
-use crate::{Context, JsBigInt, JsNativeError, JsObject, JsResult, JsString, JsValue, js_error};
+use crate::{Context, JsBigInt, JsNativeError, JsString, RawObject, RawResult, RawValue, js_error};
 use boa_string::StaticJsStrings;
 use num_bigint::BigInt;
 use num_traits::AsPrimitive;
@@ -33,13 +33,13 @@ mod tuples;
 /// use [`JsValue::to_f32`] instead. That path is also lossy by design.
 pub trait TryFromJs: Sized {
     /// This function tries to convert a JavaScript value into `Self`.
-    fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self>;
+    fn try_from_js(value: &RawValue, context: &mut Context) -> RawResult<Self>;
 }
 
-impl JsValue {
+impl RawValue {
     /// This function is the inverse of [`TryFromJs`]. It tries to convert a [`JsValue`] to a given
     /// Rust type.
-    pub fn try_js_into<T>(&self, context: &mut Context) -> JsResult<T>
+    pub fn try_js_into<T>(&self, context: &mut Context) -> RawResult<T>
     where
         T: TryFromJs,
     {
@@ -48,7 +48,7 @@ impl JsValue {
 }
 
 impl TryFromJs for bool {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(b) = value.as_boolean() {
             Ok(b)
         } else {
@@ -60,13 +60,13 @@ impl TryFromJs for bool {
 }
 
 impl TryFromJs for () {
-    fn try_from_js(_value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(_value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         Ok(())
     }
 }
 
 impl TryFromJs for String {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(s) = value.as_string() {
             s.to_std_string().map_err(|e| {
                 JsNativeError::typ()
@@ -82,7 +82,7 @@ impl TryFromJs for String {
 }
 
 impl TryFromJs for JsString {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(s) = value.as_string() {
             Ok(s.clone())
         } else {
@@ -97,7 +97,7 @@ impl<T> TryFromJs for Option<T>
 where
     T: TryFromJs,
 {
-    fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, context: &mut Context) -> RawResult<Self> {
         if value.is_undefined() {
             Ok(None)
         } else {
@@ -110,7 +110,7 @@ impl<T> TryFromJs for Vec<T>
 where
     T: TryFromJs,
 {
-    fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, context: &mut Context) -> RawResult<Self> {
         let Some(object) = &value.as_object() else {
             return Err(JsNativeError::typ()
                 .with_message("cannot convert value to a Vec")
@@ -142,8 +142,8 @@ where
     }
 }
 
-impl TryFromJs for JsObject {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+impl TryFromJs for RawObject {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             Ok(o.clone())
         } else {
@@ -155,7 +155,7 @@ impl TryFromJs for JsObject {
 }
 
 impl TryFromJs for JsBigInt {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(b) = value.as_bigint() {
             Ok(b.clone())
         } else {
@@ -167,7 +167,7 @@ impl TryFromJs for JsBigInt {
 }
 
 impl TryFromJs for BigInt {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(b) = value.as_bigint() {
             Ok(b.as_inner().clone())
         } else {
@@ -178,14 +178,14 @@ impl TryFromJs for BigInt {
     }
 }
 
-impl TryFromJs for JsValue {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+impl TryFromJs for RawValue {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         Ok(value.clone())
     }
 }
 
 impl TryFromJs for f64 {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(i) = value.0.as_integer32() {
             Ok(f64::from(i))
         } else if let Some(f) = value.0.as_float64() {
@@ -213,7 +213,7 @@ macro_rules! impl_try_from_js_integer {
     ( $( $type: ty ),* ) => {
         $(
             impl TryFromJs for $type {
-                fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+                fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
                     if let Some(i) = value.as_i32() {
                         i.try_into().map_err(|e| {
                             JsNativeError::typ()
@@ -246,29 +246,29 @@ impl_try_from_js_integer!(i8, u8, i16, u16, i32, u32, i64, u64, usize, i128, u12
 fn integer_floating_js_value_to_integer() {
     let context = &mut Context::default();
 
-    assert_eq!(i8::try_from_js(&JsValue::from(4.0), context), Ok(4));
-    assert_eq!(u8::try_from_js(&JsValue::from(4.0), context), Ok(4));
-    assert_eq!(i16::try_from_js(&JsValue::from(4.0), context), Ok(4));
-    assert_eq!(u16::try_from_js(&JsValue::from(4.0), context), Ok(4));
-    assert_eq!(i32::try_from_js(&JsValue::from(4.0), context), Ok(4));
-    assert_eq!(u32::try_from_js(&JsValue::from(4.0), context), Ok(4));
-    assert_eq!(i64::try_from_js(&JsValue::from(4.0), context), Ok(4));
-    assert_eq!(u64::try_from_js(&JsValue::from(4.0), context), Ok(4));
+    assert_eq!(i8::try_from_js(&RawValue::from(4.0), context), Ok(4));
+    assert_eq!(u8::try_from_js(&RawValue::from(4.0), context), Ok(4));
+    assert_eq!(i16::try_from_js(&RawValue::from(4.0), context), Ok(4));
+    assert_eq!(u16::try_from_js(&RawValue::from(4.0), context), Ok(4));
+    assert_eq!(i32::try_from_js(&RawValue::from(4.0), context), Ok(4));
+    assert_eq!(u32::try_from_js(&RawValue::from(4.0), context), Ok(4));
+    assert_eq!(i64::try_from_js(&RawValue::from(4.0), context), Ok(4));
+    assert_eq!(u64::try_from_js(&RawValue::from(4.0), context), Ok(4));
 
     // Floating with fractional part
-    let result = i32::try_from_js(&JsValue::from(4.000_000_000_000_001), context);
+    let result = i32::try_from_js(&RawValue::from(4.000_000_000_000_001), context);
     assert!(result.is_err());
 
     // NaN
-    let result = i32::try_from_js(&JsValue::nan(), context);
+    let result = i32::try_from_js(&RawValue::nan(), context);
     assert!(result.is_err());
 
     // +Infinity
-    let result = i32::try_from_js(&JsValue::positive_infinity(), context);
+    let result = i32::try_from_js(&RawValue::positive_infinity(), context);
     assert!(result.is_err());
 
     // -Infinity
-    let result = i32::try_from_js(&JsValue::negative_infinity(), context);
+    let result = i32::try_from_js(&RawValue::negative_infinity(), context);
     assert!(result.is_err());
 }
 
@@ -427,7 +427,7 @@ fn value_into_map() {
 }
 
 #[test]
-fn js_map_into_rust_map() -> JsResult<()> {
+fn js_map_into_rust_map() -> RawResult<()> {
     use boa_engine::Source;
     use std::collections::{BTreeMap, HashMap};
 

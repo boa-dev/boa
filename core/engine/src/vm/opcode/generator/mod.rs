@@ -1,7 +1,7 @@
 pub(crate) mod yield_stm;
 
 use crate::{
-    Context, JsExpect, JsObject, JsResult,
+    Context, JsExpect, RawObject, RawResult,
     builtins::{
         async_generator::{AsyncGenerator as NativeAsyncGenerator, AsyncGeneratorState},
         generator::{Generator as NativeGenerator, GeneratorContext, GeneratorState},
@@ -36,7 +36,7 @@ impl Generator {
             .and_then(|v| v.as_object())
             .unwrap_or_else(|| context.intrinsics().objects().generator());
 
-        let generator = JsObject::from_proto_and_data_with_shared_shape(
+        let generator = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             proto,
             NativeGenerator {
@@ -82,7 +82,7 @@ impl AsyncGenerator {
             .and_then(|v| v.as_object())
             .unwrap_or_else(|| context.intrinsics().objects().async_generator());
 
-        let generator = JsObject::from_proto_and_data_with_shared_shape(
+        let generator = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             proto,
             NativeAsyncGenerator {
@@ -115,7 +115,7 @@ pub(crate) struct AsyncGeneratorClose;
 
 impl AsyncGeneratorClose {
     #[inline(always)]
-    pub(super) fn operation((): (), context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation((): (), context: &mut Context) -> RawResult<()> {
         // Step 3.e-g in [AsyncGeneratorStart](https://tc39.es/ecma262/#sec-asyncgeneratorstart)
         let generator = context
             .vm

@@ -14,16 +14,16 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number
 
 use crate::{
-    Context, JsArgs, JsResult, JsString,
+    Context, JsArgs, JsString, RawResult,
     builtins::BuiltInObject,
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
-    value::{AbstractRelation, IntegerOrInfinity, JsValue},
+    value::{AbstractRelation, IntegerOrInfinity, RawValue},
 };
 use cow_utils::CowUtils;
 use num_traits::float::FloatCore;
@@ -94,7 +94,7 @@ impl IntrinsicObject for Number {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -113,21 +113,21 @@ impl BuiltInConstructor for Number {
 
     /// `Number( value )`
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let data = match args.first() {
             Some(value) => value.to_numeric_number(context)?,
             None => 0.0,
         };
         if new_target.is_undefined() {
-            return Ok(JsValue::new(data));
+            return Ok(RawValue::new(data));
         }
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::number, context)?;
         let this =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, data);
+            RawObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, data);
         Ok(this.into())
     }
 }
@@ -188,7 +188,7 @@ impl Number {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-thisnumbervalue
-    fn this_number_value(value: &JsValue) -> JsResult<f64> {
+    fn this_number_value(value: &RawValue) -> RawResult<f64> {
         value
             .as_number()
             .or_else(|| {
@@ -215,10 +215,10 @@ impl Number {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/toExponential
     #[allow(clippy::wrong_self_convention)]
     pub(crate) fn to_exponential(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let x be ? thisNumberValue(this value).
         let this_num = Self::this_number_value(this)?;
         let precision = match args.first() {
@@ -229,7 +229,7 @@ impl Number {
         };
         // 4. If x is not finite, return ! Number::toString(x).
         if !this_num.is_finite() {
-            return Ok(JsValue::new(JsString::from(this_num)));
+            return Ok(RawValue::new(JsString::from(this_num)));
         }
         // Get rid of the '-' sign for -0.0
         let this_num = if this_num == 0. { 0. } else { this_num };
@@ -246,7 +246,7 @@ impl Number {
                     .into());
             }
         };
-        Ok(JsValue::new(this_str_num))
+        Ok(RawValue::new(this_str_num))
     }
 
     /// `Number.prototype.toFixed( [digits] )`
@@ -261,10 +261,10 @@ impl Number {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/toFixed
     #[allow(clippy::wrong_self_convention)]
     pub(crate) fn to_fixed(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let this_num be ? thisNumberValue(this value).
         let this_num = Self::this_number_value(this)?;
 
@@ -303,10 +303,10 @@ impl Number {
         reason = "`args` and `context` are used if the `intl` feature is enabled"
     )]
     pub(crate) fn to_locale_string(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let x be ? ThisNumberValue(this value).
         let x = Self::this_number_value(this)?;
 
@@ -318,7 +318,7 @@ impl Number {
             use crate::builtins::intl::NumberFormat;
 
             if !x.is_finite() {
-                return Ok(JsValue::new(js_string!(x)));
+                return Ok(RawValue::new(js_string!(x)));
             }
 
             let locales = args.get_or_undefined(0).clone();
@@ -335,7 +335,7 @@ impl Number {
 
         #[cfg(not(feature = "intl"))]
         {
-            Ok(JsValue::new(js_string!(x)))
+            Ok(RawValue::new(js_string!(x)))
         }
     }
 
@@ -438,10 +438,10 @@ impl Number {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/toPrecision
     #[allow(clippy::wrong_self_convention)]
     pub(crate) fn to_precision(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let precision = args.get_or_undefined(0);
 
         // 1 & 6
@@ -523,14 +523,14 @@ impl Number {
                 // iv, v
                 suffix.push_str(&exponent.to_string());
 
-                return Ok(JsValue::new(js_string!(prefix + &suffix)));
+                return Ok(RawValue::new(js_string!(prefix + &suffix)));
             }
         }
 
         // 11
         let e_inc = exponent + 1;
         if e_inc == precision_i32 {
-            return Ok(JsValue::new(js_string!(prefix + &suffix)));
+            return Ok(RawValue::new(js_string!(prefix + &suffix)));
         }
 
         // 12
@@ -544,7 +544,7 @@ impl Number {
         }
 
         // 14
-        Ok(JsValue::new(js_string!(prefix + &suffix)))
+        Ok(RawValue::new(js_string!(prefix + &suffix)))
     }
 
     // https://golang.org/src/math/nextafter.go
@@ -685,10 +685,10 @@ impl Number {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/toString
     #[allow(clippy::wrong_self_convention)]
     pub(crate) fn to_string(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let x be ? thisNumberValue(this value).
         let x = Self::this_number_value(this)?;
 
@@ -711,17 +711,17 @@ impl Number {
 
         // 5. If radixNumber = 10, return ! ToString(x).
         if radix_number == 10 {
-            return Ok(JsValue::new(JsString::from(x)));
+            return Ok(RawValue::new(JsString::from(x)));
         }
 
         if x == -0. {
-            return Ok(JsValue::new(js_string!("0")));
+            return Ok(RawValue::new(js_string!("0")));
         } else if x.is_nan() {
-            return Ok(JsValue::new(js_string!("NaN")));
+            return Ok(RawValue::new(js_string!("NaN")));
         } else if x.is_infinite() && x.is_sign_positive() {
-            return Ok(JsValue::new(js_string!("Infinity")));
+            return Ok(RawValue::new(js_string!("Infinity")));
         } else if x.is_infinite() && x.is_sign_negative() {
-            return Ok(JsValue::new(js_string!("-Infinity")));
+            return Ok(RawValue::new(js_string!("-Infinity")));
         }
 
         // This is a Optimization from the v8 source code to print values that can fit in a single character
@@ -733,7 +733,7 @@ impl Number {
         // }
 
         // 6. Return the String representation of this Number value using the radix specified by radixNumber.
-        Ok(JsValue::new(Self::to_js_string_radix(x, radix_number)))
+        Ok(RawValue::new(Self::to_js_string_radix(x, radix_number)))
     }
 
     /// `Number.prototype.toString()`
@@ -746,8 +746,12 @@ impl Number {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-number.prototype.valueof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/valueOf
-    pub(crate) fn value_of(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-        Ok(JsValue::new(Self::this_number_value(this)?))
+    pub(crate) fn value_of(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
+        Ok(RawValue::new(Self::this_number_value(this)?))
     }
 
     /// `Number.isFinite( number )`
@@ -766,14 +770,14 @@ impl Number {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/isFinite
     #[allow(clippy::unnecessary_wraps)]
     pub(crate) fn number_is_finite(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         _ctx: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If number is not a Number, return false.
         // 2. If number is not finite, return false.
         // 3. Otherwise, return true.
-        Ok(JsValue::new(args.first().is_some_and(
+        Ok(RawValue::new(args.first().is_some_and(
             |val| match val.variant() {
                 JsVariant::Integer32(_) => true,
                 JsVariant::Float64(number) => number.is_finite(),
@@ -794,10 +798,10 @@ impl Number {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/isInteger
     #[allow(clippy::unnecessary_wraps)]
     pub(crate) fn number_is_integer(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         _ctx: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Ok(args.first().is_some_and(Self::is_integer).into())
     }
 
@@ -817,12 +821,12 @@ impl Number {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/isNaN
     #[allow(clippy::unnecessary_wraps)]
     pub(crate) fn number_is_nan(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         _ctx: &mut Context,
-    ) -> JsResult<JsValue> {
-        Ok(JsValue::new(
-            if let Some(number) = args.first().and_then(JsValue::as_number) {
+    ) -> RawResult<RawValue> {
+        Ok(RawValue::new(
+            if let Some(number) = args.first().and_then(RawValue::as_number) {
                 number.is_nan()
             } else {
                 false
@@ -846,11 +850,11 @@ impl Number {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/isNaN
     #[allow(clippy::unnecessary_wraps)]
     pub(crate) fn is_safe_integer(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         _ctx: &mut Context,
-    ) -> JsResult<JsValue> {
-        Ok(JsValue::new(match args.first().map(JsValue::variant) {
+    ) -> RawResult<RawValue> {
+        Ok(RawValue::new(match args.first().map(RawValue::variant) {
             Some(JsVariant::Integer32(_)) => true,
             Some(JsVariant::Float64(number)) if Self::is_float_integer(number) => {
                 number.abs() <= Self::MAX_SAFE_INTEGER
@@ -865,7 +869,7 @@ impl Number {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-isinteger
-    pub(crate) fn is_integer(val: &JsValue) -> bool {
+    pub(crate) fn is_integer(val: &RawValue) -> bool {
         match val.variant() {
             JsVariant::Integer32(_) => true,
             JsVariant::Float64(number) => Self::is_float_integer(number),

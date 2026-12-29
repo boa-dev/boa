@@ -1,6 +1,6 @@
 //! Implements a map type that preserves insertion order.
 
-use crate::{JsData, JsValue, NativeObject, object::JsObject};
+use crate::{JsData, NativeObject, RawValue, object::RawObject};
 use boa_gc::{Finalize, Trace, custom_trace};
 use indexmap::{Equivalent, IndexMap};
 use std::{
@@ -11,7 +11,7 @@ use std::{
 
 #[derive(PartialEq, Eq, Clone, Debug)]
 pub(crate) enum MapKey {
-    Key(JsValue),
+    Key(RawValue),
     Empty(usize), // Necessary to ensure empty keys are still unique.
 }
 
@@ -25,7 +25,7 @@ impl Hash for MapKey {
     }
 }
 
-impl Equivalent<MapKey> for JsValue {
+impl Equivalent<MapKey> for RawValue {
     fn equivalent(&self, key: &MapKey) -> bool {
         match key {
             MapKey::Key(v) => v == self,
@@ -120,7 +120,7 @@ impl<V> OrderedMap<V> {
     /// inserted, last in order, and `None` is returned.
     ///
     /// Computes in **O(1)** time (amortized average).
-    pub fn insert(&mut self, key: JsValue, value: V) -> Option<V> {
+    pub fn insert(&mut self, key: RawValue, value: V) -> Option<V> {
         self.map.insert(MapKey::Key(key), Some(value)).flatten()
     }
 
@@ -134,7 +134,7 @@ impl<V> OrderedMap<V> {
     /// Return `None` if `key` is not in map.
     ///
     /// Computes in **O(n)** time (average).
-    pub fn remove(&mut self, key: &JsValue) -> Option<V> {
+    pub fn remove(&mut self, key: &RawValue) -> Option<V> {
         if self.lock == 0 {
             self.map.shift_remove(key).flatten()
         } else if self.map.contains_key(key) {
@@ -167,7 +167,7 @@ impl<V> OrderedMap<V> {
     /// else `None`.
     ///
     /// Computes in **O(1)** time (average).
-    pub fn get(&self, key: &JsValue) -> Option<&V> {
+    pub fn get(&self, key: &RawValue) -> Option<&V> {
         self.map.get(key).and_then(Option::as_ref)
     }
 
@@ -177,7 +177,7 @@ impl<V> OrderedMap<V> {
     ///
     /// Computes in O(1) time.
     #[must_use]
-    pub fn get_index(&self, index: usize) -> Option<(&JsValue, &V)> {
+    pub fn get_index(&self, index: usize) -> Option<(&RawValue, &V)> {
         if let (MapKey::Key(key), Some(value)) = self.map.get_index(index)? {
             Some((key, value))
         } else {
@@ -186,7 +186,7 @@ impl<V> OrderedMap<V> {
     }
 
     /// Return an iterator over the key-value pairs of the map, in their order
-    pub fn iter(&self) -> impl Iterator<Item = (&JsValue, &V)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&RawValue, &V)> {
         self.map.iter().filter_map(|o| {
             if let (MapKey::Key(key), Some(value)) = o {
                 Some((key, value))
@@ -200,7 +200,7 @@ impl<V> OrderedMap<V> {
     ///
     /// Computes in **O(1)** time (average).
     #[must_use]
-    pub fn contains_key(&self, key: &JsValue) -> bool {
+    pub fn contains_key(&self, key: &RawValue) -> bool {
         self.map.contains_key(key)
     }
 
@@ -222,12 +222,12 @@ impl<V> OrderedMap<V> {
 }
 
 pub(crate) struct MapLock<'a, V, A: NativeObject + AsMut<OrderedMap<V>>>(
-    &'a JsObject<A>,
+    &'a RawObject<A>,
     PhantomData<V>,
 );
 
 impl<'a, V, A: NativeObject + AsMut<OrderedMap<V>>> MapLock<'a, V, A> {
-    pub(crate) fn new(js_object: &'a JsObject<A>) -> Self {
+    pub(crate) fn new(js_object: &'a RawObject<A>) -> Self {
         js_object.borrow_mut().data_mut().as_mut().lock();
         Self(js_object, PhantomData)
     }

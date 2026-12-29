@@ -13,13 +13,13 @@ use boa_gc::{Finalize, Trace};
 use thin_vec::ThinVec;
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsString,
+    Context, JsArgs, JsExpect, JsString, RawResult,
     builtins::{BuiltInObject, Number, iterable::if_abrupt_close_iterator},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::{JsNativeError, PanicError},
     js_string,
     object::{
-        CONSTRUCTOR, IndexedProperties, JsData, JsObject,
+        CONSTRUCTOR, IndexedProperties, JsData, RawObject,
         internal_methods::{
             InternalMethodPropertyContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
             get_prototype_from_constructor, ordinary_define_own_property,
@@ -32,7 +32,7 @@ use crate::{
     realm::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::{IntegerOrInfinity, JsValue},
+    value::{IntegerOrInfinity, RawValue},
 };
 use std::cmp::{Ordering, min};
 
@@ -194,7 +194,7 @@ impl IntrinsicObject for Array {
         builder.build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -213,10 +213,10 @@ impl BuiltInConstructor for Array {
         StandardConstructors::array;
 
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // If NewTarget is undefined, let newTarget be the active function object; else let newTarget be NewTarget.
         let new_target = &if new_target.is_undefined() {
             context
@@ -260,7 +260,7 @@ impl BuiltInConstructor for Array {
                     .to_u32(context)
                     .js_expect("this ToUint32 call must not fail")?;
                 // ii. If SameValueZero(intLen, len) is false, throw a RangeError exception.
-                if !JsValue::same_value_zero(&int_len.into(), len) {
+                if !RawValue::same_value_zero(&int_len.into(), len) {
                     return Err(JsNativeError::range()
                         .with_message("invalid array length")
                         .into());
@@ -301,7 +301,7 @@ impl BuiltInConstructor for Array {
 
 impl Array {
     /// Optimized helper function, that sets the length of the array.
-    fn set_length(o: &JsObject, len: u64, context: &mut Context) -> JsResult<()> {
+    fn set_length(o: &RawObject, len: u64, context: &mut Context) -> RawResult<()> {
         if o.is_array() && len < (2u64.pow(32) - 1) {
             let mut borrowed_object = o.borrow_mut();
             if borrowed_object.properties().shape.to_addr_usize()
@@ -313,7 +313,7 @@ impl Array {
                     .to_addr_usize()
             {
                 // NOTE: The "length" property is the first element.
-                borrowed_object.properties_mut().storage[0] = JsValue::new(len);
+                borrowed_object.properties_mut().storage[0] = RawValue::new(len);
                 return Ok(());
             }
         }
@@ -330,9 +330,9 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-arraycreate
     pub(crate) fn array_create(
         length: u64,
-        prototype: Option<JsObject>,
+        prototype: Option<RawObject>,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 1. If length > 2^32 - 1, throw a RangeError exception.
         if length > 2u64.pow(32) - 1 {
             return Err(JsNativeError::range()
@@ -346,7 +346,7 @@ impl Array {
                 .intrinsics()
                 .templates()
                 .array()
-                .create(Array, vec![JsValue::new(length)]));
+                .create(Array, vec![RawValue::new(length)]));
         }
 
         // 7. Return A.
@@ -368,12 +368,15 @@ impl Array {
                 .intrinsics()
                 .templates()
                 .array()
-                .create(Array, vec![JsValue::new(length)]));
+                .create(Array, vec![RawValue::new(length)]));
         }
 
-        let array =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, Array)
-                .upcast();
+        let array = RawObject::from_proto_and_data_with_shared_shape(
+            context.root_shape(),
+            prototype,
+            Array,
+        )
+        .upcast();
 
         // 6. Perform ! OrdinaryDefineOwnProperty(A, "length", PropertyDescriptor { [[Value]]: 𝔽(length), [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: false }).
         ordinary_define_own_property(
@@ -397,9 +400,9 @@ impl Array {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createarrayfromlist
-    pub(crate) fn create_array_from_list<I>(elements: I, context: &Context) -> JsObject
+    pub(crate) fn create_array_from_list<I>(elements: I, context: &Context) -> RawObject
     where
-        I: IntoIterator<Item = JsValue>,
+        I: IntoIterator<Item = RawValue>,
     {
         // 1. Assert: elements is a List whose elements are all ECMAScript language values.
         // 2. Let array be ! ArrayCreate(0).
@@ -418,7 +421,7 @@ impl Array {
             .array()
             .create_with_indexed_properties(
                 Array,
-                vec![JsValue::new(length)],
+                vec![RawValue::new(length)],
                 IndexedProperties::from_dense_js_value(elements),
             )
     }
@@ -428,7 +431,7 @@ impl Array {
     /// Returns a Boolean valued property that if `true` indicates that
     /// an object should be flattened to its array elements
     /// by `Array.prototype.concat`.
-    fn is_concat_spreadable(o: &JsValue, context: &mut Context) -> JsResult<bool> {
+    fn is_concat_spreadable(o: &RawValue, context: &mut Context) -> RawResult<bool> {
         // 1. If Type(O) is not Object, return false.
         let Some(o) = o.as_object() else {
             return Ok(false);
@@ -457,7 +460,7 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-get-array-@@species
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/@@species
     #[allow(clippy::unnecessary_wraps)]
-    fn get_species(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_species(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Return the this value.
         Ok(this.clone())
     }
@@ -467,10 +470,10 @@ impl Array {
     ///
     /// see: <https://tc39.es/ecma262/#sec-arrayspeciescreate>
     pub(crate) fn array_species_create(
-        original_array: &JsObject,
+        original_array: &RawObject,
         length: u64,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 1. Let isArray be ? IsArray(originalArray).
         // 2. If isArray is false, return ? ArrayCreate(length).
         if !original_array.is_array_abstract()? {
@@ -502,7 +505,7 @@ impl Array {
             let c = c.get(JsSymbol::species(), context)?;
             // 5.b. If C is null, set C to undefined.
             if c.is_null_or_undefined() {
-                JsValue::undefined()
+                RawValue::undefined()
             } else {
                 c
             }
@@ -517,7 +520,7 @@ impl Array {
 
         if let Some(c) = c.as_constructor() {
             // 8. Return ? Construct(C, « 𝔽(length) »).
-            return c.construct(&[JsValue::new(length)], Some(&c), context);
+            return c.construct(&[RawValue::new(length)], Some(&c), context);
         }
 
         // 7. If IsConstructor(C) is false, throw a TypeError exception.
@@ -538,10 +541,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.from
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/from
     pub(crate) fn from(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let items = args.get_or_undefined(0);
         let mapfn = args.get_or_undefined(1);
         let this_arg = args.get_or_undefined(2);
@@ -684,10 +687,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.isarray
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/isArray
     pub(crate) fn is_array(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Return ? IsArray(arg).
         args.get_or_undefined(0).is_array().map(Into::into)
     }
@@ -703,7 +706,11 @@ impl Array {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-array.of
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/of
-    pub(crate) fn of(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn of(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let len be the number of elements in items.
         // 2. Let lenNumber be 𝔽(len).
         let len = args.len();
@@ -747,7 +754,11 @@ impl Array {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.at
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/at
-    pub(crate) fn at(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn at(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         //1. let O be ? ToObject(this value)
         let obj = this.to_object(context)?;
         //2. let len be ? LengthOfArrayLike(O)
@@ -764,7 +775,7 @@ impl Array {
             //handle most likely impossible case of
             //IntegerOrInfinity::NegativeInfinity || IntegerOrInfinity::PositiveInfinity
             //by returning undefined
-            _ => return Ok(JsValue::undefined()),
+            _ => return Ok(RawValue::undefined()),
         };
         //6. if k < 0  or k >= len,
         //handled by the above match guards
@@ -785,10 +796,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.concat
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/concat
     pub(crate) fn concat(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let obj = this.to_object(context)?;
         // 2. Let A be ? ArraySpeciesCreate(O, 0).
@@ -797,7 +808,7 @@ impl Array {
         let mut n = 0;
         // 4. Prepend O to items.
         // 5. For each element E of items, do
-        for item in std::iter::once(&JsValue::new(obj)).chain(args.iter()) {
+        for item in std::iter::once(&RawValue::new(obj)).chain(args.iter()) {
             // a. Let spreadable be ? IsConcatSpreadable(E).
             let spreadable = Self::is_concat_spreadable(item, context)?;
             // b. If spreadable is true, then
@@ -850,7 +861,7 @@ impl Array {
         Self::set_length(&arr, n, context)?;
 
         // 7. Return A.
-        Ok(JsValue::new(arr))
+        Ok(RawValue::new(arr))
     }
 
     /// `Array.prototype.push( ...items )`
@@ -866,10 +877,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.push
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/push
     pub(crate) fn push(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
         // 2. Let len be ? LengthOfArrayLike(O).
@@ -908,7 +919,11 @@ impl Array {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.pop
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/pop
-    pub(crate) fn pop(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn pop(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
         // 2. Let len be ? LengthOfArrayLike(O).
@@ -919,7 +934,7 @@ impl Array {
             Self::set_length(&o, 0, context)?;
 
             // b. Return undefined.
-            Ok(JsValue::undefined())
+            Ok(RawValue::undefined())
         // 4. Else,
         } else {
             // a. Assert: len > 0.
@@ -949,10 +964,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.foreach
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/forEach
     pub(crate) fn for_each(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
         // 2. Let len be ? LengthOfArrayLike(O).
@@ -977,7 +992,7 @@ impl Array {
             // d. Set k to k + 1.
         }
         // 6. Return undefined.
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     /// `Array.prototype.join( separator )`
@@ -993,10 +1008,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.join
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/join
     pub(crate) fn join(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
         // 2. Let len be ? LengthOfArrayLike(O).
@@ -1049,10 +1064,10 @@ impl Array {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/toString
     #[allow(clippy::wrong_self_convention)]
     pub(crate) fn to_string(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let array be ? ToObject(this value).
         let array = this.to_object(context)?;
         // 2. Let func be ? Get(array, "join").
@@ -1079,10 +1094,10 @@ impl Array {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/reverse
     #[allow(clippy::else_if_without_else)]
     pub(crate) fn reverse(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
         // 2. Let len be ? LengthOfArrayLike(O).
@@ -1147,10 +1162,10 @@ impl Array {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.toreversed
     pub(crate) fn to_reversed(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -1191,7 +1206,11 @@ impl Array {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.shift
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/shift
-    pub(crate) fn shift(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn shift(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
         // 2. Let len be ? LengthOfArrayLike(O).
@@ -1202,7 +1221,7 @@ impl Array {
             Self::set_length(&o, 0, context)?;
 
             // b. Return undefined.
-            return Ok(JsValue::undefined());
+            return Ok(RawValue::undefined());
         }
 
         // Small optimization for arrays using dense properties
@@ -1282,10 +1301,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.unshift
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/unshift
     pub(crate) fn unshift(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
         // 2. Let len be ? LengthOfArrayLike(O).
@@ -1352,10 +1371,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.every
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/every
     pub(crate) fn every(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
         // 2. Let len be ? LengthOfArrayLike(O).
@@ -1381,13 +1400,13 @@ impl Array {
                     .to_boolean();
                 // iii. If testResult is false, return false.
                 if !test_result {
-                    return Ok(JsValue::new(false));
+                    return Ok(RawValue::new(false));
                 }
             }
             // d. Set k to k + 1.
         }
         // 6. Return true.
-        Ok(JsValue::new(true))
+        Ok(RawValue::new(true))
     }
 
     /// `Array.prototype.map( callback, [ thisArg ] )`
@@ -1402,10 +1421,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.map
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/map
     pub(crate) fn map(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
         // 2. Let len be ? LengthOfArrayLike(O).
@@ -1449,10 +1468,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.indexof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/indexOf
     pub(crate) fn index_of(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -1461,7 +1480,7 @@ impl Array {
 
         // 3. If len is 0, return -1𝔽.
         if len == 0 {
-            return Ok(JsValue::new(-1));
+            return Ok(RawValue::new(-1));
         }
 
         // 4. Let n be ? ToIntegerOrInfinity(fromIndex).
@@ -1473,7 +1492,7 @@ impl Array {
         // 5. Assert: If fromIndex is undefined, then n is 0.
         let n = match n {
             // 6. If n is +∞, return -1𝔽.
-            IntegerOrInfinity::PositiveInfinity => return Ok(JsValue::new(-1)),
+            IntegerOrInfinity::PositiveInfinity => return Ok(RawValue::new(-1)),
             // 7. Else if n is -∞, set n to 0.
             IntegerOrInfinity::NegativeInfinity => 0,
             IntegerOrInfinity::Integer(value) => value,
@@ -1505,14 +1524,14 @@ impl Array {
                 // ii. Let same be IsStrictlyEqual(searchElement, elementK).
                 // iii. If same is true, return 𝔽(k).
                 if search_element.strict_equals(&element_k) {
-                    return Ok(JsValue::new(k));
+                    return Ok(RawValue::new(k));
                 }
             }
             // c. Set k to k + 1.
             k += 1;
         }
         // 11. Return -1𝔽.
-        Ok(JsValue::new(-1))
+        Ok(RawValue::new(-1))
     }
 
     /// `Array.prototype.lastIndexOf( searchElement[, fromIndex ] )`
@@ -1534,10 +1553,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.lastindexof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/lastIndexOf
     pub(crate) fn last_index_of(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -1546,7 +1565,7 @@ impl Array {
 
         // 3. If len is 0, return -1𝔽.
         if len == 0 {
-            return Ok(JsValue::new(-1));
+            return Ok(RawValue::new(-1));
         }
 
         // 4. If fromIndex is present, let n be ? ToIntegerOrInfinity(fromIndex); else let n be len - 1.
@@ -1558,7 +1577,7 @@ impl Array {
 
         let mut k = match n {
             // 5. If n is -∞, return -1𝔽.
-            IntegerOrInfinity::NegativeInfinity => return Ok(JsValue::new(-1)),
+            IntegerOrInfinity::NegativeInfinity => return Ok(RawValue::new(-1)),
             // 6. If n ≥ 0, then
             //     a. Let k be min(n, len - 1).
             IntegerOrInfinity::Integer(n) if n >= 0 => min(n, len - 1),
@@ -1578,15 +1597,15 @@ impl Array {
             if let Some(element_k) = o.try_get(k, context)? {
                 // ii. Let same be IsStrictlyEqual(searchElement, elementK).
                 // iii. If same is true, return 𝔽(k).
-                if JsValue::strict_equals(search_element, &element_k) {
-                    return Ok(JsValue::new(k));
+                if RawValue::strict_equals(search_element, &element_k) {
+                    return Ok(RawValue::new(k));
                 }
             }
             // c. Set k to k - 1.
             k -= 1;
         }
         // 9. Return -1𝔽.
-        Ok(JsValue::new(-1))
+        Ok(RawValue::new(-1))
     }
 
     /// `Array.prototype.find( callback, [thisArg] )`
@@ -1602,10 +1621,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.find
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/find
     pub(crate) fn find(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -1643,10 +1662,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.findindex
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/findIndex
     pub(crate) fn find_index(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -1682,10 +1701,10 @@ impl Array {
     ///
     /// [spec]: https://tc39.es/proposal-array-find-from-last/#sec-array.prototype.findlast
     pub(crate) fn find_last(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -1721,10 +1740,10 @@ impl Array {
     ///
     /// [spec]: https://tc39.es/proposal-array-find-from-last/#sec-array.prototype.findlastindex
     pub(crate) fn find_last_index(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -1761,10 +1780,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.flat
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/flat
     pub(crate) fn flat(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ToObject(this value)
         let o = this.to_object(context)?;
 
@@ -1797,7 +1816,7 @@ impl Array {
             0,
             depth_num,
             None,
-            &JsValue::undefined(),
+            &RawValue::undefined(),
             context,
         )?;
 
@@ -1818,10 +1837,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.flatMap
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/flatMap
     pub(crate) fn flat_map(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ToObject(this value)
         let o = this.to_object(context)?;
 
@@ -1860,15 +1879,15 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-flattenintoarray
     #[allow(clippy::too_many_arguments)]
     fn flatten_into_array(
-        target: &JsObject,
-        source: &JsObject,
+        target: &RawObject,
+        source: &RawObject,
         source_len: u64,
         start: u64,
         depth: u64,
-        mapper_function: Option<&JsObject>,
-        this_arg: &JsValue,
+        mapper_function: Option<&RawObject>,
+        this_arg: &RawValue,
         context: &mut Context,
-    ) -> JsResult<u64> {
+    ) -> RawResult<u64> {
         // 1. Assert target is Object
         // 2. Assert source is Object
 
@@ -1949,7 +1968,7 @@ impl Array {
                         target_index,
                         new_depth,
                         None,
-                        &JsValue::undefined(),
+                        &RawValue::undefined(),
                         context,
                     );
                     context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
@@ -1991,10 +2010,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.fill
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/fill
     pub(crate) fn fill(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -2039,10 +2058,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.includes
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/includes
     pub(crate) fn includes_value(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -2051,7 +2070,7 @@ impl Array {
 
         // 3. If len is 0, return false.
         if len == 0 {
-            return Ok(JsValue::new(false));
+            return Ok(RawValue::new(false));
         }
 
         // 4. Let n be ? ToIntegerOrInfinity(fromIndex).
@@ -2064,7 +2083,7 @@ impl Array {
         // 6. If n is +∞, return false.
         // 7. Else if n is -∞, set n to 0.
         let n = match n {
-            IntegerOrInfinity::PositiveInfinity => return Ok(JsValue::new(false)),
+            IntegerOrInfinity::PositiveInfinity => return Ok(RawValue::new(false)),
             IntegerOrInfinity::NegativeInfinity => 0,
             IntegerOrInfinity::Integer(value) => value,
         };
@@ -2091,14 +2110,14 @@ impl Array {
             // a. Let elementK be ? Get(O, ! ToString(𝔽(k))).
             let element_k = o.get(k, context)?;
             // b. If SameValueZero(searchElement, elementK) is true, return true.
-            if JsValue::same_value_zero(search_element, &element_k) {
-                return Ok(JsValue::new(true));
+            if RawValue::same_value_zero(search_element, &element_k) {
+                return Ok(RawValue::new(true));
             }
             // c. Set k to k + 1.
             k += 1;
         }
         // 11. Return false.
-        Ok(JsValue::new(false))
+        Ok(RawValue::new(false))
     }
 
     /// `Array.prototype.slice( [begin[, end]] )`
@@ -2116,10 +2135,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.slice
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/slice
     pub(crate) fn slice(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -2182,10 +2201,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma402/#sup-array.prototype.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/toLocaleString
     pub(crate) fn to_locale_string(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let array be ? ToObject(this value).
         let array = this.to_object(context)?;
         // 2. Let len be ? ToLength(? Get(array, "length")).
@@ -2264,10 +2283,10 @@ impl Array {
     fn get_delete_count(
         len: u64,
         actual_start: u64,
-        start: Option<&JsValue>,
-        delete_count: Option<&JsValue>,
+        start: Option<&RawValue>,
+        delete_count: Option<&RawValue>,
         context: &mut Context,
-    ) -> JsResult<u64> {
+    ) -> RawResult<u64> {
         // 8. If start is not present, then
         let actual_delete_count = if start.is_none() {
             // a. Let actualDeleteCount be 0.
@@ -2303,10 +2322,10 @@ impl Array {
     /// The deleteCount elements of the array starting at integer index start are replaced by the elements of items.
     /// An Array object containing the deleted elements (if any) is returned.
     pub(crate) fn splice(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let start = args.first();
         let delete_count = args.get(1);
         let items = args.get(2..).unwrap_or_default();
@@ -2315,12 +2334,12 @@ impl Array {
     }
 
     pub(crate) fn splice_internal(
-        this: &JsValue,
-        start: Option<&JsValue>,
-        delete_count: Option<&JsValue>,
-        items: &[JsValue],
+        this: &RawValue,
+        start: Option<&RawValue>,
+        delete_count: Option<&RawValue>,
+        items: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
         // 2. Let len be ? LengthOfArrayLike(O).
@@ -2331,7 +2350,7 @@ impl Array {
         // 5. Else if relativeStart < 0, let actualStart be max(len + relativeStart, 0).
         // 6. Else, let actualStart be min(relativeStart, len).
         let actual_start =
-            Self::get_relative_start(context, start.unwrap_or(&JsValue::undefined()), len)?;
+            Self::get_relative_start(context, start.unwrap_or(&RawValue::undefined()), len)?;
 
         // 7. Let itemCount be the number of elements in items.
         let item_count = items.len() as u64;
@@ -2441,7 +2460,7 @@ impl Array {
         Self::set_length(&o, len - actual_delete_count + item_count, context)?;
 
         // 21. Return A.
-        Ok(JsValue::from(arr))
+        Ok(RawValue::from(arr))
     }
 
     /// [`Array.prototype.toSpliced ( start, skipCount, ...items )`][spec]
@@ -2449,7 +2468,11 @@ impl Array {
     /// Splices the target array, returning the result as a new array.
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.tospliced
-    fn to_spliced(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_spliced(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -2465,7 +2488,7 @@ impl Array {
         // 5. Else if relativeStart < 0, let actualStart be max(len + relativeStart, 0).
         // 6. Else, let actualStart be min(relativeStart, len).
         let actual_start =
-            Self::get_relative_start(context, start.unwrap_or(&JsValue::undefined()), len)?;
+            Self::get_relative_start(context, start.unwrap_or(&RawValue::undefined()), len)?;
 
         // 7. Let insertCount be the number of elements in items.
         let insert_count = items.len() as u64;
@@ -2549,10 +2572,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.filter
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/filter
     pub(crate) fn filter(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -2578,7 +2601,11 @@ impl Array {
             // c. If kPresent is true, then
             // c.i. Let kValue be ? Get(O, Pk).
             if let Some(element) = o.try_get(idx, context)? {
-                let args = [element.clone(), JsValue::new(idx), JsValue::new(o.clone())];
+                let args = [
+                    element.clone(),
+                    RawValue::new(idx),
+                    RawValue::new(o.clone()),
+                ];
 
                 // ii. Let selected be ! ToBoolean(? Call(callbackfn, thisArg, « kValue, 𝔽(k), O »)).
                 let selected = callback.call(this_arg, &args, context)?.to_boolean();
@@ -2613,10 +2640,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.some
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/some
     pub(crate) fn some(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
         // 2. Let len be ? LengthOfArrayLike(O).
@@ -2641,27 +2668,27 @@ impl Array {
                     .to_boolean();
                 // iii. If testResult is true, return true.
                 if test_result {
-                    return Ok(JsValue::new(true));
+                    return Ok(RawValue::new(true));
                 }
             }
             // d. Set k to k + 1.
         }
         // 6. Return false.
-        Ok(JsValue::new(false))
+        Ok(RawValue::new(false))
     }
 
     /// [`SortIndexedProperties ( obj, len, SortCompare, holes )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-sortindexedproperties
     pub(crate) fn sort_indexed_properties<F>(
-        obj: &JsObject,
+        obj: &RawObject,
         len: u64,
         sort_compare: F,
         skip_holes: bool,
         context: &mut Context,
-    ) -> JsResult<Vec<JsValue>>
+    ) -> RawResult<Vec<RawValue>>
     where
-        F: Fn(&JsValue, &JsValue, &mut Context) -> JsResult<Ordering>,
+        F: Fn(&RawValue, &RawValue, &mut Context) -> RawResult<Ordering>,
     {
         // 1. Let items be a new empty List.
         // doesn't matter if it clamps since it's just a best-effort optimization
@@ -2722,10 +2749,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.sort
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort
     pub(crate) fn sort(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If comparefn is not undefined and IsCallable(comparefn) is false, throw a TypeError exception.
         let comparefn = match args.get_or_undefined(0).variant() {
             JsVariant::Object(obj) if obj.is_callable() => Some(obj),
@@ -2745,7 +2772,7 @@ impl Array {
 
         // 4. Let SortCompare be a new Abstract Closure with parameters (x, y) that captures comparefn and performs the following steps when called:
         let sort_compare =
-            |x: &JsValue, y: &JsValue, context: &mut Context| -> JsResult<Ordering> {
+            |x: &RawValue, y: &RawValue, context: &mut Context| -> RawResult<Ordering> {
                 // a. Return ? CompareArrayElements(x, y, comparefn).
                 compare_array_elements(x, y, comparefn.as_ref(), context)
             };
@@ -2785,10 +2812,10 @@ impl Array {
     ///
     /// [spec]: https://tc39.es/ecma262/multipage/indexed-collections.html#sec-array.prototype.tosorted
     pub(crate) fn to_sorted(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If comparefn is not undefined and IsCallable(comparefn) is false, throw a TypeError exception.
         let comparefn = match args.get_or_undefined(0).variant() {
             JsVariant::Object(obj) if obj.is_callable() => Some(obj),
@@ -2811,7 +2838,7 @@ impl Array {
 
         // 5. Let SortCompare be a new Abstract Closure with parameters (x, y) that captures comparefn and performs the following steps when called:
         let sort_compare =
-            |x: &JsValue, y: &JsValue, context: &mut Context| -> JsResult<Ordering> {
+            |x: &RawValue, y: &RawValue, context: &mut Context| -> RawResult<Ordering> {
                 // a. Return ? CompareArrayElements(x, y, comparefn).
                 compare_array_elements(x, y, comparefn.as_ref(), context)
             };
@@ -2842,10 +2869,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.reduce
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/reduce
     pub(crate) fn reduce(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -2870,7 +2897,7 @@ impl Array {
         // 5. Let k be 0.
         let mut k = 0;
         // 6. Let accumulator be undefined.
-        let mut accumulator = JsValue::undefined();
+        let mut accumulator = RawValue::undefined();
 
         // 7. If initialValue is present, then
         if let Some(initial_value) = args.get(1) {
@@ -2914,7 +2941,7 @@ impl Array {
             if let Some(k_value) = o.try_get(pk, context)? {
                 // ii. Set accumulator to ? Call(callbackfn, undefined, « accumulator, kValue, 𝔽(k), O »).
                 accumulator = callback.call(
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     &[accumulator, k_value, k.into(), o.clone().into()],
                     context,
                 )?;
@@ -2939,10 +2966,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.reduceright
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/reduceRight
     pub(crate) fn reduce_right(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -2965,7 +2992,7 @@ impl Array {
         // 5. Let k be len - 1.
         let mut k = len as i64 - 1;
         // 6. Let accumulator be undefined.
-        let mut accumulator = JsValue::undefined();
+        let mut accumulator = RawValue::undefined();
         // 7. If initialValue is present, then
         if let Some(initial_value) = args.get(1) {
             // a. Set accumulator to initialValue.
@@ -3008,7 +3035,7 @@ impl Array {
             if let Some(k_value) = o.try_get(pk, context)? {
                 // ii. Set accumulator to ? Call(callbackfn, undefined, « accumulator, kValue, 𝔽(k), O »).
                 accumulator = callback.call(
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     &[accumulator.clone(), k_value, k.into(), o.clone().into()],
                     context,
                 )?;
@@ -3033,10 +3060,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.copywithin
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/copyWithin
     pub(crate) fn copy_within(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -3121,10 +3148,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.values
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/values
     pub(crate) fn values(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -3146,7 +3173,11 @@ impl Array {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.keys
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/values
-    pub(crate) fn keys(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn keys(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -3169,10 +3200,10 @@ impl Array {
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.entries
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/values
     pub(crate) fn entries(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -3188,10 +3219,10 @@ impl Array {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.with
     pub(crate) fn with(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -3251,9 +3282,9 @@ impl Array {
     /// Represents the algorithm to calculate `relativeStart` (or `k`) in array functions.
     pub(super) fn get_relative_start(
         context: &mut Context,
-        arg: &JsValue,
+        arg: &RawValue,
         len: u64,
-    ) -> JsResult<u64> {
+    ) -> RawResult<u64> {
         // 1. Let relativeStart be ? ToIntegerOrInfinity(start).
         let relative_start = arg.to_integer_or_infinity(context)?;
         let start = match relative_start {
@@ -3274,9 +3305,9 @@ impl Array {
     /// Represents the algorithm to calculate `relativeEnd` (or `final`) in array functions.
     pub(super) fn get_relative_end(
         context: &mut Context,
-        value: &JsValue,
+        value: &RawValue,
         len: u64,
-    ) -> JsResult<u64> {
+    ) -> RawResult<u64> {
         // 1. If end is undefined, let relativeEnd be len [and return it]
         if value.is_undefined() {
             Ok(len)
@@ -3308,11 +3339,11 @@ impl Array {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype-@@unscopables
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/@@unscopables
-    pub(crate) fn unscopables_object() -> JsObject {
+    pub(crate) fn unscopables_object() -> RawObject {
         // 1. Let unscopableList be OrdinaryObjectCreate(null).
-        let unscopable_list = JsObject::with_null_proto();
+        let unscopable_list = RawObject::with_null_proto();
         let true_prop = CompletePropertyDescriptor::Data {
-            value: JsValue::new(true),
+            value: RawValue::new(true),
             writable: true,
             configurable: true,
             enumerable: true,
@@ -3362,11 +3393,11 @@ impl Array {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-comparearrayelements
 fn compare_array_elements(
-    x: &JsValue,
-    y: &JsValue,
-    comparefn: Option<&JsObject>,
+    x: &RawValue,
+    y: &RawValue,
+    comparefn: Option<&RawObject>,
     context: &mut Context,
-) -> JsResult<Ordering> {
+) -> RawResult<Ordering> {
     match (x.is_undefined(), y.is_undefined()) {
         // 1. If x and y are both undefined, return +0𝔽.
         (true, true) => return Ok(Ordering::Equal),
@@ -3382,7 +3413,7 @@ fn compare_array_elements(
         let args = [x.clone(), y.clone()];
         //     a. Let v be ? ToNumber(? Call(comparefn, undefined, « x, y »)).
         let v = cmp
-            .call(&JsValue::undefined(), &args, context)?
+            .call(&RawValue::undefined(), &args, context)?
             .to_number(context)?;
         //     b. If v is NaN, return +0𝔽.
         //     c. Return v.
@@ -3412,14 +3443,14 @@ fn compare_array_elements(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-findviapredicate
 pub(crate) fn find_via_predicate(
-    o: &JsObject,
+    o: &RawObject,
     len: u64,
     direction: Direction,
-    predicate: &JsValue,
-    this_arg: &JsValue,
+    predicate: &RawValue,
+    this_arg: &RawValue,
     context: &mut Context,
     caller_name: &str,
-) -> JsResult<(JsValue, JsValue)> {
+) -> RawResult<(RawValue, RawValue)> {
     // 1. If IsCallable(predicate) is false, throw a TypeError exception.
     let predicate = predicate.as_callable().ok_or_else(|| {
         JsNativeError::typ().with_message(format!("{caller_name}: predicate is not callable"))
@@ -3454,12 +3485,12 @@ pub(crate) fn find_via_predicate(
 
         if test_result {
             // e. If ToBoolean(testResult) is true, return the Record { [[Index]]: 𝔽(k), [[Value]]: kValue }.
-            return Ok((JsValue::new(k), k_value));
+            return Ok((RawValue::new(k), k_value));
         }
     }
 
     // 5. Return the Record { [[Index]]: -1𝔽, [[Value]]: undefined }
-    Ok((JsValue::new(-1), JsValue::undefined()))
+    Ok((RawValue::new(-1), RawValue::undefined()))
 }
 
 /// Define an own property for an array exotic object.
@@ -3469,11 +3500,11 @@ pub(crate) fn find_via_predicate(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-array-exotic-objects-defineownproperty-p-desc
 fn array_exotic_define_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     desc: PropertyDescriptor,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Assert: IsPropertyKey(P) is true.
     match key {
         // 2. If P is "length", then
@@ -3505,7 +3536,7 @@ fn array_exotic_define_own_property(
                     if new_len >= old_len {
                         if ordinary_define_own_property(obj, key, desc, context)? {
                             let mut borrowed_object = obj.borrow_mut();
-                            borrowed_object.properties_mut().storage[0] = JsValue::new(new_len);
+                            borrowed_object.properties_mut().storage[0] = RawValue::new(new_len);
                             return Ok(true);
                         }
                         return Ok(false);
@@ -3586,10 +3617,10 @@ fn array_exotic_define_own_property(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-arraysetlength
 fn array_set_length(
-    obj: &JsObject,
+    obj: &RawObject,
     desc: PropertyDescriptor,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. If Desc.[[Value]] is absent, then
     let Some(new_len_val) = desc.value() else {
         // a. Return OrdinaryDefineOwnProperty(A, "length", Desc).

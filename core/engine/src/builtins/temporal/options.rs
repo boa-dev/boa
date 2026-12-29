@@ -9,7 +9,7 @@
 // https://github.com/tc39/proposal-temporal/blob/main/polyfill/index.d.ts
 
 use crate::{
-    Context, JsNativeError, JsObject, JsResult, JsString, JsValue,
+    Context, JsNativeError, JsString, RawObject, RawResult, RawValue,
     builtins::options::{OptionType, ParsableOptionType, get_option},
     js_string,
 };
@@ -27,12 +27,12 @@ use temporal_rs::{
 /// Gets the `TemporalUnit` from an options object.
 #[inline]
 pub(crate) fn get_temporal_unit(
-    options: &JsObject,
+    options: &RawObject,
     key: JsString,
     unit_group: TemporalUnitGroup,
     extra_values: Option<Vec<Unit>>,
     context: &mut Context,
-) -> JsResult<Option<Unit>> {
+) -> RawResult<Option<Unit>> {
     let extra = extra_values.unwrap_or_default();
     let mut unit_values = unit_group.group();
     unit_values.extend(extra);
@@ -52,9 +52,9 @@ pub(crate) fn get_temporal_unit(
 
 #[inline]
 pub(crate) fn get_difference_settings(
-    options: &JsObject,
+    options: &RawObject,
     context: &mut Context,
-) -> JsResult<DifferenceSettings> {
+) -> RawResult<DifferenceSettings> {
     let mut settings = DifferenceSettings::default();
     settings.largest_unit = get_option::<Unit>(options, js_string!("largestUnit"), context)?;
     settings.increment =
@@ -65,7 +65,10 @@ pub(crate) fn get_difference_settings(
     Ok(settings)
 }
 
-pub(crate) fn get_digits_option(options: &JsObject, context: &mut Context) -> JsResult<Precision> {
+pub(crate) fn get_digits_option(
+    options: &RawObject,
+    context: &mut Context,
+) -> RawResult<Precision> {
     // 1. Let digitsValue be ? Get(options, "fractionalSecondDigits").
     let digits_value = options.get(js_string!("fractionalSecondDigits"), context)?;
     // 2. If digitsValue is undefined, return auto.
@@ -156,7 +159,7 @@ impl ParsableOptionType for DisplayTimeZone {}
 impl ParsableOptionType for TransitionDirection {}
 
 impl OptionType for RoundingIncrement {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         let value = value.to_number(context)?;
 
         Ok(RoundingIncrement::try_from(value)?)

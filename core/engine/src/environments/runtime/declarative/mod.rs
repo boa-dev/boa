@@ -8,7 +8,7 @@ pub(crate) use global::GlobalEnvironment;
 pub(crate) use lexical::LexicalEnvironment;
 pub(crate) use module::ModuleEnvironment;
 
-use crate::{JsResult, JsValue};
+use crate::{RawResult, RawValue};
 use boa_gc::{Finalize, Trace};
 use std::cell::Cell;
 
@@ -76,7 +76,7 @@ impl DeclarativeEnvironment {
     ///
     /// Panics if the binding value is out of range or not initialized.
     #[track_caller]
-    pub(crate) fn get(&self, index: u32) -> Option<JsValue> {
+    pub(crate) fn get(&self, index: u32) -> Option<RawValue> {
         self.kind.get(index)
     }
 
@@ -86,7 +86,7 @@ impl DeclarativeEnvironment {
     ///
     /// Panics if the binding value is out of range.
     #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
+    pub(crate) fn set(&self, index: u32, value: RawValue) {
         self.kind.set(index, value);
     }
 
@@ -113,7 +113,7 @@ impl DeclarativeEnvironment {
     ///  - [ECMAScript specification][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-function-environment-records-getthisbinding
-    pub(crate) fn get_this_binding(&self) -> JsResult<Option<JsValue>> {
+    pub(crate) fn get_this_binding(&self) -> RawResult<Option<RawValue>> {
         self.kind.get_this_binding()
     }
 
@@ -199,7 +199,7 @@ impl DeclarativeEnvironmentKind {
     ///
     /// Panics if the binding value is out of range or not initialized.
     #[track_caller]
-    pub(crate) fn get(&self, index: u32) -> Option<JsValue> {
+    pub(crate) fn get(&self, index: u32) -> Option<RawValue> {
         match self {
             Self::Lexical(inner) => inner.get(index),
             Self::Global(inner) => inner.get(index),
@@ -214,7 +214,7 @@ impl DeclarativeEnvironmentKind {
     ///
     /// Panics if the binding value is out of range.
     #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
+    pub(crate) fn set(&self, index: u32, value: RawValue) {
         match self {
             Self::Lexical(inner) => inner.set(index, value),
             Self::Global(inner) => inner.set(index, value),
@@ -254,11 +254,11 @@ impl DeclarativeEnvironmentKind {
     ///  - [ECMAScript specification][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-function-environment-records-getthisbinding
-    pub(crate) fn get_this_binding(&self) -> JsResult<Option<JsValue>> {
+    pub(crate) fn get_this_binding(&self) -> RawResult<Option<RawValue>> {
         match self {
             Self::Lexical(_) | Self::Global(_) => Ok(None),
             Self::Function(f) => f.get_this_binding(),
-            Self::Module(_) => Ok(Some(JsValue::undefined())),
+            Self::Module(_) => Ok(Some(RawValue::undefined())),
         }
     }
 

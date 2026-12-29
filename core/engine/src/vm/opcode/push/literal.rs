@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsResult, JsValue,
+    Context, RawResult, RawValue,
     object::JsRegExp,
     vm::{
         Constant,
@@ -18,7 +18,7 @@ impl StoreLiteral {
     #[inline(always)]
     pub(crate) fn operation((dst, index): (RegisterOperand, IndexOperand), context: &mut Context) {
         let constant = &context.vm.frame().code_block().constants[usize::from(index)];
-        let value: JsValue = match constant {
+        let value: RawValue = match constant {
             Constant::BigInt(v) => v.clone().into(),
             Constant::String(v) => v.clone().into(),
             _ => unreachable!("constant should be a string or bigint"),
@@ -45,7 +45,7 @@ impl StoreRegexp {
     pub(crate) fn operation(
         (dst, pattern_index, flags_index): (RegisterOperand, IndexOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let code_block = context.vm.frame().code_block();
         let pattern = code_block.constant_string(pattern_index.into());
         let flags = code_block.constant_string(flags_index.into());

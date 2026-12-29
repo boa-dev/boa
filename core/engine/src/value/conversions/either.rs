@@ -7,7 +7,7 @@
 #![cfg(feature = "either")]
 
 use crate::value::TryFromJs;
-use boa_engine::{Context, JsResult, JsValue};
+use boa_engine::{Context, RawResult, RawValue};
 use either::Either;
 
 impl<L, R> TryFromJs for Either<L, R>
@@ -16,7 +16,7 @@ where
     R: TryFromJs,
 {
     #[inline]
-    fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, context: &mut Context) -> RawResult<Self> {
         L::try_from_js(value, context)
             .map(Self::Left)
             .or_else(|_| R::try_from_js(value, context).map(Self::Right))
@@ -25,7 +25,7 @@ where
 
 #[test]
 fn either() {
-    let v = JsValue::new(123);
+    let v = RawValue::new(123);
     let mut context = Context::default();
 
     assert_eq!(

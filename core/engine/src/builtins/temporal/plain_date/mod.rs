@@ -5,8 +5,8 @@
 use std::str::FromStr;
 
 use crate::{
-    Context, JsArgs, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
-    JsValue,
+    Context, JsArgs, JsData, JsNativeError, JsString, JsSymbol, RawError, RawObject, RawResult,
+    RawValue,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         options::{get_option, get_options_object},
@@ -259,7 +259,7 @@ impl IntrinsicObject for PlainDate {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -273,10 +273,10 @@ impl BuiltInConstructor for PlainDate {
         StandardConstructors::plain_date;
 
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         if new_target.is_undefined() {
             return Err(JsNativeError::typ()
                 .with_message("NewTarget cannot be undefined.")
@@ -330,7 +330,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.calendarid
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/calendarId
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.calendar
-    fn get_calendar_id(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_calendar_id(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let date = this.require_internal_slot::<Self>()?;
 
         Ok(JsString::from(date.borrow().data().inner.calendar().identifier()).into())
@@ -349,7 +349,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.era
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/era
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.era
-    fn get_era(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_era(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -380,7 +380,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.erayear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/eraYear
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.era_year
-    fn get_era_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_era_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -407,7 +407,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.year
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/year
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.year
-    fn get_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -434,7 +434,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.month
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/month
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.month
-    fn get_month(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_month(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -461,7 +461,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.monthcode
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/monthCode
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.month_code
-    fn get_month_code(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_month_code(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -488,7 +488,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.day
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/day
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.day
-    fn get_day(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_day(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -513,7 +513,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.dayofweek
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/dayOfWeek
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.day_of_week
-    fn get_day_of_week(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_day_of_week(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -538,7 +538,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.dayofyear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/dayOfYear
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.day_of_year
-    fn get_day_of_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_day_of_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -563,7 +563,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.weekofyear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/weekOfYear
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.week_of_year
-    fn get_week_of_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_week_of_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -588,7 +588,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.yearofweek
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/yearOfWeek
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.year_of_week
-    fn get_year_of_week(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_year_of_week(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -613,7 +613,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.daysinweek
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/daysInWeek
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.days_in_week
-    fn get_days_in_week(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_days_in_week(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -638,7 +638,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.daysinmonth
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/daysInMonth
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.days_in_month
-    fn get_days_in_month(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_days_in_month(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -663,7 +663,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.daysinyear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/daysInYear
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.days_in_year
-    fn get_days_in_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_days_in_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -688,7 +688,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.monthsinyear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/monthsInYear
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.months_in_year
-    fn get_months_in_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_months_in_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -713,7 +713,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.inleapyear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/inLeapYear
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.inLeapYear
-    fn get_in_leap_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_in_leap_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let obj = this
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("this must be an object."))?;
@@ -740,13 +740,13 @@ impl PlainDate {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.from
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/from
-    fn from(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn from(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let item = args.get_or_undefined(0);
         let options = args.get(1);
 
         let object = item.as_object();
-        if let Some(date) = object.as_ref().and_then(JsObject::downcast_ref::<Self>) {
-            let options = get_options_object(options.unwrap_or(&JsValue::undefined()))?;
+        if let Some(date) = object.as_ref().and_then(RawObject::downcast_ref::<Self>) {
+            let options = get_options_object(options.unwrap_or(&RawValue::undefined()))?;
             let _ = get_option::<Overflow>(&options, js_string!("overflow"), context)?;
             return create_temporal_date(date.inner.clone(), None, context).map(Into::into);
         }
@@ -766,7 +766,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.compare
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/compare
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.compare_iso
-    fn compare(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn compare(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let one = to_temporal_date(args.get_or_undefined(0), None, context)?;
         let two = to_temporal_date(args.get_or_undefined(1), None, context)?;
 
@@ -789,10 +789,10 @@ impl PlainDate {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/toPlainYearMonth
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.to_plain_year_month
     fn to_plain_year_month(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let temporalDate be the this value.
         // 2. Perform ? RequireInternalSlot(temporalDate, [[InitializedTemporalDate]]).
         let date = this.require_internal_slot::<Self>()?;
@@ -813,10 +813,10 @@ impl PlainDate {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/toPlainMonthDay
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.to_plain_month_day
     fn to_plain_month_day(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let temporalDate be the this value.
         // 2. Perform ? RequireInternalSlot(temporalDate, [[InitializedTemporalDate]]).
         let date = this.require_internal_slot::<Self>()?;
@@ -836,7 +836,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.add
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/add
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.add
-    fn add(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn add(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalDate be the this value.
         // 2. Perform ? RequireInternalSlot(temporalDate, [[InitializedTemporalDate]]).
         let date = this.require_internal_slot::<Self>()?;
@@ -866,7 +866,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.subtract
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/subtract
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.subtract
-    fn subtract(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn subtract(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalDate be the this value.
         // 2. Perform ? RequireInternalSlot(temporalDate, [[InitializedTemporalDate]]).
         let date = this.require_internal_slot::<Self>()?;
@@ -896,7 +896,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.with
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/with
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.with
-    fn with(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn with(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalDate be the this value.
         // 2. Perform ? RequireInternalSlot(temporalDate, [[InitializedTemporalDate]]).
         let date = this.require_internal_slot::<Self>()?;
@@ -943,7 +943,11 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.withcalendar
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/withCalendar
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.with_calendar
-    fn with_calendar(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn with_calendar(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let plainDate be the this value.
         // 2. Perform ? RequireInternalSlot(plainDate, [[InitializedTemporalDate]]).
         let date = this.require_internal_slot::<Self>()?;
@@ -966,7 +970,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.until
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/until
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.until
-    fn until(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn until(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalDate be the this value.
         // 2. Perform ? RequireInternalSlot(temporalDate, [[InitializedTemporalDate]]).
         let date = this.require_internal_slot::<Self>()?;
@@ -996,7 +1000,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.since
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/since
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.since
-    fn since(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn since(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalDate be the this value.
         // 2. Perform ? RequireInternalSlot(temporalDate, [[InitializedTemporalDate]]).
         let date = this.require_internal_slot::<Self>()?;
@@ -1026,7 +1030,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.equals
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/equals
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#impl-Eq-for-PlainDate
-    fn equals(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn equals(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let date = this.require_internal_slot::<Self>()?;
 
         let other = to_temporal_date(args.get_or_undefined(0), None, context)?;
@@ -1046,10 +1050,10 @@ impl PlainDate {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/toPlainDateTime
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.to_plain_date_time
     fn to_plain_date_time(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let temporalDate be the this value.
         // 2. Perform ? RequireInternalSlot(temporalDate, [[InitializedTemporalDate]]).
         let date = this.require_internal_slot::<Self>()?;
@@ -1080,10 +1084,10 @@ impl PlainDate {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/toZonedDateTime
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.to_zoned_date_time
     fn to_zoned_date_time(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let temporalDate be the this value.
         // 2. Perform ? RequireInternalSlot(temporalDate, [[InitializedTemporalDate]]).
         let date = this.require_internal_slot::<Self>()?;
@@ -1141,7 +1145,7 @@ impl PlainDate {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.tostring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/toString
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainDate.html#method.to_ixdtf_string
-    fn to_string(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_string(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let date = this.require_internal_slot::<Self>()?;
 
         let options = get_options_object(args.get_or_undefined(0))?;
@@ -1160,7 +1164,7 @@ impl PlainDate {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/toLocaleString
-    fn to_locale_string(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn to_locale_string(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // TODO: Update for ECMA-402 compliance
         let date = this.require_internal_slot::<Self>()?;
 
@@ -1176,7 +1180,7 @@ impl PlainDate {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.toJSON
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/toJSON
-    fn to_json(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn to_json(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let date = this.require_internal_slot::<Self>()?;
 
         Ok(JsString::from(date.borrow().data().inner.to_string()).into())
@@ -1191,7 +1195,11 @@ impl PlainDate {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.valueof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/valueOf
-    pub(crate) fn value_of(_this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn value_of(
+        _this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         Err(JsNativeError::typ()
             .with_message("`valueOf` not supported by Temporal built-ins. See 'compare', 'equals', or `toString`")
             .into())
@@ -1203,9 +1211,9 @@ impl PlainDate {
 /// 3.5.3 `CreateTemporalDate ( isoYear, isoMonth, isoDay, calendar [ , newTarget ] )`
 pub(crate) fn create_temporal_date(
     inner: InnerDate,
-    new_target: Option<&JsValue>,
+    new_target: Option<&RawValue>,
     context: &mut Context,
-) -> JsResult<JsObject> {
+) -> RawResult<RawObject> {
     // 1. If IsValidISODate(isoYear, isoMonth, isoDay) is false, throw a RangeError exception.
     // 2. If ISODateTimeWithinLimits(isoYear, isoMonth, isoDay, 12, 0, 0, 0, 0, 0) is false, throw a RangeError exception.
 
@@ -1230,7 +1238,7 @@ pub(crate) fn create_temporal_date(
     // 6. Set object.[[ISOMonth]] to isoMonth.
     // 7. Set object.[[ISODay]] to isoDay.
     // 8. Set object.[[Calendar]] to calendar.
-    let obj = JsObject::from_proto_and_data(prototype, PlainDate::new(inner));
+    let obj = RawObject::from_proto_and_data(prototype, PlainDate::new(inner));
 
     // 9. Return object.
     Ok(obj)
@@ -1240,10 +1248,10 @@ pub(crate) fn create_temporal_date(
 ///
 /// Converts an ambiguous `JsValue` into a `PlainDate`
 pub(crate) fn to_temporal_date(
-    item: &JsValue,
-    options: Option<JsValue>,
+    item: &RawValue,
+    options: Option<RawValue>,
     context: &mut Context,
-) -> JsResult<InnerDate> {
+) -> RawResult<InnerDate> {
     // 1. If options is not present, set options to undefined.
     let options = options.unwrap_or_default();
 
@@ -1321,9 +1329,9 @@ pub(crate) fn to_temporal_date(
 
 // TODO: For order of operations, `to_partial_date_record` may need to take a `Option<Calendar>` arg.
 pub(crate) fn to_partial_date_record(
-    partial_object: &JsObject,
+    partial_object: &RawObject,
     context: &mut Context,
-) -> JsResult<PartialDate> {
+) -> RawResult<PartialDate> {
     let calendar = get_temporal_calendar_slot_value_with_default(partial_object, context)?;
     // TODO: Most likely need to use an iterator to handle.
     let calendar_fields = to_calendar_fields(partial_object, &calendar, context)?;
@@ -1334,17 +1342,17 @@ pub(crate) fn to_partial_date_record(
 }
 
 pub(crate) fn to_calendar_fields(
-    obj: &JsObject,
+    obj: &RawObject,
     calendar: &Calendar,
     context: &mut Context,
-) -> JsResult<CalendarFields> {
+) -> RawResult<CalendarFields> {
     let day = obj
         .get(js_string!("day"), context)?
         .map(|v| {
             let finite = v.to_finitef64(context)?;
             finite
                 .as_positive_integer_with_truncation()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
     // TODO: `temporal_rs` needs a `has_era` method
@@ -1359,21 +1367,21 @@ pub(crate) fn to_calendar_fields(
             .map(|v| {
                 let v = v.to_primitive(context, crate::value::PreferredType::String)?;
                 let Some(era) = v.as_string() else {
-                    return Err(JsError::from(
+                    return Err(RawError::from(
                         JsNativeError::typ()
                             .with_message("The monthCode field value must be a string."),
                     ));
                 };
                 // TODO: double check if an invalid monthCode is a range or type error.
                 TinyAsciiStr::<19>::try_from_str(&era.to_std_string_escaped())
-                    .map_err(|e| JsError::from(JsNativeError::range().with_message(e.to_string())))
+                    .map_err(|e| RawError::from(JsNativeError::range().with_message(e.to_string())))
             })
             .transpose()?;
         let era_year = obj
             .get(js_string!("eraYear"), context)?
             .map(|v| {
                 let finite = v.to_finitef64(context)?;
-                Ok::<i32, JsError>(finite.as_integer_with_truncation::<i32>())
+                Ok::<i32, RawError>(finite.as_integer_with_truncation::<i32>())
             })
             .transpose()?;
         (era, era_year)
@@ -1384,7 +1392,7 @@ pub(crate) fn to_calendar_fields(
             let finite = v.to_finitef64(context)?;
             finite
                 .as_positive_integer_with_truncation()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
     let month_code = obj
@@ -1396,14 +1404,14 @@ pub(crate) fn to_calendar_fields(
                     .with_message("The monthCode field value must be a string.")
                     .into());
             };
-            MonthCode::from_str(&month_code.to_std_string_escaped()).map_err(JsError::from)
+            MonthCode::from_str(&month_code.to_std_string_escaped()).map_err(RawError::from)
         })
         .transpose()?;
     let year = obj
         .get(js_string!("year"), context)?
         .map(|v| {
             let finite = v.to_finitef64(context)?;
-            Ok::<i32, JsError>(finite.as_integer_with_truncation::<i32>())
+            Ok::<i32, RawError>(finite.as_integer_with_truncation::<i32>())
         })
         .transpose()?;
     Ok(CalendarFields {

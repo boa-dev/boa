@@ -10,14 +10,14 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsString, JsValue, SpannedSourceText,
+    Context, JsArgs, JsExpect, JsString, RawResult, RawValue, SpannedSourceText,
     builtins::{BuiltInObject, function::OrdinaryFunction},
     bytecompiler::{ByteCompiler, prepare_eval_declaration_instantiation},
     context::intrinsics::Intrinsics,
     environments::SavedEnvironments,
     error::JsNativeError,
     js_string,
-    object::JsObject,
+    object::RawObject,
     realm::Realm,
     spanned_source_text::SourceText,
     string::StaticJsStrings,
@@ -43,7 +43,7 @@ impl IntrinsicObject for Eval {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().eval().into()
     }
 }
@@ -59,7 +59,7 @@ impl Eval {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-eval-x
-    fn eval(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn eval(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Return ? PerformEval(x, false, false).
         Self::perform_eval(args.get_or_undefined(0), false, None, false, context)
     }
@@ -71,12 +71,12 @@ impl Eval {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-performeval
     pub(crate) fn perform_eval(
-        x: &JsValue,
+        x: &RawValue,
         direct: bool,
         lexical_scope: Option<Scope>,
         mut strict: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         bitflags::bitflags! {
             /// Flags used to throw early errors on invalid `eval` calls.
             #[derive(Default)]
@@ -335,8 +335,8 @@ impl Eval {
             CallFrame::new(code_block.clone(), None, environments, realm)
                 .with_env_fp(env_fp)
                 .with_flags(CallFrameFlags::EXIT_EARLY),
-            JsValue::undefined(),
-            JsValue::null(),
+            RawValue::undefined(),
+            RawValue::null(),
         );
 
         context.realm().resize_global_env();

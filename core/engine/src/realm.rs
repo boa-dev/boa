@@ -9,7 +9,7 @@
 use std::any::TypeId;
 
 use crate::{
-    Context, HostDefined, JsNativeError, JsObject, JsResult, JsString,
+    Context, HostDefined, JsNativeError, JsString, RawObject, RawResult,
     class::Class,
     context::{
         HostHooks,
@@ -20,7 +20,7 @@ use crate::{
     object::shape::RootShape,
 };
 use boa_ast::scope::Scope;
-use boa_engine::JsValue;
+use boa_engine::RawValue;
 use boa_engine::property::{Attribute, PropertyDescriptor, PropertyKey};
 use boa_gc::{Finalize, Gc, GcRef, GcRefCell, GcRefMut, Trace};
 use rustc_hash::FxHashMap;
@@ -65,9 +65,9 @@ struct Inner {
     #[unsafe_ignore_trace]
     scope: Scope,
 
-    global_object: JsObject,
-    global_this: JsObject,
-    template_map: GcRefCell<FxHashMap<u64, JsObject>>,
+    global_object: RawObject,
+    global_this: RawObject,
+    template_map: GcRefCell<FxHashMap<u64, RawObject>>,
     loaded_modules: GcRefCell<FxHashMap<JsString, Module>>,
     host_classes: GcRefCell<FxHashMap<TypeId, StandardConstructor>>,
 
@@ -77,7 +77,7 @@ struct Inner {
 impl Realm {
     /// Create a new [`Realm`].
     #[inline]
-    pub fn create(hooks: &dyn HostHooks, root_shape: &RootShape) -> JsResult<Self> {
+    pub fn create(hooks: &dyn HostHooks, root_shape: &RootShape) -> RawResult<Self> {
         let intrinsics = Intrinsics::uninit(root_shape).ok_or_else(|| {
             JsNativeError::typ().with_message("failed to create the realm intrinsics")
         })?;
@@ -172,11 +172,11 @@ impl Realm {
         &self.inner.scope
     }
 
-    pub(crate) fn global_object(&self) -> &JsObject {
+    pub(crate) fn global_object(&self) -> &RawObject {
         &self.inner.global_object
     }
 
-    pub(crate) fn global_this(&self) -> &JsObject {
+    pub(crate) fn global_this(&self) -> &RawObject {
         &self.inner.global_this
     }
 
@@ -199,11 +199,11 @@ impl Realm {
         }
     }
 
-    pub(crate) fn push_template(&self, site: u64, template: JsObject) {
+    pub(crate) fn push_template(&self, site: u64, template: RawObject) {
         self.inner.template_map.borrow_mut().insert(site, template);
     }
 
-    pub(crate) fn lookup_template(&self, site: u64) -> Option<JsObject> {
+    pub(crate) fn lookup_template(&self, site: u64) -> Option<RawObject> {
         self.inner.template_map.borrow().get(&site).cloned()
     }
 
@@ -216,10 +216,10 @@ impl Realm {
         value: V,
         attribute: Attribute,
         context: &mut Context,
-    ) -> JsResult<()>
+    ) -> RawResult<()>
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         self.global_object().define_property_or_throw(
             key,

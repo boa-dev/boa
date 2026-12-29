@@ -6,11 +6,11 @@
 //! [spec]: https://tc39.es/ecma262/#sec-for-in-iterator-objects
 
 use crate::{
-    Context, JsData, JsResult, JsString, JsValue, NativeFunction,
+    Context, JsData, JsString, NativeFunction, RawResult, RawValue,
     builtins::iterable::create_iter_result_object,
     error::JsNativeError,
     js_string,
-    object::{FunctionObjectBuilder, JsObject, internal_methods::InternalMethodPropertyContext},
+    object::{FunctionObjectBuilder, RawObject, internal_methods::InternalMethodPropertyContext},
     property::PropertyKey,
 };
 use boa_gc::{Finalize, Trace};
@@ -26,14 +26,14 @@ use std::collections::VecDeque;
 /// [spec]: https://tc39.es/ecma262/#sec-for-in-iterator-objects
 #[derive(Debug, Clone, Finalize, Trace, JsData)]
 pub(crate) struct ForInIterator {
-    object: JsValue,
+    object: RawValue,
     visited_keys: FxHashSet<JsString>,
     remaining_keys: VecDeque<JsString>,
     object_was_visited: bool,
 }
 
 impl ForInIterator {
-    fn new(object: JsValue) -> Self {
+    fn new(object: RawValue) -> Self {
         Self {
             object,
             visited_keys: FxHashSet::default(),
@@ -54,10 +54,10 @@ impl ForInIterator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createforiniterator
     pub(crate) fn create_for_in_iterator(
-        object: JsValue,
+        object: RawValue,
         context: &Context,
-    ) -> (JsObject, JsValue) {
-        let iterator = JsObject::from_proto_and_data_with_shared_shape(
+    ) -> (RawObject, RawValue) {
+        let iterator = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().iterator().prototype(),
             Self::new(object),
@@ -81,7 +81,11 @@ impl ForInIterator {
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%foriniteratorprototype%.next
-    pub(crate) fn next(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn next(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let object = this.as_object();
         let mut iterator = object
             .as_ref()
@@ -114,7 +118,7 @@ impl ForInIterator {
                 {
                     iterator.visited_keys.insert(r.clone());
                     if desc.enumerable() {
-                        return Ok(create_iter_result_object(JsValue::new(r), false, context));
+                        return Ok(create_iter_result_object(RawValue::new(r), false, context));
                     }
                 }
             }
@@ -125,13 +129,13 @@ impl ForInIterator {
                 }
                 _ => {
                     return Ok(create_iter_result_object(
-                        JsValue::undefined(),
+                        RawValue::undefined(),
                         true,
                         context,
                     ));
                 }
             }
-            iterator.object = JsValue::new(object.clone());
+            iterator.object = RawValue::new(object.clone());
             iterator.object_was_visited = false;
         }
     }

@@ -1,13 +1,13 @@
 //! Rust API wrappers for the `TypedArray` Builtin ECMAScript Objects
 use crate::{
-    Context, JsExpect, JsResult, JsString, JsValue,
+    Context, JsExpect, JsString, RawResult, RawValue,
     builtins::{
         BuiltInConstructor,
         array_buffer::AlignedVec,
         typed_array::{BuiltinTypedArray, TypedArray, TypedArrayKind},
     },
     error::JsNativeError,
-    object::{JsArrayBuffer, JsFunction, JsObject, JsSharedArrayBuffer},
+    object::{JsArrayBuffer, JsFunction, JsSharedArrayBuffer, RawObject},
     value::{IntoOrUndefined, TryFromJs},
 };
 use boa_gc::{Finalize, Trace};
@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering;
 /// builtin object.
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct JsTypedArray {
-    inner: JsObject,
+    inner: RawObject,
 }
 
 impl JsTypedArray {
@@ -28,7 +28,7 @@ impl JsTypedArray {
     /// This does not clone the fields of the typed array, it only does a shallow clone of the
     /// object.
     #[inline]
-    pub fn from_object(object: JsObject) -> JsResult<Self> {
+    pub fn from_object(object: RawObject) -> RawResult<Self> {
         if object.is::<TypedArray>() {
             Ok(Self { inner: object })
         } else {
@@ -56,7 +56,7 @@ impl JsTypedArray {
     ///
     /// Returns an error if the length value is not a number.
     #[inline]
-    pub fn length(&self, context: &mut Context) -> JsResult<usize> {
+    pub fn length(&self, context: &mut Context) -> RawResult<usize> {
         Ok(
             BuiltinTypedArray::length(&self.inner.clone().into(), &[], context)?
                 .as_number()
@@ -66,12 +66,12 @@ impl JsTypedArray {
 
     /// Check if the array is empty, i.e. the `length` is zero.
     #[inline]
-    pub fn is_empty(&self, context: &mut Context) -> JsResult<bool> {
+    pub fn is_empty(&self, context: &mut Context) -> RawResult<bool> {
         Ok(self.length(context)? == 0)
     }
 
     /// Calls `TypedArray.prototype.at()`.
-    pub fn at<T>(&self, index: T, context: &mut Context) -> JsResult<JsValue>
+    pub fn at<T>(&self, index: T, context: &mut Context) -> RawResult<RawValue>
     where
         T: Into<i64>,
     {
@@ -99,7 +99,7 @@ impl JsTypedArray {
     /// # }
     /// ```
     #[inline]
-    pub fn buffer(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn buffer(&self, context: &mut Context) -> RawResult<RawValue> {
         BuiltinTypedArray::buffer(&self.inner.clone().into(), &[], context)
     }
 
@@ -109,7 +109,7 @@ impl JsTypedArray {
     ///
     /// Returns an error if the byteLength value is not a number.
     #[inline]
-    pub fn byte_length(&self, context: &mut Context) -> JsResult<usize> {
+    pub fn byte_length(&self, context: &mut Context) -> RawResult<usize> {
         Ok(
             BuiltinTypedArray::byte_length(&self.inner.clone().into(), &[], context)?
                 .as_number()
@@ -123,7 +123,7 @@ impl JsTypedArray {
     ///
     /// Returns an error if the byteOffset value is not a number.
     #[inline]
-    pub fn byte_offset(&self, context: &mut Context) -> JsResult<usize> {
+    pub fn byte_offset(&self, context: &mut Context) -> RawResult<usize> {
         Ok(
             BuiltinTypedArray::byte_offset(&self.inner.clone().into(), &[], context)?
                 .as_number()
@@ -155,7 +155,7 @@ impl JsTypedArray {
     /// # }
     /// ```
     #[inline]
-    pub fn constructor(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn constructor(&self, context: &mut Context) -> RawResult<RawValue> {
         BuiltinTypedArray::constructor(&self.inner.clone().into(), &[], context)
     }
 
@@ -192,9 +192,9 @@ impl JsTypedArray {
         start: u64,
         end: Option<u64>,
         context: &mut Context,
-    ) -> JsResult<Self>
+    ) -> RawResult<Self>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         let object = BuiltinTypedArray::copy_within(
             &self.inner.clone().into(),
@@ -216,9 +216,9 @@ impl JsTypedArray {
         start: Option<usize>,
         end: Option<usize>,
         context: &mut Context,
-    ) -> JsResult<Self>
+    ) -> RawResult<Self>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         BuiltinTypedArray::fill(
             &self.inner.clone().into(),
@@ -236,9 +236,9 @@ impl JsTypedArray {
     pub fn every(
         &self,
         predicate: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         let result = BuiltinTypedArray::every(
             &self.inner.clone().into(),
             &[predicate.into(), this_arg.into_or_undefined()],
@@ -255,9 +255,9 @@ impl JsTypedArray {
     pub fn some(
         &self,
         callback: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         let result = BuiltinTypedArray::some(
             &self.inner.clone().into(),
             &[callback.into(), this_arg.into_or_undefined()],
@@ -271,7 +271,7 @@ impl JsTypedArray {
 
     /// Calls `TypedArray.prototype.sort()`.
     #[inline]
-    pub fn sort(&self, compare_fn: Option<JsFunction>, context: &mut Context) -> JsResult<Self> {
+    pub fn sort(&self, compare_fn: Option<JsFunction>, context: &mut Context) -> RawResult<Self> {
         BuiltinTypedArray::sort(
             &self.inner.clone().into(),
             &[compare_fn.into_or_undefined()],
@@ -310,7 +310,7 @@ impl JsTypedArray {
     /// # }
     /// ```
     #[inline]
-    pub fn subarray(&self, begin: i64, end: i64, context: &mut Context) -> JsResult<Self> {
+    pub fn subarray(&self, begin: i64, end: i64, context: &mut Context) -> RawResult<Self> {
         let subarray = BuiltinTypedArray::subarray(
             &self.inner.clone().into(),
             &[begin.into(), end.into()],
@@ -328,10 +328,10 @@ impl JsTypedArray {
     #[inline]
     pub fn to_locale_string(
         &self,
-        reserved1: Option<JsValue>,
-        reserved2: Option<JsValue>,
+        reserved1: Option<RawValue>,
+        reserved2: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         BuiltinTypedArray::to_locale_string(
             &self.inner.clone().into(),
             &[reserved1.into_or_undefined(), reserved2.into_or_undefined()],
@@ -344,9 +344,9 @@ impl JsTypedArray {
     pub fn filter(
         &self,
         callback: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         let object = BuiltinTypedArray::filter(
             &self.inner.clone().into(),
             &[callback.into(), this_arg.into_or_undefined()],
@@ -365,9 +365,9 @@ impl JsTypedArray {
     pub fn map(
         &self,
         callback: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         let object = BuiltinTypedArray::map(
             &self.inner.clone().into(),
             &[callback.into(), this_arg.into_or_undefined()],
@@ -386,9 +386,9 @@ impl JsTypedArray {
     pub fn reduce(
         &self,
         callback: JsFunction,
-        initial_value: Option<JsValue>,
+        initial_value: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         BuiltinTypedArray::reduce(
             &self.inner.clone().into(),
             &[callback.into(), initial_value.into_or_undefined()],
@@ -401,9 +401,9 @@ impl JsTypedArray {
     pub fn reduce_right(
         &self,
         callback: JsFunction,
-        initial_value: Option<JsValue>,
+        initial_value: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         BuiltinTypedArray::reduceright(
             &self.inner.clone().into(),
             &[callback.into(), initial_value.into_or_undefined()],
@@ -413,7 +413,7 @@ impl JsTypedArray {
 
     /// Calls `TypedArray.prototype.reverse()`.
     #[inline]
-    pub fn reverse(&self, context: &mut Context) -> JsResult<Self> {
+    pub fn reverse(&self, context: &mut Context) -> RawResult<Self> {
         BuiltinTypedArray::reverse(&self.inner.clone().into(), &[], context)?;
         Ok(self.clone())
     }
@@ -453,10 +453,10 @@ impl JsTypedArray {
     #[inline]
     pub fn set_values(
         &self,
-        source: JsValue,
+        source: RawValue,
         offset: Option<u64>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         BuiltinTypedArray::set(
             &self.inner.clone().into(),
             &[source, offset.into_or_undefined()],
@@ -471,7 +471,7 @@ impl JsTypedArray {
         start: Option<usize>,
         end: Option<usize>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         let object = BuiltinTypedArray::slice(
             &self.inner.clone().into(),
             &[start.into_or_undefined(), end.into_or_undefined()],
@@ -490,9 +490,9 @@ impl JsTypedArray {
     pub fn find(
         &self,
         predicate: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         BuiltinTypedArray::find(
             &self.inner.clone().into(),
             &[predicate.into(), this_arg.into_or_undefined()],
@@ -540,9 +540,9 @@ impl JsTypedArray {
     pub fn find_index(
         &self,
         predicate: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<Option<u64>> {
+    ) -> RawResult<Option<u64>> {
         let index = BuiltinTypedArray::find_index(
             &self.inner.clone().into(),
             &[predicate.into(), this_arg.into_or_undefined()],
@@ -598,9 +598,9 @@ impl JsTypedArray {
     pub fn find_last(
         &self,
         predicate: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         BuiltinTypedArray::find_last(
             &self.inner.clone().into(),
             &[predicate.into(), this_arg.into_or_undefined()],
@@ -648,9 +648,9 @@ impl JsTypedArray {
     pub fn find_last_index(
         &self,
         predicate: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<Option<u64>> {
+    ) -> RawResult<Option<u64>> {
         let index = BuiltinTypedArray::find_last_index(
             &self.inner.clone().into(),
             &[predicate.into(), this_arg.into_or_undefined()],
@@ -709,9 +709,9 @@ impl JsTypedArray {
     pub fn for_each(
         &self,
         callback: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         BuiltinTypedArray::for_each(
             &self.inner.clone().into(),
             &[callback.into(), this_arg.into_or_undefined()],
@@ -750,9 +750,9 @@ impl JsTypedArray {
         search_element: T,
         from_index: Option<u64>,
         context: &mut Context,
-    ) -> JsResult<bool>
+    ) -> RawResult<bool>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         let result = BuiltinTypedArray::includes(
             &self.inner.clone().into(),
@@ -771,9 +771,9 @@ impl JsTypedArray {
         search_element: T,
         from_index: Option<usize>,
         context: &mut Context,
-    ) -> JsResult<Option<usize>>
+    ) -> RawResult<Option<usize>>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         let index = BuiltinTypedArray::index_of(
             &self.inner.clone().into(),
@@ -797,9 +797,9 @@ impl JsTypedArray {
         search_element: T,
         from_index: Option<usize>,
         context: &mut Context,
-    ) -> JsResult<Option<usize>>
+    ) -> RawResult<Option<usize>>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         let index = BuiltinTypedArray::last_index_of(
             &self.inner.clone().into(),
@@ -819,7 +819,7 @@ impl JsTypedArray {
 
     /// Calls `TypedArray.prototype.join()`.
     #[inline]
-    pub fn join(&self, separator: Option<JsString>, context: &mut Context) -> JsResult<JsString> {
+    pub fn join(&self, separator: Option<JsString>, context: &mut Context) -> RawResult<JsString> {
         BuiltinTypedArray::join(
             &self.inner.clone().into(),
             &[separator.into_or_undefined()],
@@ -834,7 +834,7 @@ impl JsTypedArray {
 
     /// Calls `TypedArray.prototype.toReversed ( )`.
     #[inline]
-    pub fn to_reversed(&self, context: &mut Context) -> JsResult<Self> {
+    pub fn to_reversed(&self, context: &mut Context) -> RawResult<Self> {
         let array = BuiltinTypedArray::to_reversed(&self.inner.clone().into(), &[], context)?;
 
         Ok(Self {
@@ -850,7 +850,7 @@ impl JsTypedArray {
         &self,
         compare_fn: Option<JsFunction>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         let array = BuiltinTypedArray::to_sorted(
             &self.inner.clone().into(),
             &[compare_fn.into_or_undefined()],
@@ -866,7 +866,7 @@ impl JsTypedArray {
 
     /// Calls `TypedArray.prototype.with ( index, value )`.
     #[inline]
-    pub fn with(&self, index: u64, value: JsValue, context: &mut Context) -> JsResult<Self> {
+    pub fn with(&self, index: u64, value: RawValue, context: &mut Context) -> RawResult<Self> {
         let array =
             BuiltinTypedArray::with(&self.inner.clone().into(), &[index.into(), value], context)?;
 
@@ -879,31 +879,31 @@ impl JsTypedArray {
 
     /// Calls `TypedArray.prototype.entries()`.
     #[inline]
-    pub fn entries(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn entries(&self, context: &mut Context) -> RawResult<RawValue> {
         BuiltinTypedArray::entries(&self.inner.clone().into(), &[], context)
     }
 
     /// Calls `TypedArray.prototype.keys()`.
     #[inline]
-    pub fn keys(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn keys(&self, context: &mut Context) -> RawResult<RawValue> {
         BuiltinTypedArray::keys(&self.inner.clone().into(), &[], context)
     }
 
     /// Calls `TypedArray.prototype.values()`.
     #[inline]
-    pub fn values(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn values(&self, context: &mut Context) -> RawResult<RawValue> {
         BuiltinTypedArray::values(&self.inner.clone().into(), &[], context)
     }
 
     /// Calls `TypedArray.prototype[@@iterator]()`.
     #[inline]
-    pub fn iterator(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn iterator(&self, context: &mut Context) -> RawResult<RawValue> {
         BuiltinTypedArray::values(&self.inner.clone().into(), &[], context)
     }
 
     /// Calls `TypedArray.prototype.toString()`.
     #[inline]
-    pub fn to_string(&self, context: &mut Context) -> JsResult<JsString> {
+    pub fn to_string(&self, context: &mut Context) -> RawResult<JsString> {
         // TypedArray.prototype.toString is the same as Array.prototype.toString
         let result = crate::builtins::Array::to_string(&self.inner.clone().into(), &[], context)?;
         result
@@ -932,19 +932,19 @@ impl JsTypedArray {
     /// # }
     /// ```
     #[inline]
-    pub fn to_string_tag(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn to_string_tag(&self, context: &mut Context) -> RawResult<RawValue> {
         BuiltinTypedArray::to_string_tag(&self.inner.clone().into(), &[], context)
     }
 }
 
-impl From<JsTypedArray> for JsObject {
+impl From<JsTypedArray> for RawObject {
     #[inline]
     fn from(o: JsTypedArray) -> Self {
         o.inner.clone()
     }
 }
 
-impl From<JsTypedArray> for JsValue {
+impl From<JsTypedArray> for RawValue {
     #[inline]
     fn from(o: JsTypedArray) -> Self {
         o.inner.clone().into()
@@ -952,7 +952,7 @@ impl From<JsTypedArray> for JsValue {
 }
 
 impl Deref for JsTypedArray {
-    type Target = JsObject;
+    type Target = RawObject;
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -961,7 +961,7 @@ impl Deref for JsTypedArray {
 }
 
 impl TryFromJs for JsTypedArray {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             Self::from_object(o.clone())
         } else {
@@ -997,7 +997,7 @@ macro_rules! JsTypedArrayType {
                 "` using a [`JsObject`]. It will make sure that the object is of the correct kind."
             )]
             #[inline]
-            pub fn from_object(object: JsObject) -> JsResult<Self> {
+            pub fn from_object(object: RawObject) -> RawResult<Self> {
                 let is_kind = if let Some(int) = object.downcast_ref::<TypedArray>() {
                     int.kind() == $kind
                 } else {
@@ -1020,7 +1020,7 @@ macro_rules! JsTypedArrayType {
             pub fn from_array_buffer(
                 array_buffer: JsArrayBuffer,
                 context: &mut Context,
-            ) -> JsResult<Self> {
+            ) -> RawResult<Self> {
                 let new_target = context
                     .intrinsics()
                     .constructors()
@@ -1047,7 +1047,7 @@ macro_rules! JsTypedArrayType {
             pub fn from_shared_array_buffer(
                 buffer: JsSharedArrayBuffer,
                 context: &mut Context,
-            ) -> JsResult<Self> {
+            ) -> RawResult<Self> {
                 let new_target = context
                     .intrinsics()
                     .constructors()
@@ -1071,7 +1071,7 @@ macro_rules! JsTypedArrayType {
             }
 
             /// Create the typed array from an iterator.
-            pub fn from_iter<I>(elements: I, context: &mut Context) -> JsResult<Self>
+            pub fn from_iter<I>(elements: I, context: &mut Context) -> RawResult<Self>
             where
                 I: IntoIterator<Item = $element>,
             {
@@ -1120,7 +1120,7 @@ macro_rules! JsTypedArrayType {
             }
         }
 
-        impl From<$name> for JsObject {
+        impl From<$name> for RawObject {
             #[inline]
             fn from(o: $name) -> Self {
                 o.inner
@@ -1129,7 +1129,7 @@ macro_rules! JsTypedArrayType {
             }
         }
 
-        impl From<$name> for JsValue {
+        impl From<$name> for RawValue {
             #[inline]
             fn from(o: $name) -> Self {
                 o.inner.inner.clone().into()
@@ -1146,7 +1146,7 @@ macro_rules! JsTypedArrayType {
         }
 
         impl TryFromJs for $name {
-            fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+            fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
                 if let Some(o) = value.as_object() {
                     Self::from_object(o.clone())
                 } else {
@@ -1194,7 +1194,7 @@ impl JsUint8Array {
     /// # }
     /// ```
     #[inline]
-    pub fn to_vec(&self, _context: &mut Context) -> JsResult<Vec<u8>> {
+    pub fn to_vec(&self, _context: &mut Context) -> RawResult<Vec<u8>> {
         let this_val = self.inner.inner.clone().into();
         let (obj, buf_byte_len) = TypedArray::validate(&this_val, Ordering::SeqCst)?;
         let vec = {
@@ -1315,7 +1315,7 @@ pub fn js_typed_array_from_kind(
     kind: TypedArrayKind,
     inner: JsArrayBuffer,
     context: &mut Context,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     match kind {
         TypedArrayKind::Int8 => JsInt8Array::from_array_buffer(inner, context).map(Into::into),
         TypedArrayKind::Uint8 => JsUint8Array::from_array_buffer(inner, context).map(Into::into),
@@ -1470,7 +1470,7 @@ fn typed_array_keys() {
                 .unwrap(),
         );
     }
-    assert_eq!(keys_vec, vec![JsValue::new(0), JsValue::new(1)]);
+    assert_eq!(keys_vec, vec![RawValue::new(0), RawValue::new(1)]);
 }
 
 #[test]
@@ -1509,7 +1509,7 @@ fn typed_array_values() {
                 .unwrap(),
         );
     }
-    assert_eq!(values_vec, vec![JsValue::new(1), JsValue::new(2)]);
+    assert_eq!(values_vec, vec![RawValue::new(1), RawValue::new(2)]);
 }
 
 #[test]
@@ -1547,7 +1547,7 @@ fn typed_array_iterator() {
                 .unwrap(),
         );
     }
-    assert_eq!(values_vec, vec![JsValue::new(1), JsValue::new(2)]);
+    assert_eq!(values_vec, vec![RawValue::new(1), RawValue::new(2)]);
 }
 
 #[test]
@@ -1558,14 +1558,14 @@ fn typed_array_to_reversed() {
     let reversed = array.to_reversed(context).unwrap();
 
     // New array has reversed order
-    assert_eq!(reversed.at(0i64, context).unwrap(), JsValue::new(2));
-    assert_eq!(reversed.at(1i64, context).unwrap(), JsValue::new(1));
-    assert_eq!(reversed.at(2i64, context).unwrap(), JsValue::new(3));
+    assert_eq!(reversed.at(0i64, context).unwrap(), RawValue::new(2));
+    assert_eq!(reversed.at(1i64, context).unwrap(), RawValue::new(1));
+    assert_eq!(reversed.at(2i64, context).unwrap(), RawValue::new(3));
 
     // Original is unchanged
-    assert_eq!(array.at(0i64, context).unwrap(), JsValue::new(3));
-    assert_eq!(array.at(1i64, context).unwrap(), JsValue::new(1));
-    assert_eq!(array.at(2i64, context).unwrap(), JsValue::new(2));
+    assert_eq!(array.at(0i64, context).unwrap(), RawValue::new(3));
+    assert_eq!(array.at(1i64, context).unwrap(), RawValue::new(1));
+    assert_eq!(array.at(2i64, context).unwrap(), RawValue::new(2));
 }
 
 #[test]
@@ -1576,14 +1576,14 @@ fn typed_array_to_sorted() {
     let sorted = array.to_sorted(None, context).unwrap();
 
     // New array is sorted
-    assert_eq!(sorted.at(0i64, context).unwrap(), JsValue::new(1));
-    assert_eq!(sorted.at(1i64, context).unwrap(), JsValue::new(2));
-    assert_eq!(sorted.at(2i64, context).unwrap(), JsValue::new(3));
+    assert_eq!(sorted.at(0i64, context).unwrap(), RawValue::new(1));
+    assert_eq!(sorted.at(1i64, context).unwrap(), RawValue::new(2));
+    assert_eq!(sorted.at(2i64, context).unwrap(), RawValue::new(3));
 
     // Original is unchanged
-    assert_eq!(array.at(0i64, context).unwrap(), JsValue::new(3));
-    assert_eq!(array.at(1i64, context).unwrap(), JsValue::new(1));
-    assert_eq!(array.at(2i64, context).unwrap(), JsValue::new(2));
+    assert_eq!(array.at(0i64, context).unwrap(), RawValue::new(3));
+    assert_eq!(array.at(1i64, context).unwrap(), RawValue::new(1));
+    assert_eq!(array.at(2i64, context).unwrap(), RawValue::new(2));
 }
 
 #[test]

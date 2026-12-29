@@ -7,7 +7,7 @@ use super::{
         slot::{Slot, SlotAttributes},
     },
 };
-use crate::{JsValue, object::JsFunction};
+use crate::{RawValue, object::JsFunction};
 use crate::{property::CompletePropertyDescriptor, value::JsVariant};
 use boa_gc::{Finalize, Trace};
 use rustc_hash::FxHashMap;
@@ -42,10 +42,10 @@ pub enum IndexedProperties {
     DenseF64(ThinVec<f64>),
 
     /// Dense [`JsValue`] storage.
-    DenseElement(ThinVec<JsValue>),
+    DenseElement(ThinVec<RawValue>),
 
     /// Sparse storage that only keeps element values.
-    SparseElement(Box<FxHashMap<u32, JsValue>>),
+    SparseElement(Box<FxHashMap<u32, RawValue>>),
 
     /// Sparse storage that keeps full property descriptors.
     SparseProperty(Box<FxHashMap<u32, CompletePropertyDescriptor>>),
@@ -59,7 +59,7 @@ impl Default for IndexedProperties {
 }
 
 impl IndexedProperties {
-    pub(crate) fn from_dense_js_value(elements: ThinVec<JsValue>) -> Self {
+    pub(crate) fn from_dense_js_value(elements: ThinVec<RawValue>) -> Self {
         if elements.is_empty() {
             return Self::default();
         }
@@ -67,7 +67,7 @@ impl IndexedProperties {
     }
 
     #[inline]
-    fn property_simple_value(property: &CompletePropertyDescriptor) -> Option<&JsValue> {
+    fn property_simple_value(property: &CompletePropertyDescriptor) -> Option<&RawValue> {
         if let CompletePropertyDescriptor::Data {
             value,
             writable: true,
@@ -103,7 +103,7 @@ impl IndexedProperties {
         vec: &mut ThinVec<T>,
     ) -> FxHashMap<u32, CompletePropertyDescriptor>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         let data = std::mem::take(vec);
 
@@ -123,9 +123,9 @@ impl IndexedProperties {
             .collect()
     }
 
-    fn convert_dense_to_sparse_values<T>(vec: &mut ThinVec<T>) -> FxHashMap<u32, JsValue>
+    fn convert_dense_to_sparse_values<T>(vec: &mut ThinVec<T>) -> FxHashMap<u32, RawValue>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         let data = std::mem::take(vec);
 
@@ -214,8 +214,8 @@ impl IndexedProperties {
                 let mut vec = vec
                     .iter()
                     .copied()
-                    .map(JsValue::from)
-                    .collect::<ThinVec<JsValue>>();
+                    .map(RawValue::from)
+                    .collect::<ThinVec<RawValue>>();
 
                 // If the key is pointing one past the last element, we push it!
                 //
@@ -251,8 +251,8 @@ impl IndexedProperties {
                 let mut vec = vec
                     .iter()
                     .copied()
-                    .map(JsValue::from)
-                    .collect::<ThinVec<JsValue>>();
+                    .map(RawValue::from)
+                    .collect::<ThinVec<RawValue>>();
 
                 // If the key is pointing one past the last element, we push it!
                 //
@@ -379,7 +379,7 @@ impl IndexedProperties {
     /// the storage is sparse and the caller should fall back to the slow path.
     ///
     /// Handles type transitions: `DenseI32` → `DenseF64` → `DenseElement`.
-    pub(crate) fn push_dense(&mut self, value: &JsValue) -> bool {
+    pub(crate) fn push_dense(&mut self, value: &RawValue) -> bool {
         match self {
             Self::DenseI32(vec) => {
                 if let Some(i) = value.as_i32() {
@@ -389,8 +389,8 @@ impl IndexedProperties {
                     new_vec.push(n);
                     *self = Self::DenseF64(new_vec);
                 } else {
-                    let mut new_vec: ThinVec<JsValue> =
-                        vec.iter().copied().map(JsValue::from).collect();
+                    let mut new_vec: ThinVec<RawValue> =
+                        vec.iter().copied().map(RawValue::from).collect();
                     new_vec.push(value.clone());
                     *self = Self::DenseElement(new_vec);
                 }
@@ -400,8 +400,8 @@ impl IndexedProperties {
                 if let Some(n) = value.as_number() {
                     vec.push(n);
                 } else {
-                    let mut new_vec: ThinVec<JsValue> =
-                        vec.iter().copied().map(JsValue::from).collect();
+                    let mut new_vec: ThinVec<RawValue> =
+                        vec.iter().copied().map(RawValue::from).collect();
                     new_vec.push(value.clone());
                     *self = Self::DenseElement(new_vec);
                 }
@@ -423,7 +423,7 @@ impl IndexedProperties {
                     v.into_iter()
                         .copied()
                         .enumerate()
-                        .map(|(i, v)| (i as u32, JsValue::from(v)))
+                        .map(|(i, v)| (i as u32, RawValue::from(v)))
                         .collect(),
                 ));
             }
@@ -432,7 +432,7 @@ impl IndexedProperties {
                     v.into_iter()
                         .copied()
                         .enumerate()
-                        .map(|(i, v)| (i as u32, JsValue::from(v)))
+                        .map(|(i, v)| (i as u32, RawValue::from(v)))
                         .collect(),
                 ));
             }
@@ -637,7 +637,7 @@ impl PropertyMap {
                     }
                     ChangeTransitionAction::Insert => {
                         // insert after index which is (index + 1).
-                        self.storage.insert(index, JsValue::undefined());
+                        self.storage.insert(index, RawValue::undefined());
                     }
                 }
             }
@@ -647,8 +647,8 @@ impl PropertyMap {
                     self.storage[index] = value;
                 }
                 CompletePropertyDescriptor::Accessor { get, set, .. } => {
-                    self.storage[index + 1] = set.map_or_default(JsValue::new);
-                    self.storage[index] = get.map_or_default(JsValue::new);
+                    self.storage[index + 1] = set.map_or_default(RawValue::new);
+                    self.storage[index] = get.map_or_default(RawValue::new);
                 }
             }
             out_slot.index = slot.index;
@@ -681,8 +681,8 @@ impl PropertyMap {
                 self.storage.push(value);
             }
             CompletePropertyDescriptor::Accessor { get, set, .. } => {
-                self.storage.push(get.map_or_default(JsValue::new));
-                self.storage.push(set.map_or_default(JsValue::new));
+                self.storage.push(get.map_or_default(RawValue::new));
+                self.storage.push(set.map_or_default(RawValue::new));
             }
         }
 
@@ -709,25 +709,25 @@ impl PropertyMap {
     }
 
     /// Overrides all the indexed properties, setting it to dense storage.
-    pub(crate) fn override_indexed_properties(&mut self, properties: ThinVec<JsValue>) {
+    pub(crate) fn override_indexed_properties(&mut self, properties: ThinVec<RawValue>) {
         self.indexed_properties = IndexedProperties::DenseElement(properties);
     }
 
-    pub(crate) fn get_dense_property(&self, index: u32) -> Option<JsValue> {
+    pub(crate) fn get_dense_property(&self, index: u32) -> Option<RawValue> {
         let index = index as usize;
         match &self.indexed_properties {
             IndexedProperties::DenseI32(properties) => {
-                properties.get(index).copied().map(JsValue::from)
+                properties.get(index).copied().map(RawValue::from)
             }
             IndexedProperties::DenseF64(properties) => {
-                properties.get(index).copied().map(JsValue::from)
+                properties.get(index).copied().map(RawValue::from)
             }
             IndexedProperties::DenseElement(properties) => properties.get(index).cloned(),
             IndexedProperties::SparseProperty(_) | IndexedProperties::SparseElement(_) => None,
         }
     }
 
-    pub(crate) fn set_dense_property(&mut self, index: u32, value: &JsValue) -> bool {
+    pub(crate) fn set_dense_property(&mut self, index: u32, value: &RawValue) -> bool {
         let index = index as usize;
 
         match &mut self.indexed_properties {
@@ -758,7 +758,7 @@ impl PropertyMap {
                         let mut properties = properties
                             .iter()
                             .copied()
-                            .map(JsValue::from)
+                            .map(RawValue::from)
                             .collect::<ThinVec<_>>();
                         properties[index] = value.clone();
                         self.indexed_properties = IndexedProperties::DenseElement(properties);
@@ -779,7 +779,7 @@ impl PropertyMap {
                     let mut properties = properties
                         .iter()
                         .copied()
-                        .map(JsValue::from)
+                        .map(RawValue::from)
                         .collect::<ThinVec<_>>();
                     properties[index] = value.clone();
                     self.indexed_properties = IndexedProperties::DenseElement(properties);
@@ -801,13 +801,13 @@ impl PropertyMap {
     }
 
     /// Returns the vec of dense indexed properties if they exist.
-    pub(crate) fn to_dense_indexed_properties(&self) -> Option<ThinVec<JsValue>> {
+    pub(crate) fn to_dense_indexed_properties(&self) -> Option<ThinVec<RawValue>> {
         match &self.indexed_properties {
             IndexedProperties::DenseI32(properties) => {
-                Some(properties.iter().copied().map(JsValue::from).collect())
+                Some(properties.iter().copied().map(RawValue::from).collect())
             }
             IndexedProperties::DenseF64(properties) => {
-                Some(properties.iter().copied().map(JsValue::from).collect())
+                Some(properties.iter().copied().map(RawValue::from).collect())
             }
             IndexedProperties::DenseElement(properties) => Some(properties.clone()),
             IndexedProperties::SparseProperty(_) | IndexedProperties::SparseElement(_) => None,
@@ -815,7 +815,7 @@ impl PropertyMap {
     }
 
     /// Returns the vec of dense indexed properties if they exist.
-    pub(crate) fn dense_indexed_properties_mut(&mut self) -> Option<&mut ThinVec<JsValue>> {
+    pub(crate) fn dense_indexed_properties_mut(&mut self) -> Option<&mut ThinVec<RawValue>> {
         if let IndexedProperties::DenseElement(properties) = &mut self.indexed_properties {
             Some(properties)
         } else {
@@ -871,10 +871,10 @@ pub enum IndexProperties<'a> {
     DenseF64(std::iter::Enumerate<std::slice::Iter<'a, f64>>),
 
     /// An iterator over dense, Vec backed indexed property entries of an `Object`.
-    DenseElement(std::iter::Enumerate<std::slice::Iter<'a, JsValue>>),
+    DenseElement(std::iter::Enumerate<std::slice::Iter<'a, RawValue>>),
 
     /// An iterator over sparse, `HashMap` backed indexed property entries storing raw values.
-    SparseElement(hash_map::Iter<'a, u32, JsValue>),
+    SparseElement(hash_map::Iter<'a, u32, RawValue>),
 
     /// An iterator over sparse, `HashMap` backed indexed property entries storing descriptors.
     SparseProperty(hash_map::Iter<'a, u32, CompletePropertyDescriptor>),
@@ -887,10 +887,10 @@ impl Iterator for IndexProperties<'_> {
         let (index, value) = match self {
             Self::DenseI32(vec) => vec
                 .next()
-                .map(|(index, value)| (index, JsValue::from(*value)))?,
+                .map(|(index, value)| (index, RawValue::from(*value)))?,
             Self::DenseF64(vec) => vec
                 .next()
-                .map(|(index, value)| (index, JsValue::from(*value)))?,
+                .map(|(index, value)| (index, RawValue::from(*value)))?,
             Self::DenseElement(vec) => vec.next().map(|(index, value)| (index, value.clone()))?,
             Self::SparseProperty(map) => {
                 return map.next().map(|(index, value)| (*index, value.clone()));
@@ -945,7 +945,7 @@ pub enum IndexPropertyKeys<'a> {
     Dense(std::ops::Range<u32>),
 
     /// An iterator over sparse, `HashMap` backed indexed property entries storing values.
-    SparseElement(hash_map::Keys<'a, u32, JsValue>),
+    SparseElement(hash_map::Keys<'a, u32, RawValue>),
 
     /// An iterator over sparse, `HashMap` backed indexed property entries of an `Object`.
     SparseProperty(hash_map::Keys<'a, u32, CompletePropertyDescriptor>),
@@ -997,10 +997,10 @@ pub enum IndexPropertyValues<'a> {
     DenseF64(std::slice::Iter<'a, f64>),
 
     /// An iterator over dense, Vec backed indexed property entries of an `Object`.
-    DenseElement(std::slice::Iter<'a, JsValue>),
+    DenseElement(std::slice::Iter<'a, RawValue>),
 
     /// An iterator over sparse, `HashMap` backed indexed property entries storing values.
-    SparseElement(hash_map::Values<'a, u32, JsValue>),
+    SparseElement(hash_map::Values<'a, u32, RawValue>),
 
     /// An iterator over sparse, `HashMap` backed indexed property entries of an `Object`.
     SparseProperty(hash_map::Values<'a, u32, CompletePropertyDescriptor>),

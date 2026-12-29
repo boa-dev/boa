@@ -7,7 +7,7 @@
 use std::{fmt, str::FromStr};
 
 use crate::value::JsVariant;
-use crate::{Context, JsNativeError, JsResult, JsString, JsValue, object::JsObject};
+use crate::{Context, JsNativeError, JsString, RawResult, RawValue, object::RawObject};
 
 /// A type used as an option parameter for [`get_option`].
 pub(crate) trait OptionType: Sized {
@@ -17,7 +17,7 @@ pub(crate) trait OptionType: Sized {
     /// steps instead of returning a pure string, number or boolean.
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-getoption
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self>;
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self>;
 }
 
 /// A type that implements [`OptionType`] by parsing a string.
@@ -29,7 +29,7 @@ impl<T: ParsableOptionType> OptionType for T
 where
     T::Err: fmt::Display,
 {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         value
             .to_string(context)?
             .to_std_string_escaped()
@@ -54,10 +54,10 @@ where
 ///
 /// [spec]: https://tc39.es/ecma402/#sec-getoption
 pub(crate) fn get_option<T: OptionType>(
-    options: &JsObject,
+    options: &RawObject,
     property: JsString,
     context: &mut Context,
-) -> JsResult<Option<T>> {
+) -> RawResult<Option<T>> {
     // 1. Let value be ? Get(options, property).
     let value = options.get(property, context)?;
 
@@ -78,12 +78,12 @@ pub(crate) fn get_option<T: OptionType>(
 /// default empty `JsObject`. It throws a `TypeError` if `options` is not undefined and not a `JsObject`.
 ///
 /// [spec]: https://tc39.es/ecma402/#sec-getoptionsobject
-pub(crate) fn get_options_object(options: &JsValue) -> JsResult<JsObject> {
+pub(crate) fn get_options_object(options: &RawValue) -> RawResult<RawObject> {
     match options.variant() {
         // If options is undefined, then
         JsVariant::Undefined => {
             // a. Return OrdinaryObjectCreate(null).
-            Ok(JsObject::with_null_proto())
+            Ok(RawObject::with_null_proto())
         }
         // 2. If Type(options) is Object, then
         JsVariant::Object(obj) => {
@@ -100,7 +100,7 @@ pub(crate) fn get_options_object(options: &JsValue) -> JsResult<JsObject> {
 // Common options used in several builtins
 
 impl OptionType for bool {
-    fn from_value(value: JsValue, _: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, _: &mut Context) -> RawResult<Self> {
         // 5. If type is "boolean", then
         //      a. Set value to ! ToBoolean(value).
         Ok(value.to_boolean())
@@ -108,7 +108,7 @@ impl OptionType for bool {
 }
 
 impl OptionType for JsString {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         // 6. If type is "string", then
         //      a. Set value to ? ToString(value).
         value.to_string(context)
@@ -116,7 +116,7 @@ impl OptionType for JsString {
 }
 
 impl OptionType for f64 {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         let value = value.to_number(context)?;
 
         if !value.is_finite() {

@@ -9,7 +9,7 @@ use thiserror::Error;
 use yoke::Yokeable;
 use zerofrom::ZeroFrom;
 
-use crate::{JsError, JsNativeError, builtins::string::StringNormalizers};
+use crate::{JsNativeError, RawError, builtins::string::StringNormalizers};
 
 /// Error thrown when the engine cannot initialize the ICU4X utilities from a data provider.
 #[derive(Debug, Error, Copy, Clone)]
@@ -26,7 +26,7 @@ impl From<IcuError> for JsNativeError {
     }
 }
 
-impl From<IcuError> for JsError {
+impl From<IcuError> for RawError {
     #[cfg_attr(feature = "native-backtrace", track_caller)]
     fn from(value: IcuError) -> Self {
         JsNativeError::from(value).into()

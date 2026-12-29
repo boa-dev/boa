@@ -11,7 +11,7 @@ use boa_parser::Source;
 
 use crate::script::Script;
 use crate::{
-    Context, JsError, JsNativeError, JsResult, JsString, js_error, js_string, object::JsObject,
+    Context, JsNativeError, JsString, RawError, RawResult, js_error, js_string, object::RawObject,
     realm::Realm, vm::ActiveRunnable,
 };
 
@@ -54,7 +54,7 @@ pub fn resolve_module_specifier(
     specifier: &JsString,
     referrer: Option<&Path>,
     _context: &mut Context,
-) -> JsResult<PathBuf> {
+) -> RawResult<PathBuf> {
     let base_path = base.map_or_else(|| PathBuf::from(""), PathBuf::from);
     let referrer_dir = referrer.and_then(|p| p.parent());
 
@@ -174,7 +174,7 @@ pub trait ModuleLoader: Any {
         referrer: Referrer,
         request: ModuleRequest,
         context: &RefCell<&mut Context>,
-    ) -> JsResult<Module>;
+    ) -> RawResult<Module>;
 
     /// Host hooks [`HostGetImportMetaProperties ( moduleRecord )`][meta] and
     /// [`HostFinalizeImportMeta ( importMeta, moduleRecord )`][final].
@@ -191,7 +191,7 @@ pub trait ModuleLoader: Any {
     #[allow(unused_variables, reason = "this should be overridden by implementors")]
     fn init_import_meta(
         self: Rc<Self>,
-        import_meta: &JsObject,
+        import_meta: &RawObject,
         module: &Module,
         context: &mut Context,
     ) {
@@ -210,7 +210,7 @@ impl ModuleLoader for IdleModuleLoader {
         _referrer: Referrer,
         _request: ModuleRequest,
         _context: &RefCell<&mut Context>,
-    ) -> impl Future<Output = JsResult<Module>> {
+    ) -> impl Future<Output = RawResult<Module>> {
         std::future::ready(Err(JsNativeError::typ()
             .with_message("module resolution is disabled for this context")
             .into()))
@@ -268,7 +268,7 @@ impl ModuleLoader for MapModuleLoader {
         referrer: Referrer,
         request: ModuleRequest,
         context: &RefCell<&mut Context>,
-    ) -> impl Future<Output = JsResult<Module>> {
+    ) -> impl Future<Output = RawResult<Module>> {
         let result = (|| {
             let path = resolve_module_specifier(
                 None,
@@ -319,7 +319,7 @@ pub struct SimpleModuleLoader {
 
 impl SimpleModuleLoader {
     /// Creates a new `SimpleModuleLoader` from a root module path.
-    pub fn new<P: AsRef<Path>>(root: P) -> JsResult<Self> {
+    pub fn new<P: AsRef<Path>>(root: P) -> RawResult<Self> {
         if cfg!(target_family = "wasm") {
             return Err(JsNativeError::typ()
                 .with_message("cannot resolve a relative path in Wasm targets")
@@ -329,7 +329,7 @@ impl SimpleModuleLoader {
         let absolute = root.canonicalize().map_err(|e| {
             JsNativeError::typ()
                 .with_message(format!("could not set module root `{}`", root.display()))
-                .with_cause(JsError::from_rust(e))
+                .with_cause(RawError::from_rust(e))
         })?;
         Ok(Self {
             root: absolute,
@@ -382,7 +382,7 @@ impl ModuleLoader for SimpleModuleLoader {
         referrer: Referrer,
         request: ModuleRequest,
         context: &RefCell<&mut Context>,
-    ) -> impl Future<Output = JsResult<Module>> {
+    ) -> impl Future<Output = RawResult<Module>> {
         let result = (|| {
             let short_path = request.specifier().to_std_string_escaped();
             let path = resolve_module_specifier(
@@ -426,7 +426,7 @@ impl ModuleLoader for SimpleModuleLoader {
                         let json_content = std::fs::read_to_string(&path).map_err(|err| {
                             JsNativeError::typ()
                                 .with_message(format!("could not open file `{short_path}`"))
-                                .with_cause(JsError::from_rust(err))
+                                .with_cause(RawError::from_rust(err))
                         })?;
                         let json_string = js_string!(json_content.as_str());
                         Module::parse_json(json_string, &mut context.borrow_mut()).map_err(
@@ -453,7 +453,7 @@ impl ModuleLoader for SimpleModuleLoader {
                 let source = Source::from_filepath(&path).map_err(|err| {
                     JsNativeError::typ()
                         .with_message(format!("could not open file `{short_path}`"))
-                        .with_cause(JsError::from_rust(err))
+                        .with_cause(RawError::from_rust(err))
                 })?;
                 Module::parse(source, None, &mut context.borrow_mut()).map_err(|err| {
                     JsNativeError::syntax()

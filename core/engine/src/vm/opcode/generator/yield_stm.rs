@@ -1,7 +1,7 @@
 use std::ops::ControlFlow;
 
 use crate::{
-    Context, JsValue,
+    Context, RawValue,
     builtins::async_generator::{AsyncGenerator, AsyncGeneratorState},
     error::PanicError,
     vm::{
@@ -135,7 +135,7 @@ impl AsyncGeneratorYield {
         //     d. Resume callerContext passing undefined. If genContext is ever resumed again, let resumptionValue be the Completion Record with which it is resumed.
         //     e. Assert: If control reaches here, then genContext is the running execution context again.
         //     f. Return ? AsyncGeneratorUnwrapYieldResumption(resumptionValue).
-        context.vm.set_return_value(JsValue::undefined());
+        context.vm.set_return_value(RawValue::undefined());
         context.handle_yield()
     }
 }

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 
 use boa_engine::module::{ModuleLoader, Referrer};
-use boa_engine::{Context, JsNativeError, JsResult, JsString, Module, Source};
+use boa_engine::{Context, JsNativeError, JsString, Module, RawResult, Source};
 
 /// Create a module loader that embeds files from the filesystem at build
 /// time. This is useful for bundling assets with the binary.
@@ -38,7 +38,7 @@ impl EmbeddedModuleEntry {
         Self::Source(compress_type, path, source)
     }
 
-    fn cache(&mut self, context: &mut Context) -> JsResult<&Module> {
+    fn cache(&mut self, context: &mut Context) -> RawResult<&Module> {
         if let Self::Source(compress, path, source) = self {
             let mut bytes: &[u8] = match compress {
                 CompressType::None => source,
@@ -152,7 +152,7 @@ impl ModuleLoader for EmbeddedModuleLoader {
         referrer: Referrer,
         request: boa_engine::module::ModuleRequest,
         context: &RefCell<&mut Context>,
-    ) -> impl Future<Output = JsResult<Module>> {
+    ) -> impl Future<Output = RawResult<Module>> {
         let result = (|| {
             let specifier_path = boa_engine::module::resolve_module_specifier(
                 None,

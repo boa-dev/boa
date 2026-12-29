@@ -1,8 +1,8 @@
 //! A Rust API wrapper for Boa's `Function` Builtin ECMAScript Object
 use crate::js_string;
 use crate::{
-    Context, JsNativeError, JsResult, JsValue, NativeFunction, TryIntoJsResult,
-    builtins::function::ConstructorKind, native_function::NativeFunctionObject, object::JsObject,
+    Context, JsNativeError, NativeFunction, RawResult, RawValue, TryIntoJsResult,
+    builtins::function::ConstructorKind, native_function::NativeFunctionObject, object::RawObject,
     value::TryFromJs,
 };
 use boa_gc::{Finalize, Trace};
@@ -15,13 +15,13 @@ pub trait TryIntoJsArguments {
     /// Convert a tuple of Rust values into a vector of `JsValue`.
     /// This is automatically implemented for tuples that implement
     /// `TryIntoJsResult`.
-    fn into_js_args(self, cx: &mut Context) -> JsResult<Vec<JsValue>>;
+    fn into_js_args(self, cx: &mut Context) -> RawResult<Vec<RawValue>>;
 }
 
 macro_rules! impl_try_into_js_args {
     ($($n: ident: $t: ident),*) => {
         impl<$($t),*> TryIntoJsArguments for ($($t,)*) where $($t: TryIntoJsResult),* {
-            fn into_js_args(self, cx: &mut Context) -> JsResult<Vec<JsValue>> {
+            fn into_js_args(self, cx: &mut Context) -> RawResult<Vec<RawValue>> {
                 let ($($n,)*) = self;
                 Ok(vec![$($n.try_into_js_result(cx)?),*])
             }
@@ -65,14 +65,14 @@ impl<A: TryIntoJsArguments, R: TryFromJs> TypedJsFunction<A, R> {
     /// Call the function with the given arguments.
     #[inline]
     #[cfg_attr(feature = "native-backtrace", track_caller)]
-    pub fn call(&self, context: &mut Context, args: A) -> JsResult<R> {
-        self.call_with_this(&JsValue::undefined(), context, args)
+    pub fn call(&self, context: &mut Context, args: A) -> RawResult<R> {
+        self.call_with_this(&RawValue::undefined(), context, args)
     }
 
     /// Call the function with the given argument and `this`.
     #[inline]
     #[cfg_attr(feature = "native-backtrace", track_caller)]
-    pub fn call_with_this(&self, this: &JsValue, context: &mut Context, args: A) -> JsResult<R> {
+    pub fn call_with_this(&self, this: &RawValue, context: &mut Context, args: A) -> RawResult<R> {
         let arguments = args.into_js_args(context)?;
         let result = self.inner.call(this, &arguments, context)?;
         R::try_from_js(&result, context)
@@ -80,7 +80,7 @@ impl<A: TryIntoJsArguments, R: TryFromJs> TypedJsFunction<A, R> {
 }
 
 impl<A: TryIntoJsArguments, R: TryFromJs> TryFromJs for TypedJsFunction<A, R> {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             JsFunction::from_object(o.clone())
                 .ok_or_else(|| {
@@ -97,7 +97,7 @@ impl<A: TryIntoJsArguments, R: TryFromJs> TryFromJs for TypedJsFunction<A, R> {
     }
 }
 
-impl<A: TryIntoJsArguments, R: TryFromJs> From<TypedJsFunction<A, R>> for JsValue {
+impl<A: TryIntoJsArguments, R: TryFromJs> From<TypedJsFunction<A, R>> for RawValue {
     #[inline]
     fn from(o: TypedJsFunction<A, R>) -> Self {
         o.into_inner().into()
@@ -113,12 +113,12 @@ impl<A: TryIntoJsArguments, R: TryFromJs> From<TypedJsFunction<A, R>> for JsFunc
 /// JavaScript `Function` rust object.
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct JsFunction {
-    inner: JsObject,
+    inner: RawObject,
 }
 
 impl JsFunction {
     /// Creates a new `JsFunction` from an object, without checking if the object is callable.
-    pub(crate) fn from_object_unchecked(object: JsObject) -> Self {
+    pub(crate) fn from_object_unchecked(object: RawObject) -> Self {
         Self { inner: object }
     }
 
@@ -129,10 +129,10 @@ impl JsFunction {
     /// [`Context`]: crate::Context
     pub(crate) fn empty_intrinsic_function(constructor: bool) -> Self {
         Self {
-            inner: JsObject::from_proto_and_data(
+            inner: RawObject::from_proto_and_data(
                 None,
                 NativeFunctionObject {
-                    f: NativeFunction::from_fn_ptr(|_, _, _| Ok(JsValue::undefined())),
+                    f: NativeFunction::from_fn_ptr(|_, _, _| Ok(RawValue::undefined())),
                     name: js_string!(),
                     constructor: constructor.then_some(ConstructorKind::Base),
                     realm: None,
@@ -146,7 +146,7 @@ impl JsFunction {
     /// This does not clone the fields of the function, it only does a shallow clone of the object.
     #[inline]
     #[must_use]
-    pub fn from_object(object: JsObject) -> Option<Self> {
+    pub fn from_object(object: RawObject) -> Option<Self> {
         object
             .is_callable()
             .then(|| Self::from_object_unchecked(object))
@@ -164,14 +164,14 @@ impl JsFunction {
     }
 }
 
-impl From<JsFunction> for JsObject {
+impl From<JsFunction> for RawObject {
     #[inline]
     fn from(o: JsFunction) -> Self {
         o.inner.clone()
     }
 }
 
-impl From<JsFunction> for JsValue {
+impl From<JsFunction> for RawValue {
     #[inline]
     fn from(o: JsFunction) -> Self {
         o.inner.clone().into()
@@ -179,7 +179,7 @@ impl From<JsFunction> for JsValue {
 }
 
 impl Deref for JsFunction {
-    type Target = JsObject;
+    type Target = RawObject;
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -188,7 +188,7 @@ impl Deref for JsFunction {
 }
 
 impl TryFromJs for JsFunction {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             Self::from_object(o.clone()).ok_or_else(|| {
                 JsNativeError::typ()

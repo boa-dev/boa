@@ -10,7 +10,7 @@ use icu_locale::Locale;
 use writeable::adapters::CoreWriteAsPartsWrite;
 
 use crate::{
-    Context, JsArgs, JsData, JsExpect, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsExpect, JsNativeError, JsString, RawResult, RawValue,
     builtins::{
         Array, BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject, OrdinaryObject,
         intl::options::EmptyPreferences,
@@ -19,7 +19,7 @@ use crate::{
     },
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
@@ -72,7 +72,7 @@ impl IntrinsicObject for ListFormat {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -99,10 +99,10 @@ impl BuiltInConstructor for ListFormat {
     /// [spec]: https://tc39.es/ecma402/#sec-Intl.ListFormat
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/ListFormat
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(JsNativeError::typ()
@@ -173,7 +173,7 @@ impl BuiltInConstructor for ListFormat {
         // 2. Let listFormat be ? OrdinaryCreateFromConstructor(NewTarget, "%ListFormat.prototype%", « [[InitializedListFormat]], [[Locale]], [[Type]], [[Style]], [[Templates]] »).
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::list_format, context)?;
-        let list_format = JsObject::from_proto_and_data_with_shared_shape(
+        let list_format = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             Self {
@@ -201,10 +201,10 @@ impl ListFormat {
     /// [spec]: https://tc39.es/ecma402/#sec-Intl.ListFormat.supportedLocalesOf
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/ListFormat/supportedLocalesOf
     fn supported_locales_of(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let locales = args.get_or_undefined(0);
         let options = args.get_or_undefined(1);
 
@@ -213,7 +213,7 @@ impl ListFormat {
         let requested_locales = canonicalize_locale_list(locales, context)?;
 
         // 3. Return ? FilterLocales(availableLocales, requestedLocales, options).
-        filter_locales::<Self>(requested_locales, options, context).map(JsValue::from)
+        filter_locales::<Self>(requested_locales, options, context).map(RawValue::from)
     }
 
     /// [`Intl.ListFormat.prototype.format ( list )`][spec].
@@ -225,7 +225,7 @@ impl ListFormat {
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-Intl.ListFormat.prototype.format
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/ListFormat/format
-    fn format(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn format(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let lf be the this value.
         // 2. Perform ? RequireInternalSlot(lf, [[InitializedListFormat]]).
         let object = this.as_object();
@@ -259,10 +259,10 @@ impl ListFormat {
     /// [spec]: https://tc39.es/ecma402/#sec-Intl.ListFormat.prototype.formatToParts
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/ListFormat/formatToParts
     fn format_to_parts(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // TODO: maybe try to move this into icu4x?
         use writeable::{PartsWrite, Writeable};
 
@@ -367,7 +367,11 @@ impl ListFormat {
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-Intl.ListFormat.prototype.resolvedoptions
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/ListFormat/resolvedOptions
-    fn resolved_options(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn resolved_options(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let lf be the this value.
         // 2. Perform ? RequireInternalSlot(lf, [[InitializedListFormat]]).
         let object = this.as_object();
@@ -430,7 +434,10 @@ impl ListFormat {
 /// Abstract operation [`StringListFromIterable ( iterable )`][spec]
 ///
 /// [spec]: https://tc39.es/ecma402/#sec-createstringlistfromiterable
-fn string_list_from_iterable(iterable: &JsValue, context: &mut Context) -> JsResult<Vec<JsString>> {
+fn string_list_from_iterable(
+    iterable: &RawValue,
+    context: &mut Context,
+) -> RawResult<Vec<JsString>> {
     // 1. If iterable is undefined, then
     if iterable.is_undefined() {
         //     a. Return a new empty List.

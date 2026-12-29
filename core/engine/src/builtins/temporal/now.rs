@@ -1,7 +1,7 @@
 //! Boa's implementation of `Temporal.Now` ECMAScript global namespace object.
 
 use crate::{
-    Context, JsArgs, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsArgs, JsString, JsSymbol, RawObject, RawResult, RawValue,
     builtins::{BuiltInBuilder, BuiltInObject, IntrinsicObject},
     context::intrinsics::Intrinsics,
     js_string,
@@ -60,7 +60,7 @@ impl IntrinsicObject for Now {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().now()
     }
 }
@@ -80,7 +80,7 @@ impl Now {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.now.timezone
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Now/timeZoneId
-    fn time_zone_id(_: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn time_zone_id(_: &RawValue, _: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // TODO: this should be optimized once system time zone is in context
         // 1. Return ! SystemTimeZone().
         let context: &Context = context;
@@ -98,7 +98,7 @@ impl Now {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.now.instant
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Now/instant
-    fn instant(_: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn instant(_: &RawValue, _: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let now: InnerNow<&Context> = InnerNow::new(context);
         let instant = now.instant()?;
         create_temporal_instant(instant, None, context)
@@ -117,10 +117,10 @@ impl Now {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.now.plaindatetimeiso
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Now/plainDateTimeISO
     fn plain_date_time_iso(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let time_zone = args
             .get_or_undefined(0)
             .map(|v| to_temporal_timezone_identifier(v, context))
@@ -146,10 +146,10 @@ impl Now {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.now.zoneddatetimeiso
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Now/zonedDateTimeISO
     fn zoned_date_time_iso(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let time_zone = args
             .get_or_undefined(0)
             .map(|v| to_temporal_timezone_identifier(v, context))
@@ -172,7 +172,11 @@ impl Now {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.now.plaindateiso
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Now/plainDateISO
-    fn plain_date_iso(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn plain_date_iso(
+        _: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let time_zone = args
             .get_or_undefined(0)
             .map(|v| to_temporal_timezone_identifier(v, context))
@@ -196,7 +200,11 @@ impl Now {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.now.plaintimeiso
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Now/plainTimeISO
-    fn plain_time_iso(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn plain_time_iso(
+        _: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let time_zone = args
             .get_or_undefined(0)
             .map(|v| to_temporal_timezone_identifier(v, context))

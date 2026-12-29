@@ -3,7 +3,7 @@ use std::cell::Cell;
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    JsValue,
+    RawValue,
     builtins::iterable::IteratorRecord,
     native_function::{CoroutineBranch, CoroutineState, NativeCoroutine},
 };
@@ -62,7 +62,9 @@ impl Take {
                         // ii. If remaining ≠ +∞, then
                         //         1. Set remaining to remaining - 1.
                         let Some(remaining) = remaining.checked_sub(1) else {
-                            iterated.close(Ok(JsValue::undefined()), context).branch()?;
+                            iterated
+                                .close(Ok(RawValue::undefined()), context)
+                                .branch()?;
                             return CoroutineState::Break(Ok(()));
                         };
 

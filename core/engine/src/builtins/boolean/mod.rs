@@ -13,12 +13,12 @@
 mod tests;
 
 use crate::{
-    Context, JsResult, JsString, JsValue,
+    Context, JsString, RawResult, RawValue,
     builtins::BuiltInObject,
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     realm::Realm,
     string::StaticJsStrings,
 };
@@ -37,7 +37,7 @@ impl IntrinsicObject for Boolean {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -58,19 +58,19 @@ impl BuiltInConstructor for Boolean {
     ///
     /// `[[Call]]` Creates a new boolean primitive
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // Get the argument, if any
-        let data = args.first().is_some_and(JsValue::to_boolean);
+        let data = args.first().is_some_and(RawValue::to_boolean);
         if new_target.is_undefined() {
-            return Ok(JsValue::new(data));
+            return Ok(RawValue::new(data));
         }
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::boolean, context)?;
         let boolean =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, data);
+            RawObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, data);
 
         Ok(boolean.into())
     }
@@ -83,7 +83,7 @@ impl Boolean {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-thisbooleanvalue
-    fn this_boolean_value(value: &JsValue) -> JsResult<bool> {
+    fn this_boolean_value(value: &RawValue) -> RawResult<bool> {
         value
             .as_boolean()
             .or_else(|| {
@@ -107,9 +107,13 @@ impl Boolean {
     /// [spec]: https://tc39.es/ecma262/#sec-boolean-object
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Boolean/toString
     #[allow(clippy::wrong_self_convention)]
-    pub(crate) fn to_string(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn to_string(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         let boolean = Self::this_boolean_value(this)?;
-        Ok(JsValue::new(if boolean {
+        Ok(RawValue::new(if boolean {
             js_string!("true")
         } else {
             js_string!("false")
@@ -124,7 +128,11 @@ impl Boolean {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-boolean.prototype.valueof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Boolean/valueOf
-    pub(crate) fn value_of(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-        Ok(JsValue::new(Self::this_boolean_value(this)?))
+    pub(crate) fn value_of(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
+        Ok(RawValue::new(Self::this_boolean_value(this)?))
     }
 }

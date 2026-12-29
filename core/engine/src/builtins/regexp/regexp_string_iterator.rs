@@ -11,12 +11,12 @@
 //! [spec]: https://tc39.es/ecma262/#sec-regexp-string-iterator-objects
 
 use crate::{
-    Context, JsData, JsResult, JsString, JsValue,
+    Context, JsData, JsString, RawResult, RawValue,
     builtins::{BuiltInBuilder, IntrinsicObject, iterable::create_iter_result_object, regexp},
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     js_string,
-    object::JsObject,
+    object::RawObject,
     property::Attribute,
     realm::Realm,
     symbol::JsSymbol,
@@ -32,7 +32,7 @@ use regexp::{RegExp, advance_string_index};
 /// [spec]: https://tc39.es/ecma262/#sec-regexp-string-iterator-objects
 #[derive(Debug, Clone, Finalize, Trace, JsData)]
 pub(crate) struct RegExpStringIterator {
-    matcher: JsObject,
+    matcher: RawObject,
     string: JsString,
     global: bool,
     unicode: bool,
@@ -52,14 +52,14 @@ impl IntrinsicObject for RegExpStringIterator {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().iterator_prototypes().regexp_string()
     }
 }
 
 // TODO: See todos in create_regexp_string_iterator and next.
 impl RegExpStringIterator {
-    fn new(matcher: JsObject, string: JsString, global: bool, unicode: bool) -> Self {
+    fn new(matcher: RawObject, string: JsString, global: bool, unicode: bool) -> Self {
         Self {
             matcher,
             string,
@@ -76,12 +76,12 @@ impl RegExpStringIterator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createregexpstringiterator
     pub(crate) fn create_regexp_string_iterator(
-        matcher: JsObject,
+        matcher: RawObject,
         string: JsString,
         global: bool,
         unicode: bool,
         context: &mut Context,
-    ) -> JsValue {
+    ) -> RawValue {
         // TODO: Implement this with closures and generators.
         //       For now all values of the closure are stored in RegExpStringIterator and the actual closure execution is in `.next()`.
 
@@ -94,7 +94,7 @@ impl RegExpStringIterator {
 
         // 5. Return ! CreateIteratorFromClosure(closure, "%RegExpStringIteratorPrototype%", %RegExpStringIteratorPrototype%).
 
-        let regexp_string_iterator = JsObject::from_proto_and_data_with_shared_shape(
+        let regexp_string_iterator = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context
                 .intrinsics()
@@ -113,17 +113,21 @@ impl RegExpStringIterator {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%regexpstringiteratorprototype%.next
-    pub(crate) fn next(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn next(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let object = this.as_object();
         let mut iterator = object
             .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+            .and_then(RawObject::downcast_mut::<Self>)
             .ok_or_else(|| {
                 JsNativeError::typ().with_message("`this` is not a RegExpStringIterator")
             })?;
         if iterator.completed {
             return Ok(create_iter_result_object(
-                JsValue::undefined(),
+                RawValue::undefined(),
                 true,
                 context,
             ));
@@ -170,7 +174,7 @@ impl RegExpStringIterator {
             // ii. If match is null, return undefined.
             iterator.completed = true;
             Ok(create_iter_result_object(
-                JsValue::undefined(),
+                RawValue::undefined(),
                 true,
                 context,
             ))

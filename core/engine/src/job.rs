@@ -33,7 +33,7 @@
 use crate::context::time::{JsDuration, JsInstant};
 use crate::sys::time;
 use crate::{
-    Context, JsResult, JsValue,
+    Context, RawResult, RawValue,
     object::{JsFunction, NativeObject},
     realm::Realm,
 };
@@ -60,7 +60,7 @@ use std::{cell::RefCell, collections::VecDeque, fmt::Debug, future::Future, pin:
 /// [`Atomics.waitAsync`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics/waitAsync
 pub struct NativeJob {
     #[allow(clippy::type_complexity)]
-    f: Box<dyn FnOnce(&mut Context) -> JsResult<JsValue>>,
+    f: Box<dyn FnOnce(&mut Context) -> RawResult<RawValue>>,
     realm: Option<Realm>,
 }
 
@@ -74,7 +74,7 @@ impl NativeJob {
     /// Creates a new `NativeJob` from a closure.
     pub fn new<F>(f: F) -> Self
     where
-        F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
+        F: FnOnce(&mut Context) -> RawResult<RawValue> + 'static,
     {
         Self {
             f: Box::new(f),
@@ -85,7 +85,7 @@ impl NativeJob {
     /// Creates a new `NativeJob` from a closure and an execution realm.
     pub fn with_realm<F>(f: F, realm: Realm) -> Self
     where
-        F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
+        F: FnOnce(&mut Context) -> RawResult<RawValue> + 'static,
     {
         Self {
             f: Box::new(f),
@@ -105,7 +105,7 @@ impl NativeJob {
     ///
     /// If the native job has an execution realm defined, this sets the running execution
     /// context to the realm's before calling the inner closure, and resets it after execution.
-    pub fn call(self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn call(self, context: &mut Context) -> RawResult<RawValue> {
         // If realm is not null, each time job is invoked the implementation must perform
         // implementation-defined steps such that execution is prepared to evaluate ECMAScript
         // code at the time of job's invocation.
@@ -137,7 +137,7 @@ impl NativeJob {
 /// [`Atomics.waitAsync`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics/waitAsync
 pub struct NativeJobFn {
     #[allow(clippy::type_complexity)]
-    f: Box<dyn Fn(&mut Context) -> JsResult<JsValue>>,
+    f: Box<dyn Fn(&mut Context) -> RawResult<RawValue>>,
     realm: Option<Realm>,
 }
 
@@ -151,7 +151,7 @@ impl NativeJobFn {
     /// Creates a new `NativeJobFn` from a closure.
     pub fn new<F>(f: F) -> Self
     where
-        F: Fn(&mut Context) -> JsResult<JsValue> + 'static,
+        F: Fn(&mut Context) -> RawResult<RawValue> + 'static,
     {
         Self {
             f: Box::new(f),
@@ -162,7 +162,7 @@ impl NativeJobFn {
     /// Creates a new `NativeJob` from a closure and an execution realm.
     pub fn with_realm<F>(f: F, realm: Realm) -> Self
     where
-        F: Fn(&mut Context) -> JsResult<JsValue> + 'static,
+        F: Fn(&mut Context) -> RawResult<RawValue> + 'static,
     {
         Self {
             f: Box::new(f),
@@ -182,7 +182,7 @@ impl NativeJobFn {
     ///
     /// If the native job has an execution realm defined, this sets the running execution
     /// context to the realm's before calling the inner closure, and resets it after execution.
-    pub fn call(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn call(&self, context: &mut Context) -> RawResult<RawValue> {
         // If realm is not null, each time job is invoked the implementation must perform
         // implementation-defined steps such that execution is prepared to evaluate ECMAScript
         // code at the time of job's invocation.
@@ -298,7 +298,7 @@ impl TimeoutJob {
     #[must_use]
     pub fn from_duration<F>(f: F, timeout: impl Into<JsDuration>) -> Self
     where
-        F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
+        F: FnOnce(&mut Context) -> RawResult<RawValue> + 'static,
     {
         Self::new(NativeJob::new(f), timeout.into().as_millis())
     }
@@ -307,7 +307,7 @@ impl TimeoutJob {
     #[must_use]
     pub fn with_realm<F>(f: F, realm: Realm, timeout: time::Duration) -> Self
     where
-        F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
+        F: FnOnce(&mut Context) -> RawResult<RawValue> + 'static,
     {
         Self::new(NativeJob::with_realm(f, realm), timeout.as_millis() as u64)
     }
@@ -318,11 +318,11 @@ impl TimeoutJob {
     ///
     /// If the native job has an execution realm defined, this sets the running execution
     /// context to the realm's before calling the inner closure, and resets it after execution.
-    pub fn call(mut self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn call(mut self, context: &mut Context) -> RawResult<RawValue> {
         let result = self
             .job
             .take()
-            .map_or_else(|| Ok(JsValue::undefined()), |job| job.call(context));
+            .map_or_else(|| Ok(RawValue::undefined()), |job| job.call(context));
         self.cancellation_token.revoke();
         result
     }
@@ -385,7 +385,7 @@ impl IntervalJob {
     #[must_use]
     pub fn from_duration<F>(f: F, interval: impl Into<JsDuration>) -> Self
     where
-        F: Fn(&mut Context) -> JsResult<JsValue> + 'static,
+        F: Fn(&mut Context) -> RawResult<RawValue> + 'static,
     {
         Self::new(NativeJobFn::new(f), interval.into().as_millis())
     }
@@ -394,7 +394,7 @@ impl IntervalJob {
     #[must_use]
     pub fn with_realm<F>(f: F, realm: Realm, interval: time::Duration) -> Self
     where
-        F: Fn(&mut Context) -> JsResult<JsValue> + 'static,
+        F: Fn(&mut Context) -> RawResult<RawValue> + 'static,
     {
         Self::new(
             NativeJobFn::with_realm(f, realm),
@@ -408,7 +408,7 @@ impl IntervalJob {
     ///
     /// If the interval job has an execution realm defined, this sets the running execution
     /// context to the realm's before calling the inner closure, and resets it after execution.
-    pub fn call(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn call(&self, context: &mut Context) -> RawResult<RawValue> {
         self.job.call(context)
     }
 
@@ -452,7 +452,7 @@ impl GenericJob {
     /// Creates a new `GenericJob` from a closure and an execution realm.
     pub fn new<F>(f: F, realm: Realm) -> Self
     where
-        F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
+        F: FnOnce(&mut Context) -> RawResult<RawValue> + 'static,
     {
         Self(NativeJob::with_realm(f, realm))
     }
@@ -468,13 +468,13 @@ impl GenericJob {
 
     /// Calls the `GenericJob` with the specified [`Context`], setting the execution
     /// context to the job's realm before calling the inner closure, and resets it after execution.
-    pub fn call(self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn call(self, context: &mut Context) -> RawResult<RawValue> {
         self.0.call(context)
     }
 }
 
 /// The [`Future`] job returned by a [`NativeAsyncJob`] operation.
-pub type BoxedFuture<'a> = Pin<Box<dyn Future<Output = JsResult<JsValue>> + 'a>>;
+pub type BoxedFuture<'a> = Pin<Box<dyn Future<Output = RawResult<RawValue>> + 'a>>;
 
 /// An ECMAScript [Job] that can be run asynchronously.
 ///
@@ -498,7 +498,7 @@ impl NativeAsyncJob {
     /// Creates a new `NativeAsyncJob` from an async closure.
     pub fn new<F>(f: F) -> Self
     where
-        F: AsyncFnOnce(&RefCell<&mut Context>) -> JsResult<JsValue> + 'static,
+        F: AsyncFnOnce(&RefCell<&mut Context>) -> RawResult<RawValue> + 'static,
     {
         Self {
             f: Box::new(move |ctx| Box::pin(async move { f(ctx).await })),
@@ -509,7 +509,7 @@ impl NativeAsyncJob {
     /// Creates a new `NativeAsyncJob` from an async closure and an execution realm.
     pub fn with_realm<F>(f: F, realm: Realm) -> Self
     where
-        F: AsyncFnOnce(&RefCell<&mut Context>) -> JsResult<JsValue> + 'static,
+        F: AsyncFnOnce(&RefCell<&mut Context>) -> RawResult<RawValue> + 'static,
     {
         Self {
             f: Box::new(move |ctx| Box::pin(async move { f(ctx).await })),
@@ -534,7 +534,7 @@ impl NativeAsyncJob {
         context: &'a RefCell<&'b mut Context>,
         // We can make our users assume `Unpin` because `self.f` is already boxed, so we shouldn't
         // need pin at all.
-    ) -> impl Future<Output = JsResult<JsValue>> + Unpin + use<'a, 'b> {
+    ) -> impl Future<Output = RawResult<RawValue>> + Unpin + use<'a, 'b> {
         // If realm is not null, each time job is invoked the implementation must perform
         // implementation-defined steps such that execution is prepared to evaluate ECMAScript
         // code at the time of job's invocation.
@@ -605,7 +605,7 @@ impl PromiseJob {
     /// Creates a new `PromiseJob` from a closure.
     pub fn new<F>(f: F) -> Self
     where
-        F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
+        F: FnOnce(&mut Context) -> RawResult<RawValue> + 'static,
     {
         Self(NativeJob::new(f))
     }
@@ -613,7 +613,7 @@ impl PromiseJob {
     /// Creates a new `PromiseJob` from a closure and an execution realm.
     pub fn with_realm<F>(f: F, realm: Realm) -> Self
     where
-        F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
+        F: FnOnce(&mut Context) -> RawResult<RawValue> + 'static,
     {
         Self(NativeJob::with_realm(f, realm))
     }
@@ -630,7 +630,7 @@ impl PromiseJob {
     ///
     /// If the job has an execution realm defined, this sets the running execution
     /// context to the realm's before calling the inner closure, and resets it after execution.
-    pub fn call(self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn call(self, context: &mut Context) -> RawResult<RawValue> {
         self.0.call(context)
     }
 }
@@ -802,14 +802,14 @@ pub trait JobExecutor: Any {
     fn enqueue_job(self: Rc<Self>, job: Job, context: &mut Context);
 
     /// Runs all jobs in the executor.
-    fn run_jobs(self: Rc<Self>, context: &mut Context) -> JsResult<()>;
+    fn run_jobs(self: Rc<Self>, context: &mut Context) -> RawResult<()>;
 
     /// Asynchronously runs all jobs in the executor.
     ///
     /// By default forwards to [`JobExecutor::run_jobs`]. Implementors using async should override this
     /// with a proper algorithm to run jobs asynchronously.
     #[expect(async_fn_in_trait, reason = "all our APIs are single-threaded")]
-    async fn run_jobs_async(self: Rc<Self>, context: &RefCell<&mut Context>) -> JsResult<()>
+    async fn run_jobs_async(self: Rc<Self>, context: &RefCell<&mut Context>) -> RawResult<()>
     where
         Self: Sized,
     {
@@ -840,7 +840,7 @@ pub struct IdleJobExecutor;
 impl JobExecutor for IdleJobExecutor {
     fn enqueue_job(self: Rc<Self>, _: Job, _: &mut Context) {}
 
-    fn run_jobs(self: Rc<Self>, _: &mut Context) -> JsResult<()> {
+    fn run_jobs(self: Rc<Self>, _: &mut Context) -> RawResult<()> {
         Ok(())
     }
 }
@@ -942,11 +942,11 @@ impl JobExecutor for SimpleJobExecutor {
         }
     }
 
-    fn run_jobs(self: Rc<Self>, context: &mut Context) -> JsResult<()> {
+    fn run_jobs(self: Rc<Self>, context: &mut Context) -> RawResult<()> {
         future::block_on(self.run_jobs_async(&RefCell::new(context)))
     }
 
-    async fn run_jobs_async(self: Rc<Self>, context: &RefCell<&mut Context>) -> JsResult<()>
+    async fn run_jobs_async(self: Rc<Self>, context: &RefCell<&mut Context>) -> RawResult<()>
     where
         Self: Sized,
     {

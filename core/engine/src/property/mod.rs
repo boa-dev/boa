@@ -19,7 +19,7 @@ mod attribute;
 mod nonmaxu32;
 
 use crate::{
-    JsString, JsSymbol, JsValue, js_string,
+    JsString, JsSymbol, RawValue, js_string,
     object::{JsFunction, shape::slot::SlotAttributes},
     string::JsStr,
 };
@@ -65,7 +65,7 @@ pub enum DescriptorKind {
     /// A data property descriptor.
     Data {
         /// The value of the property.
-        value: Option<JsValue>,
+        value: Option<RawValue>,
 
         /// Whether the property is writable.
         writable: Option<bool>,
@@ -74,10 +74,10 @@ pub enum DescriptorKind {
     /// An accessor property descriptor.
     Accessor {
         /// The getter of the property.
-        get: Option<JsValue>,
+        get: Option<RawValue>,
 
         /// The setter of the property.
-        set: Option<JsValue>,
+        set: Option<RawValue>,
     },
 
     /// A generic property descriptor.
@@ -160,7 +160,7 @@ impl PropertyDescriptor {
     /// Returns `None` if the value is not set or the property descriptor is not a data descriptor.
     #[inline]
     #[must_use]
-    pub const fn value(&self) -> Option<&JsValue> {
+    pub const fn value(&self) -> Option<&RawValue> {
         match &self.kind {
             DescriptorKind::Data { value, .. } => value.as_ref(),
             _ => None,
@@ -171,7 +171,7 @@ impl PropertyDescriptor {
     /// Returns `None` if the getter is not set or the property descriptor is not an accessor descriptor.
     #[inline]
     #[must_use]
-    pub const fn get(&self) -> Option<&JsValue> {
+    pub const fn get(&self) -> Option<&RawValue> {
         match &self.kind {
             DescriptorKind::Accessor { get, .. } => get.as_ref(),
             _ => None,
@@ -182,7 +182,7 @@ impl PropertyDescriptor {
     /// Returns `None` if the setter is not set or the property descriptor is not an accessor descriptor.
     #[inline]
     #[must_use]
-    pub const fn set(&self) -> Option<&JsValue> {
+    pub const fn set(&self) -> Option<&RawValue> {
         match &self.kind {
             DescriptorKind::Accessor { set, .. } => set.as_ref(),
             _ => None,
@@ -232,7 +232,7 @@ impl PropertyDescriptor {
     /// Panics if the `value` field is not set.
     #[inline]
     #[must_use]
-    pub fn expect_value(&self) -> &JsValue {
+    pub fn expect_value(&self) -> &RawValue {
         self.value()
             .expect("[[value]] field not in property descriptor")
     }
@@ -244,7 +244,7 @@ impl PropertyDescriptor {
     /// Panics if the `getter` field is not set.
     #[inline]
     #[must_use]
-    pub fn expect_get(&self) -> &JsValue {
+    pub fn expect_get(&self) -> &RawValue {
         self.get()
             .expect("[[get]] field not in property descriptor")
     }
@@ -256,7 +256,7 @@ impl PropertyDescriptor {
     /// Panics if the `setter` field is not set.
     #[inline]
     #[must_use]
-    pub fn expect_set(&self) -> &JsValue {
+    pub fn expect_set(&self) -> &RawValue {
         self.set()
             .expect("[[set]] field not in property descriptor")
     }
@@ -282,16 +282,16 @@ impl PropertyDescriptor {
         match &mut self.kind {
             DescriptorKind::Accessor { set, get } => {
                 if set.is_none() {
-                    *set = Some(JsValue::undefined());
+                    *set = Some(RawValue::undefined());
                 }
                 if get.is_none() {
-                    *get = Some(JsValue::undefined());
+                    *get = Some(RawValue::undefined());
                 }
             }
             _ => {
                 self.kind = DescriptorKind::Accessor {
-                    get: Some(JsValue::undefined()),
-                    set: Some(JsValue::undefined()),
+                    get: Some(RawValue::undefined()),
+                    set: Some(RawValue::undefined()),
                 };
             }
         }
@@ -308,11 +308,11 @@ impl PropertyDescriptor {
             DescriptorKind::Accessor { set, get } => CompletePropertyDescriptor::Accessor {
                 get: get
                     .as_ref()
-                    .and_then(JsValue::as_object)
+                    .and_then(RawValue::as_object)
                     .map(JsFunction::from_object_unchecked),
                 set: set
                     .as_ref()
-                    .and_then(JsValue::as_object)
+                    .and_then(RawValue::as_object)
                     .map(JsFunction::from_object_unchecked),
                 enumerable: self.enumerable.unwrap_or(false),
                 configurable: self.configurable.unwrap_or(false),
@@ -332,7 +332,7 @@ impl PropertyDescriptor {
         match &mut self.kind {
             DescriptorKind::Data { value, writable } => {
                 if value.is_none() {
-                    *value = Some(JsValue::undefined());
+                    *value = Some(RawValue::undefined());
                 }
                 if writable.is_none() {
                     *writable = Some(false);
@@ -340,7 +340,7 @@ impl PropertyDescriptor {
             }
             _ => {
                 self.kind = DescriptorKind::Data {
-                    value: Some(JsValue::undefined()),
+                    value: Some(RawValue::undefined()),
                     writable: Some(false),
                 };
             }
@@ -361,7 +361,7 @@ impl PropertyDescriptor {
                 configurable: self.configurable.unwrap_or(false),
             },
             _ => CompletePropertyDescriptor::Data {
-                value: JsValue::undefined(),
+                value: RawValue::undefined(),
                 writable: false,
                 enumerable: self.enumerable.unwrap_or(false),
                 configurable: self.configurable.unwrap_or(false),
@@ -375,7 +375,7 @@ impl PropertyDescriptor {
     pub fn complete_property_descriptor(self) -> CompletePropertyDescriptor {
         match self.kind {
             DescriptorKind::Generic => CompletePropertyDescriptor::Data {
-                value: JsValue::undefined(),
+                value: RawValue::undefined(),
                 writable: false,
                 enumerable: self.enumerable.unwrap_or(false),
                 configurable: self.configurable.unwrap_or(false),
@@ -389,11 +389,11 @@ impl PropertyDescriptor {
             DescriptorKind::Accessor { set, get } => CompletePropertyDescriptor::Accessor {
                 get: get
                     .as_ref()
-                    .and_then(JsValue::as_object)
+                    .and_then(RawValue::as_object)
                     .map(JsFunction::from_object_unchecked),
                 set: set
                     .as_ref()
-                    .and_then(JsValue::as_object)
+                    .and_then(RawValue::as_object)
                     .map(JsFunction::from_object_unchecked),
                 enumerable: self.enumerable.unwrap_or(false),
                 configurable: self.configurable.unwrap_or(false),
@@ -466,7 +466,7 @@ impl PropertyDescriptorBuilder {
 
     /// Sets the `value` field of the property descriptor.
     #[must_use]
-    pub fn value<V: Into<JsValue>>(mut self, value: V) -> Self {
+    pub fn value<V: Into<RawValue>>(mut self, value: V) -> Self {
         match self.inner.kind {
             DescriptorKind::Data {
                 value: ref mut v, ..
@@ -503,7 +503,7 @@ impl PropertyDescriptorBuilder {
 
     /// Sets the `get` field of the property descriptor.
     #[must_use]
-    pub fn get<V: Into<JsValue>>(mut self, get: V) -> Self {
+    pub fn get<V: Into<RawValue>>(mut self, get: V) -> Self {
         match self.inner.kind {
             DescriptorKind::Accessor { get: ref mut g, .. } => *g = Some(get.into()),
             // TODO: maybe panic when trying to convert data to accessor?
@@ -519,7 +519,7 @@ impl PropertyDescriptorBuilder {
 
     /// Sets the `set` field of the property descriptor.
     #[must_use]
-    pub fn set<V: Into<JsValue>>(mut self, set: V) -> Self {
+    pub fn set<V: Into<RawValue>>(mut self, set: V) -> Self {
         match self.inner.kind {
             DescriptorKind::Accessor { set: ref mut s, .. } => *s = Some(set.into()),
             // TODO: maybe panic when trying to convert data to accessor?
@@ -553,7 +553,7 @@ impl PropertyDescriptorBuilder {
 
     /// Optionally sets the `value` field of the property descriptor.
     #[must_use]
-    pub fn maybe_value<V: Into<JsValue>>(mut self, value: Option<V>) -> Self {
+    pub fn maybe_value<V: Into<RawValue>>(mut self, value: Option<V>) -> Self {
         if let Some(value) = value {
             self = self.value(value);
         }
@@ -571,7 +571,7 @@ impl PropertyDescriptorBuilder {
 
     /// Optionally sets the `get` field of the property descriptor.
     #[must_use]
-    pub fn maybe_get<V: Into<JsValue>>(mut self, get: Option<V>) -> Self {
+    pub fn maybe_get<V: Into<RawValue>>(mut self, get: Option<V>) -> Self {
         if let Some(get) = get {
             self = self.get(get);
         }
@@ -580,7 +580,7 @@ impl PropertyDescriptorBuilder {
 
     /// Optionally sets the `set` field of the property descriptor.
     #[must_use]
-    pub fn maybe_set<V: Into<JsValue>>(mut self, set: Option<V>) -> Self {
+    pub fn maybe_set<V: Into<RawValue>>(mut self, set: Option<V>) -> Self {
         if let Some(set) = set {
             self = self.set(set);
         }
@@ -607,7 +607,7 @@ impl PropertyDescriptorBuilder {
         match self.inner.kind {
             DescriptorKind::Generic => {
                 self.inner.kind = DescriptorKind::Data {
-                    value: Some(JsValue::undefined()),
+                    value: Some(RawValue::undefined()),
                     writable: Some(false),
                 }
             }
@@ -616,7 +616,7 @@ impl PropertyDescriptorBuilder {
                 ref mut writable,
             } => {
                 if value.is_none() {
-                    *value = Some(JsValue::undefined());
+                    *value = Some(RawValue::undefined());
                 }
                 if writable.is_none() {
                     *writable = Some(false);
@@ -627,10 +627,10 @@ impl PropertyDescriptorBuilder {
                 ref mut get,
             } => {
                 if set.is_none() {
-                    *set = Some(JsValue::undefined());
+                    *set = Some(RawValue::undefined());
                 }
                 if get.is_none() {
-                    *get = Some(JsValue::undefined());
+                    *get = Some(RawValue::undefined());
                 }
             }
         }
@@ -670,7 +670,7 @@ pub enum CompletePropertyDescriptor {
     /// A data property descriptor.
     Data {
         /// The value of the property.
-        value: JsValue,
+        value: RawValue,
         /// A boolean indicating if the property can be changed.
         writable: bool,
         /// A boolean indicating if the property is enumerable.
@@ -711,8 +711,8 @@ impl From<CompletePropertyDescriptor> for PropertyDescriptor {
                 configurable,
                 enumerable,
             } => PropertyDescriptor::builder()
-                .get(get.map_or_default(JsValue::new))
-                .set(set.map_or_default(JsValue::new))
+                .get(get.map_or_default(RawValue::new))
+                .set(set.map_or_default(RawValue::new))
                 .configurable(configurable)
                 .enumerable(enumerable)
                 .build(),
@@ -723,7 +723,7 @@ impl From<CompletePropertyDescriptor> for PropertyDescriptor {
 impl CompletePropertyDescriptor {
     /// Return the value of the property.
     #[must_use]
-    pub fn value(&self) -> Option<&JsValue> {
+    pub fn value(&self) -> Option<&RawValue> {
         if let Self::Data { value, .. } = self {
             return Some(value);
         }
@@ -841,7 +841,7 @@ impl CompletePropertyDescriptor {
                 configurable,
                 ..
             } => Self::Data {
-                value: JsValue::undefined(),
+                value: RawValue::undefined(),
                 writable: false,
                 enumerable,
                 configurable,
@@ -1030,7 +1030,7 @@ impl fmt::Display for PropertyKey {
     }
 }
 
-impl From<&PropertyKey> for JsValue {
+impl From<&PropertyKey> for RawValue {
     #[inline]
     fn from(property_key: &PropertyKey) -> Self {
         match property_key {
@@ -1043,7 +1043,7 @@ impl From<&PropertyKey> for JsValue {
     }
 }
 
-impl From<PropertyKey> for JsValue {
+impl From<PropertyKey> for RawValue {
     #[inline]
     fn from(property_key: PropertyKey) -> Self {
         match property_key {

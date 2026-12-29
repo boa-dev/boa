@@ -1,7 +1,7 @@
 use boa_macros::js_str;
 use indoc::indoc;
 
-use crate::{JsNativeErrorKind, JsValue, TestAction, js_string, run_test_actions};
+use crate::{JsNativeErrorKind, RawValue, TestAction, js_string, run_test_actions};
 
 #[test]
 fn length() {
@@ -360,7 +360,7 @@ fn match_all_one() {
         "#}),
         TestAction::assert_eq("m1.value.index", 0),
         TestAction::assert_eq("m1.value.input", js_str!("test1test2")),
-        TestAction::assert_eq("m1.value.groups", JsValue::undefined()),
+        TestAction::assert_eq("m1.value.groups", RawValue::undefined()),
         TestAction::assert(indoc! {r#"
             arrayEquals(
                 m2.value,
@@ -369,8 +369,8 @@ fn match_all_one() {
         "#}),
         TestAction::assert_eq("m2.value.index", 5),
         TestAction::assert_eq("m2.value.input", js_str!("test1test2")),
-        TestAction::assert_eq("m2.value.groups", JsValue::undefined()),
-        TestAction::assert_eq("m3.value", JsValue::undefined()),
+        TestAction::assert_eq("m2.value.groups", RawValue::undefined()),
+        TestAction::assert_eq("m3.value", RawValue::undefined()),
     ]);
 }
 
@@ -397,7 +397,7 @@ fn match_all_two() {
         "#}),
         TestAction::assert_eq("m1.value.index", 6),
         TestAction::assert_eq("m1.value.input", js_str!("table football, foosball")),
-        TestAction::assert_eq("m1.value.groups", JsValue::undefined()),
+        TestAction::assert_eq("m1.value.groups", RawValue::undefined()),
         TestAction::assert(indoc! {r#"
             arrayEquals(
                 m2.value,
@@ -406,8 +406,8 @@ fn match_all_two() {
         "#}),
         TestAction::assert_eq("m2.value.index", 16),
         TestAction::assert_eq("m2.value.input", js_str!("table football, foosball")),
-        TestAction::assert_eq("m2.value.groups", JsValue::undefined()),
-        TestAction::assert_eq("m3.value", JsValue::undefined()),
+        TestAction::assert_eq("m2.value.groups", RawValue::undefined()),
+        TestAction::assert_eq("m3.value", RawValue::undefined()),
     ]);
 }
 
@@ -805,9 +805,9 @@ fn char_code_at() {
 #[test]
 fn code_point_at() {
     run_test_actions([
-        TestAction::assert_eq("'abc'.codePointAt(-1)", JsValue::undefined()),
+        TestAction::assert_eq("'abc'.codePointAt(-1)", RawValue::undefined()),
         TestAction::assert_eq("'abc'.codePointAt(1)", 98),
-        TestAction::assert_eq("'abc'.codePointAt(9)", JsValue::undefined()),
+        TestAction::assert_eq("'abc'.codePointAt(9)", RawValue::undefined()),
         TestAction::assert_eq("'abc'.codePointAt()", 97),
         TestAction::assert_eq("'abc'.codePointAt(null)", 97),
         TestAction::assert_eq(r"'\uD800\uDC00'.codePointAt(0)", 65_536),
@@ -839,7 +839,7 @@ fn empty_iter() {
                 let iter = new String()[Symbol.iterator]();
                 let next = iter.next();
             "#}),
-        TestAction::assert_eq("next.value", JsValue::undefined()),
+        TestAction::assert_eq("next.value", RawValue::undefined()),
         TestAction::assert("next.done"),
     ]);
 }
@@ -873,11 +873,11 @@ fn unicode_iter() {
 #[test]
 fn string_get_property() {
     run_test_actions([
-        TestAction::assert_eq("'abc'[-1]", JsValue::undefined()),
+        TestAction::assert_eq("'abc'[-1]", RawValue::undefined()),
         TestAction::assert_eq("'abc'[1]", js_str!("b")),
         TestAction::assert_eq("'abc'[2]", js_str!("c")),
-        TestAction::assert_eq("'abc'[3]", JsValue::undefined()),
-        TestAction::assert_eq("'abc'['foo']", JsValue::undefined()),
+        TestAction::assert_eq("'abc'[3]", RawValue::undefined()),
+        TestAction::assert_eq("'abc'['foo']", RawValue::undefined()),
         TestAction::assert_eq("'😀'[0]", js_string!(&[0xD83D])),
     ]);
 }
@@ -991,6 +991,6 @@ fn primitive_out_of_range_index_checks_prototype() {
         TestAction::assert_eq("s[3]", js_string!("from String.prototype")),
         TestAction::assert_eq("s[4]", js_string!("from Object.prototype")),
         TestAction::assert_eq("s[5]", js_string!("string:abc")),
-        TestAction::assert_eq("s[6]", JsValue::undefined()),
+        TestAction::assert_eq("s[6]", RawValue::undefined()),
     ]);
 }

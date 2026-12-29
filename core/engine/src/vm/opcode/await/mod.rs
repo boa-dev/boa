@@ -1,6 +1,6 @@
 use super::RegisterOperand;
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsValue,
+    Context, JsArgs, JsExpect, RawResult, RawValue,
     builtins::{
         Promise, async_generator::AsyncGenerator, generator::GeneratorContext,
         promise::PromiseCapability,
@@ -51,7 +51,7 @@ impl Await {
             .vm
             .get_promise_capability()
             .ok()
-            .map_or_default(|cap| JsValue::from(cap.promise));
+            .map_or_default(|cap| RawValue::from(cap.promise));
 
         let r#gen = GeneratorContext::from_current(context, None);
 
@@ -87,7 +87,7 @@ impl Await {
 
                     // e. Assert: When we reach this step, asyncContext has already been removed from the execution context stack and prevContext is the currently running execution context.
                     // f. Return undefined.
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 captures.clone(),
             ),
@@ -126,7 +126,7 @@ impl Await {
                             .context = Some(r#gen);
                     }
 
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 captures,
             ),
@@ -164,7 +164,7 @@ pub(crate) struct CreatePromiseCapability;
 
 impl CreatePromiseCapability {
     #[inline(always)]
-    pub(super) fn operation((): (), context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation((): (), context: &mut Context) -> RawResult<()> {
         let promise_capability = PromiseCapability::new(
             &context.intrinsics().constructors().promise().constructor(),
             context,

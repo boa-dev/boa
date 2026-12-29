@@ -15,11 +15,11 @@ mod futex;
 use std::sync::atomic::Ordering;
 
 use crate::{
-    Context, JsArgs, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsArgs, JsNativeError, JsString, RawResult, RawValue,
     builtins::{BuiltInObject, OrdinaryObject},
     context::intrinsics::Intrinsics,
     js_string,
-    object::{JsObject, JsPromise},
+    object::{JsPromise, RawObject},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
@@ -66,7 +66,7 @@ impl IntrinsicObject for Atomics {
         builder.build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().atomics()
     }
 }
@@ -77,7 +77,7 @@ impl BuiltInObject for Atomics {
 
 macro_rules! atomic_op {
     ($(#[$attr:meta])* $name:ident) => {
-        $(#[$attr])* fn $name(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+        $(#[$attr])* fn $name(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
 
             let array = args.get_or_undefined(0);
             let index = args.get_or_undefined(1);
@@ -161,7 +161,7 @@ impl Atomics {
     /// [`Atomics.isLockFree ( size )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-atomics.islockfree
-    fn is_lock_free(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn is_lock_free(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let n be ? ToIntegerOrInfinity(size).
         let n = args.get_or_undefined(0).to_integer_or_infinity(context)?;
 
@@ -184,7 +184,7 @@ impl Atomics {
     /// [`Atomics.load ( typedArray, index )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-atomics.load
-    fn load(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn load(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let array = args.get_or_undefined(0);
         let index = args.get_or_undefined(1);
 
@@ -216,7 +216,7 @@ impl Atomics {
     /// [`Atomics.store ( typedArray, index, value )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-atomics.store
-    fn store(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn store(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let array = args.get_or_undefined(0);
         let index = args.get_or_undefined(1);
         let value = args.get_or_undefined(2);
@@ -227,7 +227,7 @@ impl Atomics {
 
         // bit of a hack to preserve the converted value
         // 2. If typedArray.[[ContentType]] is bigint, let v be ? ToBigInt(value).
-        let converted: JsValue = if access.kind.content_type() == ContentType::BigInt {
+        let converted: RawValue = if access.kind.content_type() == ContentType::BigInt {
             value.to_bigint(context)?.into()
         } else {
             // 3. Otherwise, let v be 𝔽(? ToIntegerOrInfinity(value)).
@@ -267,7 +267,11 @@ impl Atomics {
     /// [`Atomics.compareExchange ( typedArray, index, expectedValue, replacementValue )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-atomics.compareexchange
-    fn compare_exchange(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn compare_exchange(
+        _: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let array = args.get_or_undefined(0);
         let index = args.get_or_undefined(1);
         let expected = args.get_or_undefined(2);
@@ -403,10 +407,10 @@ impl Atomics {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-atomics.wait
     fn wait<const ASYNC: bool>(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let array = args.get_or_undefined(0);
         let index = args.get_or_undefined(1);
         let value = args.get_or_undefined(2);
@@ -530,7 +534,7 @@ impl Atomics {
     /// [`Atomics.notify ( typedArray, index, count )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-atomics.notify
-    fn notify(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn notify(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let array = args.get_or_undefined(0);
         let index = args.get_or_undefined(1);
         let count = args.get_or_undefined(2);
@@ -573,7 +577,7 @@ impl Atomics {
     ///
     /// [spec]: https://tc39.es/proposal-atomics-microwait/#Atomics.pause
     #[cfg(feature = "experimental")]
-    fn pause(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn pause(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         use super::Number;
 
         let iteration_number = args.get_or_undefined(0);
@@ -610,7 +614,7 @@ impl Atomics {
         }
 
         // 3. Return undefined.
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 }
 
@@ -618,9 +622,9 @@ impl Atomics {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-validateintegertypedarray
 fn validate_integer_typed_array(
-    array: &JsValue,
+    array: &RawValue,
     waitable: bool,
-) -> JsResult<(JsObject<TypedArray>, usize)> {
+) -> RawResult<(RawObject<TypedArray>, usize)> {
     // 1. Let taRecord be ? ValidateTypedArray(typedArray, unordered).
     // 2. NOTE: Bounds checking is not a synchronizing operation when typedArray's backing buffer is a growable SharedArrayBuffer.
     let ta_record = TypedArray::validate(array, Ordering::Relaxed)?;
@@ -664,11 +668,11 @@ struct AtomicAccess {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-validateatomicaccess
 fn validate_atomic_access(
-    array: &JsObject<TypedArray>,
+    array: &RawObject<TypedArray>,
     buf_len: usize,
-    request_index: &JsValue,
+    request_index: &RawValue,
     context: &mut Context,
-) -> JsResult<AtomicAccess> {
+) -> RawResult<AtomicAccess> {
     // 5. Let typedArray be taRecord.[[Object]].
     let (length, kind, offset) = {
         let array = array.borrow();

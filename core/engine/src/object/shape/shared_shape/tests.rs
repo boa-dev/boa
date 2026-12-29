@@ -1,4 +1,4 @@
-use crate::{JsObject, JsSymbol, object::shape::slot::SlotAttributes, property::PropertyKey};
+use crate::{JsSymbol, RawObject, object::shape::slot::SlotAttributes, property::PropertyKey};
 
 use super::{SharedShape, TransitionKey};
 
@@ -72,7 +72,7 @@ fn test_prune_prototype_on_counter_limit() {
             (i, i as u8)
         );
 
-        shape.change_prototype_transition(Some(JsObject::with_null_proto()));
+        shape.change_prototype_transition(Some(RawObject::with_null_proto()));
     }
 
     boa_gc::force_collect();
@@ -83,7 +83,7 @@ fn test_prune_prototype_on_counter_limit() {
     );
 
     {
-        shape.change_prototype_transition(Some(JsObject::with_null_proto()));
+        shape.change_prototype_transition(Some(RawObject::with_null_proto()));
     }
 
     assert_eq!(
@@ -92,7 +92,7 @@ fn test_prune_prototype_on_counter_limit() {
     );
 
     {
-        shape.change_prototype_transition(Some(JsObject::with_null_proto()));
+        shape.change_prototype_transition(Some(RawObject::with_null_proto()));
     }
 
     assert_eq!(

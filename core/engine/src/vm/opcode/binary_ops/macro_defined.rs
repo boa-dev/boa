@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsResult, JsValue,
+    Context, RawResult, RawValue,
     vm::opcode::{Operation, RegisterOperand},
 };
 
@@ -17,13 +17,13 @@ macro_rules! implement_bin_ops {
             pub(crate) fn operation(
                 (dst, lhs, rhs): (RegisterOperand, RegisterOperand, RegisterOperand),
                 context: &mut Context,
-            ) -> JsResult<()> {
+            ) -> RawResult<()> {
                 let lhs = context.vm.get_register(lhs.into());
                 let rhs = context.vm.get_register(rhs.into());
 
                 $(
                 // Fast path: try numeric operation without cloning.
-                if let Some(value) = JsValue::$fast_fn(lhs, rhs) {
+                if let Some(value) = RawValue::$fast_fn(lhs, rhs) {
                     context.vm.set_register(dst.into(), value.into());
                     return Ok(());
                 }

@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsArgs, JsData, JsError, JsExpect, JsNativeError, JsResult, JsValue,
+    Context, JsArgs, JsData, JsExpect, JsNativeError, RawError, RawResult, RawValue,
     builtins::{
         BuiltInBuilder, IntrinsicObject, Promise,
         iterable::{IteratorRecord, IteratorResult, create_iter_result_object},
@@ -9,7 +9,7 @@ use crate::{
     error::PanicError,
     js_string,
     native_function::NativeFunction,
-    object::{FunctionObjectBuilder, JsObject},
+    object::{FunctionObjectBuilder, RawObject},
     realm::Realm,
 };
 use boa_gc::{Finalize, Trace};
@@ -42,7 +42,7 @@ impl IntrinsicObject for AsyncFromSyncIterator {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics
             .objects()
             .iterator_prototypes()
@@ -63,7 +63,7 @@ impl AsyncFromSyncIterator {
     ) -> IteratorRecord {
         // 1. Let asyncIterator be OrdinaryObjectCreate(%AsyncFromSyncIteratorPrototype%, « [[SyncIteratorRecord]] »).
         // 2. Set asyncIterator.[[SyncIteratorRecord]] to syncIteratorRecord.
-        let async_iterator = JsObject::from_proto_and_data_with_shared_shape(
+        let async_iterator = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context
                 .intrinsics()
@@ -92,14 +92,14 @@ impl AsyncFromSyncIterator {
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%asyncfromsynciteratorprototype%.next
-    fn next(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn next(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Assert: O is an Object that has a [[SyncIteratorRecord]] internal slot.
         // 4. Let syncIteratorRecord be O.[[SyncIteratorRecord]].
         let object = this.as_object();
         let mut sync_iterator_record = object
             .as_ref()
-            .and_then(JsObject::downcast_ref::<Self>)
+            .and_then(RawObject::downcast_ref::<Self>)
             .js_expect("async from sync iterator prototype must be object")?
             .sync_iterator_record
             .clone();
@@ -136,14 +136,14 @@ impl AsyncFromSyncIterator {
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%asyncfromsynciteratorprototype%.return
-    fn r#return(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn r#return(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Assert: O is an Object that has a [[SyncIteratorRecord]] internal slot.
         // 4. Let syncIteratorRecord be O.[[SyncIteratorRecord]].
         let object = this.as_object();
         let sync_iterator_record = object
             .as_ref()
-            .and_then(JsObject::downcast_ref::<Self>)
+            .and_then(RawObject::downcast_ref::<Self>)
             .js_expect("async from sync iterator prototype must be object")?
             .sync_iterator_record
             .clone();
@@ -173,7 +173,7 @@ impl AsyncFromSyncIterator {
                 // b. Perform ! Call(promiseCapability.[[Resolve]], undefined, « iterResult »).
                 promise_capability
                     .resolve()
-                    .call(&JsValue::undefined(), &[iter_result], context)
+                    .call(&RawValue::undefined(), &[iter_result], context)
                     .js_expect("cannot fail according to spec")?;
 
                 // c. Return promiseCapability.[[Promise]].
@@ -218,14 +218,14 @@ impl AsyncFromSyncIterator {
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%asyncfromsynciteratorprototype%.throw
-    fn throw(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn throw(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Assert: O is an Object that has a [[SyncIteratorRecord]] internal slot.
         // 4. Let syncIteratorRecord be O.[[SyncIteratorRecord]].
         let object = this.as_object();
         let sync_iterator_record = object
             .as_ref()
-            .and_then(JsObject::downcast_ref::<Self>)
+            .and_then(RawObject::downcast_ref::<Self>)
             .js_expect("async from sync iterator prototype must be object")?
             .sync_iterator_record
             .clone();
@@ -251,7 +251,7 @@ impl AsyncFromSyncIterator {
                 // a. NOTE: If syncIterator does not have a throw method, close it to give it a chance to clean up before we reject the capability.
                 // b. Let closeCompletion be NormalCompletion(empty).
                 // c. Let result be Completion(IteratorClose(syncIteratorRecord, closeCompletion)).
-                let result = sync_iterator_record.close(Ok(JsValue::undefined()), context);
+                let result = sync_iterator_record.close(Ok(RawValue::undefined()), context);
                 // d. IfAbruptRejectPromise(result, promiseCapability).
                 if_abrupt_reject_promise!(result, promise_capability, context);
 
@@ -261,7 +261,7 @@ impl AsyncFromSyncIterator {
                 promise_capability
                     .reject()
                     .call(
-                        &JsValue::undefined(),
+                        &RawValue::undefined(),
                         &[JsNativeError::typ()
                             .with_message("sync iterator does not have a throw method")
                             .into_opaque(context)
@@ -318,7 +318,7 @@ impl AsyncFromSyncIterator {
         sync_iterator_record: IteratorRecord,
         close_on_rejection: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. NOTE: Because promiseCapability is derived from the intrinsic %Promise%,
         // the calls to promiseCapability.[[Reject]] entailed by the
         // use IfAbruptRejectPromise below are guaranteed not to throw.
@@ -403,7 +403,7 @@ impl AsyncFromSyncIterator {
                         |_this, args, iter, context| {
                             // i. Return ? IteratorClose(syncIteratorRecord, ThrowCompletion(error)).
                             iter.close(
-                                Err(JsError::from_opaque(args.get_or_undefined(0).clone())),
+                                Err(RawError::from_opaque(args.get_or_undefined(0).clone())),
                                 context,
                             )
                         },

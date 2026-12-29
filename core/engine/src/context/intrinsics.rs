@@ -7,7 +7,7 @@ use crate::{
     builtins::{Array, OrdinaryObject, iterable::IteratorPrototypes, uri::UriFunctions},
     js_string,
     object::{
-        CONSTRUCTOR, JsFunction, JsObject, Object, PROTOTYPE,
+        CONSTRUCTOR, JsFunction, Object, PROTOTYPE, RawObject,
         internal_methods::immutable_prototype::IMMUTABLE_PROTOTYPE_EXOTIC_INTERNAL_METHODS,
         shape::{RootShape, shared_shape::template::ObjectTemplate},
     },
@@ -73,21 +73,21 @@ impl Intrinsics {
 #[derive(Debug, Trace, Finalize, Clone)]
 pub struct StandardConstructor {
     constructor: JsFunction,
-    prototype: JsObject,
+    prototype: RawObject,
 }
 
 impl Default for StandardConstructor {
     fn default() -> Self {
         Self {
             constructor: JsFunction::empty_intrinsic_function(true),
-            prototype: JsObject::with_null_proto(),
+            prototype: RawObject::with_null_proto(),
         }
     }
 }
 
 impl StandardConstructor {
     /// Creates a new `StandardConstructor` from the constructor and the prototype.
-    pub(crate) fn new(constructor: JsFunction, prototype: JsObject) -> Self {
+    pub(crate) fn new(constructor: JsFunction, prototype: RawObject) -> Self {
         Self {
             constructor,
             prototype,
@@ -95,7 +95,7 @@ impl StandardConstructor {
     }
 
     /// Build a constructor with a defined prototype.
-    fn with_prototype(prototype: JsObject) -> Self {
+    fn with_prototype(prototype: RawObject) -> Self {
         Self {
             constructor: JsFunction::empty_intrinsic_function(true),
             prototype,
@@ -107,7 +107,7 @@ impl StandardConstructor {
     /// This is the same as `Object.prototype`, `Array.prototype`, etc.
     #[inline]
     #[must_use]
-    pub fn prototype(&self) -> JsObject {
+    pub fn prototype(&self) -> RawObject {
         self.prototype.clone()
     }
 
@@ -116,7 +116,7 @@ impl StandardConstructor {
     /// This is the same as `Object`, `Array`, etc.
     #[inline]
     #[must_use]
-    pub fn constructor(&self) -> JsObject {
+    pub fn constructor(&self) -> RawObject {
         self.constructor.clone().into()
     }
 }
@@ -210,7 +210,7 @@ pub struct StandardConstructors {
 impl Default for StandardConstructors {
     fn default() -> Self {
         Self {
-            object: StandardConstructor::with_prototype(JsObject::from_object_and_vtable(
+            object: StandardConstructor::with_prototype(RawObject::from_object_and_vtable(
                 Object::<OrdinaryObject>::default(),
                 &IMMUTABLE_PROTOTYPE_EXOTIC_INTERNAL_METHODS,
             )),
@@ -223,13 +223,13 @@ impl Default for StandardConstructors {
             },
             async_function: StandardConstructor::default(),
             generator_function: StandardConstructor::default(),
-            array: StandardConstructor::with_prototype(JsObject::from_proto_and_data(None, Array)),
+            array: StandardConstructor::with_prototype(RawObject::from_proto_and_data(None, Array)),
             bigint: StandardConstructor::default(),
-            number: StandardConstructor::with_prototype(JsObject::from_proto_and_data(None, 0.0)),
-            boolean: StandardConstructor::with_prototype(JsObject::from_proto_and_data(
+            number: StandardConstructor::with_prototype(RawObject::from_proto_and_data(None, 0.0)),
+            boolean: StandardConstructor::with_prototype(RawObject::from_proto_and_data(
                 None, false,
             )),
-            string: StandardConstructor::with_prototype(JsObject::from_proto_and_data(
+            string: StandardConstructor::with_prototype(RawObject::from_proto_and_data(
                 None,
                 js_string!(),
             )),
@@ -1097,13 +1097,13 @@ impl StandardConstructors {
 #[derive(Debug, Trace, Finalize)]
 pub struct IntrinsicObjects {
     /// [`%Reflect%`](https://tc39.es/ecma262/#sec-reflect)
-    reflect: JsObject,
+    reflect: RawObject,
 
     /// [`%Math%`](https://tc39.es/ecma262/#sec-math)
-    math: JsObject,
+    math: RawObject,
 
     /// [`%JSON%`](https://tc39.es/ecma262/#sec-json)
-    json: JsObject,
+    json: RawObject,
 
     /// [`%ThrowTypeError%`](https://tc39.es/ecma262/#sec-%throwtypeerror%)
     throw_type_error: JsFunction,
@@ -1121,13 +1121,13 @@ pub struct IntrinsicObjects {
     iterator_prototypes: IteratorPrototypes,
 
     /// [`%GeneratorFunction.prototype.prototype%`](https://tc39.es/ecma262/#sec-properties-of-generator-prototype)
-    generator: JsObject,
+    generator: RawObject,
 
     /// [`%AsyncGeneratorFunction.prototype.prototype%`](https://tc39.es/ecma262/#sec-properties-of-asyncgenerator-prototype)
-    async_generator: JsObject,
+    async_generator: RawObject,
 
     /// [`%Atomics%`](https://tc39.es/ecma262/#sec-atomics)
-    atomics: JsObject,
+    atomics: RawObject,
 
     /// [`%eval%`](https://tc39.es/ecma262/#sec-eval-x)
     eval: JsFunction,
@@ -1157,19 +1157,19 @@ pub struct IntrinsicObjects {
 
     /// [`%Intl%`](https://tc39.es/ecma402/#intl-object)
     #[cfg(feature = "intl")]
-    intl: JsObject<Intl>,
+    intl: RawObject<Intl>,
 
     /// [`%SegmentsPrototype%`](https://tc39.es/ecma402/#sec-%segmentsprototype%-object)
     #[cfg(feature = "intl")]
-    segments_prototype: JsObject,
+    segments_prototype: RawObject,
 
     /// [`%Temporal%`](https://tc39.es/proposal-temporal/#sec-temporal-objects)
     #[cfg(feature = "temporal")]
-    temporal: JsObject,
+    temporal: RawObject,
 
     /// [`%Temporal.Now%`](https://tc39.es/proposal-temporal/#sec-temporal-now-object)
     #[cfg(feature = "temporal")]
-    now: JsObject,
+    now: RawObject,
 }
 
 impl IntrinsicObjects {
@@ -1183,17 +1183,17 @@ impl IntrinsicObjects {
     #[allow(clippy::unnecessary_wraps)]
     pub(crate) fn uninit() -> Option<Self> {
         Some(Self {
-            reflect: JsObject::with_null_proto(),
-            math: JsObject::with_null_proto(),
-            json: JsObject::with_null_proto(),
+            reflect: RawObject::with_null_proto(),
+            math: RawObject::with_null_proto(),
+            json: RawObject::with_null_proto(),
             throw_type_error: JsFunction::empty_intrinsic_function(false),
             array_prototype_values: JsFunction::empty_intrinsic_function(false),
             array_prototype_to_string: JsFunction::empty_intrinsic_function(false),
             regexp_prototype_exec: JsFunction::empty_intrinsic_function(false),
             iterator_prototypes: IteratorPrototypes::default(),
-            generator: JsObject::with_null_proto(),
-            async_generator: JsObject::with_null_proto(),
-            atomics: JsObject::with_null_proto(),
+            generator: RawObject::with_null_proto(),
+            async_generator: RawObject::with_null_proto(),
+            atomics: RawObject::with_null_proto(),
             eval: JsFunction::empty_intrinsic_function(false),
             uri_functions: UriFunctions::default(),
             is_finite: JsFunction::empty_intrinsic_function(false),
@@ -1205,13 +1205,13 @@ impl IntrinsicObjects {
             #[cfg(feature = "annex-b")]
             unescape: JsFunction::empty_intrinsic_function(false),
             #[cfg(feature = "intl")]
-            intl: JsObject::new_unique(None, Intl::new()?),
+            intl: RawObject::new_unique(None, Intl::new()?),
             #[cfg(feature = "intl")]
-            segments_prototype: JsObject::with_null_proto(),
+            segments_prototype: RawObject::with_null_proto(),
             #[cfg(feature = "temporal")]
-            temporal: JsObject::with_null_proto(),
+            temporal: RawObject::with_null_proto(),
             #[cfg(feature = "temporal")]
-            now: JsObject::with_null_proto(),
+            now: RawObject::with_null_proto(),
         })
     }
 
@@ -1263,7 +1263,7 @@ impl IntrinsicObjects {
     /// [spec]: https://tc39.es/ecma262/#sec-generator-objects
     #[inline]
     #[must_use]
-    pub fn generator(&self) -> JsObject {
+    pub fn generator(&self) -> RawObject {
         self.generator.clone()
     }
 
@@ -1272,7 +1272,7 @@ impl IntrinsicObjects {
     /// [spec]: https://tc39.es/ecma262/#sec-asyncgenerator-objects
     #[inline]
     #[must_use]
-    pub fn async_generator(&self) -> JsObject {
+    pub fn async_generator(&self) -> RawObject {
         self.async_generator.clone()
     }
 
@@ -1281,7 +1281,7 @@ impl IntrinsicObjects {
     /// [spec]: https://tc39.es/ecma262/#sec-atomics
     #[inline]
     #[must_use]
-    pub fn atomics(&self) -> JsObject {
+    pub fn atomics(&self) -> RawObject {
         self.atomics.clone()
     }
 
@@ -1306,7 +1306,7 @@ impl IntrinsicObjects {
     /// [spec]: https://tc39.es/ecma262/#sec-reflect
     #[inline]
     #[must_use]
-    pub fn reflect(&self) -> JsObject {
+    pub fn reflect(&self) -> RawObject {
         self.reflect.clone()
     }
 
@@ -1315,7 +1315,7 @@ impl IntrinsicObjects {
     /// [spec]: https://tc39.es/ecma262/#sec-math
     #[inline]
     #[must_use]
-    pub fn math(&self) -> JsObject {
+    pub fn math(&self) -> RawObject {
         self.math.clone()
     }
 
@@ -1324,7 +1324,7 @@ impl IntrinsicObjects {
     /// [spec]: https://tc39.es/ecma262/#sec-json
     #[inline]
     #[must_use]
-    pub fn json(&self) -> JsObject {
+    pub fn json(&self) -> RawObject {
         self.json.clone()
     }
 
@@ -1390,7 +1390,7 @@ impl IntrinsicObjects {
     #[must_use]
     #[cfg(feature = "intl")]
     #[inline]
-    pub fn intl(&self) -> JsObject<Intl> {
+    pub fn intl(&self) -> RawObject<Intl> {
         self.intl.clone()
     }
 
@@ -1399,7 +1399,7 @@ impl IntrinsicObjects {
     /// [spec]: https://tc39.es/ecma402/#sec-%segmentsprototype%-object
     #[must_use]
     #[cfg(feature = "intl")]
-    pub fn segments_prototype(&self) -> JsObject {
+    pub fn segments_prototype(&self) -> RawObject {
         self.segments_prototype.clone()
     }
 
@@ -1409,7 +1409,7 @@ impl IntrinsicObjects {
     #[cfg(feature = "temporal")]
     #[must_use]
     #[inline]
-    pub fn temporal(&self) -> JsObject {
+    pub fn temporal(&self) -> RawObject {
         self.temporal.clone()
     }
 
@@ -1419,7 +1419,7 @@ impl IntrinsicObjects {
     #[cfg(feature = "temporal")]
     #[must_use]
     #[inline]
-    pub fn now(&self) -> JsObject {
+    pub fn now(&self) -> RawObject {
         self.now.clone()
     }
 }

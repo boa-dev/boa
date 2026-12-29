@@ -4,7 +4,7 @@ use boa_gc::{Finalize, Trace};
 
 use crate::{
     builtins::finalization_registry::FinalizationRegistry, object::JsObjectType, realm::Realm,
-    value::TryFromJs, Context, JsNativeError, JsObject, JsResult, JsValue,
+    value::TryFromJs, Context, JsNativeError, RawObject, RawResult, RawValue,
 };
 
 /// `JsFinalizationRegistry` provides a wrapper for Boa's implementation of the ECMAScript
@@ -13,14 +13,14 @@ use crate::{
 /// [`FinalizationRegistry`]: https://tc39.es/ecma262/#sec-finalization-registry-objects
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct JsFinalizationRegistry {
-    inner: JsObject,
+    inner: RawObject,
 }
 
 impl JsFinalizationRegistry {
     /// Creates a [`JsFinalizationRegistry`] from a [`JsObject`], erroring if the object is not
     /// of the required kind.
     #[inline]
-    pub fn from_object(object: JsObject) -> JsResult<Self> {
+    pub fn from_object(object: RawObject) -> RawResult<Self> {
         if object.is::<FinalizationRegistry>() {
             Ok(Self { inner: object })
         } else {
@@ -60,25 +60,25 @@ impl JsFinalizationRegistry {
     /// unreachable by the garbage collector.
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-cleanup-finalization-registry
-    pub fn cleanup(&self, context: &mut Context) -> JsResult<()> {
+    pub fn cleanup(&self, context: &mut Context) -> RawResult<()> {
         FinalizationRegistry::cleanup(&self, context)
     }
 
     /// Creates a new [`JsFinalizationRegistry`] from an object, without checking if the object is
     /// a finalization registry.
-    pub(crate) fn from_object_unchecked(object: JsObject) -> Self {
+    pub(crate) fn from_object_unchecked(object: RawObject) -> Self {
         Self { inner: object }
     }
 }
 
-impl From<JsFinalizationRegistry> for JsObject {
+impl From<JsFinalizationRegistry> for RawObject {
     #[inline]
     fn from(o: JsFinalizationRegistry) -> Self {
         o.inner.clone()
     }
 }
 
-impl From<JsFinalizationRegistry> for JsValue {
+impl From<JsFinalizationRegistry> for RawValue {
     #[inline]
     fn from(o: JsFinalizationRegistry) -> Self {
         o.inner.clone().into()
@@ -86,7 +86,7 @@ impl From<JsFinalizationRegistry> for JsValue {
 }
 
 impl Deref for JsFinalizationRegistry {
-    type Target = JsObject;
+    type Target = RawObject;
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -97,9 +97,9 @@ impl Deref for JsFinalizationRegistry {
 impl JsObjectType for JsFinalizationRegistry {}
 
 impl TryFromJs for JsFinalizationRegistry {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         match value {
-            JsValue::Object(o) => Self::from_object(o.clone()),
+            RawValue::Object(o) => Self::from_object(o.clone()),
             _ => Err(JsNativeError::typ()
                 .with_message("value is not a FinalizationRegistry object")
                 .into()),

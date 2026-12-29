@@ -9,7 +9,7 @@ use super::{
     ContentType, TypedArray, TypedArrayKind, TypedArrayMarker, object::typed_array_set_element,
 };
 use crate::{
-    Context, JsArgs, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsArgs, JsExpect, JsNativeError, JsString, JsSymbol, RawObject, RawResult, RawValue,
     builtins::{
         Array, BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         array::{ArrayIterator, Direction, find_via_predicate},
@@ -154,7 +154,7 @@ impl IntrinsicObject for BuiltinTypedArray {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -177,7 +177,7 @@ impl BuiltInConstructor for BuiltinTypedArray {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%
-    fn constructor(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn constructor(_: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Throw a TypeError exception.
         Err(JsNativeError::typ()
             .with_message("the TypedArray constructor should never be called directly")
@@ -192,7 +192,7 @@ impl BuiltinTypedArray {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.from
-    fn from(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn from(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let C be the this value.
         // 2. If IsConstructor(C) is false, throw a TypeError exception.
         let constructor = match this.as_object() {
@@ -204,7 +204,7 @@ impl BuiltinTypedArray {
             }
         };
 
-        let mapping = match args.get(1).map(JsValue::variant) {
+        let mapping = match args.get(1).map(RawValue::variant) {
             // 3. If mapfn is undefined, let mapping be false.
             None | Some(JsVariant::Undefined) => None,
             // 4. Else,
@@ -303,11 +303,11 @@ impl BuiltinTypedArray {
         kind: TypedArrayKind,
         length: u64,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         let constructor =
             kind.standard_constructor()(context.intrinsics().constructors()).constructor();
 
-        Self::create(&constructor, &[length.into()], context).map(JsObject::upcast)
+        Self::create(&constructor, &[length.into()], context).map(RawObject::upcast)
     }
 
     /// `%TypedArray%.of ( ...items )`
@@ -316,7 +316,7 @@ impl BuiltinTypedArray {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.of
-    fn of(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn of(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let len be the number of elements in items.
 
         // 2. Let C be the this value.
@@ -353,7 +353,11 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-%typedarray%-@@species
     #[allow(clippy::unnecessary_wraps)]
-    pub(super) fn get_species(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(super) fn get_species(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Return the this value.
         Ok(this.clone())
     }
@@ -364,7 +368,11 @@ impl BuiltinTypedArray {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.at
-    pub(crate) fn at(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn at(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (o, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -378,7 +386,7 @@ impl BuiltinTypedArray {
         let k = match relative_index {
             // Note: Early undefined return on infinity.
             IntegerOrInfinity::PositiveInfinity | IntegerOrInfinity::NegativeInfinity => {
-                return Ok(JsValue::undefined());
+                return Ok(RawValue::undefined());
             }
             // 5. If relativeIndex ≥ 0, then
             // a. Let k be relativeIndex.
@@ -390,7 +398,7 @@ impl BuiltinTypedArray {
 
         // 7. If k < 0 or k ≥ len, return undefined.
         if k < 0 || k >= len {
-            return Ok(JsValue::undefined());
+            return Ok(RawValue::undefined());
         }
 
         // 8. Return ! Get(O, ! ToString(𝔽(k))).
@@ -405,7 +413,7 @@ impl BuiltinTypedArray {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-%typedarray%.prototype.buffer
-    pub(crate) fn buffer(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn buffer(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[TypedArrayName]]).
         // 3. Assert: O has a [[ViewedArrayBuffer]] internal slot.
@@ -422,7 +430,11 @@ impl BuiltinTypedArray {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-%typedarray%.prototype.bytelength
-    pub(crate) fn byte_length(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn byte_length(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[TypedArrayName]]).
         // 3. Assert: O has a [[ViewedArrayBuffer]] internal slot.
@@ -448,7 +460,11 @@ impl BuiltinTypedArray {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-%typedarray%.prototype.byteoffset
-    pub(crate) fn byte_offset(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn byte_offset(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[TypedArrayName]]).
         // 3. Assert: O has a [[ViewedArrayBuffer]] internal slot.
@@ -481,10 +497,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.copywithin
     pub(crate) fn copy_within(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -612,10 +628,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.entries
     pub(crate) fn entries(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? ValidateTypedArray(O, seq-cst).
         let (ta, _) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -635,10 +651,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.every
     pub(crate) fn every(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -692,10 +708,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.fill
     pub(crate) fn fill(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -703,7 +719,7 @@ impl BuiltinTypedArray {
         // 3. Let len be TypedArrayLength(taRecord).
         let len = ta.borrow().data().array_length(buf_len);
 
-        let value: JsValue = if ta.borrow().data().kind().content_type() == ContentType::BigInt {
+        let value: RawValue = if ta.borrow().data().kind().content_type() == ContentType::BigInt {
             // 4. If O.[[ContentType]] is BigInt, set value to ? ToBigInt(value).
             args.get_or_undefined(0).to_bigint(context)?.into()
         } else {
@@ -772,10 +788,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.filter
     pub(crate) fn filter(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -851,10 +867,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.find
     pub(crate) fn find(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -887,10 +903,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.findindex
     pub(crate) fn find_index(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -923,10 +939,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.findlast
     pub(crate) fn find_last(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -959,10 +975,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.findlastindex
     pub(crate) fn find_last_index(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -995,10 +1011,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.foreach
     pub(crate) fn for_each(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -1034,7 +1050,7 @@ impl BuiltinTypedArray {
         }
 
         // 7. Return undefined.
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     /// `%TypedArray%.prototype.includes ( searchElement [ , fromIndex ] )`
@@ -1044,10 +1060,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.includes
     pub(crate) fn includes(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -1090,7 +1106,7 @@ impl BuiltinTypedArray {
             let element_k = ta.get(k, context).js_expect("Get cannot fail here")?;
 
             // b. If SameValueZero(searchElement, elementK) is true, return true.
-            if JsValue::same_value_zero(args.get_or_undefined(0), &element_k) {
+            if RawValue::same_value_zero(args.get_or_undefined(0), &element_k) {
                 return Ok(true.into());
             }
 
@@ -1108,10 +1124,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.indexof
     pub(crate) fn index_of(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -1175,10 +1191,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.join
     pub(crate) fn join(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -1227,7 +1243,11 @@ impl BuiltinTypedArray {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.keys
-    pub(crate) fn keys(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn keys(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, _) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -1247,10 +1267,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.lastindexof
     pub(crate) fn last_index_of(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -1309,7 +1329,7 @@ impl BuiltinTypedArray {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-%typedarray%.prototype.length
-    pub(crate) fn length(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn length(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[TypedArrayName]]).
         // 3. Assert: O has [[ViewedArrayBuffer]] and [[ArrayLength]] internal slots.
@@ -1339,10 +1359,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.map
     pub(crate) fn map(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -1398,10 +1418,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.reduce
     pub(crate) fn reduce(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -1454,7 +1474,7 @@ impl BuiltinTypedArray {
 
             // c. Set accumulator to ? Call(callbackfn, undefined, « accumulator, kValue, 𝔽(k), O »).
             accumulator = callback_fn.call(
-                &JsValue::undefined(),
+                &RawValue::undefined(),
                 &[accumulator, k_value, k.into(), this.clone()],
                 context,
             )?;
@@ -1473,10 +1493,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.reduceright
     pub(crate) fn reduceright(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -1527,7 +1547,7 @@ impl BuiltinTypedArray {
 
             // c. Set accumulator to ? Call(callbackfn, undefined, « accumulator, kValue, 𝔽(k), O »).
             accumulator = callback_fn.call(
-                &JsValue::undefined(),
+                &RawValue::undefined(),
                 &[accumulator, k_value, k.into(), this.clone()],
                 context,
             )?;
@@ -1547,10 +1567,10 @@ impl BuiltinTypedArray {
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.reverse
     #[allow(clippy::float_cmp)]
     pub(crate) fn reverse(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -1596,10 +1616,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.toreversed
     pub(crate) fn to_reversed(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -1639,10 +1659,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.set
     pub(crate) fn set(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let target be the this value.
         // 2. Perform ? RequireInternalSlot(target, [[TypedArrayName]]).
         // 3. Assert: target has a [[ViewedArrayBuffer]] internal slot.
@@ -1683,7 +1703,7 @@ impl BuiltinTypedArray {
         }
 
         // 8. Return undefined.
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     /// `3.2.3.24.1 SetTypedArrayFromTypedArray ( target, targetOffset, source )`
@@ -1693,11 +1713,11 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-settypedarrayfromtypedarray
     fn set_typed_array_from_typed_array(
-        target: &JsObject<TypedArray>,
+        target: &RawObject<TypedArray>,
         target_offset: &U64OrPositiveInfinity,
-        source: &JsObject<TypedArray>,
+        source: &RawObject<TypedArray>,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. Let targetBuffer be target.[[ViewedArrayBuffer]].
         // 2. Let targetRecord be MakeTypedArrayWithBufferWitnessRecord(target, seq-cst).
         // 3. If IsTypedArrayOutOfBounds(targetRecord) is true, throw a TypeError exception.
@@ -1874,7 +1894,7 @@ impl BuiltinTypedArray {
                         .get_value(src_type, Ordering::Relaxed)
                 };
 
-                let value = JsValue::from(value);
+                let value = RawValue::from(value);
 
                 let value = target_type
                     .get_element(&value, context)
@@ -1906,11 +1926,11 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-settypedarrayfromarraylike
     fn set_typed_array_from_array_like(
-        target: &JsObject<TypedArray>,
+        target: &RawObject<TypedArray>,
         target_offset: &U64OrPositiveInfinity,
-        source: &JsValue,
+        source: &RawValue,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 3. Let targetLength be TypedArrayLength(targetRecord).
         let target_length = {
             let target = target.borrow();
@@ -1985,10 +2005,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.slice
     pub(crate) fn slice(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (src, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -2181,10 +2201,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.some
     pub(crate) fn some(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -2237,12 +2257,12 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.sort
     pub(crate) fn sort(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If comparefn is not undefined and IsCallable(comparefn) is false, throw a TypeError exception.
-        let compare_fn = match args.first().map(JsValue::variant) {
+        let compare_fn = match args.first().map(RawValue::variant) {
             None | Some(JsVariant::Undefined) => None,
             Some(JsVariant::Object(obj)) if obj.is_callable() => Some(obj),
             _ => {
@@ -2262,7 +2282,7 @@ impl BuiltinTypedArray {
         // 5. NOTE: The following closure performs a numeric comparison rather than the string comparison used in 23.1.3.30.
         // 6. Let SortCompare be a new Abstract Closure with parameters (x, y) that captures comparefn and performs the following steps when called:
         let sort_compare =
-            |x: &JsValue, y: &JsValue, context: &mut Context| -> JsResult<cmp::Ordering> {
+            |x: &RawValue, y: &RawValue, context: &mut Context| -> RawResult<cmp::Ordering> {
                 // a. Return ? CompareTypedArrayElements(x, y, comparefn).
                 compare_typed_array_elements(x, y, compare_fn.as_ref(), context)
             };
@@ -2289,12 +2309,12 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.tosorted
     pub(crate) fn to_sorted(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If comparefn is not undefined and IsCallable(comparefn) is false, throw a TypeError exception.
-        let compare_fn = match args.first().map(JsValue::variant) {
+        let compare_fn = match args.first().map(RawValue::variant) {
             None | Some(JsVariant::Undefined) => None,
             Some(JsVariant::Object(obj)) if obj.is_callable() => Some(obj),
             _ => {
@@ -2317,7 +2337,7 @@ impl BuiltinTypedArray {
         // 6. NOTE: The following closure performs a numeric comparison rather than the string comparison used in 23.1.3.34.
         // 7. Let SortCompare be a new Abstract Closure with parameters (x, y) that captures comparefn and performs the following steps when called:
         let sort_compare =
-            |x: &JsValue, y: &JsValue, context: &mut Context| -> JsResult<cmp::Ordering> {
+            |x: &RawValue, y: &RawValue, context: &mut Context| -> RawResult<cmp::Ordering> {
                 // a. Return ? CompareTypedArrayElements(x, y, comparefn).
                 compare_typed_array_elements(x, y, compare_fn.as_ref(), context)
             };
@@ -2348,10 +2368,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.subarray
     pub(crate) fn subarray(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[TypedArrayName]]).
         // 3. Assert: O has a [[ViewedArrayBuffer]] internal slot.
@@ -2444,10 +2464,10 @@ impl BuiltinTypedArray {
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.tolocalestring
     /// [spec-402]: https://402.ecma-international.org/10.0/#sup-array.prototype.tolocalestring
     pub(crate) fn to_locale_string(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // This is a distinct method that implements the same algorithm as Array.prototype.toLocaleString as defined in
         // 23.1.3.32 except that TypedArrayLength is called in place of performing a [[Get]] of "length".
 
@@ -2540,10 +2560,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.values
     pub(crate) fn values(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? ValidateTypedArray(O, seq-cst).
         let (ta, _) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -2560,10 +2580,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%typedarray%.prototype.with
     pub(crate) fn with(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Let taRecord be ? ValidateTypedArray(O, seq-cst).
         let (ta, buf_len) = TypedArray::validate(this, Ordering::SeqCst)?;
@@ -2579,7 +2599,7 @@ impl BuiltinTypedArray {
         let value = args.get_or_undefined(1);
 
         // 7. If O.[[ContentType]] is bigint, let numericValue be ? ToBigInt(value).
-        let numeric_value: JsValue = if kind.content_type() == ContentType::BigInt {
+        let numeric_value: RawValue = if kind.content_type() == ContentType::BigInt {
             value.to_bigint(context)?.into()
         } else {
             // 8. Else, let numericValue be ? ToNumber(value).
@@ -2641,10 +2661,10 @@ impl BuiltinTypedArray {
     /// [spec]: https://tc39.es/ecma262/#sec-get-%typedarray%.prototype-@@tostringtag
     #[allow(clippy::unnecessary_wraps)]
     pub(crate) fn to_string_tag(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         _: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If Type(O) is not Object, return undefined.
         // 3. If O does not have a [[TypedArrayName]] internal slot, return undefined.
@@ -2667,11 +2687,11 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#typedarray-species-create
     fn species_create(
-        exemplar: &JsObject,
+        exemplar: &RawObject,
         kind: TypedArrayKind,
-        args: &[JsValue],
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsObject<TypedArray>> {
+    ) -> RawResult<RawObject<TypedArray>> {
         // 1. Let defaultConstructor be the intrinsic object listed in column one of Table 73 for exemplar.[[TypedArrayName]].
         let default_constructor = kind.standard_constructor();
 
@@ -2697,16 +2717,16 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-typedarraycreatefromconstructor
     fn create(
-        constructor: &JsObject,
-        args: &[JsValue],
+        constructor: &RawObject,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsObject<TypedArray>> {
+    ) -> RawResult<RawObject<TypedArray>> {
         // 1. Let newTypedArray be ? Construct(constructor, argumentList).
         let new_typed_array = constructor.construct(args, Some(constructor), context)?;
 
         // 2. Let taRecord be ? ValidateTypedArray(newTypedArray, seq-cst).
         let (new_ta, buf_len) =
-            TypedArray::validate(&JsValue::new(new_typed_array), Ordering::SeqCst)?;
+            TypedArray::validate(&RawValue::new(new_typed_array), Ordering::SeqCst)?;
 
         // 3. If the number of elements in argumentList is 1 and argumentList[0] is a Number, then
         if args.len() == 1
@@ -2739,7 +2759,7 @@ impl BuiltinTypedArray {
     fn allocate_buffer<T: TypedArrayMarker>(
         length: u64,
         context: &mut Context,
-    ) -> JsResult<TypedArray> {
+    ) -> RawResult<TypedArray> {
         // 1. Assert: O.[[ViewedArrayBuffer]] is undefined.
 
         // 2. Let constructorName be the String value of O.[[TypedArrayName]].
@@ -2778,16 +2798,17 @@ impl BuiltinTypedArray {
 
     /// <https://tc39.es/ecma262/#sec-initializetypedarrayfromlist>
     pub(crate) fn initialize_from_list<T: TypedArrayMarker>(
-        proto: JsObject,
-        values: Vec<JsValue>,
+        proto: RawObject,
+        values: Vec<RawValue>,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 1. Let len be the number of elements in values.
         let len = values.len() as u64;
         // 2. Perform ? AllocateTypedArrayBuffer(O, len).
         let buf = Self::allocate_buffer::<T>(len, context)?;
-        let obj = JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, buf)
-            .upcast();
+        let obj =
+            RawObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, buf)
+                .upcast();
 
         // 3. Let k be 0.
         // 4. Repeat, while k < len,
@@ -2815,10 +2836,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-allocatetypedarray
     pub(super) fn allocate<T: TypedArrayMarker>(
-        new_target: &JsValue,
+        new_target: &RawValue,
         length: u64,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 1. Let proto be ? GetPrototypeFromConstructor(newTarget, defaultProto).
         let proto = get_prototype_from_constructor(new_target, T::STANDARD_CONSTRUCTOR, context)?;
 
@@ -2837,7 +2858,7 @@ impl BuiltinTypedArray {
 
         // 2. Let obj be ! IntegerIndexedObjectCreate(proto).
         let obj =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, indexed)
+            RawObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, indexed)
                 .upcast();
 
         // 9. Return obj.
@@ -2851,10 +2872,10 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-initializetypedarrayfromtypedarray
     pub(super) fn initialize_from_typed_array<T: TypedArrayMarker>(
-        proto: JsObject,
-        src_array: &JsObject<TypedArray>,
+        proto: RawObject,
+        src_array: &RawObject<TypedArray>,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         let src_array = src_array.borrow();
         let src_array = src_array.data();
 
@@ -2978,7 +2999,7 @@ impl BuiltinTypedArray {
         // 14. Set O.[[ByteLength]] to byteLength.
         // 15. Set O.[[ByteOffset]] to 0.
         // 16. Set O.[[ArrayLength]] to elementLength.
-        let obj = JsObject::from_proto_and_data_with_shared_shape(
+        let obj = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             proto,
             TypedArray::new(
@@ -2999,12 +3020,12 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-initializetypedarrayfromarraybuffer
     pub(super) fn initialize_from_array_buffer<T: TypedArrayMarker>(
-        proto: JsObject,
+        proto: RawObject,
         buffer: BufferObject,
-        byte_offset: &JsValue,
-        length: &JsValue,
+        byte_offset: &RawValue,
+        length: &RawValue,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 1. Let elementSize be TypedArrayElementSize(O).
         let element_size = T::ERASED.element_size();
 
@@ -3098,7 +3119,7 @@ impl BuiltinTypedArray {
         // 10. Set O.[[ViewedArrayBuffer]] to buffer.
         // 11. Set O.[[ByteOffset]] to offset.
         // 12. Return unused.
-        Ok(JsObject::from_proto_and_data_with_shared_shape(
+        Ok(RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             proto,
             TypedArray::new(buffer, T::ERASED, offset, byte_length, array_length),
@@ -3113,17 +3134,18 @@ impl BuiltinTypedArray {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-initializetypedarrayfromarraylike
     pub(super) fn initialize_from_array_like<T: TypedArrayMarker>(
-        proto: JsObject,
-        array_like: &JsObject,
+        proto: RawObject,
+        array_like: &RawObject,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 1. Let len be ? LengthOfArrayLike(arrayLike).
         let len = array_like.length_of_array_like(context)?;
 
         // 2. Perform ? AllocateTypedArrayBuffer(O, len).
         let buf = Self::allocate_buffer::<T>(len, context)?;
-        let obj = JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, buf)
-            .upcast();
+        let obj =
+            RawObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, buf)
+                .upcast();
 
         // 3. Let k be 0.
         // 4. Repeat, while k < len,
@@ -3153,18 +3175,18 @@ enum U64OrPositiveInfinity {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-comparetypedarrayelements
 fn compare_typed_array_elements(
-    x: &JsValue,
-    y: &JsValue,
-    compare_fn: Option<&JsObject>,
+    x: &RawValue,
+    y: &RawValue,
+    compare_fn: Option<&RawObject>,
     context: &mut Context,
-) -> JsResult<cmp::Ordering> {
+) -> RawResult<cmp::Ordering> {
     // 1. Assert: x is a Number and y is a Number, or x is a BigInt and y is a BigInt.
 
     // 2. If comparefn is not undefined, then
     if let Some(compare_fn) = compare_fn {
         // a. Let v be ? ToNumber(? Call(comparefn, undefined, « x, y »)).
         let v = compare_fn
-            .call(&JsValue::undefined(), &[x.clone(), y.clone()], context)?
+            .call(&RawValue::undefined(), &[x.clone(), y.clone()], context)?
             .to_number(context)?;
 
         // b. If v is NaN, return +0𝔽.
@@ -3245,7 +3267,7 @@ fn compare_typed_array_elements(
 ///  - [ECMAScript reference][spec]
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-isvalidintegerindex
-pub(crate) fn is_valid_integer_index(obj: &JsObject, index: f64) -> JsResult<bool> {
+pub(crate) fn is_valid_integer_index(obj: &RawObject, index: f64) -> RawResult<bool> {
     let inner = obj.downcast_ref::<TypedArray>().js_expect(
         "integer indexed exotic method should only be callable from TypedArray objects",
     )?;

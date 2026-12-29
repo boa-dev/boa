@@ -1,6 +1,6 @@
 use std::fmt::{self, Display};
 
-use crate::JsValue;
+use crate::RawValue;
 
 mod arguments;
 mod array;
@@ -14,7 +14,7 @@ mod value;
 /// This object is used for displaying a `Value`.
 #[derive(Debug, Clone, Copy)]
 pub struct ValueDisplay<'value> {
-    pub(super) value: &'value JsValue,
+    pub(super) value: &'value RawValue,
     pub(super) internals: bool,
 }
 

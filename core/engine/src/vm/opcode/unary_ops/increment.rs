@@ -1,6 +1,6 @@
 use crate::{
-    Context, JsBigInt, JsResult,
-    value::{JsValue, JsVariant, Numeric},
+    Context, JsBigInt, RawResult,
+    value::{JsVariant, Numeric, RawValue},
     vm::opcode::{Operation, RegisterOperand},
 };
 
@@ -16,18 +16,18 @@ impl Inc {
     pub(crate) fn operation(
         (dst, src): (RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let value = context.vm.get_register(src.into()).clone();
 
         let (numeric, value) = match value.variant() {
             JsVariant::Integer32(number) if number < i32::MAX => {
-                (JsValue::from(number), JsValue::from(number + 1))
+                (RawValue::from(number), RawValue::from(number + 1))
             }
             _ => match value.to_numeric(context)? {
-                Numeric::Number(number) => (JsValue::from(number), JsValue::from(number + 1f64)),
+                Numeric::Number(number) => (RawValue::from(number), RawValue::from(number + 1f64)),
                 Numeric::BigInt(bigint) => (
-                    JsValue::from(bigint.clone()),
-                    JsValue::from(JsBigInt::add(&bigint, &JsBigInt::one())),
+                    RawValue::from(bigint.clone()),
+                    RawValue::from(JsBigInt::add(&bigint, &JsBigInt::one())),
                 ),
             },
         };

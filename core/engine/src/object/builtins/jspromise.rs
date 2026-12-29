@@ -3,13 +3,13 @@
 use super::{JsArray, JsFunction};
 use crate::value::TryIntoJs;
 use crate::{
-    Context, JsArgs, JsError, JsExpect, JsNativeError, JsResult, JsValue, NativeFunction,
+    Context, JsArgs, JsExpect, JsNativeError, NativeFunction, RawError, RawResult, RawValue,
     builtins::{
         Promise,
         promise::{PromiseState, ResolvingFunctions},
     },
     job::NativeAsyncJob,
-    object::JsObject,
+    object::RawObject,
     value::TryFromJs,
 };
 use boa_gc::{Finalize, Gc, GcRefCell, Trace};
@@ -109,7 +109,7 @@ use std::{future::Future, pin::Pin, task};
 /// [promise]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct JsPromise {
-    inner: JsObject<Promise>,
+    inner: RawObject<Promise>,
 }
 
 impl JsPromise {
@@ -162,11 +162,11 @@ impl JsPromise {
     /// ```
     ///
     /// [`Promise()`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/Promise
-    pub fn new<F>(executor: F, context: &mut Context) -> JsResult<Self>
+    pub fn new<F>(executor: F, context: &mut Context) -> RawResult<Self>
     where
-        F: FnOnce(&ResolvingFunctions, &mut Context) -> JsResult<JsValue>,
+        F: FnOnce(&ResolvingFunctions, &mut Context) -> RawResult<RawValue>,
     {
-        let promise = JsObject::from_proto_and_data_with_shared_shape(
+        let promise = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().promise().prototype(),
             Promise::new(),
@@ -177,7 +177,7 @@ impl JsPromise {
             let e = e.into_opaque(context)?;
             resolvers
                 .reject
-                .call(&JsValue::undefined(), &[e], context)
+                .call(&RawValue::undefined(), &[e], context)
                 .js_expect("default `reject` function cannot throw")?;
         }
 
@@ -217,7 +217,7 @@ impl JsPromise {
     /// ```
     #[inline]
     pub fn new_pending(context: &mut Context) -> (Self, ResolvingFunctions) {
-        let promise = JsObject::from_proto_and_data_with_shared_shape(
+        let promise = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().promise().prototype(),
             Promise::new(),
@@ -260,7 +260,7 @@ impl JsPromise {
     /// # }
     /// ```
     #[inline]
-    pub fn from_object(object: JsObject) -> JsResult<Self> {
+    pub fn from_object(object: RawObject) -> RawResult<Self> {
         Ok(Self {
             inner: object.require_internal_slot::<Promise>()?,
         })
@@ -296,7 +296,7 @@ impl JsPromise {
     /// [async_fn]: crate::native_function::NativeFunction::from_async_fn
     pub fn from_async_fn<F>(f: F, context: &mut Context) -> Self
     where
-        F: AsyncFnOnce(&RefCell<&mut Context>) -> JsResult<JsValue> + 'static,
+        F: AsyncFnOnce(&RefCell<&mut Context>) -> RawResult<RawValue> + 'static,
     {
         let (promise, resolvers) = Self::new_pending(context);
 
@@ -306,10 +306,12 @@ impl JsPromise {
 
                 let context = &mut context.borrow_mut();
                 match result {
-                    Ok(v) => resolvers.resolve.call(&JsValue::undefined(), &[v], context),
+                    Ok(v) => resolvers
+                        .resolve
+                        .call(&RawValue::undefined(), &[v], context),
                     Err(e) => {
                         let e = e.into_opaque(context)?;
-                        resolvers.reject.call(&JsValue::undefined(), &[e], context)
+                        resolvers.reject.call(&RawValue::undefined(), &[e], context)
                     }
                 }
             })
@@ -355,10 +357,10 @@ impl JsPromise {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn from_result<V: Into<JsValue>, E: Into<JsError>>(
+    pub fn from_result<V: Into<RawValue>, E: Into<RawError>>(
         value: Result<V, E>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         match value {
             Ok(v) => Self::resolve(v, context),
             Err(e) => Self::reject(e, context),
@@ -397,7 +399,7 @@ impl JsPromise {
     ///
     /// [`Promise.resolve()`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/resolve
     /// [thenables]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise#thenables
-    pub fn resolve<V: Into<JsValue>>(value: V, context: &mut Context) -> JsResult<Self> {
+    pub fn resolve<V: Into<RawValue>>(value: V, context: &mut Context) -> RawResult<Self> {
         Promise::promise_resolve(
             &context.intrinsics().constructors().promise().constructor(),
             value.into(),
@@ -442,7 +444,7 @@ impl JsPromise {
     ///
     /// [`Promise.reject`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/reject
     /// [thenable]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise#thenables
-    pub fn reject<E: Into<JsError>>(error: E, context: &mut Context) -> JsResult<Self> {
+    pub fn reject<E: Into<RawError>>(error: E, context: &mut Context) -> RawResult<Self> {
         let error = error.into();
         assert!(
             error.is_catchable(),
@@ -561,7 +563,7 @@ impl JsPromise {
         on_fulfilled: Option<JsFunction>,
         on_rejected: Option<JsFunction>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         Promise::inner_then(self, on_fulfilled, on_rejected, context)
             .and_then(Self::from_object)
             .js_expect("`inner_then` cannot fail for native `JsPromise`")
@@ -625,7 +627,7 @@ impl JsPromise {
     /// [then]: JsPromise::then
     #[inline]
     #[allow(clippy::return_self_not_must_use)] // Could just be used to add a handler on an existing promise
-    pub fn catch(&self, on_rejected: JsFunction, context: &mut Context) -> JsResult<Self> {
+    pub fn catch(&self, on_rejected: JsFunction, context: &mut Context) -> RawResult<Self> {
         self.then(None, Some(on_rejected), context)
     }
 
@@ -703,7 +705,7 @@ impl JsPromise {
     /// [then]: JsPromise::then
     #[inline]
     #[allow(clippy::return_self_not_must_use)] // Could just be used to add a handler on an existing promise
-    pub fn finally(&self, on_finally: JsFunction, context: &mut Context) -> JsResult<Self> {
+    pub fn finally(&self, on_finally: JsFunction, context: &mut Context) -> RawResult<Self> {
         let (then, catch) = Promise::then_catch_finally_closures(
             context.intrinsics().constructors().promise().constructor(),
             on_finally,
@@ -771,11 +773,11 @@ impl JsPromise {
     /// ```
     ///
     /// [`Promise.all`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all
-    pub fn all<I>(promises: I, context: &mut Context) -> JsResult<Self>
+    pub fn all<I>(promises: I, context: &mut Context) -> RawResult<Self>
     where
         I: IntoIterator<Item = Self>,
     {
-        let promises = JsArray::from_iter(promises.into_iter().map(JsValue::from), context);
+        let promises = JsArray::from_iter(promises.into_iter().map(RawValue::from), context);
 
         let c = &context
             .intrinsics()
@@ -860,11 +862,11 @@ impl JsPromise {
     /// ```
     ///
     /// [`Promise.allSettled`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled
-    pub fn all_settled<I>(promises: I, context: &mut Context) -> JsResult<Self>
+    pub fn all_settled<I>(promises: I, context: &mut Context) -> RawResult<Self>
     where
         I: IntoIterator<Item = Self>,
     {
-        let promises = JsArray::from_iter(promises.into_iter().map(JsValue::from), context);
+        let promises = JsArray::from_iter(promises.into_iter().map(RawValue::from), context);
 
         let c = &context
             .intrinsics()
@@ -927,11 +929,11 @@ impl JsPromise {
     /// ```
     ///
     /// [`Promise.any`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/any
-    pub fn any<I>(promises: I, context: &mut Context) -> JsResult<Self>
+    pub fn any<I>(promises: I, context: &mut Context) -> RawResult<Self>
     where
         I: IntoIterator<Item = Self>,
     {
-        let promises = JsArray::from_iter(promises.into_iter().map(JsValue::from), context);
+        let promises = JsArray::from_iter(promises.into_iter().map(RawValue::from), context);
 
         let c = &context
             .intrinsics()
@@ -1001,11 +1003,11 @@ impl JsPromise {
     /// ```
     ///
     /// [`Promise.race`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/race
-    pub fn race<I>(promises: I, context: &mut Context) -> JsResult<Self>
+    pub fn race<I>(promises: I, context: &mut Context) -> RawResult<Self>
     where
         I: IntoIterator<Item = Self>,
     {
-        let promises = JsArray::from_iter(promises.into_iter().map(JsValue::from), context);
+        let promises = JsArray::from_iter(promises.into_iter().map(RawValue::from), context);
 
         let c = &context
             .intrinsics()
@@ -1064,11 +1066,11 @@ impl JsPromise {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn into_js_future(self, context: &mut Context) -> JsResult<JsFuture> {
+    pub fn into_js_future(self, context: &mut Context) -> RawResult<JsFuture> {
         // Mostly based from:
         // https://docs.rs/wasm-bindgen-futures/0.4.37/src/wasm_bindgen_futures/lib.rs.html#109-168
 
-        fn finish(state: &GcRefCell<Inner>, val: JsResult<JsValue>) {
+        fn finish(state: &GcRefCell<Inner>, val: RawResult<RawValue>) {
             let task = {
                 let mut state = state.borrow_mut();
 
@@ -1101,7 +1103,7 @@ impl JsPromise {
             NativeFunction::from_copy_closure_with_captures(
                 move |_, args, state, _| {
                     finish(state, Ok(args.get_or_undefined(0).clone()));
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 state,
             )
@@ -1112,9 +1114,9 @@ impl JsPromise {
 
             NativeFunction::from_copy_closure_with_captures(
                 move |_, args, state, _| {
-                    let err = JsError::from_opaque(args.get_or_undefined(0).clone());
+                    let err = RawError::from_opaque(args.get_or_undefined(0).clone());
                     finish(state, Err(err));
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 state,
             )
@@ -1201,14 +1203,14 @@ impl JsPromise {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn await_blocking(&self, context: &mut Context) -> Result<JsValue, JsError> {
+    pub fn await_blocking(&self, context: &mut Context) -> Result<RawValue, RawError> {
         loop {
             match self.state() {
                 PromiseState::Pending => {
                     context.run_jobs()?;
                 }
                 PromiseState::Fulfilled(f) => break Ok(f),
-                PromiseState::Rejected(r) => break Err(JsError::from_opaque(r)),
+                PromiseState::Rejected(r) => break Err(RawError::from_opaque(r)),
             }
         }
     }
@@ -1266,7 +1268,7 @@ impl JsPromise {
 
                     // e. Assert: When we reach this step, asyncContext has already been removed from the execution context stack and prevContext is the currently running execution context.
                     // f. Return undefined.
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 (continuation.clone(), Cell::new(Some(gen_ctx))),
             ),
@@ -1301,7 +1303,7 @@ impl JsPromise {
                     resume_native(
                         &mut r#gen,
                         continuation,
-                        CompletionRecord::Throw(JsError::from_opaque(
+                        CompletionRecord::Throw(RawError::from_opaque(
                             args.get_or_undefined(0).clone(),
                         )),
                         context,
@@ -1315,7 +1317,7 @@ impl JsPromise {
                             .context = Some(r#gen);
                     }
 
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 (continuation, Cell::new(Some(gen_ctx))),
             ),
@@ -1341,7 +1343,7 @@ fn resume_native(
     continuation: &crate::native_function::NativeCoroutine,
     completion: crate::vm::CompletionRecord,
     context: &mut Context,
-) -> JsResult<()> {
+) -> RawResult<()> {
     use std::ops::ControlFlow;
 
     let frame = r#gen
@@ -1387,20 +1389,20 @@ fn resume_frame_until_drop<'a>(
     })
 }
 
-impl From<JsObject<Promise>> for JsPromise {
-    fn from(value: JsObject<Promise>) -> Self {
+impl From<RawObject<Promise>> for JsPromise {
+    fn from(value: RawObject<Promise>) -> Self {
         Self { inner: value }
     }
 }
 
-impl From<JsPromise> for JsObject {
+impl From<JsPromise> for RawObject {
     #[inline]
     fn from(o: JsPromise) -> Self {
         o.inner.clone().upcast()
     }
 }
 
-impl From<JsPromise> for JsValue {
+impl From<JsPromise> for RawValue {
     #[inline]
     fn from(o: JsPromise) -> Self {
         o.inner.clone().into()
@@ -1408,7 +1410,7 @@ impl From<JsPromise> for JsValue {
 }
 
 impl std::ops::Deref for JsPromise {
-    type Target = JsObject<Promise>;
+    type Target = RawObject<Promise>;
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -1417,7 +1419,7 @@ impl std::ops::Deref for JsPromise {
 }
 
 impl TryFromJs for JsPromise {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             Self::from_object(o.clone())
         } else {
@@ -1429,7 +1431,7 @@ impl TryFromJs for JsPromise {
 }
 
 impl TryIntoJs for JsPromise {
-    fn try_into_js(&self, _: &mut Context) -> JsResult<JsValue> {
+    fn try_into_js(&self, _: &mut Context) -> RawResult<RawValue> {
         Ok(self.clone().into())
     }
 }
@@ -1452,7 +1454,7 @@ impl std::fmt::Debug for JsFuture {
 
 #[derive(Trace, Finalize)]
 struct Inner {
-    result: Option<JsResult<JsValue>>,
+    result: Option<RawResult<RawValue>>,
     #[unsafe_ignore_trace]
     task: Option<task::Waker>,
 }
@@ -1460,7 +1462,7 @@ struct Inner {
 // Taken from:
 // https://docs.rs/wasm-bindgen-futures/0.4.37/src/wasm_bindgen_futures/lib.rs.html#171-187
 impl Future for JsFuture {
-    type Output = JsResult<JsValue>;
+    type Output = RawResult<RawValue>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> task::Poll<Self::Output> {
         let mut inner = self.inner.borrow_mut();

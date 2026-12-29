@@ -1,5 +1,5 @@
 use super::RegisterOperand;
-use crate::{Context, JsExpect, JsResult, vm::opcode::Operation};
+use crate::{Context, JsExpect, RawResult, vm::opcode::Operation};
 use thin_vec::ThinVec;
 
 /// `CopyDataProperties` implements the Opcode Operation for `Opcode::CopyDataProperties`
@@ -14,7 +14,7 @@ impl CopyDataProperties {
     pub(super) fn operation(
         (object, source, keys): (RegisterOperand, RegisterOperand, ThinVec<RegisterOperand>),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let object = context.vm.get_register(object.into()).clone();
         let source = context.vm.get_register(source.into()).clone();
         let mut excluded_keys = Vec::with_capacity(keys.len());

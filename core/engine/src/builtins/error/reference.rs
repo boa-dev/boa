@@ -10,11 +10,11 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/ReferenceError
 
 use crate::{
-    Context, JsResult, JsString, JsValue,
+    Context, JsString, RawResult, RawValue,
     builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     js_string,
-    object::JsObject,
+    object::RawObject,
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
@@ -36,7 +36,7 @@ impl IntrinsicObject for ReferenceError {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -55,10 +55,10 @@ impl BuiltInConstructor for ReferenceError {
 
     /// Create a new error object.
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Error::native_error_constructor(
             new_target,
             args,

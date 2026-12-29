@@ -2,7 +2,7 @@
 
 #![allow(clippy::inline_always)]
 
-use crate::{Context, JsError, JsResult, JsValue};
+use crate::{Context, RawError, RawResult, RawValue};
 use boa_gc::{Finalize, Trace, custom_trace};
 use std::ops::ControlFlow;
 
@@ -12,9 +12,9 @@ use std::ops::ControlFlow;
 /// [specification]: https://tc39.es/ecma262/#sec-completion-record-specification-type
 #[derive(Debug, Clone, Finalize)]
 pub(crate) enum CompletionRecord {
-    Normal(JsValue),
-    Return(JsValue),
-    Throw(JsError),
+    Normal(RawValue),
+    Return(RawValue),
+    Throw(RawError),
 }
 
 // SAFETY: this matches all possible variants and traces
@@ -42,7 +42,7 @@ impl CompletionRecord {
     //   - https://github.com/rust-lang/rust/issues/60964
     //   - https://github.com/rust-lang/rust/issues/73255
     #[allow(clippy::missing_const_for_fn)]
-    pub(crate) fn consume(self) -> JsResult<JsValue> {
+    pub(crate) fn consume(self) -> RawResult<RawValue> {
         match self {
             Self::Throw(error) => Err(error),
             Self::Normal(value) | Self::Return(value) => Ok(value),
@@ -61,14 +61,14 @@ impl IntoCompletionRecord for () {
     }
 }
 
-impl IntoCompletionRecord for JsError {
+impl IntoCompletionRecord for RawError {
     #[inline(always)]
     fn into_completion_record(self, context: &mut Context) -> ControlFlow<CompletionRecord> {
         context.handle_error(self)
     }
 }
 
-impl IntoCompletionRecord for JsResult<()> {
+impl IntoCompletionRecord for RawResult<()> {
     #[inline(always)]
     fn into_completion_record(self, context: &mut Context) -> ControlFlow<CompletionRecord> {
         match self {

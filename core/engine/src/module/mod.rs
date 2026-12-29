@@ -47,11 +47,11 @@ use crate::bytecompiler::ToJsString;
 use crate::object::TypedJsFunction;
 use crate::spanned_source_text::SourceText;
 use crate::{
-    Context, HostDefined, JsError, JsNativeError, JsResult, JsString, JsValue, NativeFunction,
+    Context, HostDefined, JsNativeError, JsString, NativeFunction, RawError, RawResult, RawValue,
     builtins,
     builtins::promise::{PromiseCapability, PromiseState},
     environments::DeclarativeEnvironment,
-    object::{JsObject, JsPromise},
+    object::{JsPromise, RawObject},
     realm::Realm,
     vm::restore_frame_depth_on_drop,
 };
@@ -187,7 +187,7 @@ impl std::fmt::Debug for Module {
 #[derive(Trace, Finalize)]
 struct ModuleRepr {
     realm: Realm,
-    namespace: GcRefCell<Option<JsObject>>,
+    namespace: GcRefCell<Option<RawObject>>,
     kind: ModuleKind,
     host_defined: HostDefined,
     path: Option<PathBuf>,
@@ -274,7 +274,7 @@ impl Module {
         src: Source<'_, R>,
         realm: Option<Realm>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         let path = src.path().map(Path::to_path_buf);
         let realm = realm.unwrap_or_else(|| context.realm().clone());
 
@@ -328,7 +328,7 @@ impl Module {
 
     /// Create a [`Module`] from a `JsValue`, exporting that value as the default export.
     /// This will clone the module everytime it is initialized.
-    pub fn from_value_as_default(value: JsValue, context: &mut Context) -> Self {
+    pub fn from_value_as_default(value: RawValue, context: &mut Context) -> Self {
         Module::synthetic(
             &[js_string!("default")],
             SyntheticModuleInitializer::from_copy_closure_with_captures(
@@ -356,8 +356,8 @@ impl Module {
     ///
     /// # Errors
     /// This will return an error if the JSON string is invalid or cannot be converted.
-    pub fn parse_json(json: JsString, context: &mut Context) -> JsResult<Self> {
-        let value = builtins::Json::parse(&JsValue::undefined(), &[json.into()], context)?;
+    pub fn parse_json(json: JsString, context: &mut Context) -> RawResult<Self> {
+        let value = builtins::Json::parse(&RawValue::undefined(), &[json.into()], context)?;
         Ok(Self::from_value_as_default(value, context))
     }
 
@@ -471,7 +471,7 @@ impl Module {
             state
                 .capability
                 .resolve()
-                .call(&JsValue::undefined(), &[], context)
+                .call(&RawValue::undefined(), &[], context)
                 .expect("marking a module as loaded should not fail");
         }
         // 6. Return unused.
@@ -535,7 +535,7 @@ impl Module {
     /// [spec]: https://tc39.es/ecma262/#table-abstract-methods-of-module-records
     #[allow(clippy::missing_panics_doc)]
     #[inline]
-    pub fn link(&self, context: &mut Context) -> JsResult<()> {
+    pub fn link(&self, context: &mut Context) -> RawResult<()> {
         match self.kind() {
             ModuleKind::SourceText(src) => src.link(self, context),
             ModuleKind::Synthetic(synth) => {
@@ -553,7 +553,7 @@ impl Module {
         stack: &mut Vec<Module>,
         index: usize,
         context: &mut Context,
-    ) -> JsResult<usize> {
+    ) -> RawResult<usize> {
         match self.kind() {
             ModuleKind::SourceText(src) => src.inner_link(self, stack, index, context),
             // If module is not a Cyclic Module Record, then
@@ -579,7 +579,7 @@ impl Module {
     ///
     /// [spec]: https://tc39.es/ecma262/#table-abstract-methods-of-module-records
     #[inline]
-    pub fn evaluate(&self, context: &mut Context) -> JsResult<JsPromise> {
+    pub fn evaluate(&self, context: &mut Context) -> RawResult<JsPromise> {
         let context = &mut restore_frame_depth_on_drop(context);
         match self.kind() {
             ModuleKind::SourceText(src) => src.evaluate(self, context),
@@ -595,7 +595,7 @@ impl Module {
         stack: &mut Vec<Module>,
         index: usize,
         context: &mut Context,
-    ) -> JsResult<usize> {
+    ) -> RawResult<usize> {
         match self.kind() {
             ModuleKind::SourceText(src) => src.inner_evaluate(self, stack, index, None, context),
             // 1. If module is not a Cyclic Module Record, then
@@ -611,7 +611,7 @@ impl Module {
                     PromiseState::Fulfilled(_) => Ok(index),
                     // c. If promise.[[PromiseState]] is rejected, then
                     //    i. Return ThrowCompletion(promise.[[PromiseResult]]).
-                    PromiseState::Rejected(err) => Err(JsError::from_opaque(err)),
+                    PromiseState::Rejected(err) => Err(RawError::from_opaque(err)),
                 }
             }
         }
@@ -656,7 +656,7 @@ impl Module {
                     NativeFunction::from_copy_closure_with_captures(
                         |_, _, module, context| {
                             module.link(context)?;
-                            Ok(JsValue::undefined())
+                            Ok(RawValue::undefined())
                         },
                         self.clone(),
                     )
@@ -686,7 +686,7 @@ impl Module {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-getmodulenamespace
     /// [ns]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects
-    pub fn namespace(&self, context: &mut Context) -> JsObject {
+    pub fn namespace(&self, context: &mut Context) -> RawObject {
         // 1. Assert: If module is a Cyclic Module Record, then module.[[Status]] is not new or unlinked.
         // 2. Let namespace be module.[[Namespace]].
         // 3. If namespace is empty, then
@@ -720,7 +720,7 @@ impl Module {
 
     /// Get an exported value from the module.
     #[inline]
-    pub fn get_value<K>(&self, name: K, context: &mut Context) -> JsResult<JsValue>
+    pub fn get_value<K>(&self, name: K, context: &mut Context) -> RawResult<RawValue>
     where
         K: Into<PropertyKey>,
     {
@@ -735,7 +735,7 @@ impl Module {
         &self,
         name: JsString,
         context: &mut Context,
-    ) -> JsResult<TypedJsFunction<A, R>>
+    ) -> RawResult<TypedJsFunction<A, R>>
     where
         A: crate::object::TryIntoJsArguments,
         R: TryFromJs,
@@ -804,13 +804,13 @@ impl<T: IntoIterator<Item = (JsString, NativeFunction)> + Clone> IntoJsModule fo
 fn into_js_module() {
     use boa_engine::interop::{ContextData, JsRest};
     use boa_engine::{
-        Context, IntoJsFunctionCopied, JsValue, Module, Source, UnsafeIntoJsFunction, js_string,
+        Context, IntoJsFunctionCopied, Module, RawValue, Source, UnsafeIntoJsFunction, js_string,
     };
     use boa_gc::{Gc, GcRefCell};
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    type ResultType = Gc<GcRefCell<JsValue>>;
+    type ResultType = Gc<GcRefCell<RawValue>>;
 
     let loader = Rc::new(MapModuleLoader::default());
     let mut context = Context::builder()
@@ -822,7 +822,7 @@ fn into_js_module() {
     let bar_count = Rc::new(RefCell::new(0));
     let dad_count = Rc::new(RefCell::new(0));
 
-    context.insert_data(Gc::new(GcRefCell::new(JsValue::undefined())));
+    context.insert_data(Gc::new(GcRefCell::new(RawValue::undefined())));
 
     let module = unsafe {
         vec![
@@ -867,7 +867,7 @@ fn into_js_module() {
             ),
             (
                 js_string!("send"),
-                (move |value: JsValue, ContextData(result): ContextData<ResultType>| {
+                (move |value: RawValue, ContextData(result): ContextData<ResultType>| {
                     *result.borrow_mut() = value;
                 })
                 .into_js_function_copied(&mut context),
@@ -916,7 +916,7 @@ fn into_js_module() {
 #[test]
 fn can_throw_exception() {
     use boa_engine::{
-        Context, IntoJsFunctionCopied, JsError, JsResult, JsValue, Module, Source, js_string,
+        Context, IntoJsFunctionCopied, Module, RawError, RawResult, RawValue, Source, js_string,
     };
     use std::rc::Rc;
 
@@ -929,7 +929,7 @@ fn can_throw_exception() {
     let module = vec![(
         js_string!("doTheThrow"),
         IntoJsFunctionCopied::into_js_function_copied(
-            |message: JsValue| -> JsResult<()> { Err(JsError::from_opaque(message)) },
+            |message: RawValue| -> RawResult<()> { Err(RawError::from_opaque(message)) },
             &mut context,
         ),
     )]

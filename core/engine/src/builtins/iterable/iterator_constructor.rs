@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsString, RawResult, RawValue,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         iterable::iterator_helper::{self, IterableRecord},
@@ -20,7 +20,7 @@ use crate::{
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_error, js_string,
-    object::{JsFunction, JsObject, PROTOTYPE, internal_methods::get_prototype_from_constructor},
+    object::{JsFunction, PROTOTYPE, RawObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
@@ -95,7 +95,7 @@ impl IntrinsicObject for IteratorConstructor {
             .build_without_prototype();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.constructors().iterator().constructor()
     }
 }
@@ -118,10 +118,10 @@ impl BuiltInConstructor for IteratorConstructor {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator
     fn constructor(
-        new_target: &JsValue,
-        _args: &[JsValue],
+        new_target: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined or the active function object, throw a TypeError exception.
         if new_target.is_undefined()
             || new_target
@@ -144,7 +144,7 @@ impl BuiltInConstructor for IteratorConstructor {
             get_prototype_from_constructor(new_target, StandardConstructors::iterator, context)?;
 
         // Create an ordinary object (Iterator instances have no internal data slots).
-        Ok(JsObject::from_proto_and_data_with_shared_shape(
+        Ok(RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             OrdinaryObject,
@@ -161,7 +161,7 @@ impl IteratorConstructor {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.from
-    fn from(_this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn from(_this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let o = args.get_or_undefined(0);
 
         // 1. Let iteratorRecord be ? GetIteratorFlattenable(O, iterate-strings).
@@ -169,7 +169,7 @@ impl IteratorConstructor {
 
         // 2. Let hasInstance be ? OrdinaryHasInstance(%Iterator%, iteratorRecord.[[Iterator]]).
         let iterator_constructor = context.intrinsics().constructors().iterator().constructor();
-        let has_instance = JsValue::ordinary_has_instance(
+        let has_instance = RawValue::ordinary_has_instance(
             &iterator_constructor.clone().into(),
             &iterator_record.iterator().clone().into(),
             context,
@@ -184,7 +184,7 @@ impl IteratorConstructor {
         // 4. Let wrapper be OrdinaryObjectCreate(%WrapForValidIteratorPrototype%, « [[Iterated]] »).
         // 5. Set wrapper.[[Iterated]] to iteratorRecord.
         // 6. Return wrapper.
-        let wrapper = JsObject::from_proto_and_data_with_shared_shape(
+        let wrapper = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context
                 .intrinsics()
@@ -205,7 +205,7 @@ impl IteratorConstructor {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.concat
-    fn concat(_this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn concat(_this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let iterables be a new empty List.
         let mut iterables = VecDeque::with_capacity(args.len());
 
@@ -248,7 +248,7 @@ impl IteratorConstructor {
     ///  - [TC39 proposal][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.zip
-    fn zip(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn zip(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let iterables = args.get_or_undefined(0);
         let options = args.get_or_undefined(1);
 
@@ -306,7 +306,7 @@ impl IteratorConstructor {
     ///  - [TC39 proposal][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.zipkeyed
-    fn zip_keyed(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn zip_keyed(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let iterables = args.get_or_undefined(0);
         let options = args.get_or_undefined(1);
 
@@ -395,9 +395,9 @@ impl IteratorConstructor {
 
 /// Parses the `mode` option from the options object.
 fn parse_options(
-    options: &JsValue,
+    options: &RawValue,
     context: &mut Context,
-) -> JsResult<(ZipMode, Option<JsObject>)> {
+) -> RawResult<(ZipMode, Option<RawObject>)> {
     // 2. Set options to ? GetOptionsObject(options).
     let options = get_options_object(options)?;
 
@@ -435,10 +435,10 @@ fn parse_options(
 /// Builds the padding list for "longest" mode on zip
 fn build_padding_zip(
     mode: ZipMode,
-    padding_option: Option<JsObject>,
+    padding_option: Option<RawObject>,
     iters: &[super::IteratorRecord],
     context: &mut Context,
-) -> JsResult<Vec<JsValue>> {
+) -> RawResult<Vec<RawValue>> {
     // 13. Let iterCount be the number of elements in iters.
     let iter_count = iters.len();
     let padding_option = match padding_option {
@@ -448,7 +448,7 @@ fn build_padding_zip(
         None if mode == ZipMode::Longest => {
             // 14.a.i. Perform the following steps iterCount times:
             // 14.a.i.1. Append undefined to padding.
-            return Ok(vec![JsValue::undefined(); iter_count]);
+            return Ok(vec![RawValue::undefined(); iter_count]);
         }
         _ => return Ok(Vec::new()),
     };
@@ -469,7 +469,7 @@ fn build_padding_zip(
     for _ in 0..iter_count {
         // 14.b.iv.2. If usingIterator is false, append undefined to padding.
         if !using_iterator {
-            padding.push(JsValue::undefined());
+            padding.push(RawValue::undefined());
             continue;
         }
 
@@ -487,7 +487,7 @@ fn build_padding_zip(
             // 14.b.iv.1.c.i. Set usingIterator to false.
             using_iterator = false;
             // 14.b.iv.2. If usingIterator is false, append undefined to padding.
-            padding.push(JsValue::undefined());
+            padding.push(RawValue::undefined());
         }
     }
 
@@ -496,7 +496,7 @@ fn build_padding_zip(
         // 14.b.iv.2.v.1. Let completion be Completion(IteratorClose(paddingIter, NormalCompletion(unused))).
         // 14.b.iv.2.v.2. IfAbruptCloseIterators(completion, iters).
         if_abrupt_close_iterators!(
-            padding_iter.close(Ok(JsValue::undefined()), context),
+            padding_iter.close(Ok(RawValue::undefined()), context),
             iters.iter(),
             context
         );
@@ -508,11 +508,11 @@ fn build_padding_zip(
 /// Builds the padding list for "longest" mode on zipKeyed
 fn build_padding_zip_keyed(
     mode: ZipMode,
-    padding_option: Option<JsObject>,
+    padding_option: Option<RawObject>,
     iters: &[super::IteratorRecord],
     keys: &[PropertyKey],
     context: &mut Context,
-) -> JsResult<Vec<JsValue>> {
+) -> RawResult<Vec<RawValue>> {
     // 13. Let iterCount be the number of elements in iters.
     let iter_count = iters.len();
     let padding_option = match padding_option {
@@ -522,7 +522,7 @@ fn build_padding_zip_keyed(
         None if mode == ZipMode::Longest => {
             // 14.a.i. Perform the following steps iterCount times:
             // 14.a.i.1. Append undefined to padding.
-            return Ok(vec![JsValue::undefined(); iter_count]);
+            return Ok(vec![RawValue::undefined(); iter_count]);
         }
         _ => return Ok(Vec::new()),
     };

@@ -13,12 +13,12 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt
 
 use crate::{
-    Context, JsArgs, JsBigInt, JsExpect, JsResult, JsString, JsValue,
+    Context, JsArgs, JsBigInt, JsExpect, JsString, RawResult, RawValue,
     builtins::BuiltInObject,
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
-    object::JsObject,
+    object::RawObject,
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
@@ -52,7 +52,7 @@ impl IntrinsicObject for BigInt {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -80,10 +80,10 @@ impl BuiltInConstructor for BigInt {
     /// [spec]: https://tc39.es/ecma262/#sec-bigint-objects
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt/BigInt
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is not undefined, throw a TypeError exception.
         if !new_target.is_undefined() {
             return Err(JsNativeError::typ()
@@ -113,7 +113,7 @@ impl BigInt {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-numbertobigint
-    fn number_to_bigint(number: f64) -> JsResult<JsValue> {
+    fn number_to_bigint(number: f64) -> RawResult<RawValue> {
         // 1. If IsIntegralNumber(number) is false, throw a RangeError exception.
         if number.is_nan() || number.is_infinite() || number.fract() != 0.0 {
             return Err(JsNativeError::range()
@@ -140,7 +140,7 @@ impl BigInt {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-thisbigintvalue
-    fn this_bigint_value(value: &JsValue) -> JsResult<JsBigInt> {
+    fn this_bigint_value(value: &RawValue) -> RawResult<JsBigInt> {
         value
             // 1. If Type(value) is BigInt, return value.
             .as_bigint()
@@ -172,10 +172,10 @@ impl BigInt {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt/toString
     #[allow(clippy::wrong_self_convention)]
     pub(crate) fn to_string(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let x be ? thisBigIntValue(this value).
         let x = Self::this_bigint_value(this)?;
 
@@ -210,7 +210,9 @@ impl BigInt {
         // 6. Return the String representation of this Number value using the radix specified by radixMV.
         //    Letters a-z are used for digits with values 10 through 35.
         //    The precise algorithm is implementation-defined, however the algorithm should be a generalization of that specified in 6.1.6.2.23.
-        Ok(JsValue::new(js_string!(x.to_string_radix(radix_mv as u32))))
+        Ok(RawValue::new(js_string!(
+            x.to_string_radix(radix_mv as u32)
+        )))
     }
 
     #[allow(
@@ -218,10 +220,10 @@ impl BigInt {
         reason = "`args` is used if the `intl` feature is enabled"
     )]
     fn to_locale_string(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         #[cfg(feature = "intl")]
         {
             use crate::builtins::intl::NumberFormat;
@@ -259,8 +261,12 @@ impl BigInt {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-bigint.prototype.valueof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt/valueOf
-    pub(crate) fn value_of(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-        Ok(JsValue::new(Self::this_bigint_value(this)?))
+    pub(crate) fn value_of(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
+        Ok(RawValue::new(Self::this_bigint_value(this)?))
     }
 
     /// `BigInt.asIntN()`
@@ -271,21 +277,21 @@ impl BigInt {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt/asIntN
     #[allow(clippy::wrong_self_convention)]
     pub(crate) fn as_int_n(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let (modulo, bits) = Self::calculate_as_uint_n(args, context)?;
 
         if bits > 0
             && modulo >= JsBigInt::pow(&JsBigInt::new(2), &JsBigInt::new(i64::from(bits) - 1))?
         {
-            Ok(JsValue::new(JsBigInt::sub(
+            Ok(RawValue::new(JsBigInt::sub(
                 &modulo,
                 &JsBigInt::pow(&JsBigInt::new(2), &JsBigInt::new(i64::from(bits)))?,
             )))
         } else {
-            Ok(JsValue::new(modulo))
+            Ok(RawValue::new(modulo))
         }
     }
 
@@ -297,13 +303,13 @@ impl BigInt {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt/asUintN
     #[allow(clippy::wrong_self_convention)]
     pub(crate) fn as_uint_n(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let (modulo, _) = Self::calculate_as_uint_n(args, context)?;
 
-        Ok(JsValue::new(modulo))
+        Ok(RawValue::new(modulo))
     }
 
     /// Helper function to wrap the value of a `BigInt` to an unsigned integer.
@@ -311,7 +317,7 @@ impl BigInt {
     /// This function expects the same arguments as `as_uint_n` and wraps the value of a `BigInt`.
     /// Additionally to the wrapped unsigned value it returns the converted `bits` argument, so it
     /// can be reused from the `as_int_n` method.
-    fn calculate_as_uint_n(args: &[JsValue], context: &mut Context) -> JsResult<(JsBigInt, u32)> {
+    fn calculate_as_uint_n(args: &[RawValue], context: &mut Context) -> RawResult<(JsBigInt, u32)> {
         let bits_arg = args.get_or_undefined(0);
         let bigint_arg = args.get_or_undefined(1);
 

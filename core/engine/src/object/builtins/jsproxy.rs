@@ -1,11 +1,11 @@
 //! A Rust API wrapper for the `Proxy` Builtin ECMAScript Object
 use super::JsFunction;
 use crate::{
-    Context, JsExpect, JsNativeError, JsResult, JsValue,
+    Context, JsExpect, JsNativeError, RawResult, RawValue,
     builtins::Proxy,
     js_string,
     native_function::{NativeFunction, NativeFunctionPointer},
-    object::{FunctionObjectBuilder, JsObject},
+    object::{FunctionObjectBuilder, RawObject},
     value::TryFromJs,
 };
 use boa_gc::{Finalize, Trace};
@@ -24,19 +24,19 @@ use boa_gc::{Finalize, Trace};
 /// [proxy]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct JsProxy {
-    inner: JsObject,
+    inner: RawObject,
 }
 
 impl JsProxy {
     /// Creates a new [`JsProxyBuilder`] to easily construct a [`JsProxy`].
-    pub fn builder(target: JsObject) -> JsProxyBuilder {
+    pub fn builder(target: RawObject) -> JsProxyBuilder {
         JsProxyBuilder::new(target)
     }
 
     /// Create a [`JsProxy`] from a [`JsObject`], if the object is not a `Proxy` throw a
     /// `TypeError`.
     #[inline]
-    pub fn from_object(object: JsObject) -> JsResult<Self> {
+    pub fn from_object(object: RawObject) -> RawResult<Self> {
         if object.is::<Proxy>() {
             Ok(Self { inner: object })
         } else {
@@ -47,14 +47,14 @@ impl JsProxy {
     }
 }
 
-impl From<JsProxy> for JsObject {
+impl From<JsProxy> for RawObject {
     #[inline]
     fn from(o: JsProxy) -> Self {
         o.inner.clone()
     }
 }
 
-impl From<JsProxy> for JsValue {
+impl From<JsProxy> for RawValue {
     #[inline]
     fn from(o: JsProxy) -> Self {
         o.inner.clone().into()
@@ -62,7 +62,7 @@ impl From<JsProxy> for JsValue {
 }
 
 impl std::ops::Deref for JsProxy {
-    type Target = JsObject;
+    type Target = RawObject;
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -71,7 +71,7 @@ impl std::ops::Deref for JsProxy {
 }
 
 impl TryFromJs for JsProxy {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             Self::from_object(o.clone())
         } else {
@@ -104,8 +104,8 @@ impl JsRevocableProxy {
     /// Disables the traps of the internal `proxy` object, essentially
     /// making it unusable and throwing `TypeError`s for all the traps.
     #[inline]
-    pub fn revoke(self, context: &mut Context) -> JsResult<()> {
-        self.revoker.call(&JsValue::undefined(), &[], context)?;
+    pub fn revoke(self, context: &mut Context) -> RawResult<()> {
+        self.revoker.call(&RawValue::undefined(), &[], context)?;
         Ok(())
     }
 }
@@ -127,7 +127,7 @@ impl std::ops::Deref for JsRevocableProxy {
 #[must_use]
 #[derive(Clone)]
 pub struct JsProxyBuilder {
-    target: JsObject,
+    target: RawObject,
     apply: Option<NativeFunctionPointer>,
     construct: Option<NativeFunctionPointer>,
     define_property: Option<NativeFunctionPointer>,
@@ -187,7 +187,7 @@ impl std::fmt::Debug for JsProxyBuilder {
 impl JsProxyBuilder {
     /// Create a new `ProxyBuilder` with every trap set to `undefined`.
     #[inline]
-    pub fn new(target: JsObject) -> Self {
+    pub fn new(target: RawObject) -> Self {
         Self {
             target,
             apply: None,
@@ -393,8 +393,8 @@ impl JsProxyBuilder {
     /// Equivalent to the `Proxy ( target, handler )` constructor, but returns a
     /// [`JsObject`] in case there's a need to manipulate the returned object
     /// inside Rust code.
-    pub fn build(self, context: &mut Context) -> JsResult<JsProxy> {
-        let handler = JsObject::with_object_proto(context.intrinsics());
+    pub fn build(self, context: &mut Context) -> RawResult<JsProxy> {
+        let handler = RawObject::with_object_proto(context.intrinsics());
 
         if let Some(apply) = self.apply {
             let f = FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(apply))
@@ -524,7 +524,7 @@ impl JsProxyBuilder {
                 .js_expect("new object should be writable")?;
         }
 
-        let proxy = JsObject::from_proto_and_data_with_shared_shape(
+        let proxy = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().object().prototype(),
             Proxy::new(self.target, handler),
@@ -541,7 +541,7 @@ impl JsProxyBuilder {
     /// but returns a [`JsObject`] for the proxy and a [`JsFunction`] for the
     /// revoker in case there's a need to manipulate the returned objects
     /// inside Rust code.
-    pub fn build_revocable(self, context: &mut Context) -> JsResult<JsRevocableProxy> {
+    pub fn build_revocable(self, context: &mut Context) -> RawResult<JsRevocableProxy> {
         let proxy = self.build(context)?;
         let revoker = Proxy::revoker(proxy.inner.clone(), context);
 

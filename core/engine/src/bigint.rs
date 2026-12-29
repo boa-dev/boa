@@ -1,6 +1,6 @@
 //! Boa's implementation of ECMAScript's bigint primitive type.
 
-use crate::{JsData, JsResult, JsString, builtins::Number, error::JsNativeError};
+use crate::{JsData, JsString, RawResult, builtins::Number, error::JsNativeError};
 use boa_gc::{Finalize, Trace};
 use num_bigint::Sign;
 use num_integer::Integer;
@@ -194,7 +194,7 @@ impl JsBigInt {
 
     /// Returns `x` to the power `y`.
     #[inline]
-    pub fn pow(x: &Self, y: &Self) -> JsResult<Self> {
+    pub fn pow(x: &Self, y: &Self) -> RawResult<Self> {
         let y = y
             .inner
             .to_biguint()
@@ -216,7 +216,7 @@ impl JsBigInt {
 
     /// Performs the `>>` operation.
     #[inline]
-    pub fn shift_right(x: &Self, y: &Self) -> JsResult<Self> {
+    pub fn shift_right(x: &Self, y: &Self) -> RawResult<Self> {
         match y.inner.to_i32() {
             Some(n) if n > 0 => Ok(Self::new(x.inner.as_ref().clone().shr(n as usize))),
             Some(n) => Ok(Self::new(x.inner.as_ref().clone().shl(n.unsigned_abs()))),
@@ -242,7 +242,7 @@ impl JsBigInt {
 
     /// Performs the `<<` operation.
     #[inline]
-    pub fn shift_left(x: &Self, y: &Self) -> JsResult<Self> {
+    pub fn shift_left(x: &Self, y: &Self) -> RawResult<Self> {
         match y.inner.to_i32() {
             Some(n) if n > 0 => Ok(Self::new(x.inner.as_ref().clone().shl(n as usize))),
             Some(n) => Ok(Self::new(x.inner.as_ref().clone().shr(n.unsigned_abs()))),

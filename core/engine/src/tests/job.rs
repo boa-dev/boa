@@ -7,7 +7,7 @@ use std::{
 use futures_lite::future;
 
 use crate::{
-    JsValue, TestAction,
+    RawValue, TestAction,
     context::{ContextBuilder, time::FixedClock},
     job::{GenericJob, JobExecutor, NativeAsyncJob, SimpleJobExecutor},
     run_test_actions_with,
@@ -52,7 +52,7 @@ fn test_async_job_not_blocking_event_loop() {
                     GenericJob::new(
                         move |_| {
                             checker.set(true);
-                            Ok(JsValue::undefined())
+                            Ok(RawValue::undefined())
                         },
                         realm,
                     )

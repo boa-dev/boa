@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use boa_ast::scope::Scope;
 use boa_gc::{Finalize, GcRefCell, Trace};
 
-use crate::{JsString, JsValue, module::Module};
+use crate::{JsString, RawValue, module::Module};
 
 /// Type of accessor used to access an indirect binding.
 #[derive(Debug, Clone)]
@@ -23,7 +23,7 @@ struct IndirectBinding {
 /// The type of binding a [`ModuleEnvironment`] can contain.
 #[derive(Clone, Debug, Trace, Finalize)]
 enum BindingType {
-    Direct(Option<JsValue>),
+    Direct(Option<RawValue>),
     Indirect(IndirectBinding),
 }
 
@@ -63,7 +63,7 @@ impl ModuleEnvironment {
     ///
     /// Panics if the binding value is out of range or not initialized.
     #[track_caller]
-    pub(crate) fn get(&self, index: u32) -> Option<JsValue> {
+    pub(crate) fn get(&self, index: u32) -> Option<RawValue> {
         let bindings = self.bindings.borrow();
 
         match &bindings[index as usize] {
@@ -99,7 +99,7 @@ impl ModuleEnvironment {
     ///
     /// Panics if the binding value is out of range.
     #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
+    pub(crate) fn set(&self, index: u32, value: RawValue) {
         let mut bindings = self.bindings.borrow_mut();
 
         match &mut bindings[index as usize] {

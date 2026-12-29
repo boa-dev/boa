@@ -1,7 +1,8 @@
 //! A Rust API wrapper for Boa's `Date` ECMAScript Builtin Object.
 
 use crate::{
-    Context, JsNativeError, JsResult, JsValue, builtins::Date, object::JsObject, value::TryFromJs,
+    Context, JsNativeError, RawResult, RawValue, builtins::Date, object::RawObject,
+    value::TryFromJs,
 };
 use boa_gc::{Finalize, Trace};
 use std::ops::Deref;
@@ -36,7 +37,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 /// ```
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct JsDate {
-    inner: JsObject,
+    inner: RawObject,
 }
 
 impl JsDate {
@@ -46,7 +47,7 @@ impl JsDate {
         let prototype = context.intrinsics().constructors().date().prototype();
         let now = Date::utc_now(context);
         let inner =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, now)
+            RawObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, now)
                 .upcast();
 
         Self { inner }
@@ -54,7 +55,7 @@ impl JsDate {
 
     /// Create a new `JsDate` object from an existing object.
     #[inline]
-    pub fn from_object(object: JsObject) -> JsResult<Self> {
+    pub fn from_object(object: RawObject) -> RawResult<Self> {
         if object.is::<Date>() {
             Ok(Self { inner: object })
         } else {
@@ -68,8 +69,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.now()`
     #[inline]
-    pub fn now(context: &mut Context) -> JsResult<JsValue> {
-        Date::now(&JsValue::null(), &[JsValue::null()], context)
+    pub fn now(context: &mut Context) -> RawResult<RawValue> {
+        Date::now(&RawValue::null(), &[RawValue::null()], context)
     }
 
     // DEBUG: Uses RFC3339 internally therefore could match es6 spec of ISO8601  <========
@@ -80,8 +81,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.parse(value)`.
     #[inline]
-    pub fn parse(value: JsValue, context: &mut Context) -> JsResult<JsValue> {
-        Date::parse(&JsValue::null(), &[value], context)
+    pub fn parse(value: RawValue, context: &mut Context) -> RawResult<RawValue> {
+        Date::parse(&RawValue::null(), &[value], context)
     }
 
     /// Takes a [year, month, day, hour, minute, second, millisecond]
@@ -89,8 +90,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.UTC()`
     #[inline]
-    pub fn utc(values: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        Date::utc(&JsValue::null(), values, context)
+    pub fn utc(values: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
+        Date::utc(&RawValue::null(), values, context)
     }
 
     /// Returns the day of the month(1-31) for the specified date
@@ -98,8 +99,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getDate()`.
     #[inline]
-    pub fn get_date(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_date::<true>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_date(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_date::<true>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the day of the week (0–6) for the specified date
@@ -107,8 +108,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getDay()`.
     #[inline]
-    pub fn get_day(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_day::<true>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_day(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_day::<true>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the year (4 digits for 4-digit years) of the specified date
@@ -116,16 +117,16 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getFullYear()`.
     #[inline]
-    pub fn get_full_year(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_full_year::<true>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_full_year(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_full_year::<true>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the hour (0–23) in the specified date according to local time.
     ///
     /// Same as JavaScript's `Date.prototype.getHours()`.
     #[inline]
-    pub fn get_hours(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_hours::<true>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_hours(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_hours::<true>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the milliseconds (0–999) in the specified date according
@@ -133,32 +134,32 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getMilliseconds()`.
     #[inline]
-    pub fn get_milliseconds(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_milliseconds::<true>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_milliseconds(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_milliseconds::<true>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the minutes (0–59) in the specified date according to local time.
     ///
     /// Same as JavaScript's `Date.prototype.getMinutes()`.
     #[inline]
-    pub fn get_minutes(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_minutes::<true>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_minutes(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_minutes::<true>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the month (0–11) in the specified date according to local time.
     ///
     /// Same as JavaScript's `Date.prototype.getMonth()`.
     #[inline]
-    pub fn get_month(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_month::<true>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_month(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_month::<true>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the seconds (0–59) in the specified date according to local time.
     ///
     /// Same as JavaScript's `Date.prototype.getSeconds()`.
     #[inline]
-    pub fn get_seconds(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_seconds::<true>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_seconds(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_seconds::<true>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the numeric value of the specified date as the number
@@ -167,16 +168,16 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getTime()`.
     #[inline]
-    pub fn get_time(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_time(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_time(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_time(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the time-zone offset in minutes for the current locale.
     ///
     /// Same as JavaScript's `Date.prototype.getTimezoneOffset()`.
     #[inline]
-    pub fn get_timezone_offset(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_timezone_offset(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_timezone_offset(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_timezone_offset(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the day (date) of the month (1–31) in the specified
@@ -184,8 +185,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getUTCDate()`.
     #[inline]
-    pub fn get_utc_date(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_date::<false>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_utc_date(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_date::<false>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the day of the week (0–6) in the specified
@@ -193,8 +194,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getUTCDay()`.
     #[inline]
-    pub fn get_utc_day(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_day::<false>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_utc_day(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_day::<false>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the year (4 digits for 4-digit years) in the specified
@@ -202,8 +203,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getUTCFullYear()`.
     #[inline]
-    pub fn get_utc_full_year(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_full_year::<false>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_utc_full_year(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_full_year::<false>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the hours (0–23) in the specified date according
@@ -211,8 +212,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getUTCHours()`.
     #[inline]
-    pub fn get_utc_hours(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_hours::<false>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_utc_hours(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_hours::<false>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the milliseconds (0–999) in the specified date
@@ -220,8 +221,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getUTCMilliseconds()`.
     #[inline]
-    pub fn get_utc_milliseconds(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_milliseconds::<false>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_utc_milliseconds(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_milliseconds::<false>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the minutes (0–59) in the specified date according
@@ -229,8 +230,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getUTCMinutes()`.
     #[inline]
-    pub fn get_utc_minutes(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_minutes::<false>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_utc_minutes(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_minutes::<false>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the month (0–11) in the specified date according
@@ -238,8 +239,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getUTCMonth()`.
     #[inline]
-    pub fn get_utc_month(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_month::<false>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_utc_month(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_month::<false>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the seconds (0–59) in the specified date according
@@ -247,8 +248,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.getUTCSeconds()`.
     #[inline]
-    pub fn get_utc_seconds(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::get_seconds::<false>(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn get_utc_seconds(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::get_seconds::<false>(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Sets the day of the month for a specified date according
@@ -258,9 +259,9 @@ impl JsDate {
     /// the UNIX epoch and the given date.
     ///
     /// Same as JavaScript's `Date.prototype.setDate()`.
-    pub fn set_date<T>(&self, value: T, context: &mut Context) -> JsResult<JsValue>
+    pub fn set_date<T>(&self, value: T, context: &mut Context) -> RawResult<RawValue>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         Date::set_date::<true>(&self.inner.clone().into(), &[value.into()], context)
     }
@@ -273,7 +274,7 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.setFullYear()`.
     #[inline]
-    pub fn set_full_year(&self, values: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn set_full_year(&self, values: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         Date::set_full_year::<true>(&self.inner.clone().into(), values, context)
     }
 
@@ -284,7 +285,7 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.setHours()`.
     #[inline]
-    pub fn set_hours(&self, values: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn set_hours(&self, values: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         Date::set_hours::<true>(&self.inner.clone().into(), values, context)
     }
 
@@ -294,9 +295,9 @@ impl JsDate {
     /// the UNIX epoch and updated date.
     ///
     /// Same as JavaScript's `Date.prototype.setMilliseconds()`.
-    pub fn set_milliseconds<T>(&self, value: T, context: &mut Context) -> JsResult<JsValue>
+    pub fn set_milliseconds<T>(&self, value: T, context: &mut Context) -> RawResult<RawValue>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         Date::set_milliseconds::<true>(&self.inner.clone().into(), &[value.into()], context)
     }
@@ -308,7 +309,7 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.setMinutes()`.
     #[inline]
-    pub fn set_minutes(&self, values: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn set_minutes(&self, values: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         Date::set_minutes::<true>(&self.inner.clone().into(), values, context)
     }
 
@@ -319,7 +320,7 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.setMonth()`.
     #[inline]
-    pub fn set_month(&self, values: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn set_month(&self, values: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         Date::set_month::<true>(&self.inner.clone().into(), values, context)
     }
 
@@ -330,7 +331,7 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.setSeconds()`.
     #[inline]
-    pub fn set_seconds(&self, values: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn set_seconds(&self, values: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         Date::set_seconds::<true>(&self.inner.clone().into(), values, context)
     }
 
@@ -342,9 +343,9 @@ impl JsDate {
     /// the UNIX epoch and the updated date.
     ///
     /// Same as JavaScript's `Date.prototype.setTime()`.
-    pub fn set_time<T>(&self, value: T, context: &mut Context) -> JsResult<JsValue>
+    pub fn set_time<T>(&self, value: T, context: &mut Context) -> RawResult<RawValue>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         Date::set_time(&self.inner.clone().into(), &[value.into()], context)
     }
@@ -356,9 +357,9 @@ impl JsDate {
     /// the UNIX epoch and the updated date.
     ///
     /// Same as JavaScript's `Date.prototype.setUTCDate()`.
-    pub fn set_utc_date<T>(&self, value: T, context: &mut Context) -> JsResult<JsValue>
+    pub fn set_utc_date<T>(&self, value: T, context: &mut Context) -> RawResult<RawValue>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         Date::set_date::<false>(&self.inner.clone().into(), &[value.into()], context)
     }
@@ -373,9 +374,9 @@ impl JsDate {
     #[inline]
     pub fn set_utc_full_year(
         &self,
-        values: &[JsValue],
+        values: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Date::set_full_year::<false>(&self.inner.clone().into(), values, context)
     }
 
@@ -386,7 +387,7 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.setUTCHours()`.
     #[inline]
-    pub fn set_utc_hours(&self, values: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn set_utc_hours(&self, values: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         Date::set_hours::<false>(&self.inner.clone().into(), values, context)
     }
 
@@ -396,9 +397,9 @@ impl JsDate {
     /// the UNIX epoch and the updated date.
     ///
     /// Same as JavaScript's `Date.prototype.setUTCMilliseconds()`.
-    pub fn set_utc_milliseconds<T>(&self, value: T, context: &mut Context) -> JsResult<JsValue>
+    pub fn set_utc_milliseconds<T>(&self, value: T, context: &mut Context) -> RawResult<RawValue>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         Date::set_milliseconds::<false>(&self.inner.clone().into(), &[value.into()], context)
     }
@@ -410,7 +411,11 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.setUTCMinutes()`.
     #[inline]
-    pub fn set_utc_minutes(&self, values: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn set_utc_minutes(
+        &self,
+        values: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         Date::set_minutes::<false>(&self.inner.clone().into(), values, context)
     }
 
@@ -421,7 +426,7 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.setUTCMonth()`.
     #[inline]
-    pub fn set_utc_month(&self, values: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn set_utc_month(&self, values: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         Date::set_month::<false>(&self.inner.clone().into(), values, context)
     }
 
@@ -432,7 +437,11 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.setUTCSeconds()`.
     #[inline]
-    pub fn set_utc_seconds(&self, values: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn set_utc_seconds(
+        &self,
+        values: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         Date::set_seconds::<false>(&self.inner.clone().into(), values, context)
     }
 
@@ -440,8 +449,8 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.toDateString()`.
     #[inline]
-    pub fn to_date_string(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::to_date_string(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn to_date_string(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::to_date_string(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// DEPRECATED: This feature is no longer recommended.
@@ -451,8 +460,8 @@ impl JsDate {
     /// Same as JavaScript's legacy `Date.prototype.toGMTString()`
     #[deprecated(since = "0.17.0")]
     #[inline]
-    pub fn to_gmt_string(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::to_utc_string(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn to_gmt_string(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::to_utc_string(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the given date in the ISO 8601 format according to universal
@@ -460,16 +469,16 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.toISOString()`.
     #[inline]
-    pub fn to_iso_string(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::to_iso_string(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn to_iso_string(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::to_iso_string(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns a string representing the Date using `to_iso_string()`.
     ///
     /// Same as JavaScript's `Date.prototype.toJSON()`.
     #[inline]
-    pub fn to_json(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::to_json(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn to_json(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::to_json(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns a string representing the date portion of the given Date instance
@@ -480,9 +489,9 @@ impl JsDate {
     #[inline]
     pub fn to_local_date_string(
         &self,
-        values: &[JsValue],
+        values: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Date::to_locale_date_string(&self.inner.clone().into(), values, context)
     }
 
@@ -491,7 +500,11 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.toLocaleDateString()`.
     #[inline]
-    pub fn to_locale_string(&self, values: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn to_locale_string(
+        &self,
+        values: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         Date::to_locale_string(&self.inner.clone().into(), values, context)
     }
 
@@ -501,9 +514,9 @@ impl JsDate {
     #[inline]
     pub fn to_locale_time_string(
         &self,
-        values: &[JsValue],
+        values: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Date::to_locale_time_string(&self.inner.clone().into(), values, context)
     }
 
@@ -511,36 +524,36 @@ impl JsDate {
     ///
     /// Same as JavaScript's `Date.prototype.toString()`.
     #[inline]
-    pub fn to_string(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::to_string(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn to_string(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::to_string(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the "time" portion of the Date as human-readable string.
     ///
     /// Same as JavaScript's `Date.prototype.toTimeString()`.
     #[inline]
-    pub fn to_time_string(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::to_time_string(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn to_time_string(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::to_time_string(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns a string representing the given date using the UTC time zone.
     ///
     /// Same as JavaScript's `Date.prototype.toUTCString()`.
     #[inline]
-    pub fn to_utc_string(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::to_utc_string(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn to_utc_string(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::to_utc_string(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Returns the primitive value pf Date object.
     ///
     /// Same as JavaScript's `Date.prototype.valueOf()`.
     #[inline]
-    pub fn value_of(&self, context: &mut Context) -> JsResult<JsValue> {
-        Date::value_of(&self.inner.clone().into(), &[JsValue::null()], context)
+    pub fn value_of(&self, context: &mut Context) -> RawResult<RawValue> {
+        Date::value_of(&self.inner.clone().into(), &[RawValue::null()], context)
     }
 
     /// Utility create a `Date` object from RFC3339 string
-    pub fn new_from_parse(value: &JsValue, context: &mut Context) -> JsResult<Self> {
+    pub fn new_from_parse(value: &RawValue, context: &mut Context) -> RawResult<Self> {
         let prototype = context.intrinsics().constructors().date().prototype();
         let string = value
             .to_string(context)?
@@ -551,7 +564,7 @@ impl JsDate {
         let date_time = Date::new((t.unix_timestamp() * 1000 + i64::from(t.millisecond())) as f64);
 
         Ok(Self {
-            inner: JsObject::from_proto_and_data_with_shared_shape(
+            inner: RawObject::from_proto_and_data_with_shared_shape(
                 context.root_shape(),
                 prototype,
                 date_time,
@@ -561,14 +574,14 @@ impl JsDate {
     }
 }
 
-impl From<JsDate> for JsObject {
+impl From<JsDate> for RawObject {
     #[inline]
     fn from(o: JsDate) -> Self {
         o.inner.clone()
     }
 }
 
-impl From<JsDate> for JsValue {
+impl From<JsDate> for RawValue {
     #[inline]
     fn from(o: JsDate) -> Self {
         o.inner.clone().into()
@@ -576,7 +589,7 @@ impl From<JsDate> for JsValue {
 }
 
 impl Deref for JsDate {
-    type Target = JsObject;
+    type Target = RawObject;
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -585,7 +598,7 @@ impl Deref for JsDate {
 }
 
 impl TryFromJs for JsDate {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             Self::from_object(o.clone())
         } else {

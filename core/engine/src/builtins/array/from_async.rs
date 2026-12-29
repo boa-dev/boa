@@ -9,7 +9,7 @@ use crate::native_function::{CoroutineBranch, CoroutineState, NativeCoroutine};
 use crate::object::{JsFunction, JsPromise};
 use crate::vm::CompletionRecord;
 use crate::{
-    Context, JsArgs, JsError, JsExpect, JsNativeError, JsObject, JsResult, JsSymbol, JsValue,
+    Context, JsArgs, JsExpect, JsNativeError, JsSymbol, RawError, RawObject, RawResult, RawValue,
     js_string,
 };
 use std::cell::Cell;
@@ -26,10 +26,10 @@ impl Array {
     /// [spec]: https://tc39.es/proposal-array-from-async/#sec-array.fromAsync
     #[allow(clippy::unnecessary_wraps)]
     pub(crate) fn from_async(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let C be the this value.
         // 2. Let promiseCapability be ! NewPromiseCapability(%Promise%).
         let (promise, resolvers) = JsPromise::new_pending(context);
@@ -43,7 +43,7 @@ impl Array {
         // 4. Perform AsyncFunctionStart(promiseCapability, fromAsyncClosure).
         // NOTE: We avoid putting more state onto the coroutines by preprocessing all we can before allocating
         //       the coroutines.
-        let result: JsResult<()> = (|| {
+        let result: RawResult<()> = (|| {
             // a. If mapfn is undefined, let mapping be false.
             let mapfn = if mapfn.is_undefined() {
                 None
@@ -116,7 +116,7 @@ impl Array {
                 // This avoids allocating a new coroutine that will immediately finish.
                 // Spec continues on `from_array_like`...
                 return match from_array_like(
-                    CompletionRecord::Normal(JsValue::undefined()),
+                    CompletionRecord::Normal(RawValue::undefined()),
                     &coroutine_state,
                     context,
                 ) {
@@ -167,7 +167,7 @@ impl Array {
             // This avoids allocating a new coroutine that will immediately finish.
             // Spec continues on `from_async_iterator`...
             match from_async_iterator(
-                CompletionRecord::Normal(JsValue::undefined()),
+                CompletionRecord::Normal(RawValue::undefined()),
                 &coroutine_state,
                 context,
             ) {
@@ -197,7 +197,11 @@ impl Array {
             // ii. Perform ! Call(promiseCapability.[[Reject]], undefined, « result.[[Value]] »).
             resolvers
                 .reject
-                .call(&JsValue::undefined(), &[err.into_opaque(context)?], context)
+                .call(
+                    &RawValue::undefined(),
+                    &[err.into_opaque(context)?],
+                    context,
+                )
                 .js_expect("resolving functions cannot fail")?;
         }
 
@@ -209,7 +213,7 @@ impl Array {
 #[derive(Trace, Finalize)]
 struct GlobalState {
     mapfn: Option<JsFunction>,
-    this_arg: JsValue,
+    this_arg: RawValue,
     resolvers: ResolvingFunctions,
 }
 
@@ -217,27 +221,27 @@ struct GlobalState {
 #[boa_gc(unsafe_no_drop)]
 enum AsyncIteratorStateMachine {
     LoopStart {
-        a: JsObject,
+        a: RawObject,
         k: u64,
         iterator_record: IteratorRecord,
     },
     LoopContinue {
-        a: JsObject,
+        a: RawObject,
         k: u64,
         iterator_record: IteratorRecord,
     },
     LoopEnd {
-        a: JsObject,
+        a: RawObject,
         k: u64,
         iterator_record: IteratorRecord,
-        mapped_value: Option<JsResult<JsValue>>,
+        mapped_value: Option<RawResult<RawValue>>,
     },
     AsyncIteratorCloseStart {
-        err: JsError,
-        iterator: JsObject,
+        err: RawError,
+        iterator: RawObject,
     },
     AsyncIteratorCloseEnd {
-        err: JsError,
+        err: RawError,
     },
 }
 
@@ -302,7 +306,7 @@ fn from_async_iterator(
                     // `result` is `Await(nextResult)`.
                     let result = std::mem::replace(
                         &mut result,
-                        CompletionRecord::Normal(JsValue::undefined()),
+                        CompletionRecord::Normal(RawValue::undefined()),
                     );
 
                     // 5. If nextResult is not an Object, throw a TypeError exception.
@@ -329,7 +333,7 @@ fn from_async_iterator(
                         global_state
                             .resolvers
                             .resolve
-                            .call(&JsValue::undefined(), &[a.into()], context)
+                            .call(&RawValue::undefined(), &[a.into()], context)
                             .js_expect("resolving functions cannot fail")
                             .branch()?;
 
@@ -388,7 +392,7 @@ fn from_async_iterator(
                     // Either awaited `mappedValue` or directly set `mappedValue` to `nextValue`.
                     let result = match std::mem::replace(
                         &mut result,
-                        CompletionRecord::Normal(JsValue::undefined()),
+                        CompletionRecord::Normal(RawValue::undefined()),
                     ) {
                         CompletionRecord::Normal(val) => Ok(val),
                         CompletionRecord::Throw(err) => Err(err),
@@ -484,7 +488,7 @@ fn from_async_iterator(
                 .resolvers
                 .reject
                 .call(
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     &[err.into_opaque(context).branch()?],
                     context,
                 )
@@ -501,23 +505,23 @@ fn from_async_iterator(
 #[allow(clippy::enum_variant_names)]
 enum ArrayLikeStateMachine {
     LoopStart {
-        array_like: JsObject,
-        a: JsObject,
+        array_like: RawObject,
+        a: RawObject,
         len: u64,
         k: u64,
     },
     LoopContinue {
-        array_like: JsObject,
-        a: JsObject,
+        array_like: RawObject,
+        a: RawObject,
         len: u64,
         k: u64,
     },
     LoopEnd {
-        array_like: JsObject,
-        a: JsObject,
+        array_like: RawObject,
+        a: RawObject,
         len: u64,
         k: u64,
-        mapped_value: Option<JsValue>,
+        mapped_value: Option<RawValue>,
     },
 }
 
@@ -558,7 +562,7 @@ fn from_array_like(
                         global_state
                             .resolvers
                             .resolve
-                            .call(&JsValue::undefined(), &[a.into()], context)
+                            .call(&RawValue::undefined(), &[a.into()], context)
                             .js_expect("resolving functions cannot fail")
                             .branch()?;
 
@@ -587,7 +591,7 @@ fn from_array_like(
                     // Awaited kValue
                     let k_value = std::mem::replace(
                         &mut result,
-                        CompletionRecord::Normal(JsValue::undefined()),
+                        CompletionRecord::Normal(RawValue::undefined()),
                     )
                     .branch()?;
 
@@ -627,7 +631,7 @@ fn from_array_like(
                     // Either awaited `mappedValue` or directly set this from `kValue`.
                     let result = std::mem::replace(
                         &mut result,
-                        CompletionRecord::Normal(JsValue::undefined()),
+                        CompletionRecord::Normal(RawValue::undefined()),
                     )
                     .branch()?;
                     let mapped_value = mapped_value.unwrap_or(result);
@@ -661,7 +665,7 @@ fn from_array_like(
                 .resolvers
                 .reject
                 .call(
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     &[err.into_opaque(context).branch()?],
                     context,
                 )

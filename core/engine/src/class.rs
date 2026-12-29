@@ -104,11 +104,11 @@
 //! [class-trait]: ./trait.Class.html
 
 use crate::{
-    Context, JsResult, JsValue,
+    Context, RawResult, RawValue,
     context::intrinsics::StandardConstructor,
     error::JsNativeError,
     native_function::NativeFunction,
-    object::{ConstructorBuilder, FunctionBinding, JsFunction, JsObject, NativeObject, PROTOTYPE},
+    object::{ConstructorBuilder, FunctionBinding, JsFunction, NativeObject, PROTOTYPE, RawObject},
     property::{Attribute, CompletePropertyDescriptor, PropertyKey},
 };
 
@@ -125,14 +125,14 @@ pub trait Class: NativeObject + Sized {
     const ATTRIBUTES: Attribute = Attribute::all();
 
     /// Initializes the properties and methods of this class.
-    fn init(class: &mut ClassBuilder<'_>) -> JsResult<()>;
+    fn init(class: &mut ClassBuilder<'_>) -> RawResult<()>;
 
     /// Creates the internal data for an instance of this class.
     fn data_constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<Self>;
+    ) -> RawResult<Self>;
 
     /// Initializes the properties of the constructed object for an instance of this class.
     ///
@@ -140,10 +140,10 @@ pub trait Class: NativeObject + Sized {
     /// stored inside the native data.
     #[allow(unused_variables)] // Saves work when IDEs autocomplete trait impls.
     fn object_constructor(
-        instance: &JsObject<Self>,
-        args: &[JsValue],
+        instance: &RawObject<Self>,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         Ok(())
     }
 
@@ -161,10 +161,10 @@ pub trait Class: NativeObject + Sized {
     /// could lead to weird errors like missing inherited methods or incorrect internal data.
     /// </div>
     fn construct(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         if new_target.is_undefined() {
             return Err(JsNativeError::typ()
                 .with_message(format!(
@@ -197,7 +197,7 @@ pub trait Class: NativeObject + Sized {
         let data = Self::data_constructor(new_target, args, context)?;
 
         let object =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, data);
+            RawObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, data);
 
         Self::object_constructor(&object, args, context)?;
 
@@ -217,7 +217,7 @@ pub trait Class: NativeObject + Sized {
     /// Overriding this method could be useful for certain usages, but incorrectly implementing this
     /// could lead to weird errors like missing inherited methods or incorrect internal data.
     /// </div>
-    fn from_data(data: Self, context: &mut Context) -> JsResult<JsObject> {
+    fn from_data(data: Self, context: &mut Context) -> RawResult<RawObject> {
         let prototype = context
             .get_global_class::<Self>()
             .ok_or_else(|| {
@@ -229,7 +229,7 @@ pub trait Class: NativeObject + Sized {
             .prototype();
 
         let object =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, data);
+            RawObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, data);
 
         Self::object_constructor(&object, &[], context)?;
 
@@ -251,7 +251,7 @@ impl<'ctx> ClassBuilder<'ctx> {
     {
         let mut builder = ConstructorBuilder::new(
             context,
-            NativeFunction::from_fn_ptr(|t, a, c| T::construct(t, a, c).map(JsValue::from)),
+            NativeFunction::from_fn_ptr(|t, a, c| T::construct(t, a, c).map(RawValue::from)),
         );
         builder.name(T::NAME);
         builder.length(T::LENGTH);
@@ -297,7 +297,7 @@ impl<'ctx> ClassBuilder<'ctx> {
     pub fn property<K, V>(&mut self, key: K, value: V, attribute: Attribute) -> &mut Self
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         self.builder.property(key, value, attribute);
         self
@@ -309,7 +309,7 @@ impl<'ctx> ClassBuilder<'ctx> {
     pub fn static_property<K, V>(&mut self, key: K, value: V, attribute: Attribute) -> &mut Self
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         self.builder.static_property(key, value, attribute);
         self

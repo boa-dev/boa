@@ -1,4 +1,4 @@
-use crate::{JsValue, TestAction, run_test_actions};
+use crate::{RawValue, TestAction, run_test_actions};
 use boa_macros::js_str;
 use indoc::indoc;
 
@@ -42,7 +42,7 @@ fn delete_property() {
     run_test_actions([
         TestAction::run("let obj = { p: 42 };"),
         TestAction::assert("Reflect.deleteProperty(obj, 'p')"),
-        TestAction::assert_eq("obj.p", JsValue::undefined()),
+        TestAction::assert_eq("obj.p", RawValue::undefined()),
     ]);
 }
 

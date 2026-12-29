@@ -26,14 +26,14 @@ pub use self::{
 use crate::builtins::RegExp;
 use crate::object::{JsFunction, JsPromise, JsRegExp};
 use crate::{
-    Context, JsBigInt, JsResult, JsString,
+    Context, JsBigInt, JsString, RawResult,
     builtins::{
         Number, Promise,
         number::{f64_to_int32, f64_to_uint32},
     },
     error::JsNativeError,
     js_string,
-    object::JsObject,
+    object::RawObject,
     property::{PropertyDescriptor, PropertyKey},
     symbol::JsSymbol,
 };
@@ -127,7 +127,7 @@ impl std::fmt::Debug for RawValue {
     }
 }
 
-impl JsValue {
+impl RawValue {
     /// Create a new [`JsValue`] from an inner value.
     #[inline]
     const fn from_inner(inner: inner::InnerValue) -> Self {
@@ -329,7 +329,7 @@ impl JsValue {
     /// ```
     #[inline]
     #[must_use]
-    pub fn as_object(&self) -> Option<JsObject> {
+    pub fn as_object(&self) -> Option<RawObject> {
         self.0.as_object()
     }
 
@@ -349,7 +349,7 @@ impl JsValue {
     /// ```
     #[inline]
     #[must_use]
-    pub fn into_object(self) -> Option<JsObject> {
+    pub fn into_object(self) -> Option<RawObject> {
         self.0.as_object()
     }
 
@@ -376,7 +376,9 @@ impl JsValue {
     #[inline]
     #[must_use]
     pub fn is_callable(&self) -> bool {
-        self.as_object().as_ref().is_some_and(JsObject::is_callable)
+        self.as_object()
+            .as_ref()
+            .is_some_and(RawObject::is_callable)
     }
 
     /// Returns the callable value if the value is callable, otherwise `None`.
@@ -396,8 +398,8 @@ impl JsValue {
     /// ```
     #[inline]
     #[must_use]
-    pub fn as_callable(&self) -> Option<JsObject> {
-        self.as_object().filter(JsObject::is_callable)
+    pub fn as_callable(&self) -> Option<RawObject> {
+        self.as_object().filter(RawObject::is_callable)
     }
 
     /// Returns a [`JsFunction`] if the value is callable, otherwise `None`.
@@ -443,7 +445,7 @@ impl JsValue {
     pub fn is_constructor(&self) -> bool {
         self.as_object()
             .as_ref()
-            .is_some_and(JsObject::is_constructor)
+            .is_some_and(RawObject::is_constructor)
     }
 
     /// Returns the constructor if the value is a constructor, otherwise `None`.
@@ -462,8 +464,8 @@ impl JsValue {
     /// ```
     #[inline]
     #[must_use]
-    pub fn as_constructor(&self) -> Option<JsObject> {
-        self.as_object().filter(JsObject::is_constructor)
+    pub fn as_constructor(&self) -> Option<RawObject> {
+        self.as_object().filter(RawObject::is_constructor)
     }
 
     /// Returns true if the value is a promise object.
@@ -490,7 +492,7 @@ impl JsValue {
     /// Returns the value as an object if the value is a promise, otherwise `None`.
     #[inline]
     #[must_use]
-    pub(crate) fn as_promise_object(&self) -> Option<JsObject<Promise>> {
+    pub(crate) fn as_promise_object(&self) -> Option<RawObject<Promise>> {
         self.as_object()
             .and_then(|obj| obj.downcast::<Promise>().ok())
     }
@@ -904,7 +906,7 @@ impl JsValue {
         &self,
         context: &mut Context,
         preferred_type: PreferredType,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         // 1. Assert: input is an ECMAScript language value. (always a value not need to check)
         // 2. If Type(input) is Object, then
         if let Some(o) = self.as_object() {
@@ -921,7 +923,7 @@ impl JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-tobigint
-    pub fn to_bigint(&self, context: &mut Context) -> JsResult<JsBigInt> {
+    pub fn to_bigint(&self, context: &mut Context) -> RawResult<JsBigInt> {
         match self.variant() {
             JsVariant::Null => Err(JsNativeError::typ()
                 .with_message("cannot convert null to a BigInt")
@@ -981,7 +983,7 @@ impl JsValue {
     /// Converts the value to a string.
     ///
     /// This function is equivalent to `String(value)` in JavaScript.
-    pub fn to_string(&self, context: &mut Context) -> JsResult<JsString> {
+    pub fn to_string(&self, context: &mut Context) -> RawResult<JsString> {
         match self.variant() {
             JsVariant::Null => Ok(js_string!("null")),
             JsVariant::Undefined => Ok(js_string!("undefined")),
@@ -1005,7 +1007,7 @@ impl JsValue {
     /// This function is equivalent to `Object(value)` in JavaScript.
     ///
     /// See: <https://tc39.es/ecma262/#sec-toobject>
-    pub fn to_object(&self, context: &mut Context) -> JsResult<JsObject> {
+    pub fn to_object(&self, context: &mut Context) -> RawResult<RawObject> {
         match self.variant() {
             JsVariant::Undefined | JsVariant::Null => Err(JsNativeError::typ()
                 .with_message("cannot convert 'null' or 'undefined' to object")
@@ -1047,7 +1049,7 @@ impl JsValue {
         }
     }
 
-    pub(crate) fn base_class(&self, context: &Context) -> JsResult<JsObject> {
+    pub(crate) fn base_class(&self, context: &Context) -> RawResult<RawObject> {
         let constructors = context.intrinsics().constructors();
         match self.variant() {
             JsVariant::Undefined | JsVariant::Null => Err(JsNativeError::typ()
@@ -1067,7 +1069,7 @@ impl JsValue {
     /// Converts the value to a `PropertyKey`, that can be used as a key for properties.
     ///
     /// See <https://tc39.es/ecma262/#sec-topropertykey>
-    pub fn to_property_key(&self, context: &mut Context) -> JsResult<PropertyKey> {
+    pub fn to_property_key(&self, context: &mut Context) -> RawResult<PropertyKey> {
         match self.variant() {
             // fast path
             //
@@ -1099,7 +1101,7 @@ impl JsValue {
     /// It returns value converted to a numeric value of type `Number` or `BigInt`.
     ///
     /// See: <https://tc39.es/ecma262/#sec-tonumeric>
-    pub fn to_numeric(&self, context: &mut Context) -> JsResult<Numeric> {
+    pub fn to_numeric(&self, context: &mut Context) -> RawResult<Numeric> {
         // 1. Let primValue be ? ToPrimitive(value, number).
         let primitive = self.to_primitive(context, PreferredType::Number)?;
 
@@ -1117,7 +1119,7 @@ impl JsValue {
     /// This function is equivalent to `value | 0` in JavaScript
     ///
     /// See: <https://tc39.es/ecma262/#sec-touint32>
-    pub fn to_u32(&self, context: &mut Context) -> JsResult<u32> {
+    pub fn to_u32(&self, context: &mut Context) -> RawResult<u32> {
         // This is the fast path, if the value is Integer we can just return it.
         if let Some(number) = self.0.as_integer32()
             && let Ok(number) = u32::try_from(number)
@@ -1132,7 +1134,7 @@ impl JsValue {
     /// Converts a value to an integral 32-bit signed integer.
     ///
     /// See: <https://tc39.es/ecma262/#sec-toint32>
-    pub fn to_i32(&self, context: &mut Context) -> JsResult<i32> {
+    pub fn to_i32(&self, context: &mut Context) -> RawResult<i32> {
         // This is the fast path, if the value is Integer we can just return it.
         if let Some(number) = self.0.as_integer32() {
             return Ok(number);
@@ -1148,7 +1150,7 @@ impl JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-toint8
-    pub fn to_int8(&self, context: &mut Context) -> JsResult<i8> {
+    pub fn to_int8(&self, context: &mut Context) -> RawResult<i8> {
         // 1. Let number be ? ToNumber(argument).
         let number = self.to_number(context)?;
 
@@ -1164,7 +1166,7 @@ impl JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-touint8
-    pub fn to_uint8(&self, context: &mut Context) -> JsResult<u8> {
+    pub fn to_uint8(&self, context: &mut Context) -> RawResult<u8> {
         // 1. Let number be ? ToNumber(argument).
         let number = self.to_number(context)?;
 
@@ -1179,7 +1181,7 @@ impl JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-touint8clamp
-    pub fn to_uint8_clamp(&self, context: &mut Context) -> JsResult<u8> {
+    pub fn to_uint8_clamp(&self, context: &mut Context) -> RawResult<u8> {
         // 1. Let number be ? ToNumber(argument).
         let number = self.to_number(context)?;
 
@@ -1226,7 +1228,7 @@ impl JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-toint16
-    pub fn to_int16(&self, context: &mut Context) -> JsResult<i16> {
+    pub fn to_int16(&self, context: &mut Context) -> RawResult<i16> {
         // 1. Let number be ? ToNumber(argument).
         let number = self.to_number(context)?;
 
@@ -1242,7 +1244,7 @@ impl JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-touint16
-    pub fn to_uint16(&self, context: &mut Context) -> JsResult<u16> {
+    pub fn to_uint16(&self, context: &mut Context) -> RawResult<u16> {
         // 1. Let number be ? ToNumber(argument).
         let number = self.to_number(context)?;
 
@@ -1257,7 +1259,7 @@ impl JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-tobigint64
-    pub fn to_big_int64(&self, context: &mut Context) -> JsResult<i64> {
+    pub fn to_big_int64(&self, context: &mut Context) -> RawResult<i64> {
         // 1. Let n be ? ToBigInt(argument).
         let n = self.to_bigint(context)?;
 
@@ -1282,7 +1284,7 @@ impl JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-tobiguint64
-    pub fn to_big_uint64(&self, context: &mut Context) -> JsResult<u64> {
+    pub fn to_big_uint64(&self, context: &mut Context) -> RawResult<u64> {
         // 1. Let n be ? ToBigInt(argument).
         let n = self.to_bigint(context)?;
 
@@ -1297,7 +1299,7 @@ impl JsValue {
     /// Converts a value to a non-negative integer if it is a valid integer index value.
     ///
     /// See: <https://tc39.es/ecma262/#sec-toindex>
-    pub fn to_index(&self, context: &mut Context) -> JsResult<u64> {
+    pub fn to_index(&self, context: &mut Context) -> RawResult<u64> {
         // 1. If value is undefined, then
         if self.is_undefined() {
             // a. Return 0.
@@ -1328,7 +1330,7 @@ impl JsValue {
     /// Converts argument to an integer suitable for use as the length of an array-like object.
     ///
     /// See: <https://tc39.es/ecma262/#sec-tolength>
-    pub fn to_length(&self, context: &mut Context) -> JsResult<u64> {
+    pub fn to_length(&self, context: &mut Context) -> RawResult<u64> {
         // 1. Let len be ? ToInteger(argument).
         // 2. If len ≤ +0, return +0.
         // 3. Return min(len, 2^53 - 1).
@@ -1346,7 +1348,7 @@ impl JsValue {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-tointegerorinfinity
-    pub fn to_integer_or_infinity(&self, context: &mut Context) -> JsResult<IntegerOrInfinity> {
+    pub fn to_integer_or_infinity(&self, context: &mut Context) -> RawResult<IntegerOrInfinity> {
         // 1. Let number be ? ToNumber(argument).
         let number = self.to_number(context)?;
 
@@ -1359,7 +1361,7 @@ impl JsValue {
     /// This function is equivalent to the unary `+` operator (`+value`) in JavaScript
     ///
     /// See: <https://tc39.es/ecma262/#sec-tonumber>
-    pub fn to_number(&self, context: &mut Context) -> JsResult<f64> {
+    pub fn to_number(&self, context: &mut Context) -> RawResult<f64> {
         match self.variant() {
             JsVariant::Null => Ok(0.0),
             JsVariant::Undefined => Ok(f64::NAN),
@@ -1382,12 +1384,12 @@ impl JsValue {
 
     /// Converts a value to a 16-bit floating point.
     #[cfg(feature = "float16")]
-    pub fn to_f16(&self, context: &mut Context) -> JsResult<float16::f16> {
+    pub fn to_f16(&self, context: &mut Context) -> RawResult<float16::f16> {
         self.to_number(context).map(float16::f16::from_f64)
     }
 
     /// Converts a value to a 32 bit floating point.
-    pub fn to_f32(&self, context: &mut Context) -> JsResult<f32> {
+    pub fn to_f32(&self, context: &mut Context) -> RawResult<f32> {
         self.to_number(context).map(|n| n as f32)
     }
 
@@ -1396,7 +1398,7 @@ impl JsValue {
     /// This function is equivalent to `Number(value)` in JavaScript
     ///
     /// See: <https://tc39.es/ecma262/#sec-tonumeric>
-    pub fn to_numeric_number(&self, context: &mut Context) -> JsResult<f64> {
+    pub fn to_numeric_number(&self, context: &mut Context) -> RawResult<f64> {
         let primitive = self.to_primitive(context, PreferredType::Number)?;
         if let Some(bigint) = primitive.as_bigint() {
             return Ok(bigint.to_f64());
@@ -1430,7 +1432,7 @@ impl JsValue {
     /// assert!(JsValue::undefined().require_object_coercible().is_err());
     /// ```
     #[inline]
-    pub fn require_object_coercible(&self) -> JsResult<&Self> {
+    pub fn require_object_coercible(&self) -> RawResult<&Self> {
         if self.is_null_or_undefined() {
             Err(JsNativeError::typ()
                 .with_message("cannot convert null or undefined to Object")
@@ -1442,7 +1444,7 @@ impl JsValue {
 
     /// Downcasts `self` to a `JsObject<T>`, returning a
     /// `TypeError` if the cast fails.
-    pub fn require_internal_slot<T: NativeObject>(&self) -> JsResult<JsObject<T>> {
+    pub fn require_internal_slot<T: NativeObject>(&self) -> RawResult<RawObject<T>> {
         let Some(obj) = self.as_object() else {
             return Err(js_error!(
                 TypeError: "cannot downcast a value of type `{}` to an object with internal slot `{}`",
@@ -1461,7 +1463,7 @@ impl JsValue {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-topropertydescriptor
     #[inline]
-    pub fn to_property_descriptor(&self, context: &mut Context) -> JsResult<PropertyDescriptor> {
+    pub fn to_property_descriptor(&self, context: &mut Context) -> RawResult<PropertyDescriptor> {
         // 1. If Type(Obj) is not Object, throw a TypeError exception.
         self.as_object()
             .ok_or_else(|| {
@@ -1543,7 +1545,7 @@ impl JsValue {
     #[must_use]
     pub fn map<T, F>(&self, f: F) -> Option<T>
     where
-        F: FnOnce(&JsValue) -> T,
+        F: FnOnce(&RawValue) -> T,
     {
         if self.is_undefined() {
             return None;
@@ -1583,7 +1585,7 @@ impl JsValue {
     #[must_use]
     pub fn map_or<T, F>(&self, default: T, f: F) -> T
     where
-        F: FnOnce(&JsValue) -> T,
+        F: FnOnce(&RawValue) -> T,
     {
         if self.is_undefined() {
             return default;
@@ -1599,18 +1601,18 @@ impl JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-isarray
-    pub(crate) fn is_array(&self) -> JsResult<bool> {
+    pub(crate) fn is_array(&self) -> RawResult<bool> {
         // Note: The spec specifies this function for JsValue.
         // The main part of the function is implemented for JsObject.
 
         // 1. If Type(argument) is not Object, return false.
         self.as_object()
             .as_ref()
-            .map_or(Ok(false), JsObject::is_array_abstract)
+            .map_or(Ok(false), RawObject::is_array_abstract)
     }
 }
 
-impl Default for JsValue {
+impl Default for RawValue {
     fn default() -> Self {
         Self::undefined()
     }
@@ -1715,7 +1717,7 @@ impl From<JsBigInt> for Numeric {
     }
 }
 
-impl From<Numeric> for JsValue {
+impl From<Numeric> for RawValue {
     fn from(value: Numeric) -> Self {
         match value {
             Numeric::Number(number) => Self::new(number),

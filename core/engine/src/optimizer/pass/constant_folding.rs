@@ -1,6 +1,6 @@
 use crate::value::JsVariant;
 use crate::{
-    Context, JsBigInt, JsValue, builtins::Number, bytecompiler::ToJsString, optimizer::PassAction,
+    Context, JsBigInt, RawValue, builtins::Number, bytecompiler::ToJsString, optimizer::PassAction,
     value::Numeric,
 };
 use boa_ast::expression::literal::Literal;
@@ -17,19 +17,19 @@ use boa_ast::{
 };
 use boa_interner::JStrRef;
 
-fn literal_to_js_value(literal: &Literal, context: &mut Context) -> JsValue {
+fn literal_to_js_value(literal: &Literal, context: &mut Context) -> RawValue {
     match literal.kind() {
-        LiteralKind::String(v) => JsValue::new(v.to_js_string(context.interner())),
-        LiteralKind::Num(v) => JsValue::new(*v),
-        LiteralKind::Int(v) => JsValue::new(*v),
-        LiteralKind::BigInt(v) => JsValue::new(JsBigInt::new(v.clone())),
-        LiteralKind::Bool(v) => JsValue::new(*v),
-        LiteralKind::Null => JsValue::null(),
-        LiteralKind::Undefined => JsValue::undefined(),
+        LiteralKind::String(v) => RawValue::new(v.to_js_string(context.interner())),
+        LiteralKind::Num(v) => RawValue::new(*v),
+        LiteralKind::Int(v) => RawValue::new(*v),
+        LiteralKind::BigInt(v) => RawValue::new(JsBigInt::new(v.clone())),
+        LiteralKind::Bool(v) => RawValue::new(*v),
+        LiteralKind::Null => RawValue::null(),
+        LiteralKind::Undefined => RawValue::undefined(),
     }
 }
 
-fn js_value_to_literal_kind(value: &JsValue, context: &mut Context) -> LiteralKind {
+fn js_value_to_literal_kind(value: &RawValue, context: &mut Context) -> LiteralKind {
     match value.variant() {
         JsVariant::Null => LiteralKind::Null,
         JsVariant::Undefined => LiteralKind::Undefined,
@@ -74,10 +74,10 @@ impl ConstantFolding {
             (literal, UnaryOp::Minus) => literal_to_js_value(literal, context).neg(context),
             (literal, UnaryOp::Plus) => literal_to_js_value(literal, context)
                 .to_number(context)
-                .map(JsValue::new),
+                .map(RawValue::new),
             (literal, UnaryOp::Not) => literal_to_js_value(literal, context)
                 .not()
-                .map(JsValue::new),
+                .map(RawValue::new),
             (literal, UnaryOp::Tilde) => Ok(
                 match literal_to_js_value(literal, context)
                     .to_numeric(context)
@@ -87,7 +87,7 @@ impl ConstantFolding {
                     Numeric::BigInt(bigint) => JsBigInt::not(&bigint).into(),
                 },
             ),
-            (literal, UnaryOp::TypeOf) => Ok(JsValue::new(
+            (literal, UnaryOp::TypeOf) => Ok(RawValue::new(
                 literal_to_js_value(literal, context).js_type_of(),
             )),
             (_, UnaryOp::Delete) => {
@@ -241,14 +241,14 @@ impl ConstantFolding {
             },
             BinaryOp::Relational(op) => match op {
                 RelationalOp::In | RelationalOp::InstanceOf => return PassAction::Keep,
-                RelationalOp::Equal => lhs.equals(&rhs, context).map(JsValue::new),
-                RelationalOp::NotEqual => lhs.equals(&rhs, context).map(|x| !x).map(JsValue::new),
-                RelationalOp::StrictEqual => Ok(JsValue::new(lhs.strict_equals(&rhs))),
-                RelationalOp::StrictNotEqual => Ok(JsValue::new(!lhs.strict_equals(&rhs))),
-                RelationalOp::GreaterThan => lhs.gt(&rhs, context).map(JsValue::new),
-                RelationalOp::GreaterThanOrEqual => lhs.ge(&rhs, context).map(JsValue::new),
-                RelationalOp::LessThan => lhs.lt(&rhs, context).map(JsValue::new),
-                RelationalOp::LessThanOrEqual => lhs.le(&rhs, context).map(JsValue::new),
+                RelationalOp::Equal => lhs.equals(&rhs, context).map(RawValue::new),
+                RelationalOp::NotEqual => lhs.equals(&rhs, context).map(|x| !x).map(RawValue::new),
+                RelationalOp::StrictEqual => Ok(RawValue::new(lhs.strict_equals(&rhs))),
+                RelationalOp::StrictNotEqual => Ok(RawValue::new(!lhs.strict_equals(&rhs))),
+                RelationalOp::GreaterThan => lhs.gt(&rhs, context).map(RawValue::new),
+                RelationalOp::GreaterThanOrEqual => lhs.ge(&rhs, context).map(RawValue::new),
+                RelationalOp::LessThan => lhs.lt(&rhs, context).map(RawValue::new),
+                RelationalOp::LessThanOrEqual => lhs.le(&rhs, context).map(RawValue::new),
             },
             BinaryOp::Logical(_) => {
                 unreachable!("We already checked if it's a logical binary expression!")

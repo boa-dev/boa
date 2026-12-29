@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect, RawResult,
     builtins::iterable::{IteratorRecord, create_iter_result_object},
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
@@ -20,7 +20,7 @@ impl IteratorPop {
     pub(crate) fn operation(
         (iterator, next): (RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let iterator_record = context
             .vm
             .frame_mut()
@@ -61,7 +61,7 @@ impl IteratorPush {
     pub(crate) fn operation(
         (iterator, next): (RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let iterator = context
             .vm
             .get_register(iterator.into())
@@ -97,7 +97,7 @@ pub(crate) struct IteratorUpdateResult;
 
 impl IteratorUpdateResult {
     #[inline(always)]
-    pub(crate) fn operation(result: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation(result: RegisterOperand, context: &mut Context) -> RawResult<()> {
         let mut iterator = context
             .vm
             .frame_mut()
@@ -130,7 +130,7 @@ pub(crate) struct IteratorNext;
 
 impl IteratorNext {
     #[inline(always)]
-    pub(crate) fn operation((): (), context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation((): (), context: &mut Context) -> RawResult<()> {
         let mut iterator = context
             .vm
             .frame_mut()
@@ -163,7 +163,7 @@ pub(crate) struct IteratorResult;
 
 impl IteratorResult {
     #[inline(always)]
-    pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> RawResult<()> {
         let last_result = context
             .vm
             .frame()
@@ -194,7 +194,7 @@ pub(crate) struct IteratorValue;
 
 impl IteratorValue {
     #[inline(always)]
-    pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> RawResult<()> {
         let mut iterator = context
             .vm
             .frame_mut()

@@ -1,7 +1,7 @@
 use boa_ast::scope::{BindingLocator, BindingLocatorScope};
 
 use crate::{
-    Context, JsError, JsExpect, JsNativeError, JsResult,
+    Context, JsExpect, JsNativeError, RawError, RawResult,
     environments::Environment,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
@@ -15,7 +15,7 @@ pub(crate) struct ThrowMutateImmutable;
 
 impl ThrowMutateImmutable {
     #[inline(always)]
-    pub(crate) fn operation(index: IndexOperand, context: &mut Context) -> JsError {
+    pub(crate) fn operation(index: IndexOperand, context: &mut Context) -> RawError {
         let name = context
             .vm
             .frame()
@@ -49,7 +49,7 @@ impl SetName {
     pub(crate) fn operation(
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let value = context.vm.get_register(value.into()).clone();
         let code_block = context.vm.frame().code_block();
         let mut binding_locator = code_block.bindings[usize::from(index)].clone();
@@ -80,7 +80,7 @@ pub(crate) struct SetNameByLocator;
 
 impl SetNameByLocator {
     #[inline(always)]
-    pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> RawResult<()> {
         let frame = context.vm.frame_mut();
         let strict = frame.code_block.strict();
         let mut binding_locator = frame
@@ -108,7 +108,7 @@ impl Operation for SetNameByLocator {
 }
 
 /// Checks that the binding pointed by `locator` exists and is initialized.
-fn verify_initialized(locator: &BindingLocator, context: &mut Context) -> JsResult<()> {
+fn verify_initialized(locator: &BindingLocator, context: &mut Context) -> RawResult<()> {
     if !context.is_initialized_binding(locator)? {
         let key = locator.name();
         let strict = context.vm.frame().code_block.strict();

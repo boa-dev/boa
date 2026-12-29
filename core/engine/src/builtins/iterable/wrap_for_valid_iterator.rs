@@ -9,12 +9,12 @@
 //! [spec]: https://tc39.es/ecma262/#sec-wrapforvaliditeratorprototype-object
 
 use crate::{
-    Context, JsData, JsResult, JsValue,
+    Context, JsData, RawResult, RawValue,
     builtins::{BuiltInBuilder, IntrinsicObject, iterable::create_iter_result_object},
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     js_string,
-    object::JsObject,
+    object::RawObject,
     realm::Realm,
 };
 use boa_gc::{Finalize, Trace};
@@ -42,7 +42,7 @@ impl IntrinsicObject for WrapForValidIterator {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics
             .objects()
             .iterator_prototypes()
@@ -58,10 +58,10 @@ impl WrapForValidIterator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%25wrapforvaliditeratorprototype%25.next
     pub(crate) fn next(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be this value.
         // 2. Perform ? RequireInternalSlot(O, [[Iterated]]).
         let object = this.as_object().ok_or_else(|| {
@@ -89,10 +89,10 @@ impl WrapForValidIterator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%25wrapforvaliditeratorprototype%25.return
     pub(crate) fn r#return(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be this value.
         // 2. Perform ? RequireInternalSlot(O, [[Iterated]]).
         let object = this.as_object().ok_or_else(|| {
@@ -117,7 +117,7 @@ impl WrapForValidIterator {
             None => {
                 // a. Return CreateIterResultObject(undefined, true).
                 Ok(create_iter_result_object(
-                    JsValue::undefined(),
+                    RawValue::undefined(),
                     true,
                     context,
                 ))

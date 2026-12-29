@@ -6,7 +6,7 @@
 //! [spec]: https://tc39.es/ecma262/#sec-asyncgenerator-objects
 
 use crate::{
-    Context, JsArgs, JsData, JsError, JsExpect, JsResult, JsString,
+    Context, JsArgs, JsData, JsExpect, JsString, RawError, RawResult,
     builtins::{
         Promise,
         generator::GeneratorContext,
@@ -17,12 +17,12 @@ use crate::{
     error::JsNativeError,
     js_string,
     native_function::NativeFunction,
-    object::{CONSTRUCTOR, FunctionObjectBuilder, JsObject},
+    object::{CONSTRUCTOR, FunctionObjectBuilder, RawObject},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::RawValue,
     vm::{CompletionRecord, GeneratorResumeKind},
 };
 use boa_gc::{Finalize, Trace};
@@ -99,7 +99,7 @@ impl IntrinsicObject for AsyncGenerator {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().async_generator()
     }
 }
@@ -114,10 +114,10 @@ impl AsyncGenerator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-asyncgenerator-prototype-next
     pub(crate) fn next(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let generator be the this value.
         let generator = this;
 
@@ -130,13 +130,13 @@ impl AsyncGenerator {
 
         // 3. Let result be Completion(AsyncGeneratorValidate(generator, empty)).
         // 4. IfAbruptRejectPromise(result, promiseCapability).
-        let result: JsResult<_> = generator.as_object().ok_or_else(|| {
+        let result: RawResult<_> = generator.as_object().ok_or_else(|| {
             JsNativeError::typ()
                 .with_message("generator resumed on non generator object")
                 .into()
         });
         let generator = if_abrupt_reject_promise!(result, promise_capability, context);
-        let result: JsResult<_> = generator.require_internal_slot::<Self>();
+        let result: RawResult<_> = generator.require_internal_slot::<Self>();
         let generator = if_abrupt_reject_promise!(result, promise_capability, context);
 
         Self::inner_next(
@@ -145,26 +145,26 @@ impl AsyncGenerator {
             args.get_or_undefined(0).clone(),
             context,
         )
-        .map(JsValue::from)
+        .map(RawValue::from)
     }
 
     pub(crate) fn inner_next(
-        generator: &JsObject<AsyncGenerator>,
+        generator: &RawObject<AsyncGenerator>,
         cap: PromiseCapability,
-        value: JsValue,
+        value: RawValue,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 5. Let state be generator.[[AsyncGeneratorState]].
         let state = generator.borrow().data().state;
 
         // 6. If state is completed, then
         if state == AsyncGeneratorState::Completed {
             // a. Let iteratorResult be CreateIterResultObject(undefined, true).
-            let iterator_result = create_iter_result_object(JsValue::undefined(), true, context);
+            let iterator_result = create_iter_result_object(RawValue::undefined(), true, context);
 
             // b. Perform ! Call(promiseCapability.[[Resolve]], undefined, « iteratorResult »).
             cap.resolve()
-                .call(&JsValue::undefined(), &[iterator_result], context)?;
+                .call(&RawValue::undefined(), &[iterator_result], context)?;
 
             // c. Return promiseCapability.[[Promise]].
             return Ok(cap.promise);
@@ -195,10 +195,10 @@ impl AsyncGenerator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-asyncgenerator-prototype-return
     pub(crate) fn r#return(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let generator be the this value.
         let generator = this;
 
@@ -211,13 +211,13 @@ impl AsyncGenerator {
 
         // 3. Let result be Completion(AsyncGeneratorValidate(generator, empty)).
         // 4. IfAbruptRejectPromise(result, promiseCapability).
-        let result: JsResult<_> = generator.as_object().ok_or_else(|| {
+        let result: RawResult<_> = generator.as_object().ok_or_else(|| {
             JsNativeError::typ()
                 .with_message("generator resumed on non generator object")
                 .into()
         });
         let generator_object = if_abrupt_reject_promise!(result, promise_capability, context);
-        let result: JsResult<_> = generator_object.require_internal_slot::<Self>();
+        let result: RawResult<_> = generator_object.require_internal_slot::<Self>();
         let generator = if_abrupt_reject_promise!(result, promise_capability, context);
 
         Self::inner_return(
@@ -226,15 +226,15 @@ impl AsyncGenerator {
             args.get_or_undefined(0).clone(),
             context,
         )
-        .map(JsValue::from)
+        .map(RawValue::from)
     }
 
     pub(crate) fn inner_return(
-        generator: &JsObject<AsyncGenerator>,
+        generator: &RawObject<AsyncGenerator>,
         cap: PromiseCapability,
-        return_value: JsValue,
+        return_value: RawValue,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 5. Let completion be Completion Record { [[Type]]: return, [[Value]]: value, [[Target]]: empty }.
         let completion = CompletionRecord::Return(return_value.clone());
 
@@ -271,10 +271,10 @@ impl AsyncGenerator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-asyncgenerator-prototype-throw
     pub(crate) fn throw(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let generator be the this value.
         let generator = this;
 
@@ -287,13 +287,13 @@ impl AsyncGenerator {
 
         // 3. Let result be Completion(AsyncGeneratorValidate(generator, empty)).
         // 4. IfAbruptRejectPromise(result, promiseCapability).
-        let result: JsResult<_> = generator.as_object().ok_or_else(|| {
+        let result: RawResult<_> = generator.as_object().ok_or_else(|| {
             JsNativeError::typ()
                 .with_message("generator resumed on non generator object")
                 .into()
         });
         let generator_object = if_abrupt_reject_promise!(result, promise_capability, context);
-        let result: JsResult<_> = generator_object.require_internal_slot::<Self>();
+        let result: RawResult<_> = generator_object.require_internal_slot::<Self>();
         let generator = if_abrupt_reject_promise!(result, promise_capability, context);
         Self::inner_throw(
             &generator,
@@ -301,15 +301,15 @@ impl AsyncGenerator {
             args.get_or_undefined(0).clone(),
             context,
         )
-        .map(JsValue::from)
+        .map(RawValue::from)
     }
 
     pub(crate) fn inner_throw(
-        generator: &JsObject<AsyncGenerator>,
+        generator: &RawObject<AsyncGenerator>,
         cap: PromiseCapability,
-        error_value: JsValue,
+        error_value: RawValue,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         let mut r#gen = generator.borrow_mut();
 
         // 5. Let state be generator.[[AsyncGeneratorState]].
@@ -331,7 +331,7 @@ impl AsyncGenerator {
         if state == AsyncGeneratorState::Completed {
             // a. Perform ! Call(promiseCapability.[[Reject]], undefined, « exception »).
             cap.reject().call(
-                &JsValue::undefined(),
+                &RawValue::undefined(),
                 slice::from_ref(&error_value),
                 context,
             )?;
@@ -341,7 +341,7 @@ impl AsyncGenerator {
         }
 
         // 8. Let completion be ThrowCompletion(exception).
-        let completion = CompletionRecord::Throw(JsError::from_opaque(error_value));
+        let completion = CompletionRecord::Throw(RawError::from_opaque(error_value));
 
         // 9. Perform AsyncGeneratorEnqueue(generator, completion, promiseCapability).
         Self::enqueue(generator, completion.clone(), cap.clone());
@@ -366,7 +366,7 @@ impl AsyncGenerator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-asyncgeneratorenqueue
     pub(crate) fn enqueue(
-        generator: &JsObject<AsyncGenerator>,
+        generator: &RawObject<AsyncGenerator>,
         completion: CompletionRecord,
         promise_capability: PromiseCapability,
     ) {
@@ -392,12 +392,12 @@ impl AsyncGenerator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-asyncgeneratorcompletestep
     pub(crate) fn complete_step(
-        generator: &JsObject<AsyncGenerator>,
-        completion: JsResult<JsValue>,
+        generator: &RawObject<AsyncGenerator>,
+        completion: RawResult<RawValue>,
         done: bool,
         realm: Option<Realm>,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. Assert: generator.[[AsyncGeneratorQueue]] is not empty.
         // 2. Let next be the first element of generator.[[AsyncGeneratorQueue]].
         // 3. Remove the first element from generator.[[AsyncGeneratorQueue]].
@@ -417,7 +417,7 @@ impl AsyncGenerator {
             Err(e) => {
                 // a. Perform ! Call(promiseCapability.[[Reject]], undefined, « value »).
                 promise_capability.reject().call(
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     &[e.into_opaque(context)?],
                     context,
                 )?;
@@ -447,7 +447,7 @@ impl AsyncGenerator {
 
                 // d. Perform ! Call(promiseCapability.[[Resolve]], undefined, « iteratorResult »).
                 promise_capability.resolve().call(
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     &[iterator_result],
                     context,
                 )?;
@@ -468,10 +468,10 @@ impl AsyncGenerator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-asyncgeneratorresume
     pub(crate) fn resume(
-        generator: &JsObject<AsyncGenerator>,
+        generator: &RawObject<AsyncGenerator>,
         completion: CompletionRecord,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. Assert: generator.[[AsyncGeneratorState]] is either suspended-start or suspended-yield.
         assert!(matches!(
             generator.borrow().data().state,
@@ -523,10 +523,10 @@ impl AsyncGenerator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-asyncgeneratorawaitreturn
     pub(crate) fn await_return(
-        generator: &JsObject<AsyncGenerator>,
-        value: JsValue,
+        generator: &RawObject<AsyncGenerator>,
+        value: RawValue,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. Assert: generator.[[AsyncGeneratorState]] is draining-queue.
         assert_eq!(
             generator.borrow().data().state,
@@ -586,7 +586,7 @@ impl AsyncGenerator {
                     Self::drain_queue(generator, context)?;
 
                     // e. Return undefined.
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 generator.clone(),
             ),
@@ -608,7 +608,7 @@ impl AsyncGenerator {
                     );
 
                     // b. Let result be ThrowCompletion(reason).
-                    let result = Err(JsError::from_opaque(args.get_or_undefined(0).clone()));
+                    let result = Err(RawError::from_opaque(args.get_or_undefined(0).clone()));
 
                     // c. Perform AsyncGeneratorCompleteStep(generator, result, true).
                     Self::complete_step(generator, result, true, None, context)?;
@@ -617,7 +617,7 @@ impl AsyncGenerator {
                     Self::drain_queue(generator, context)?;
 
                     // e. Return undefined.
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 generator.clone(),
             ),
@@ -650,9 +650,9 @@ impl AsyncGenerator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-asyncgeneratordrainqueue
     pub(crate) fn drain_queue(
-        generator: &JsObject<AsyncGenerator>,
+        generator: &RawObject<AsyncGenerator>,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. Assert: generator.[[AsyncGeneratorState]] is draining-queue.
         assert_eq!(
             generator.borrow().data().state,
@@ -696,7 +696,7 @@ impl AsyncGenerator {
                 completion => {
                     // i. If completion is a normal completion, then
                     //     1. Set completion to NormalCompletion(undefined).
-                    let completion = completion.consume().map(|_| JsValue::undefined());
+                    let completion = completion.consume().map(|_| RawValue::undefined());
 
                     // ii. Perform AsyncGeneratorCompleteStep(generator, completion, true).
                     Self::complete_step(generator, completion, true, None, context)?;

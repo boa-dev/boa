@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect, RawResult,
     builtins::function::{OrdinaryFunction, set_function_name},
     object::internal_methods::InternalMethodPropertyContext,
     property::PropertyDescriptor,
@@ -18,7 +18,7 @@ impl DefineClassStaticMethodByName {
     pub(crate) fn operation(
         (function, class, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let function = context.vm.get_register(function.into()).clone();
         let class = context.vm.get_register(class.into()).clone();
         let class = class.as_object().js_expect("class must be object")?;
@@ -66,7 +66,7 @@ impl DefineClassMethodByName {
     pub(crate) fn operation(
         (function, class_proto, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let function = context.vm.get_register(function.into()).clone();
         let class_proto = context.vm.get_register(class_proto.into()).clone();
         let class_proto = class_proto.as_object().js_expect("class must be object")?;
@@ -114,7 +114,7 @@ impl DefineClassStaticMethodByValue {
     pub(crate) fn operation(
         (function, key, class): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let function = context.vm.get_register(function.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
         let class = context.vm.get_register(class.into()).clone();
@@ -163,7 +163,7 @@ impl DefineClassMethodByValue {
     pub(crate) fn operation(
         (function, key, class_proto): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let function = context.vm.get_register(function.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
         let class_proto = context.vm.get_register(class_proto.into()).clone();

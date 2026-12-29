@@ -12,7 +12,7 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsStr, JsString, JsValue, SpannedSourceText,
+    Context, JsArgs, JsExpect, JsStr, JsString, RawResult, RawValue, SpannedSourceText,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject, OrdinaryObject,
     },
@@ -23,7 +23,7 @@ use crate::{
     js_error, js_string,
     native_function::NativeFunctionObject,
     object::{
-        JsData, JsFunction, JsObject, PrivateElement, PrivateName,
+        JsData, JsFunction, PrivateElement, PrivateName, RawObject,
         internal_methods::{
             CallValue, InternalMethodCallContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
             get_prototype_from_constructor,
@@ -172,7 +172,7 @@ pub struct OrdinaryFunction {
     pub(crate) environments: EnvironmentStack,
 
     /// The `[[HomeObject]]` internal slot.
-    pub(crate) home_object: Option<JsObject>,
+    pub(crate) home_object: Option<RawObject>,
 
     /// The `[[ScriptOrModule]]` internal slot.
     pub(crate) script_or_module: Option<ActiveRunnable>,
@@ -255,12 +255,12 @@ impl OrdinaryFunction {
     }
 
     /// Returns a reference to the function `[[HomeObject]]` slot if present.
-    pub(crate) const fn get_home_object(&self) -> Option<&JsObject> {
+    pub(crate) const fn get_home_object(&self) -> Option<&RawObject> {
         self.home_object.as_ref()
     }
 
     ///  Sets the `[[HomeObject]]` slot if present.
-    pub(crate) fn set_home_object(&mut self, object: JsObject) {
+    pub(crate) fn set_home_object(&mut self, object: RawObject) {
         self.home_object = Some(object);
     }
 
@@ -350,7 +350,7 @@ impl IntrinsicObject for BuiltInFunctionObject {
         prototype.set_prototype(Some(realm.intrinsics().constructors().object().prototype()));
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -379,10 +379,10 @@ impl BuiltInConstructor for BuiltInFunctionObject {
     /// [spec]: https://tc39.es/ecma262/#sec-function-p1-p2-pn-body
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/Function
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let active_function = context
             .active_function_object()
             .unwrap_or_else(|| context.intrinsics().constructors().function().constructor());
@@ -399,13 +399,13 @@ impl BuiltInFunctionObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createdynamicfunction
     pub(crate) fn create_dynamic_function(
-        constructor: JsObject,
-        new_target: &JsValue,
-        args: &[JsValue],
+        constructor: RawObject,
+        new_target: &RawValue,
+        args: &[RawValue],
         r#async: bool,
         generator: bool,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 1. If newTarget is undefined, set newTarget to constructor.
         let new_target = if new_target.is_undefined() {
             constructor.into()
@@ -701,7 +701,7 @@ impl BuiltInFunctionObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-function.prototype.apply
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/apply
-    fn apply(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn apply(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let func be the this value.
         // 2. If IsCallable(func) is false, throw a TypeError exception.
         let func = this.as_callable().ok_or_else(|| {
@@ -741,7 +741,7 @@ impl BuiltInFunctionObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-function.prototype.bind
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_objects/Function/bind
-    fn bind(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn bind(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let Target be the this value.
         // 2. If IsCallable(Target) is false, throw a TypeError exception.
         let target = this.as_callable().ok_or_else(|| {
@@ -757,7 +757,7 @@ impl BuiltInFunctionObject {
         let f = BoundFunction::create(target.clone(), this_arg, bound_args, context)?;
 
         // 4. Let L be 0.
-        let mut l = JsValue::new(0);
+        let mut l = RawValue::new(0);
 
         // 5. Let targetHasLength be ? HasOwnProperty(Target, "length").
         // 6. If targetHasLength is true, then
@@ -821,7 +821,7 @@ impl BuiltInFunctionObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-function.prototype.call
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/call
-    fn call(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn call(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let func be the this value.
         // 2. If IsCallable(func) is false, throw a TypeError exception.
         let func = this.as_callable().ok_or_else(|| {
@@ -845,7 +845,7 @@ impl BuiltInFunctionObject {
     /// [spec]: https://tc39.es/ecma262/#sec-function.prototype.tostring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/toString
     #[allow(clippy::wrong_self_convention)]
-    fn to_string(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_string(this: &RawValue, _: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let func be the this value.
         let func = this;
 
@@ -906,15 +906,19 @@ impl BuiltInFunctionObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-function.prototype-@@hasinstance
-    fn has_instance(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn has_instance(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let F be the this value.
         // 2. Return ? OrdinaryHasInstance(F, V).
-        Ok(JsValue::ordinary_has_instance(this, args.get_or_undefined(0), context)?.into())
+        Ok(RawValue::ordinary_has_instance(this, args.get_or_undefined(0), context)?.into())
     }
 
     #[allow(clippy::unnecessary_wraps)]
-    fn prototype(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-        Ok(JsValue::undefined())
+    fn prototype(_: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
+        Ok(RawValue::undefined())
     }
 }
 
@@ -925,11 +929,11 @@ impl BuiltInFunctionObject {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-setfunctionname
 pub(crate) fn set_function_name(
-    function: &JsObject,
+    function: &RawObject,
     name: &PropertyKey,
     prefix: Option<JsStr<'_>>,
     context: &mut Context,
-) -> JsResult<()> {
+) -> RawResult<()> {
     // 1. Assert: F is an extensible object that does not have a "name" own property.
     // 2. If Type(name) is Symbol, then
     let mut name = match name {
@@ -987,14 +991,14 @@ pub(crate) fn set_function_name(
 // <https://tc39.es/ecma262/#sec-prepareforordinarycall>
 // <https://tc39.es/ecma262/#sec-ecmascript-function-objects-call-thisargument-argumentslist>
 pub(crate) fn function_call(
-    function_object: &JsObject,
+    function_object: &RawObject,
     argument_count: usize,
     #[allow(
         unused_variables,
         reason = "Only used if native-backtrace feature is enabled"
     )]
     context: &mut InternalMethodCallContext<'_>,
-) -> JsResult<CallValue> {
+) -> RawResult<CallValue> {
     context.check_runtime_limits()?;
 
     let function = function_object
@@ -1035,7 +1039,7 @@ pub(crate) fn function_call(
     }
 
     context.vm.push_frame(frame);
-    context.vm.set_return_value(JsValue::undefined());
+    context.vm.set_return_value(RawValue::undefined());
 
     let context = context.context();
 
@@ -1049,14 +1053,14 @@ pub(crate) fn function_call(
             ThisBindingStatus::Initialized(this)
         } else if this.is_null_or_undefined() {
             context.vm.frame_mut().flags |= CallFrameFlags::THIS_VALUE_CACHED;
-            let this: JsValue = context.realm().global_this().clone().into();
+            let this: RawValue = context.realm().global_this().clone().into();
             context.vm.stack.set_this(
                 context.vm.frames.last().js_expect("frame must exist")?,
                 this.clone(),
             );
             ThisBindingStatus::Initialized(this)
         } else {
-            let this: JsValue = this
+            let this: RawValue = this
                 .to_object(context)
                 .js_expect("conversion cannot fail")?
                 .into();
@@ -1108,10 +1112,10 @@ pub(crate) fn function_call(
 /// Panics if the object is currently mutably borrowed.
 // <https://tc39.es/ecma262/#sec-ecmascript-function-objects-construct-argumentslist-newtarget>
 fn function_construct(
-    this_function_object: &JsObject,
+    this_function_object: &RawObject,
     argument_count: usize,
     context: &mut InternalMethodCallContext<'_>,
-) -> JsResult<CallValue> {
+) -> RawResult<CallValue> {
     context.check_runtime_limits()?;
 
     let function = this_function_object
@@ -1142,7 +1146,7 @@ fn function_construct(
         // see <https://tc39.es/ecma262/#sec-getprototypefromconstructor>
         let prototype =
             get_prototype_from_constructor(&new_target, StandardConstructors::object, context)?;
-        let this = JsObject::from_proto_and_data_with_shared_shape(
+        let this = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             OrdinaryObject,
@@ -1175,7 +1179,7 @@ fn function_construct(
     }
 
     context.vm.push_frame(frame);
-    context.vm.set_return_value(JsValue::undefined());
+    context.vm.set_return_value(RawValue::undefined());
 
     let mut last_env = 0;
 
@@ -1220,7 +1224,7 @@ fn function_construct(
     let context = context.context();
     context.vm.stack.set_this(
         context.vm.frames.last().js_expect("frame must exist")?,
-        this.map_or_default(JsValue::new),
+        this.map_or_default(RawValue::new),
     );
 
     Ok(CallValue::Ready)

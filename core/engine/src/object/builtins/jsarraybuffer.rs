@@ -1,10 +1,10 @@
 //! A Rust API wrapper for Boa's `ArrayBuffer` Builtin ECMAScript Object
 use crate::{
-    Context, JsResult, JsValue,
+    Context, RawResult, RawValue,
     builtins::array_buffer::ArrayBuffer,
     context::intrinsics::StandardConstructors,
     error::JsNativeError,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     value::TryFromJs,
 };
 use boa_gc::{Finalize, GcRef, GcRefMut, Trace};
@@ -17,19 +17,19 @@ pub use crate::builtins::array_buffer::AlignedVec;
 #[derive(Debug, Clone, Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
 pub struct JsArrayBuffer {
-    inner: JsObject<ArrayBuffer>,
+    inner: RawObject<ArrayBuffer>,
 }
 
-impl From<JsArrayBuffer> for JsObject<ArrayBuffer> {
+impl From<JsArrayBuffer> for RawObject<ArrayBuffer> {
     #[inline]
     fn from(value: JsArrayBuffer) -> Self {
         value.inner
     }
 }
 
-impl From<JsObject<ArrayBuffer>> for JsArrayBuffer {
+impl From<RawObject<ArrayBuffer>> for JsArrayBuffer {
     #[inline]
-    fn from(value: JsObject<ArrayBuffer>) -> Self {
+    fn from(value: RawObject<ArrayBuffer>) -> Self {
         Self { inner: value }
     }
 }
@@ -58,7 +58,7 @@ impl JsArrayBuffer {
     /// # }
     /// ```
     #[inline]
-    pub fn new(byte_length: usize, context: &mut Context) -> JsResult<Self> {
+    pub fn new(byte_length: usize, context: &mut Context) -> RawResult<Self> {
         let inner = ArrayBuffer::allocate(
             &context
                 .intrinsics()
@@ -100,7 +100,7 @@ impl JsArrayBuffer {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn from_byte_block(byte_block: AlignedVec<u8>, context: &mut Context) -> JsResult<Self> {
+    pub fn from_byte_block(byte_block: AlignedVec<u8>, context: &mut Context) -> RawResult<Self> {
         let constructor = context
             .intrinsics()
             .constructors()
@@ -123,10 +123,10 @@ impl JsArrayBuffer {
 
         // 3. Set obj.[[ArrayBufferData]] to block.
         // 4. Set obj.[[ArrayBufferByteLength]] to byteLength.
-        let obj = JsObject::new(
+        let obj = RawObject::new(
             context.root_shape(),
             prototype,
-            ArrayBuffer::from_data(block, JsValue::undefined()),
+            ArrayBuffer::from_data(block, RawValue::undefined()),
         );
 
         Ok(Self { inner: obj })
@@ -147,7 +147,7 @@ impl JsArrayBuffer {
     ///
     /// This does not clone the fields of the array buffer, it only does a shallow clone of the object.
     #[inline]
-    pub fn from_object(object: JsObject) -> JsResult<Self> {
+    pub fn from_object(object: RawObject) -> RawResult<Self> {
         Ok(Self {
             inner: object.require_internal_slot::<ArrayBuffer>()?,
         })
@@ -211,7 +211,7 @@ impl JsArrayBuffer {
     /// # }
     /// ```
     #[inline]
-    pub fn detach(&self, detach_key: &JsValue) -> JsResult<AlignedVec<u8>> {
+    pub fn detach(&self, detach_key: &RawValue) -> RawResult<AlignedVec<u8>> {
         self.inner
             .borrow_mut()
             .data_mut()
@@ -315,14 +315,14 @@ impl JsArrayBuffer {
     }
 }
 
-impl From<JsArrayBuffer> for JsObject {
+impl From<JsArrayBuffer> for RawObject {
     #[inline]
     fn from(o: JsArrayBuffer) -> Self {
         o.inner.upcast()
     }
 }
 
-impl From<JsArrayBuffer> for JsValue {
+impl From<JsArrayBuffer> for RawValue {
     #[inline]
     fn from(o: JsArrayBuffer) -> Self {
         o.inner.upcast().into()
@@ -330,7 +330,7 @@ impl From<JsArrayBuffer> for JsValue {
 }
 
 impl Deref for JsArrayBuffer {
-    type Target = JsObject<ArrayBuffer>;
+    type Target = RawObject<ArrayBuffer>;
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -339,7 +339,7 @@ impl Deref for JsArrayBuffer {
 }
 
 impl TryFromJs for JsArrayBuffer {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             Self::from_object(o.clone())
         } else {
@@ -353,7 +353,7 @@ impl TryFromJs for JsArrayBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Context, JsValue};
+    use crate::{Context, RawValue};
 
     #[test]
     fn array_buffer_to_vec_roundtrip_and_detach() {
@@ -364,7 +364,7 @@ mod tests {
 
         assert_eq!(buffer.to_vec(), Some(vec![1u8, 2, 3, 4, 5]));
 
-        buffer.detach(&JsValue::undefined()).unwrap();
+        buffer.detach(&RawValue::undefined()).unwrap();
         assert_eq!(buffer.to_vec(), None);
     }
 

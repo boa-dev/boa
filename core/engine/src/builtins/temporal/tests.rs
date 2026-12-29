@@ -1,6 +1,6 @@
 use boa_macros::js_str;
 
-use crate::{JsValue, TestAction, run_test_actions};
+use crate::{RawValue, TestAction, run_test_actions};
 
 // Temporal Object tests.
 
@@ -30,7 +30,7 @@ fn now_object() {
             "Object.getPrototypeOf(Temporal.Now) === Object.prototype",
             true,
         ),
-        TestAction::assert_eq("Temporal.Now.prototype", JsValue::undefined()),
+        TestAction::assert_eq("Temporal.Now.prototype", RawValue::undefined()),
     ]);
 }
 

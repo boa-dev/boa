@@ -10,18 +10,18 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Generator
 
 use crate::{
-    Context, JsArgs, JsData, JsError, JsExpect, JsResult, JsString,
+    Context, JsArgs, JsData, JsExpect, JsString, RawError, RawResult,
     builtins::iterable::create_iter_result_object,
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     error::PanicError,
     js_string,
-    object::{CONSTRUCTOR, JsObject},
+    object::{CONSTRUCTOR, RawObject},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::RawValue,
     vm::{CallFrame, CallFrameFlags, CompletionRecord, GeneratorResumeKind, Stack},
 };
 use boa_gc::{Finalize, Trace, custom_trace};
@@ -66,7 +66,7 @@ pub(crate) struct GeneratorContext {
 
 impl GeneratorContext {
     /// Creates a new `GeneratorContext` from the current `Context` state.
-    pub(crate) fn from_current(context: &mut Context, async_generator: Option<JsObject>) -> Self {
+    pub(crate) fn from_current(context: &mut Context, async_generator: Option<RawObject>) -> Self {
         let mut frame = context.vm.frame().clone();
         frame.environments = context.vm.frame().environments.clone();
         frame.realm = context.realm().clone();
@@ -98,7 +98,7 @@ impl GeneratorContext {
     /// Resumes execution with `GeneratorContext` as the current execution context.
     pub(crate) fn resume(
         &mut self,
-        value: Option<JsValue>,
+        value: Option<RawValue>,
         resume_kind: GeneratorResumeKind,
         context: &mut Context,
     ) -> CompletionRecord {
@@ -128,7 +128,7 @@ impl GeneratorContext {
     }
 
     /// Returns the async generator object, if the function that this [`GeneratorContext`] is from an async generator, [`None`] otherwise.
-    pub(crate) fn async_generator_object(&self) -> JsResult<Option<JsObject>> {
+    pub(crate) fn async_generator_object(&self) -> RawResult<Option<RawObject>> {
         let Some(frame) = self.call_frame.as_ref() else {
             return Ok(None);
         };
@@ -191,7 +191,7 @@ impl IntrinsicObject for Generator {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().generator()
     }
 }
@@ -211,10 +211,10 @@ impl Generator {
     /// [spec]: https://tc39.es/ecma262/#sec-generator.prototype.next
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Generator/next
     pub(crate) fn next(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Return ? GeneratorResume(this value, value, empty).
         Self::generator_resume(this, args.get_or_undefined(0).clone(), context)
     }
@@ -230,10 +230,10 @@ impl Generator {
     /// [spec]: https://tc39.es/ecma262/#sec-generator.prototype.return
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Generator/return
     pub(crate) fn r#return(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let g be the this value.
         // 2. Let C be Completion { [[Type]]: return, [[Value]]: value, [[Target]]: empty }.
         // 3. Return ? GeneratorResumeAbrupt(g, C, empty).
@@ -252,16 +252,16 @@ impl Generator {
     /// [spec]: https://tc39.es/ecma262/#sec-generator.prototype.throw
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Generator/throw
     pub(crate) fn throw(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let g be the this value.
         // 2. Let C be ThrowCompletion(exception).
         // 3. Return ? GeneratorResumeAbrupt(g, C, empty).
         Self::generator_resume_abrupt(
             this,
-            Err(JsError::from_opaque(args.get_or_undefined(0).clone())),
+            Err(RawError::from_opaque(args.get_or_undefined(0).clone())),
             context,
         )
     }
@@ -273,10 +273,10 @@ impl Generator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-generatorresume
     pub(crate) fn generator_resume(
-        r#gen: &JsValue,
-        value: JsValue,
+        r#gen: &RawValue,
+        value: RawValue,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let state be ? GeneratorValidate(generator, generatorBrand).
         let Some(generator_obj) = r#gen.as_object() else {
             return Err(JsNativeError::typ()
@@ -302,7 +302,7 @@ impl Generator {
                 GeneratorState::Completed => {
                     r#gen.state = GeneratorState::Completed;
                     return Ok(create_iter_result_object(
-                        JsValue::undefined(),
+                        RawValue::undefined(),
                         true,
                         context,
                     ));
@@ -353,10 +353,10 @@ impl Generator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-generatorresumeabrupt
     pub(crate) fn generator_resume_abrupt(
-        r#gen: &JsValue,
-        abrupt_completion: JsResult<JsValue>,
+        r#gen: &RawValue,
+        abrupt_completion: RawResult<RawValue>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let state be ? GeneratorValidate(generator, generatorBrand).
         let Some(generator_obj) = r#gen.as_object() else {
             return Err(JsNativeError::typ()

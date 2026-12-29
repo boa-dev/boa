@@ -13,7 +13,7 @@ use crate::object::internal_methods::{
 };
 use crate::object::{JsData, JsPrototype};
 use crate::property::{CompletePropertyDescriptor, PropertyDescriptor, PropertyKey};
-use crate::{Context, JsExpect, JsResult, JsString, JsValue, js_string, object::JsObject};
+use crate::{Context, JsExpect, JsString, RawResult, RawValue, js_string, object::RawObject};
 use crate::{JsNativeError, Module};
 
 use super::{BindingName, ResolvedBinding};
@@ -73,7 +73,7 @@ impl ModuleNamespace {
     /// Abstract operation [`ModuleNamespaceCreate ( module, exports )`][spec].
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-modulenamespacecreate
-    pub(crate) fn create(module: Module, names: Vec<JsString>, context: &mut Context) -> JsObject {
+    pub(crate) fn create(module: Module, names: Vec<JsString>, context: &mut Context) -> RawObject {
         // 1. Assert: module.[[Namespace]] is empty.
         // ignored since this is ensured by `Module::namespace`.
 
@@ -137,9 +137,9 @@ impl ModuleNamespace {
 /// [spec]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-getprototypeof
 #[allow(clippy::unnecessary_wraps)]
 fn module_namespace_exotic_get_prototype_of(
-    _: &JsObject,
+    _: &RawObject,
     _: &mut Context,
-) -> JsResult<JsPrototype> {
+) -> RawResult<JsPrototype> {
     // 1. Return null.
     Ok(None)
 }
@@ -149,10 +149,10 @@ fn module_namespace_exotic_get_prototype_of(
 /// [spec]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-setprototypeof-v
 #[allow(clippy::unnecessary_wraps)]
 fn module_namespace_exotic_set_prototype_of(
-    obj: &JsObject,
+    obj: &RawObject,
     val: JsPrototype,
     context: &mut Context,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Return ! SetImmutablePrototype(O, V).
     Ok(
         immutable_prototype_exotic_set_prototype_of(obj, val, context)
@@ -164,7 +164,7 @@ fn module_namespace_exotic_set_prototype_of(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-isextensible
 #[allow(clippy::unnecessary_wraps)]
-fn module_namespace_exotic_is_extensible(_: &JsObject, _: &mut Context) -> JsResult<bool> {
+fn module_namespace_exotic_is_extensible(_: &RawObject, _: &mut Context) -> RawResult<bool> {
     // 1. Return false.
     Ok(false)
 }
@@ -173,7 +173,7 @@ fn module_namespace_exotic_is_extensible(_: &JsObject, _: &mut Context) -> JsRes
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-preventextensions
 #[allow(clippy::unnecessary_wraps)]
-fn module_namespace_exotic_prevent_extensions(_: &JsObject, _: &mut Context) -> JsResult<bool> {
+fn module_namespace_exotic_prevent_extensions(_: &RawObject, _: &mut Context) -> RawResult<bool> {
     Ok(true)
 }
 
@@ -181,10 +181,10 @@ fn module_namespace_exotic_prevent_extensions(_: &JsObject, _: &mut Context) -> 
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-getownproperty-p
 fn module_namespace_exotic_get_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<Option<CompletePropertyDescriptor>> {
+) -> RawResult<Option<CompletePropertyDescriptor>> {
     // 1. If P is a Symbol, return OrdinaryGetOwnProperty(O, P).
     let key = match key {
         PropertyKey::Symbol(_) => return ordinary_get_own_property(obj, key, context),
@@ -221,11 +221,11 @@ fn module_namespace_exotic_get_own_property(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-defineownproperty-p-desc
 fn module_namespace_exotic_define_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     desc: PropertyDescriptor,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. If P is a Symbol, return ! OrdinaryDefineOwnProperty(O, P, Desc).
     if let PropertyKey::Symbol(_) = key {
         return ordinary_define_own_property(obj, key, desc, context);
@@ -262,10 +262,10 @@ fn module_namespace_exotic_define_own_property(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-hasproperty-p
 fn module_namespace_exotic_has_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. If P is a Symbol, return ! OrdinaryHasProperty(O, P).
     let key = match key {
         PropertyKey::Symbol(_) => return ordinary_has_property(obj, key, context),
@@ -296,11 +296,11 @@ fn module_namespace_exotic_has_property(
 /// [spec0]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-hasproperty-p
 /// [spec1]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-get-p-receiver
 fn module_namespace_exotic_try_get(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
-    receiver: JsValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<Option<JsValue>> {
+) -> RawResult<Option<RawValue>> {
     // 1. If P is a Symbol, then
     //     a. Return ! OrdinaryGet(O, P, Receiver).
     let key = match key {
@@ -385,11 +385,11 @@ fn module_namespace_exotic_try_get(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-get-p-receiver
 fn module_namespace_exotic_get(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
-    receiver: JsValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     // 1. If P is a Symbol, then
     //     a. Return ! OrdinaryGet(O, P, Receiver).
     let key = match key {
@@ -406,7 +406,7 @@ fn module_namespace_exotic_get(
     let exports = obj.exports();
     // 3. If exports does not contain P, return undefined.
     let Some(export_name) = exports.get(&key).cloned() else {
-        return Ok(JsValue::undefined());
+        return Ok(RawValue::undefined());
     };
 
     // 4. Let m be O.[[Module]].
@@ -474,12 +474,12 @@ fn module_namespace_exotic_get(
 /// [spec]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-set-p-v-receiver
 #[allow(clippy::needless_pass_by_value, clippy::unnecessary_wraps)]
 fn module_namespace_exotic_set(
-    _obj: &JsObject,
+    _obj: &RawObject,
     _key: PropertyKey,
-    _value: JsValue,
-    _receiver: JsValue,
+    _value: RawValue,
+    _receiver: RawValue,
     _context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Return false.
     Ok(false)
 }
@@ -488,10 +488,10 @@ fn module_namespace_exotic_set(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-delete-p
 fn module_namespace_exotic_delete(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. If P is a Symbol, then
     //     a. Return ! OrdinaryDelete(O, P).
     let key = match key {
@@ -516,9 +516,9 @@ fn module_namespace_exotic_delete(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-ownpropertykeys
 fn module_namespace_exotic_own_property_keys(
-    obj: &JsObject,
+    obj: &RawObject,
     context: &mut Context,
-) -> JsResult<Vec<PropertyKey>> {
+) -> RawResult<Vec<PropertyKey>> {
     // 2. Let symbolKeys be OrdinaryOwnPropertyKeys(O).
     let symbol_keys = ordinary_own_property_keys(obj, context)?;
 

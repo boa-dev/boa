@@ -20,7 +20,7 @@ pub mod ordered_set;
 use self::ordered_set::OrderedSet;
 use super::iterable::IteratorHint;
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString, RawResult, RawValue,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         canonicalize_keyed_collection_key, set::ordered_set::SetLock,
@@ -28,7 +28,7 @@ use crate::{
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_error, js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     property::{Attribute, PropertyNameKind},
     realm::Realm,
     string::StaticJsStrings,
@@ -45,9 +45,9 @@ struct SetRecord {
     /// The size of the Set-like object.
     size: usize,
     /// The `has` method of the Set-like object.
-    has: JsObject,
+    has: RawObject,
     /// The `keys` method of the Set-like object.
-    keys: JsObject,
+    keys: RawObject,
 }
 
 /// Implementation of the abstract operation `GetSetRecord`.
@@ -56,7 +56,7 @@ struct SetRecord {
 /// - [ECMAScript specification][spec]
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-getsetrecord
-fn get_set_record(obj: &JsValue, context: &mut Context) -> JsResult<SetRecord> {
+fn get_set_record(obj: &RawValue, context: &mut Context) -> RawResult<SetRecord> {
     // 1. If obj is not an Object, throw a TypeError exception.
     let obj = obj.as_object().ok_or_else(|| {
         JsNativeError::typ().with_message("Set operation called with non-object argument")
@@ -129,7 +129,7 @@ impl AsMut<OrderedSet> for Set {
 }
 
 impl IntrinsicObject for Set {
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
     fn init(realm: &Realm) {
@@ -214,10 +214,10 @@ impl BuiltInConstructor for Set {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-set-iterable
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(JsNativeError::typ()
@@ -229,7 +229,7 @@ impl BuiltInConstructor for Set {
         // 3. Set set.[[SetData]] to a new empty List.
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::set, context)?;
-        let set = JsObject::from_proto_and_data_with_shared_shape(
+        let set = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             Set(OrderedSet::default()),
@@ -280,7 +280,7 @@ impl Set {
     /// [spec]: https://tc39.es/ecma262/#sec-get-set-@@species
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/@@species
     #[allow(clippy::unnecessary_wraps)]
-    fn get_species(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_species(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Return the this value.
         Ok(this.clone())
     }
@@ -295,7 +295,7 @@ impl Set {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.add
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/add
-    pub(crate) fn add(this: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn add(this: &RawValue, args: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         // 2. Perform ? RequireInternalSlot(S, [[SetData]]).
         let set = this.require_internal_slot::<Self>()?;
@@ -323,7 +323,7 @@ impl Set {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.clear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/clear
-    pub(crate) fn clear(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn clear(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         // 2. Perform ? RequireInternalSlot(S, [[SetData]]).
         // 3. For each element e of S.[[SetData]], do
@@ -335,7 +335,7 @@ impl Set {
             .clear();
 
         // 4. Return undefined.
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     /// `Set.prototype.delete( value )`
@@ -349,7 +349,11 @@ impl Set {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.delete
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/delete
-    pub(crate) fn delete(this: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn delete(
+        this: &RawValue,
+        args: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         // 2. Perform ? RequireInternalSlot(S, [[SetData]]).
         let this = this.require_internal_slot::<Self>()?;
@@ -375,10 +379,10 @@ impl Set {
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.entries
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/entries
     pub(crate) fn entries(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let this = this.require_internal_slot::<Self>()?;
 
         Ok(SetIterator::create_set_iterator(
@@ -399,10 +403,10 @@ impl Set {
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.foreach
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/foreach
     pub(crate) fn for_each(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         // 2. Perform ? RequireInternalSlot(S, [[SetData]]).
 
@@ -445,7 +449,7 @@ impl Set {
         }
 
         // 8. Return undefined.
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     /// Call `f` for each `(value)` in the `Set`.
@@ -456,9 +460,9 @@ impl Set {
     /// 2. Perform ? RequireInternalSlot(M, [[SetData]]).
     /// 3. If IsCallable(callbackfn) is false, throw a TypeError exception.
     /// ```
-    pub(crate) fn for_each_native<F>(this: &JsValue, mut f: F) -> JsResult<()>
+    pub(crate) fn for_each_native<F>(this: &RawValue, mut f: F) -> RawResult<()>
     where
-        F: FnMut(JsValue) -> JsResult<()>,
+        F: FnMut(RawValue) -> RawResult<()>,
     {
         // See `Self::for_each` for comments on the algo.
 
@@ -497,7 +501,7 @@ impl Set {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-map.prototype.has
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/has
-    pub(crate) fn has(this: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn has(this: &RawValue, args: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(S, [[SetData]]).
         let this = this.require_internal_slot::<Self>()?;
@@ -523,10 +527,10 @@ impl Set {
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.values
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/values
     pub(crate) fn values(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let this = this.require_internal_slot::<Self>()?;
 
         Ok(SetIterator::create_set_iterator(
@@ -549,10 +553,10 @@ impl Set {
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.isdisjointfrom
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/isDisjointFrom
     pub(crate) fn is_disjoint_from(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[SetData]]).
 
@@ -587,7 +591,7 @@ impl Set {
 
                     // 2. If inOther is true, return false.
                     if in_other {
-                        return Ok(JsValue::from(false));
+                        return Ok(RawValue::from(false));
                     }
 
                     // 3. NOTE: The number of elements in O.[[SetData]] may have increased during execution of otherRec.[[Has]].
@@ -610,15 +614,15 @@ impl Set {
 
                 if this.borrow().data().0.contains(&next) {
                     //      a. Perform ? IteratorClose(keysIter, NormalCompletion(unused)).
-                    keys_iter.close(Ok(JsValue::undefined()), context)?;
+                    keys_iter.close(Ok(RawValue::undefined()), context)?;
 
                     //      b. Return false.
-                    return Ok(JsValue::from(false));
+                    return Ok(RawValue::from(false));
                 }
             }
         }
         // 6. Return true.
-        Ok(JsValue::from(true))
+        Ok(RawValue::from(true))
     }
 
     /// `Set.prototype.isSubsetOf ( other )`
@@ -634,10 +638,10 @@ impl Set {
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.issubsetof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/isSubsetOf
     pub(crate) fn is_subset_of(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[SetData]]).
 
@@ -648,7 +652,7 @@ impl Set {
         let other_rec = get_set_record(other, context)?;
         // 4. If SetDataSize(O.[[SetData]]) > otherRec.[[Size]], return false.
         if this.borrow().data().0.len() > other_rec.size {
-            return Ok(JsValue::from(false));
+            return Ok(RawValue::from(false));
         }
 
         // `otherRec.[[Has]]` can delete entries of O.[[SetData]]. Lock the set so deleted
@@ -675,7 +679,7 @@ impl Set {
 
                 // ii. If inOther is false, return false.
                 if !in_other {
-                    return Ok(JsValue::from(false));
+                    return Ok(RawValue::from(false));
                 }
 
                 // iii. NOTE: The number of elements in O.[[SetData]] may have increased during execution of otherRec.[[Has]].
@@ -685,7 +689,7 @@ impl Set {
         }
 
         // 8. Return true.
-        Ok(JsValue::from(true))
+        Ok(RawValue::from(true))
     }
 
     /// `Set.prototype.isSupersetOf ( other )`
@@ -701,10 +705,10 @@ impl Set {
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.issupersetof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/isSupersetOf
     pub(crate) fn is_superset_of(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[SetData]]).
 
@@ -716,7 +720,7 @@ impl Set {
 
         // 4. If SetDataSize(O.[[SetData]]) < otherRec.[[Size]], return false.
         if this.borrow().data().0.len() < other_rec.size {
-            return Ok(JsValue::from(false));
+            return Ok(RawValue::from(false));
         }
 
         // 5. Let keysIter be ? GetIteratorFromMethod(otherRec.[[SetObject]], otherRec.[[Keys]]).
@@ -731,14 +735,14 @@ impl Set {
             let next = canonicalize_keyed_collection_key(next);
             if !this.borrow().data().0.contains(&next) {
                 // 1. Perform ? IteratorClose(keysIter, NormalCompletion(unused)).
-                keys_iter.close(Ok(JsValue::undefined()), context)?;
+                keys_iter.close(Ok(RawValue::undefined()), context)?;
                 // 2. Return false.
-                return Ok(JsValue::from(false));
+                return Ok(RawValue::from(false));
             }
         }
 
         // 8. Return true.
-        Ok(JsValue::from(true))
+        Ok(RawValue::from(true))
     }
 
     /// ` Set.prototype.symmetricDifference(other)`
@@ -753,10 +757,10 @@ impl Set {
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.symmetricdifference
     /// [mdn]: https://developer.mozilla.org/en-USSet/docs/Web/JavaScript/Reference/Global_Objects/Set/symmetricDifference
     pub(crate) fn symmetric_difference(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[SetData]]).
         let this = this.require_internal_slot::<Self>()?;
@@ -797,7 +801,7 @@ impl Set {
         //     8. Let result be OrdinaryObjectCreate(%Set.prototype%, « [[SetData]] »).
         //     9. Set result.[[SetData]] to resultSetData.
         //     10. Return result.
-        Ok(JsObject::from_proto_and_data_with_shared_shape(
+        Ok(RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().set().prototype(),
             Set(result_set),
@@ -817,10 +821,10 @@ impl Set {
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.union
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/union
     pub(crate) fn union(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[SetData]]).
 
@@ -850,7 +854,7 @@ impl Set {
         // 8. Let result be OrdinaryObjectCreate(%Set.prototype%, « [[SetData]] »).
         // 9. Set result.[[SetData]] to resultSetData.
         // 10. Return result.
-        Ok(JsObject::from_proto_and_data_with_shared_shape(
+        Ok(RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().set().prototype(),
             Set(result_set),
@@ -872,10 +876,10 @@ impl Set {
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.intersection
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/intersection
     pub(crate) fn intersection(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[SetData]]).
         let this = this.require_internal_slot::<Self>()?;
@@ -950,7 +954,7 @@ impl Set {
         // 7. Let result be OrdinaryObjectCreate(%Set.prototype%, « [[SetData]] »).
         // 8. Set result.[[SetData]] to resultSetData.
         // 9. Return result.
-        Ok(JsObject::from_proto_and_data_with_shared_shape(
+        Ok(RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().set().prototype(),
             Set(result_set),
@@ -970,10 +974,10 @@ impl Set {
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.difference
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/difference
     pub(crate) fn difference(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[SetData]]).
         let this = this.require_internal_slot::<Self>()?;
@@ -1040,7 +1044,7 @@ impl Set {
         // 7. Let result be OrdinaryObjectCreate(%Set.prototype%, « [[SetData]] »).
         // 8. Set result.[[SetData]] to resultSetData.
         // 9. Return result.
-        Ok(JsObject::from_proto_and_data_with_shared_shape(
+        Ok(RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().set().prototype(),
             Set(result_set),
@@ -1048,7 +1052,7 @@ impl Set {
         .into())
     }
 
-    fn size_getter(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn size_getter(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Ok(this
             .as_object()
             .and_then(|o| o.downcast_ref::<Self>().map(|o| o.0.len()))

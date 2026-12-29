@@ -13,9 +13,9 @@
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    JsResult, JsValue,
+    RawResult, RawValue,
     object::{
-        JsData, JsObject,
+        JsData, RawObject,
         internal_methods::{
             CallValue, InternalMethodCallContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
         },
@@ -54,10 +54,10 @@ impl JsData for IsHTMLDDA {
 /// When called, simply returns `null` per ECMAScript Annex B §B.3.6.1.
 #[allow(clippy::unnecessary_wraps)]
 fn is_html_dda_call(
-    _obj: &JsObject,
+    _obj: &RawObject,
     argument_count: usize,
     context: &mut InternalMethodCallContext<'_>,
-) -> JsResult<CallValue> {
+) -> RawResult<CallValue> {
     // Pop the arguments, function, and this from the stack.
     let _args = context
         .vm
@@ -67,7 +67,7 @@ fn is_html_dda_call(
     let _this = context.vm.stack.pop();
 
     // Push null as the return value.
-    context.vm.stack.push(JsValue::null());
+    context.vm.stack.push(RawValue::null());
 
     Ok(CallValue::Complete)
 }

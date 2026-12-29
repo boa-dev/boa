@@ -1,7 +1,7 @@
 use crate::{
-    Context, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsString, JsSymbol, RawResult, RawValue,
     error::JsNativeError,
-    object::{JsObject, PrivateName},
+    object::{PrivateName, RawObject},
 };
 use boa_ast::scope::{BindingLocator, BindingLocatorScope, Scope};
 use boa_gc::{Finalize, Gc, Trace};
@@ -63,7 +63,7 @@ pub(crate) struct SavedEnvironments {
 #[derive(Clone, Debug, Trace, Finalize)]
 pub(crate) enum Environment {
     Declarative(Gc<DeclarativeEnvironment>),
-    Object(JsObject),
+    Object(RawObject),
 }
 
 impl Environment {
@@ -191,7 +191,7 @@ impl EnvironmentStack {
     ///  - [ECMAScript specification][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-function-environment-records-getthisbinding
-    pub(crate) fn get_this_binding(&self) -> JsResult<Option<JsValue>> {
+    pub(crate) fn get_this_binding(&self) -> RawResult<Option<RawValue>> {
         for (env, _) in self.iter_from_tip() {
             if let Environment::Declarative(decl) = env
                 && let Some(this) = decl.get_this_binding()?
@@ -204,7 +204,7 @@ impl EnvironmentStack {
     }
 
     /// Push a new object environment on the environments stack.
-    pub(crate) fn push_object(&mut self, object: JsObject) {
+    pub(crate) fn push_object(&mut self, object: RawObject) {
         self.push_env(Environment::Object(object));
     }
 
@@ -312,7 +312,7 @@ impl EnvironmentStack {
         &mut self,
         environment: BindingLocatorScope,
         binding_index: u32,
-        value: JsValue,
+        value: RawValue,
         global: &Gc<DeclarativeEnvironment>,
     ) {
         let env = match environment {
@@ -335,7 +335,7 @@ impl EnvironmentStack {
         &mut self,
         environment: BindingLocatorScope,
         binding_index: u32,
-        value: JsValue,
+        value: RawValue,
         global: &Gc<DeclarativeEnvironment>,
     ) {
         let env = match environment {
@@ -460,7 +460,7 @@ impl Context {
     /// Only use if the binding origin is unknown or comes from a `var` declaration. Lexical bindings
     /// are completely removed of runtime checks because the specification guarantees that runtime
     /// semantics cannot add or remove lexical bindings.
-    pub(crate) fn find_runtime_binding(&mut self, locator: &mut BindingLocator) -> JsResult<()> {
+    pub(crate) fn find_runtime_binding(&mut self, locator: &mut BindingLocator) -> RawResult<()> {
         let deleted_binding = self.is_deleted_binding(locator);
 
         let global = self.vm.frame().realm.environment();
@@ -555,7 +555,7 @@ impl Context {
     pub(crate) fn this_from_resolved_object_environment_binding(
         &self,
         locator: &BindingLocator,
-    ) -> Option<JsObject> {
+    ) -> Option<RawObject> {
         if let BindingLocatorScope::Stack(index) = locator.scope()
             && let Environment::Object(o) = self.environment_expect(index)
         {
@@ -570,7 +570,7 @@ impl Context {
     /// # Panics
     ///
     /// Panics if the environment or binding index are out of range.
-    pub(crate) fn is_initialized_binding(&mut self, locator: &BindingLocator) -> JsResult<bool> {
+    pub(crate) fn is_initialized_binding(&mut self, locator: &BindingLocator) -> RawResult<bool> {
         match locator.scope() {
             BindingLocatorScope::GlobalObject => {
                 let key = locator.name().clone();
@@ -616,7 +616,7 @@ impl Context {
     ///
     /// Panics if the environment or binding index are out of range.
     #[track_caller]
-    pub(crate) fn get_binding(&mut self, locator: &BindingLocator) -> JsResult<Option<JsValue>> {
+    pub(crate) fn get_binding(&mut self, locator: &BindingLocator) -> RawResult<Option<RawValue>> {
         match locator.scope() {
             BindingLocatorScope::GlobalObject => {
                 let key = locator.name().clone();
@@ -647,7 +647,7 @@ impl Context {
                             ))
                             .into())
                     } else {
-                        Ok(Some(JsValue::undefined()))
+                        Ok(Some(RawValue::undefined()))
                     }
                 }
             },
@@ -663,9 +663,9 @@ impl Context {
     pub(crate) fn set_binding(
         &mut self,
         locator: &BindingLocator,
-        value: JsValue,
+        value: RawValue,
         strict: bool,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         match locator.scope() {
             BindingLocatorScope::GlobalObject => {
                 let key = locator.name().clone();
@@ -697,7 +697,7 @@ impl Context {
     /// # Panics
     ///
     /// Panics if the environment or binding index are out of range.
-    pub(crate) fn delete_binding(&mut self, locator: &BindingLocator) -> JsResult<bool> {
+    pub(crate) fn delete_binding(&mut self, locator: &BindingLocator) -> RawResult<bool> {
         match locator.scope() {
             BindingLocatorScope::GlobalObject => {
                 let key = locator.name().clone();

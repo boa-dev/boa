@@ -3,7 +3,7 @@ use std::cell::Cell;
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    JsValue,
+    RawValue,
     builtins::iterable::IteratorRecord,
     native_function::{CoroutineBranch, CoroutineState, NativeCoroutine},
     object::JsFunction,
@@ -68,7 +68,7 @@ impl Filter {
 
                             // iii. Let selected be Completion(Call(predicate, undefined, « value, 𝔽(counter) »)).
                             let selected = match predicate.call(
-                                &JsValue::undefined(),
+                                &RawValue::undefined(),
                                 &[value.clone(), counter.into()],
                                 context,
                             ) {

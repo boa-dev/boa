@@ -23,12 +23,12 @@ pub use shared::SharedArrayBuffer;
 use std::sync::atomic::Ordering;
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsString, RawResult, RawValue,
     builtins::BuiltInObject,
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
@@ -126,11 +126,11 @@ where
 #[derive(Debug, Clone, Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
 pub(crate) enum BufferObject {
-    Buffer(JsObject<ArrayBuffer>),
-    SharedBuffer(JsObject<SharedArrayBuffer>),
+    Buffer(RawObject<ArrayBuffer>),
+    SharedBuffer(RawObject<SharedArrayBuffer>),
 }
 
-impl From<BufferObject> for JsObject {
+impl From<BufferObject> for RawObject {
     fn from(value: BufferObject) -> Self {
         match value {
             BufferObject::Buffer(buf) => buf.upcast(),
@@ -139,9 +139,9 @@ impl From<BufferObject> for JsObject {
     }
 }
 
-impl From<BufferObject> for JsValue {
+impl From<BufferObject> for RawValue {
     fn from(value: BufferObject) -> Self {
-        JsValue::from(JsObject::from(value))
+        RawValue::from(RawObject::from(value))
     }
 }
 
@@ -181,9 +181,9 @@ impl BufferObject {
     #[track_caller]
     pub(crate) fn equals(lhs: &Self, rhs: &Self) -> bool {
         match (lhs, rhs) {
-            (BufferObject::Buffer(lhs), BufferObject::Buffer(rhs)) => JsObject::equals(lhs, rhs),
+            (BufferObject::Buffer(lhs), BufferObject::Buffer(rhs)) => RawObject::equals(lhs, rhs),
             (BufferObject::SharedBuffer(lhs), BufferObject::SharedBuffer(rhs)) => {
-                if JsObject::equals(lhs, rhs) {
+                if RawObject::equals(lhs, rhs) {
                     return true;
                 }
 
@@ -208,11 +208,11 @@ pub struct ArrayBuffer {
     max_byte_len: Option<u64>,
 
     /// The `[[ArrayBufferDetachKey]]` internal slot.
-    detach_key: JsValue,
+    detach_key: RawValue,
 }
 
 impl ArrayBuffer {
-    pub(crate) fn from_data(data: AlignedVec<u8>, detach_key: JsValue) -> Self {
+    pub(crate) fn from_data(data: AlignedVec<u8>, detach_key: RawValue) -> Self {
         Self {
             data: Some(data),
             max_byte_len: None,
@@ -268,7 +268,7 @@ impl ArrayBuffer {
     }
 
     /// Resizes the buffer to the new size, clamped to the maximum byte length if present.
-    pub fn resize(&mut self, new_byte_length: u64) -> JsResult<()> {
+    pub fn resize(&mut self, new_byte_length: u64) -> RawResult<()> {
         let Some(max_byte_len) = self.max_byte_len else {
             return Err(JsNativeError::typ()
                 .with_message("ArrayBuffer.resize: cannot resize a fixed-length buffer")
@@ -299,8 +299,8 @@ impl ArrayBuffer {
     /// # Errors
     ///
     /// Throws an error if the provided detach key is invalid.
-    pub fn detach(&mut self, key: &JsValue) -> JsResult<Option<AlignedVec<u8>>> {
-        if !JsValue::same_value(&self.detach_key, key) {
+    pub fn detach(&mut self, key: &RawValue) -> RawResult<Option<AlignedVec<u8>>> {
+        if !RawValue::same_value(&self.detach_key, key) {
             return Err(JsNativeError::typ()
                 .with_message("Cannot detach array buffer with different key")
                 .into());
@@ -403,7 +403,7 @@ impl IntrinsicObject for ArrayBuffer {
         builder.build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -427,10 +427,10 @@ impl BuiltInConstructor for ArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-arraybuffer-length
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(JsNativeError::typ()
@@ -459,7 +459,7 @@ impl ArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-arraybuffer.isview
     #[allow(clippy::unnecessary_wraps)]
-    fn is_view(_: &JsValue, args: &[JsValue], _context: &mut Context) -> JsResult<JsValue> {
+    fn is_view(_: &RawValue, args: &[RawValue], _context: &mut Context) -> RawResult<RawValue> {
         // 1. If Type(arg) is not Object, return false.
         // 2. If arg has a [[ViewedArrayBuffer]] internal slot, return true.
         // 3. Return false.
@@ -477,7 +477,7 @@ impl ArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-arraybuffer-@@species
     #[allow(clippy::unnecessary_wraps)]
-    fn get_species(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_species(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Return the this value.
         Ok(this.clone())
     }
@@ -489,10 +489,10 @@ impl ArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-arraybuffer.prototype.bytelength
     pub(crate) fn get_byte_length(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[ArrayBufferData]]).
         // 3. If IsSharedArrayBuffer(O) is true, throw a TypeError exception.
@@ -508,10 +508,10 @@ impl ArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-arraybuffer.prototype.maxbytelength
     pub(crate) fn get_max_byte_length(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[ArrayBufferData]]).
         // 3. If IsSharedArrayBuffer(O) is true, throw a TypeError exception.
@@ -521,7 +521,7 @@ impl ArrayBuffer {
         let buf_data = buf.borrow();
         let buf_data = buf_data.data();
         let Some(data) = buf_data.bytes() else {
-            return Ok(JsValue::from(0));
+            return Ok(RawValue::from(0));
         };
 
         // 5. If IsFixedLengthArrayBuffer(O) is true, then
@@ -536,17 +536,17 @@ impl ArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-arraybuffer.prototype.resizable
     pub(crate) fn get_resizable(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[ArrayBufferData]]).
         // 3. If IsSharedArrayBuffer(O) is true, throw a TypeError exception.
         let buf = this.require_internal_slot::<Self>()?;
 
         // 4. If IsFixedLengthArrayBuffer(O) is false, return true; otherwise return false.
-        Ok(JsValue::from(!buf.borrow().data().is_fixed_len()))
+        Ok(RawValue::from(!buf.borrow().data().is_fixed_len()))
     }
 
     /// [`get ArrayBuffer.prototype.detached`][spec].
@@ -554,10 +554,10 @@ impl ArrayBuffer {
     /// [spec]: https://tc39.es/proposal-arraybuffer-transfer/#sec-get-arraybuffer.prototype.detached
     #[cfg(feature = "experimental")]
     fn get_detached(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[ArrayBufferData]]).
         // 3. If IsSharedArrayBuffer(O) is true, throw a TypeError exception.
@@ -571,10 +571,10 @@ impl ArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-arraybuffer.prototype.resize
     pub(crate) fn js_resize(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[ArrayBufferMaxByteLength]]).
         // 3. If IsSharedArrayBuffer(O) is true, throw a TypeError exception.
@@ -603,7 +603,7 @@ impl ArrayBuffer {
         buf.borrow_mut().data_mut().resize(new_byte_length)?;
 
         // 16. Return undefined.
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     /// `ArrayBuffer.prototype.slice ( start, end )`
@@ -612,7 +612,7 @@ impl ArrayBuffer {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-arraybuffer.prototype.slice
-    fn slice(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn slice(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[ArrayBufferData]]).
         // 3. If IsSharedArrayBuffer(O) is true, throw a TypeError exception.
@@ -659,7 +659,7 @@ impl ArrayBuffer {
         let new = new.require_internal_slot::<Self>()?;
 
         // 20. If SameValue(new, O) is true, throw a TypeError exception.
-        if JsObject::equals(&buf, &new) {
+        if RawObject::equals(&buf, &new) {
             return Err(JsNativeError::typ()
                 .with_message("new ArrayBuffer is the same as this ArrayBuffer")
                 .into());
@@ -709,10 +709,10 @@ impl ArrayBuffer {
     /// [transferFL]: https://tc39.es/proposal-arraybuffer-transfer/#sec-arraybuffer.prototype.transfertofixedlength
     #[cfg(feature = "experimental")]
     fn transfer<const TO_FIXED_LENGTH: bool>(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Return ? ArrayBufferCopyAndDetach(O, newLength, preserve-resizability).
 
@@ -795,13 +795,13 @@ impl ArrayBuffer {
             .array_buffer()
             .prototype();
 
-        Ok(JsObject::from_proto_and_data_with_shared_shape(
+        Ok(RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             ArrayBuffer {
                 data: Some(bytes),
                 max_byte_len: new_max_len,
-                detach_key: JsValue::undefined(),
+                detach_key: RawValue::undefined(),
             },
         )
         .into())
@@ -814,11 +814,11 @@ impl ArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-allocatearraybuffer
     pub(crate) fn allocate(
-        constructor: &JsValue,
+        constructor: &RawValue,
         byte_len: u64,
         max_byte_len: Option<u64>,
         context: &mut Context,
-    ) -> JsResult<JsObject<ArrayBuffer>> {
+    ) -> RawResult<RawObject<ArrayBuffer>> {
         // 1. Let slots be « [[ArrayBufferData]], [[ArrayBufferByteLength]], [[ArrayBufferDetachKey]] ».
         // 2. If maxByteLength is present and maxByteLength is not empty, let allocatingResizableBuffer be true; otherwise let allocatingResizableBuffer be false.
         // 3. If allocatingResizableBuffer is true, then
@@ -846,7 +846,7 @@ impl ArrayBuffer {
         //        throw if, for example, virtual memory cannot be reserved up front.
         let block = create_byte_data_block(byte_len, max_byte_len, context)?;
 
-        let obj = JsObject::new(
+        let obj = RawObject::new(
             context.root_shape(),
             prototype,
             Self {
@@ -856,7 +856,7 @@ impl ArrayBuffer {
                 // 8. If allocatingResizableBuffer is true, then
                 //    c. Set obj.[[ArrayBufferMaxByteLength]] to maxByteLength.
                 max_byte_len,
-                detach_key: JsValue::undefined(),
+                detach_key: RawValue::undefined(),
             },
         );
 
@@ -868,7 +868,7 @@ impl ArrayBuffer {
 /// Abstract operation [`GetArrayBufferMaxByteLengthOption ( options )`][spec]
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-getarraybuffermaxbytelengthoption
-fn get_max_byte_len(options: &JsValue, context: &mut Context) -> JsResult<Option<u64>> {
+fn get_max_byte_len(options: &RawValue, context: &mut Context) -> RawResult<Option<u64>> {
     // 1. If options is not an Object, return empty.
     let Some(options) = options.as_object() else {
         return Ok(None);
@@ -896,7 +896,7 @@ pub(crate) fn create_byte_data_block(
     size: u64,
     max_buffer_size: Option<u64>,
     context: &mut Context,
-) -> JsResult<AlignedVec<u8>> {
+) -> RawResult<AlignedVec<u8>> {
     let alloc_size = max_buffer_size.unwrap_or(size);
 
     assert!(size <= alloc_size);

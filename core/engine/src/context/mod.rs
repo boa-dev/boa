@@ -21,13 +21,13 @@ use crate::module::DynModuleLoader;
 use crate::property::CompletePropertyDescriptor;
 use crate::vm::{CodeBlock, RuntimeLimits, create_function_object_fast};
 use crate::{
-    HostDefined, JsNativeError, JsResult, JsString, JsValue, Source, builtins,
+    HostDefined, JsNativeError, JsString, RawResult, RawValue, Source, builtins,
     class::{Class, ClassBuilder},
     job::{JobExecutor, SimpleJobExecutor},
     js_string,
     module::{IdleModuleLoader, ModuleLoader, SimpleModuleLoader},
     native_function::NativeFunction,
-    object::{FunctionObjectBuilder, JsObject, shape::RootShape},
+    object::{FunctionObjectBuilder, RawObject, shape::RootShape},
     optimizer::{Optimizer, OptimizerOptions, OptimizerStatistics},
     property::{Attribute, PropertyDescriptor, PropertyKey},
     realm::Realm,
@@ -106,7 +106,7 @@ pub struct Context {
 
     pub(crate) vm: Vm,
 
-    pub(crate) kept_alive: Vec<JsObject>,
+    pub(crate) kept_alive: Vec<RawObject>,
 
     can_block: bool,
 
@@ -203,7 +203,7 @@ impl Context {
     /// Note that this won't run any scheduled promise jobs; you need to call [`Context::run_jobs`]
     /// on the context or [`JobExecutor::run_jobs`] on the provided queue to run them.
     #[allow(clippy::unit_arg, dropping_copy_types)]
-    pub fn eval<R: ReadChar>(&mut self, src: Source<'_, R>) -> JsResult<JsValue> {
+    pub fn eval<R: ReadChar>(&mut self, src: Source<'_, R>) -> RawResult<RawValue> {
         Script::parse(src, None, self)?.evaluate(self)
     }
 
@@ -255,10 +255,10 @@ impl Context {
         key: K,
         value: V,
         attribute: Attribute,
-    ) -> JsResult<()>
+    ) -> RawResult<()>
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         self.global_object().define_property_or_throw(
             key,
@@ -289,7 +289,7 @@ impl Context {
         name: JsString,
         length: usize,
         body: NativeFunction,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let function = FunctionObjectBuilder::new(self.realm(), body)
             .name(name.clone())
             .length(length)
@@ -322,7 +322,7 @@ impl Context {
         name: JsString,
         length: usize,
         body: NativeFunction,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let function = FunctionObjectBuilder::new(self.realm(), body)
             .name(name.clone())
             .length(length)
@@ -356,7 +356,7 @@ impl Context {
     ///
     /// context.register_global_class::<MyClass>()?;
     /// ```
-    pub fn register_global_class<C: Class>(&mut self) -> JsResult<()> {
+    pub fn register_global_class<C: Class>(&mut self) -> RawResult<()> {
         if self.realm().has_class::<C>() {
             return Err(JsNativeError::typ()
                 .with_message("cannot register a class twice")
@@ -403,7 +403,7 @@ impl Context {
     /// // ... code
     /// context.unregister_global_class::<MyClass>()?;
     /// ```
-    pub fn unregister_global_class<C: Class>(&mut self) -> JsResult<Option<StandardConstructor>> {
+    pub fn unregister_global_class<C: Class>(&mut self) -> RawResult<Option<StandardConstructor>> {
         self.global_object()
             .delete_property_or_throw(js_string!(C::NAME), self)?;
         Ok(self.realm().unregister_class::<C>())
@@ -438,7 +438,7 @@ impl Context {
     /// Returns the global object.
     #[inline]
     #[must_use]
-    pub fn global_object(&self) -> JsObject {
+    pub fn global_object(&self) -> RawObject {
         self.vm.frame().realm.global_object().clone()
     }
 
@@ -497,7 +497,7 @@ impl Context {
 
     /// Runs all the jobs with the provided job executor.
     #[inline]
-    pub fn run_jobs(&mut self) -> JsResult<()> {
+    pub fn run_jobs(&mut self) -> RawResult<()> {
         self.job_executor().run_jobs(self)
     }
 
@@ -538,7 +538,7 @@ impl Context {
     }
 
     /// Create a new Realm with the default global bindings.
-    pub fn create_realm(&mut self) -> JsResult<Realm> {
+    pub fn create_realm(&mut self) -> RawResult<Realm> {
         let realm = Realm::create(self.host_hooks.as_ref(), &self.root_shape)?;
 
         let old_realm = self.enter_realm(realm);
@@ -668,7 +668,7 @@ impl Context {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-candeclareglobalfunction
-    pub(crate) fn can_declare_global_function(&mut self, name: &JsString) -> JsResult<bool> {
+    pub(crate) fn can_declare_global_function(&mut self, name: &JsString) -> RawResult<bool> {
         // 1. Let ObjRec be envRec.[[ObjectRecord]].
         // 2. Let globalObject be ObjRec.[[BindingObject]].
         let global_object = self.realm().global_object().clone();
@@ -707,7 +707,7 @@ impl Context {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-candeclareglobalvar
-    pub(crate) fn can_declare_global_var(&mut self, name: &JsString) -> JsResult<bool> {
+    pub(crate) fn can_declare_global_var(&mut self, name: &JsString) -> RawResult<bool> {
         // 1. Let ObjRec be envRec.[[ObjectRecord]].
         // 2. Let globalObject be ObjRec.[[BindingObject]].
         let global_object = self.realm().global_object().clone();
@@ -734,7 +734,7 @@ impl Context {
         &mut self,
         name: JsString,
         configurable: bool,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. Let ObjRec be envRec.[[ObjectRecord]].
         // 2. Let globalObject be ObjRec.[[BindingObject]].
         let global_object = self.realm().global_object().clone();
@@ -752,7 +752,7 @@ impl Context {
             global_object.define_property_or_throw(
                 name,
                 PropertyDescriptor::builder()
-                    .value(JsValue::undefined())
+                    .value(RawValue::undefined())
                     .writable(true)
                     .enumerable(true)
                     .configurable(configurable)
@@ -776,9 +776,9 @@ impl Context {
     pub(crate) fn create_global_function_binding(
         &mut self,
         name: JsString,
-        function: JsObject,
+        function: RawObject,
         configurable: bool,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. Let ObjRec be envRec.[[ObjectRecord]].
         // 2. Let globalObject be ObjRec.[[BindingObject]].
         let global_object = self.realm().global_object().clone();
@@ -823,7 +823,7 @@ impl Context {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-hasrestrictedglobalproperty
-    pub(crate) fn has_restricted_global_property(&mut self, name: &JsString) -> JsResult<bool> {
+    pub(crate) fn has_restricted_global_property(&mut self, name: &JsString) -> RawResult<bool> {
         // 1. Let ObjRec be envRec.[[ObjectRecord]].
         // 2. Let globalObject be ObjRec.[[BindingObject]].
         let global_object = self.realm().global_object().clone();
@@ -879,7 +879,7 @@ impl Context {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#active-function-object
-    pub(crate) fn active_function_object(&self) -> Option<JsObject> {
+    pub(crate) fn active_function_object(&self) -> Option<RawObject> {
         if self.vm.native_active_function.is_some() {
             return self.vm.native_active_function.clone();
         }
@@ -896,7 +896,7 @@ impl Context {
         &mut self,
         codeblock: &CodeBlock,
         configurable_globals: bool,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 8. For each element d of varDeclarations, in reverse List order, do
         //    a. If d is not either a VariableDeclaration, a ForBinding, or a BindingIdentifier, then
         //       i. Assert: d is either a FunctionDeclaration, a GeneratorDeclaration, an AsyncFunctionDeclaration, or an AsyncGeneratorDeclaration.
@@ -954,7 +954,7 @@ impl Context {
     pub(crate) fn global_declaration_instantiation(
         &mut self,
         codeblock: &CodeBlock,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 3. For each element name of lexNames, do
         for global_lex in &codeblock.global_lexs {
             // c. Let hasRestrictedGlobal be ? env.HasRestrictedGlobalProperty(name).
@@ -976,7 +976,10 @@ impl Context {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-evaldeclarationinstantiation
-    pub(crate) fn eval_declaration_instantiation(&mut self, codeblock: &CodeBlock) -> JsResult<()> {
+    pub(crate) fn eval_declaration_instantiation(
+        &mut self,
+        codeblock: &CodeBlock,
+    ) -> RawResult<()> {
         self.create_globals(codeblock, true)
     }
 }
@@ -1195,7 +1198,7 @@ impl ContextBuilder {
     /// all missing parameters to their default values.
     // TODO: try to use a custom error here, since most of the `JsError` APIs
     // require having a `Context` in the first place.
-    pub fn build(self) -> JsResult<Context> {
+    pub fn build(self) -> RawResult<Context> {
         if self.can_block {
             if CANNOT_BLOCK_COUNTER.get() > 0 {
                 return Err(JsNativeError::typ()

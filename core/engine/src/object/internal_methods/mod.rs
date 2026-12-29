@@ -12,13 +12,13 @@ use super::{
     shape::slot::{Slot, SlotAttributes},
 };
 use crate::{
-    Context, JsNativeError, JsResult,
+    Context, JsNativeError, RawResult,
     context::intrinsics::{StandardConstructor, StandardConstructors},
-    object::{JsFunction, JsObject},
+    object::{JsFunction, RawObject},
     property::{
         CompletePropertyDescriptor, DescriptorKind, NonMaxU32, PropertyDescriptor, PropertyKey,
     },
-    value::JsValue,
+    value::RawValue,
     vm::source_info::NativeSourceInfo,
 };
 
@@ -135,7 +135,7 @@ impl<'context> From<&'context mut Context> for InternalMethodCallContext<'contex
     }
 }
 
-impl JsObject {
+impl RawObject {
     /// Internal method `[[GetPrototypeOf]]`
     ///
     /// Return either the prototype of this object or null.
@@ -145,7 +145,7 @@ impl JsObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-getprototypeof
     #[track_caller]
-    pub(crate) fn __get_prototype_of__(&self, context: &mut Context) -> JsResult<JsPrototype> {
+    pub(crate) fn __get_prototype_of__(&self, context: &mut Context) -> RawResult<JsPrototype> {
         (self.vtable().__get_prototype_of__)(self, context)
     }
 
@@ -161,7 +161,7 @@ impl JsObject {
         &self,
         val: JsPrototype,
         context: &mut Context,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         (self.vtable().__set_prototype_of__)(self, val, context)
     }
 
@@ -173,7 +173,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-isextensible
-    pub(crate) fn __is_extensible__(&self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn __is_extensible__(&self, context: &mut Context) -> RawResult<bool> {
         (self.vtable().__is_extensible__)(self, context)
     }
 
@@ -185,7 +185,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-preventextensions
-    pub(crate) fn __prevent_extensions__(&self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn __prevent_extensions__(&self, context: &mut Context) -> RawResult<bool> {
         (self.vtable().__prevent_extensions__)(self, context)
     }
 
@@ -201,7 +201,7 @@ impl JsObject {
         &self,
         key: &PropertyKey,
         context: &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<Option<CompletePropertyDescriptor>> {
+    ) -> RawResult<Option<CompletePropertyDescriptor>> {
         (self.vtable().__get_own_property__)(self, key, context)
     }
 
@@ -218,7 +218,7 @@ impl JsObject {
         key: &PropertyKey,
         desc: PropertyDescriptor,
         context: &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         (self.vtable().__define_own_property__)(self, key, desc, context)
     }
 
@@ -234,7 +234,7 @@ impl JsObject {
         &self,
         key: &PropertyKey,
         context: &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         (self.vtable().__has_property__)(self, key, context)
     }
 
@@ -251,9 +251,9 @@ impl JsObject {
     pub(crate) fn __try_get__(
         &self,
         key: &PropertyKey,
-        receiver: JsValue,
+        receiver: RawValue,
         context: &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<Option<JsValue>> {
+    ) -> RawResult<Option<RawValue>> {
         (self.vtable().__try_get__)(self, key, receiver, context)
     }
 
@@ -268,9 +268,9 @@ impl JsObject {
     pub(crate) fn __get__(
         &self,
         key: &PropertyKey,
-        receiver: JsValue,
+        receiver: RawValue,
         context: &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         (self.vtable().__get__)(self, key, receiver, context)
     }
 
@@ -285,10 +285,10 @@ impl JsObject {
     pub(crate) fn __set__(
         &self,
         key: PropertyKey,
-        value: JsValue,
-        receiver: JsValue,
+        value: RawValue,
+        receiver: RawValue,
         context: &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         (self.vtable().__set__)(self, key, value, receiver, context)
     }
 
@@ -304,7 +304,7 @@ impl JsObject {
         &self,
         key: &PropertyKey,
         context: &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         (self.vtable().__delete__)(self, key, context)
     }
 
@@ -320,7 +320,7 @@ impl JsObject {
     pub(crate) fn __own_property_keys__(
         &self,
         context: &mut Context,
-    ) -> JsResult<Vec<PropertyKey>> {
+    ) -> RawResult<Vec<PropertyKey>> {
         (self.vtable().__own_property_keys__)(self, context)
     }
 
@@ -403,56 +403,56 @@ pub(crate) const ORDINARY_INTERNAL_METHODS: InternalObjectMethods = InternalObje
 #[derive(Debug, Clone, Copy)]
 #[allow(clippy::type_complexity, clippy::struct_field_names)]
 pub struct InternalObjectMethods {
-    pub(crate) __get_prototype_of__: fn(&JsObject, &mut Context) -> JsResult<JsPrototype>,
-    pub(crate) __set_prototype_of__: fn(&JsObject, JsPrototype, &mut Context) -> JsResult<bool>,
-    pub(crate) __is_extensible__: fn(&JsObject, &mut Context) -> JsResult<bool>,
-    pub(crate) __prevent_extensions__: fn(&JsObject, &mut Context) -> JsResult<bool>,
+    pub(crate) __get_prototype_of__: fn(&RawObject, &mut Context) -> RawResult<JsPrototype>,
+    pub(crate) __set_prototype_of__: fn(&RawObject, JsPrototype, &mut Context) -> RawResult<bool>,
+    pub(crate) __is_extensible__: fn(&RawObject, &mut Context) -> RawResult<bool>,
+    pub(crate) __prevent_extensions__: fn(&RawObject, &mut Context) -> RawResult<bool>,
     pub(crate) __get_own_property__: fn(
-        &JsObject,
+        &RawObject,
         &PropertyKey,
         &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<Option<CompletePropertyDescriptor>>,
+    ) -> RawResult<Option<CompletePropertyDescriptor>>,
     pub(crate) __define_own_property__: fn(
-        &JsObject,
+        &RawObject,
         &PropertyKey,
         PropertyDescriptor,
         &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<bool>,
+    ) -> RawResult<bool>,
     pub(crate) __has_property__:
-        fn(&JsObject, &PropertyKey, &mut InternalMethodPropertyContext<'_>) -> JsResult<bool>,
+        fn(&RawObject, &PropertyKey, &mut InternalMethodPropertyContext<'_>) -> RawResult<bool>,
     pub(crate) __get__: fn(
-        &JsObject,
+        &RawObject,
         &PropertyKey,
-        JsValue,
+        RawValue,
         &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<JsValue>,
+    ) -> RawResult<RawValue>,
     pub(crate) __try_get__: fn(
-        &JsObject,
+        &RawObject,
         &PropertyKey,
-        JsValue,
+        RawValue,
         &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<Option<JsValue>>,
+    ) -> RawResult<Option<RawValue>>,
     pub(crate) __set__: fn(
-        &JsObject,
+        &RawObject,
         PropertyKey,
-        JsValue,
-        JsValue,
+        RawValue,
+        RawValue,
         &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<bool>,
+    ) -> RawResult<bool>,
     pub(crate) __delete__:
-        fn(&JsObject, &PropertyKey, &mut InternalMethodPropertyContext<'_>) -> JsResult<bool>,
+        fn(&RawObject, &PropertyKey, &mut InternalMethodPropertyContext<'_>) -> RawResult<bool>,
     pub(crate) __own_property_keys__:
-        fn(&JsObject, context: &mut Context) -> JsResult<Vec<PropertyKey>>,
+        fn(&RawObject, context: &mut Context) -> RawResult<Vec<PropertyKey>>,
     pub(crate) __call__: fn(
-        &JsObject,
+        &RawObject,
         argument_count: usize,
         context: &mut InternalMethodCallContext<'_>,
-    ) -> JsResult<CallValue>,
+    ) -> RawResult<CallValue>,
     pub(crate) __construct__: fn(
-        &JsObject,
+        &RawObject,
         argument_count: usize,
         context: &mut InternalMethodCallContext<'_>,
-    ) -> JsResult<CallValue>,
+    ) -> RawResult<CallValue>,
 }
 
 /// The return value of an internal method (`[[Call]]` or `[[Construct]]`).
@@ -468,11 +468,11 @@ pub(crate) enum CallValue {
     /// Further processing is needed.
     Pending {
         func: fn(
-            &JsObject,
+            &RawObject,
             argument_count: usize,
             context: &mut InternalMethodCallContext<'_>,
-        ) -> JsResult<CallValue>,
-        object: JsObject,
+        ) -> RawResult<CallValue>,
+        object: RawObject,
         argument_count: usize,
         native_source_info: NativeSourceInfo,
     },
@@ -484,7 +484,7 @@ pub(crate) enum CallValue {
 impl CallValue {
     /// Resolves the [`CallValue`], and return if the value is complete.
     #[cfg_attr(feature = "native-backtrace", track_caller)]
-    pub(crate) fn resolve(mut self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn resolve(mut self, context: &mut Context) -> RawResult<bool> {
         loop {
             match self {
                 CallValue::Ready => return Ok(false),
@@ -517,9 +517,9 @@ impl CallValue {
 /// [spec]: https://tc39.es/ecma262/#sec-ordinarygetprototypeof
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn ordinary_get_prototype_of(
-    obj: &JsObject,
+    obj: &RawObject,
     _context: &mut Context,
-) -> JsResult<JsPrototype> {
+) -> RawResult<JsPrototype> {
     // 1. Return O.[[Prototype]].
     Ok(obj.prototype().clone())
 }
@@ -532,10 +532,10 @@ pub(crate) fn ordinary_get_prototype_of(
 /// [spec]: https://tc39.es/ecma262/#sec-ordinarysetprototypeof
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn ordinary_set_prototype_of(
-    obj: &JsObject,
+    obj: &RawObject,
     val: JsPrototype,
     _: &mut Context,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Assert: Either Type(V) is Object or Type(V) is Null.
     // 2. Let current be O.[[Prototype]].
     let current = obj.prototype();
@@ -588,7 +588,7 @@ pub(crate) fn ordinary_set_prototype_of(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-ordinaryisextensible
 #[allow(clippy::unnecessary_wraps)]
-pub(crate) fn ordinary_is_extensible(obj: &JsObject, _context: &mut Context) -> JsResult<bool> {
+pub(crate) fn ordinary_is_extensible(obj: &RawObject, _context: &mut Context) -> RawResult<bool> {
     // 1. Return O.[[Extensible]].
     Ok(obj.borrow().extensible)
 }
@@ -601,9 +601,9 @@ pub(crate) fn ordinary_is_extensible(obj: &JsObject, _context: &mut Context) -> 
 /// [spec]: https://tc39.es/ecma262/#sec-ordinarypreventextensions
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn ordinary_prevent_extensions(
-    obj: &JsObject,
+    obj: &RawObject,
     _context: &mut Context,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Set O.[[Extensible]] to false.
     obj.borrow_mut().extensible = false;
 
@@ -619,10 +619,10 @@ pub(crate) fn ordinary_prevent_extensions(
 /// [spec]: https://tc39.es/ecma262/#sec-ordinarygetownproperty
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn ordinary_get_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<Option<CompletePropertyDescriptor>> {
+) -> RawResult<Option<CompletePropertyDescriptor>> {
     // 1. Assert: IsPropertyKey(P) is true.
     // 2. If O does not have an own property with key P, return undefined.
     // 3. Let D be a newly created Property Descriptor with no fields.
@@ -647,11 +647,11 @@ pub(crate) fn ordinary_get_own_property(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-ordinarydefineownproperty
 pub(crate) fn ordinary_define_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     desc: PropertyDescriptor,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Let current be ? O.[[GetOwnProperty]](P).
     let current = obj.__get_own_property__(key, context)?;
 
@@ -675,10 +675,10 @@ pub(crate) fn ordinary_define_own_property(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-ordinaryhasproperty
 pub(crate) fn ordinary_has_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Assert: IsPropertyKey(P) is true.
     // 2. Let hasOwn be ? O.[[GetOwnProperty]](P).
     // 3. If hasOwn is not undefined, return true.
@@ -706,11 +706,11 @@ pub(crate) fn ordinary_has_property(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-ordinaryget
 pub(crate) fn ordinary_get(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
-    receiver: JsValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     // 1. Assert: IsPropertyKey(P) is true.
     // 2. Let desc be ? O.[[GetOwnProperty]](P).
     match obj.__get_own_property__(key, context)? {
@@ -726,7 +726,7 @@ pub(crate) fn ordinary_get(
             }
             // b. If parent is null, return undefined.
             else {
-                Ok(JsValue::undefined())
+                Ok(RawValue::undefined())
             }
         }
         Some(desc) => {
@@ -738,7 +738,7 @@ pub(crate) fn ordinary_get(
                 CompletePropertyDescriptor::Accessor { get, .. } => {
                     // 7. If getter is undefined, return undefined.
                     let Some(get) = get else {
-                        return Ok(JsValue::undefined());
+                        return Ok(RawValue::undefined());
                     };
                     // 8. Return ? Call(getter, Receiver).
                     get.call(&receiver, &[], context)
@@ -759,11 +759,11 @@ pub(crate) fn ordinary_get(
 /// [spec0]: https://tc39.es/ecma262/#sec-ordinaryhasproperty
 /// [spec1]: https://tc39.es/ecma262/#sec-ordinaryget
 pub(crate) fn ordinary_try_get(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
-    receiver: JsValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<Option<JsValue>> {
+) -> RawResult<Option<RawValue>> {
     // 1. Assert: IsPropertyKey(P) is true.
     // 2. Let desc be ? O.[[GetOwnProperty]](P).
     match obj.__get_own_property__(key, context)? {
@@ -791,7 +791,7 @@ pub(crate) fn ordinary_try_get(
                 CompletePropertyDescriptor::Accessor { get, .. } => {
                     // 7. If getter is undefined, return undefined.
                     let Some(get) = get else {
-                        return Ok(Some(JsValue::undefined()));
+                        return Ok(Some(RawValue::undefined()));
                     };
                     // 8. Return ? Call(getter, Receiver).
                     get.call(&receiver, &[], context).map(Some)
@@ -808,12 +808,12 @@ pub(crate) fn ordinary_try_get(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-ordinaryset
 pub(crate) fn ordinary_set(
-    obj: &JsObject,
+    obj: &RawObject,
     key: PropertyKey,
-    value: JsValue,
-    receiver: JsValue,
+    value: RawValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Assert: IsPropertyKey(P) is true.
     // 2. Let ownDesc be ? O.[[GetOwnProperty]](P).
     // 3. Return OrdinarySetWithOwnDescriptor(O, P, V, Receiver, ownDesc).
@@ -849,7 +849,7 @@ pub(crate) fn ordinary_set(
         // i. Set ownDesc to the PropertyDescriptor { [[Value]]: undefined, [[Writable]]: true,
         // [[Enumerable]]: true, [[Configurable]]: true }.
         CompletePropertyDescriptor::Data {
-            value: JsValue::undefined(),
+            value: RawValue::undefined(),
             writable: true,
             enumerable: true,
             configurable: true,
@@ -869,7 +869,7 @@ pub(crate) fn ordinary_set(
                 return Ok(false);
             };
 
-            let obj_is_receiver = JsObject::equals(obj, &receiver);
+            let obj_is_receiver = RawObject::equals(obj, &receiver);
 
             // NOTE(HaledOdat): If the object and receiver are not the same then it's not inline cacheable for now.
             context
@@ -937,10 +937,10 @@ pub(crate) fn ordinary_set(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-ordinarydelete
 pub(crate) fn ordinary_delete(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Assert: IsPropertyKey(P) is true.
     Ok(
         // 2. Let desc be ? O.[[GetOwnProperty]](P).
@@ -968,9 +968,9 @@ pub(crate) fn ordinary_delete(
 /// [spec]: https://tc39.es/ecma262/#sec-ordinaryownpropertykeys
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn ordinary_own_property_keys(
-    obj: &JsObject,
+    obj: &RawObject,
     _context: &mut Context,
-) -> JsResult<Vec<PropertyKey>> {
+) -> RawResult<Vec<PropertyKey>> {
     // 1. Let keys be a new empty List.
     let mut keys = Vec::new();
 
@@ -1002,7 +1002,7 @@ pub(crate) fn ordinary_own_property_keys(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-iscompatiblepropertydescriptor
 pub(crate) fn is_compatible_property_descriptor(
-    obj: &JsObject,
+    obj: &RawObject,
     extensible: bool,
     desc: PropertyDescriptor,
     current: Option<CompletePropertyDescriptor>,
@@ -1024,7 +1024,7 @@ pub(crate) fn is_compatible_property_descriptor(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-validateandapplypropertydescriptor
 pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
-    (obj, key): (&JsObject, &PropertyKey),
+    (obj, key): (&RawObject, &PropertyKey),
     extensible: bool,
     desc: PropertyDescriptor,
     current: Option<CompletePropertyDescriptor>,
@@ -1055,11 +1055,11 @@ pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
                     DescriptorKind::Accessor { get, set } => CompletePropertyDescriptor::Accessor {
                         get: get
                             .as_ref()
-                            .and_then(JsValue::as_object)
+                            .and_then(RawValue::as_object)
                             .map(JsFunction::from_object_unchecked),
                         set: set
                             .as_ref()
-                            .and_then(JsValue::as_object)
+                            .and_then(RawValue::as_object)
                             .map(JsFunction::from_object_unchecked),
                         enumerable,
                         configurable,
@@ -1075,7 +1075,7 @@ pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
                         configurable,
                     },
                     DescriptorKind::Generic => CompletePropertyDescriptor::Data {
-                        value: JsValue::undefined(),
+                        value: RawValue::undefined(),
                         writable: false,
                         enumerable,
                         configurable,
@@ -1166,7 +1166,7 @@ pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
                 }
                 // ii. If Desc.[[Value]] is present and SameValue(Desc.[[Value]], current.[[Value]]) is false, return false.
                 if let Some(value) = desc_value
-                    && !JsValue::same_value(value, &current_value)
+                    && !RawValue::same_value(value, &current_value)
                 {
                     return false;
                 }
@@ -1324,10 +1324,10 @@ pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
 /// [spec]: https://tc39.es/ecma262/#sec-getprototypefromconstructor
 #[track_caller]
 pub(crate) fn get_prototype_from_constructor<F>(
-    constructor: &JsValue,
+    constructor: &RawValue,
     default: F,
     context: &mut Context,
-) -> JsResult<JsObject>
+) -> RawResult<RawObject>
 where
     F: FnOnce(&StandardConstructors) -> &StandardConstructor,
 {
@@ -1351,10 +1351,10 @@ where
 }
 
 fn non_existent_call(
-    _obj: &JsObject,
+    _obj: &RawObject,
     _argument_count: usize,
     context: &mut InternalMethodCallContext<'_>,
-) -> JsResult<CallValue> {
+) -> RawResult<CallValue> {
     Err(JsNativeError::typ()
         .with_message("not a callable function")
         .with_realm(context.realm().clone())
@@ -1362,10 +1362,10 @@ fn non_existent_call(
 }
 
 fn non_existent_construct(
-    obj: &JsObject,
+    obj: &RawObject,
     _argument_count: usize,
     context: &mut InternalMethodCallContext<'_>,
-) -> JsResult<CallValue> {
+) -> RawResult<CallValue> {
     // A callable object reaching this point is a function without a [[Construct]]
     // slot (e.g. an arrow function or method), so report it as a function.
     let type_of = if obj.is_callable() {

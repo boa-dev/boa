@@ -1,4 +1,4 @@
-use crate::{JsNativeErrorKind, JsValue, TestAction, run_test_actions};
+use crate::{JsNativeErrorKind, RawValue, TestAction, run_test_actions};
 use boa_macros::js_str;
 use indoc::indoc;
 
@@ -280,7 +280,7 @@ fn unary_post() {
 #[test]
 fn unary_void() {
     run_test_actions([
-        TestAction::assert_eq("{ const a = 0; void a }", JsValue::undefined()),
+        TestAction::assert_eq("{ const a = 0; void a }", RawValue::undefined()),
         TestAction::assert_eq(
             indoc! {r#"
                 let a = 0;
@@ -378,21 +378,21 @@ fn delete_parenthesized_optional_chaining() {
         TestAction::assert_eq("delete (o?.a)", true),
         TestAction::assert_eq(
             "Object.getOwnPropertyDescriptor(o, 'a')",
-            JsValue::undefined(),
+            RawValue::undefined(),
         ),
         // Nested parentheses.
         TestAction::run("var o = { a: 1 };"),
         TestAction::assert_eq("delete ((o?.a))", true),
         TestAction::assert_eq(
             "Object.getOwnPropertyDescriptor(o, 'a')",
-            JsValue::undefined(),
+            RawValue::undefined(),
         ),
         // A longer chain inside the parentheses.
         TestAction::run("var o = { a: { b: 1, c: 2 } };"),
         TestAction::assert_eq("delete (o?.a.b)", true),
         TestAction::assert_eq(
             "Object.getOwnPropertyDescriptor(o.a, 'b')",
-            JsValue::undefined(),
+            RawValue::undefined(),
         ),
         TestAction::assert_eq("o.a.c", 2),
         // The getter is not run, because `delete` does not read the value.
@@ -931,7 +931,7 @@ fn ops_at_the_end() {
 #[test]
 fn regex_slash_eq() {
     run_test_actions([
-        TestAction::assert_eq("+/=/", JsValue::nan()),
+        TestAction::assert_eq("+/=/", RawValue::nan()),
         TestAction::assert_eq("var a = 5; /=/; a", 5),
         TestAction::assert_eq("x = () => /=/;\n\"a=b\".match(x())[0]", js_str!("=")),
     ]);

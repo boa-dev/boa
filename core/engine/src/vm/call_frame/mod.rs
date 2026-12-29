@@ -4,7 +4,7 @@
 
 use super::ActiveRunnable;
 use crate::{
-    JsValue,
+    RawValue,
     builtins::iterable::IteratorRecord,
     bytecompiler::Register,
     environments::EnvironmentStack,
@@ -71,7 +71,7 @@ pub struct CallFrame {
 
     /// Stack of synchronous disposable resources `(value, dispose_method)` for this frame.
     #[cfg(feature = "experimental")]
-    pub(crate) disposal_stack: ThinVec<(JsValue, JsValue)>,
+    pub(crate) disposal_stack: ThinVec<(RawValue, RawValue)>,
 
     /// How many iterations a loop has done.
     pub(crate) loop_iteration_count: u64,
@@ -247,7 +247,7 @@ pub enum GeneratorResumeKind {
     Return,
 }
 
-impl From<GeneratorResumeKind> for JsValue {
+impl From<GeneratorResumeKind> for RawValue {
     fn from(value: GeneratorResumeKind) -> Self {
         Self::new(value as u8)
     }

@@ -2,11 +2,11 @@ use boa_gc::{Finalize, Trace, WeakGc};
 use boa_macros::JsData;
 
 use crate::{
-    Context, JsArgs, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsArgs, JsNativeError, JsString, RawResult, RawValue,
     builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     js_string,
-    object::{ErasedVTableObject, JsObject, internal_methods::get_prototype_from_constructor},
+    object::{ErasedVTableObject, RawObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
@@ -27,7 +27,7 @@ use crate::{
 pub(crate) struct WeakRef(pub(crate) WeakGc<ErasedVTableObject>);
 
 impl IntrinsicObject for WeakRef {
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 
@@ -62,10 +62,10 @@ impl BuiltInConstructor for WeakRef {
     ///
     /// [cons]: https://tc39.es/ecma262/#sec-weak-ref-target
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(JsNativeError::typ()
@@ -74,7 +74,7 @@ impl BuiltInConstructor for WeakRef {
         }
 
         // 2. If target is not an Object, throw a TypeError exception.
-        let target = args.first().and_then(JsValue::as_object).ok_or_else(|| {
+        let target = args.first().and_then(RawValue::as_object).ok_or_else(|| {
             JsNativeError::typ().with_message(format!(
                 "WeakRef: expected target argument of type `object`, got target of type `{}`",
                 args.get_or_undefined(0).type_of()
@@ -85,7 +85,7 @@ impl BuiltInConstructor for WeakRef {
         // 5. Set weakRef.[[WeakRefTarget]] to target.
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::weak_ref, context)?;
-        let weak_ref = JsObject::from_proto_and_data_with_shared_shape(
+        let weak_ref = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             WeakRef(WeakGc::new(target.inner())),
@@ -106,7 +106,11 @@ impl WeakRef {
     /// proper [`JsObject`], or returns `undefined` otherwise.
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-weak-ref.prototype.deref
-    pub(crate) fn deref(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn deref(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let weakRef be the this value.
         // 2. Perform ? RequireInternalSlot(weakRef, [[WeakRefTarget]]).
         let weak_ref = this.require_internal_slot::<Self>()?;
@@ -118,7 +122,7 @@ impl WeakRef {
         // 1. Let target be weakRef.[[WeakRefTarget]].
         // 2. If target is not empty, then
         if let Some(object) = weak_ref.borrow().data().0.upgrade() {
-            let object = JsObject::from(object);
+            let object = RawObject::from(object);
 
             // a. Perform AddToKeptObjects(target).
             context.kept_alive.push(object.clone());
@@ -127,7 +131,7 @@ impl WeakRef {
             Ok(object.into())
         } else {
             // 3. Return undefined.
-            Ok(JsValue::undefined())
+            Ok(RawValue::undefined())
         }
     }
 }
@@ -136,7 +140,7 @@ impl WeakRef {
 mod tests {
     use indoc::indoc;
 
-    use crate::{JsNativeErrorKind, JsValue, TestAction, run_test_actions};
+    use crate::{JsNativeErrorKind, RawValue, TestAction, run_test_actions};
 
     #[test]
     fn weak_ref_collected() {
@@ -156,7 +160,7 @@ mod tests {
                 context.clear_kept_objects();
                 boa_gc::force_collect();
             }),
-            TestAction::assert_eq("ptr.deref()", JsValue::undefined()),
+            TestAction::assert_eq("ptr.deref()", RawValue::undefined()),
         ]);
     }
 

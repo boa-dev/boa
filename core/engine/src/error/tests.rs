@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::{
-    Context, JsError, Source,
+    Context, RawError, Source,
     builtins::promise::PromiseState,
     module::Module,
     vm::{shadow_stack::ShadowEntry, source_info::SourcePath},
@@ -21,7 +21,7 @@ fn get_backtrace_from_rejection(
 
     match promise.state() {
         PromiseState::Rejected(err) => {
-            let js_error = JsError::from_opaque(err);
+            let js_error = RawError::from_opaque(err);
             js_error
                 .backtrace
                 .as_ref()

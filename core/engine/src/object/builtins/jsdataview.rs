@@ -1,8 +1,8 @@
 //! A Rust API wrapper for Boa's `DataView` Builtin ECMAScript Object
 use crate::{
-    Context, JsExpect, JsNativeError, JsResult, JsValue,
+    Context, JsExpect, JsNativeError, RawResult, RawValue,
     builtins::{DataView, array_buffer::BufferObject},
-    object::{JsArrayBuffer, JsObject},
+    object::{JsArrayBuffer, RawObject},
     value::TryFromJs,
 };
 
@@ -32,19 +32,19 @@ use std::ops::Deref;
 #[derive(Debug, Clone, Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
 pub struct JsDataView {
-    inner: JsObject<DataView>,
+    inner: RawObject<DataView>,
 }
 
-impl From<JsDataView> for JsObject<DataView> {
+impl From<JsDataView> for RawObject<DataView> {
     #[inline]
     fn from(value: JsDataView) -> Self {
         value.inner
     }
 }
 
-impl From<JsObject<DataView>> for JsDataView {
+impl From<RawObject<DataView>> for JsDataView {
     #[inline]
-    fn from(value: JsObject<DataView>) -> Self {
+    fn from(value: RawObject<DataView>) -> Self {
         Self { inner: value }
     }
 }
@@ -56,7 +56,7 @@ impl JsDataView {
         offset: Option<u64>,
         byte_len: Option<u64>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         let offset = offset.unwrap_or_default();
 
         let (buf_byte_len, is_fixed_len) = {
@@ -134,7 +134,7 @@ impl JsDataView {
                 .into());
         }
 
-        let obj = JsObject::new(
+        let obj = RawObject::new(
             context.root_shape(),
             prototype,
             DataView {
@@ -153,7 +153,7 @@ impl JsDataView {
 
     /// Create a new `JsDataView` object from an existing object.
     #[inline]
-    pub fn from_object(object: JsObject) -> JsResult<Self> {
+    pub fn from_object(object: RawObject) -> RawResult<Self> {
         Ok(Self {
             inner: object.require_internal_slot::<DataView>()?,
         })
@@ -161,13 +161,13 @@ impl JsDataView {
 
     /// Returns the `viewed_array_buffer` field for [`JsDataView`]
     #[inline]
-    pub fn buffer(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn buffer(&self, context: &mut Context) -> RawResult<RawValue> {
         DataView::get_buffer(&self.inner.clone().upcast().into(), &[], context)
     }
 
     /// Returns the `byte_length` property of [`JsDataView`] as a u64 integer
     #[inline]
-    pub fn byte_length(&self, context: &mut Context) -> JsResult<u64> {
+    pub fn byte_length(&self, context: &mut Context) -> RawResult<u64> {
         DataView::get_byte_length(&self.inner.clone().upcast().into(), &[], context).and_then(|v| {
             v.as_number()
                 .js_expect("value should be a number")
@@ -178,7 +178,7 @@ impl JsDataView {
 
     /// Returns the `byte_offset` field property of [`JsDataView`] as a u64 integer
     #[inline]
-    pub fn byte_offset(&self, context: &mut Context) -> JsResult<u64> {
+    pub fn byte_offset(&self, context: &mut Context) -> RawResult<u64> {
         DataView::get_byte_offset(&self.inner.clone().upcast().into(), &[], context).and_then(|v| {
             v.as_number()
                 .js_expect("byte_offset value must be a number")
@@ -194,7 +194,7 @@ impl JsDataView {
         byte_offset: usize,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<i64> {
+    ) -> RawResult<i64> {
         DataView::get_big_int64(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), is_little_endian.into()],
@@ -215,7 +215,7 @@ impl JsDataView {
         byte_offset: usize,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<u64> {
+    ) -> RawResult<u64> {
         DataView::get_big_uint64(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), is_little_endian.into()],
@@ -236,7 +236,7 @@ impl JsDataView {
         byte_offset: usize,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<f32> {
+    ) -> RawResult<f32> {
         DataView::get_float32(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), is_little_endian.into()],
@@ -257,7 +257,7 @@ impl JsDataView {
         byte_offset: usize,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<f64> {
+    ) -> RawResult<f64> {
         DataView::get_float64(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), is_little_endian.into()],
@@ -277,7 +277,7 @@ impl JsDataView {
         byte_offset: usize,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<i8> {
+    ) -> RawResult<i8> {
         DataView::get_int8(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), is_little_endian.into()],
@@ -298,7 +298,7 @@ impl JsDataView {
         byte_offset: usize,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<i16> {
+    ) -> RawResult<i16> {
         DataView::get_int16(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), is_little_endian.into()],
@@ -319,7 +319,7 @@ impl JsDataView {
         byte_offset: usize,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<i32> {
+    ) -> RawResult<i32> {
         DataView::get_int32(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), is_little_endian.into()],
@@ -340,7 +340,7 @@ impl JsDataView {
         byte_offset: usize,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<u8> {
+    ) -> RawResult<u8> {
         DataView::get_uint8(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), is_little_endian.into()],
@@ -361,7 +361,7 @@ impl JsDataView {
         byte_offset: usize,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<u16> {
+    ) -> RawResult<u16> {
         DataView::get_uint16(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), is_little_endian.into()],
@@ -382,7 +382,7 @@ impl JsDataView {
         byte_offset: usize,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<u32> {
+    ) -> RawResult<u32> {
         DataView::get_uint32(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), is_little_endian.into()],
@@ -404,7 +404,7 @@ impl JsDataView {
         value: i64,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         DataView::set_big_int64(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), value.into(), is_little_endian.into()],
@@ -420,7 +420,7 @@ impl JsDataView {
         value: u64,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         DataView::set_big_uint64(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), value.into(), is_little_endian.into()],
@@ -436,7 +436,7 @@ impl JsDataView {
         value: f32,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         DataView::set_float32(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), value.into(), is_little_endian.into()],
@@ -452,7 +452,7 @@ impl JsDataView {
         value: f64,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         DataView::set_float64(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), value.into(), is_little_endian.into()],
@@ -468,7 +468,7 @@ impl JsDataView {
         value: i8,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         DataView::set_int8(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), value.into(), is_little_endian.into()],
@@ -484,7 +484,7 @@ impl JsDataView {
         value: i16,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         DataView::set_int16(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), value.into(), is_little_endian.into()],
@@ -500,7 +500,7 @@ impl JsDataView {
         value: i32,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         DataView::set_int32(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), value.into(), is_little_endian.into()],
@@ -516,7 +516,7 @@ impl JsDataView {
         value: u8,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         DataView::set_uint8(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), value.into(), is_little_endian.into()],
@@ -532,7 +532,7 @@ impl JsDataView {
         value: u16,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         DataView::set_uint16(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), value.into(), is_little_endian.into()],
@@ -548,7 +548,7 @@ impl JsDataView {
         value: u32,
         is_little_endian: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         DataView::set_uint32(
             &self.inner.clone().upcast().into(),
             &[byte_offset.into(), value.into(), is_little_endian.into()],
@@ -557,14 +557,14 @@ impl JsDataView {
     }
 }
 
-impl From<JsDataView> for JsObject {
+impl From<JsDataView> for RawObject {
     #[inline]
     fn from(o: JsDataView) -> Self {
         o.inner.upcast()
     }
 }
 
-impl From<JsDataView> for JsValue {
+impl From<JsDataView> for RawValue {
     #[inline]
     fn from(o: JsDataView) -> Self {
         o.inner.upcast().into()
@@ -572,7 +572,7 @@ impl From<JsDataView> for JsValue {
 }
 
 impl Deref for JsDataView {
-    type Target = JsObject<DataView>;
+    type Target = RawObject<DataView>;
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -581,7 +581,7 @@ impl Deref for JsDataView {
 }
 
 impl TryFromJs for JsDataView {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             Self::from_object(o.clone())
         } else {

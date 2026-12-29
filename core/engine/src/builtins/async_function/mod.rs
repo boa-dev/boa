@@ -8,7 +8,7 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AsyncFunction
 
 use crate::{
-    Context, JsResult, JsString, JsValue,
+    Context, JsString, RawResult, RawValue,
     builtins::{BuiltInObject, function::BuiltInFunctionObject},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     property::Attribute,
@@ -38,7 +38,7 @@ impl IntrinsicObject for AsyncFunction {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> crate::object::JsObject {
+    fn get(intrinsics: &Intrinsics) -> crate::object::RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -62,10 +62,10 @@ impl BuiltInConstructor for AsyncFunction {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-async-function-constructor-arguments
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let active_function = context.active_function_object().unwrap_or_else(|| {
             context
                 .intrinsics()

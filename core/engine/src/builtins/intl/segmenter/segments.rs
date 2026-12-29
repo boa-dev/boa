@@ -2,8 +2,8 @@ use boa_gc::{Finalize, Trace};
 use itertools::Itertools;
 
 use crate::{
-    Context, JsArgs, JsData, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
-    JsValue,
+    Context, JsArgs, JsData, JsExpect, JsNativeError, JsString, JsSymbol, RawObject, RawResult,
+    RawValue,
     builtins::{BuiltInBuilder, IntrinsicObject},
     context::intrinsics::Intrinsics,
     js_string,
@@ -14,7 +14,7 @@ use super::{SegmentIterator, Segmenter, create_segment_data_object};
 
 #[derive(Debug, Trace, Finalize, JsData)]
 pub(crate) struct Segments {
-    segmenter: JsObject,
+    segmenter: RawObject,
     string: JsString,
 }
 
@@ -26,7 +26,7 @@ impl IntrinsicObject for Segments {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().segments_prototype()
     }
 }
@@ -35,13 +35,17 @@ impl Segments {
     /// [`CreateSegmentsObject ( segmenter, string )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-createsegmentsobject
-    pub(crate) fn create(segmenter: JsObject, string: JsString, context: &mut Context) -> JsObject {
+    pub(crate) fn create(
+        segmenter: RawObject,
+        string: JsString,
+        context: &mut Context,
+    ) -> RawObject {
         // 1. Let internalSlotsList be « [[SegmentsSegmenter]], [[SegmentsString]] ».
         // 2. Let segments be OrdinaryObjectCreate(%SegmentsPrototype%, internalSlotsList).
         // 3. Set segments.[[SegmentsSegmenter]] to segmenter.
         // 4. Set segments.[[SegmentsString]] to string.
         // 5. Return segments.
-        JsObject::from_proto_and_data_with_shared_shape(
+        RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().objects().segments_prototype(),
             Self { segmenter, string },
@@ -52,7 +56,11 @@ impl Segments {
     /// [`%SegmentsPrototype%.containing ( index )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-%segmentsprototype%.containing
-    fn containing(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn containing(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let segments be the this value.
         // 2. Perform ? RequireInternalSlot(segments, [[SegmentsSegmenter]]).
         let segments = this.require_internal_slot::<Self>()?;
@@ -81,7 +89,7 @@ impl Segments {
             .filter(|i| (0..len).contains(i))
             .map(|n| n as usize)
         else {
-            return Ok(JsValue::undefined());
+            return Ok(RawValue::undefined());
         };
 
         // 8. Let startIndex be ! FindBoundary(segmenter, string, n, before).
@@ -102,7 +110,7 @@ impl Segments {
     /// [`%SegmentsPrototype% [ @@iterator ] ( )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-%segmentsprototype%-@@iterator
-    fn iterator(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn iterator(this: &RawValue, _: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let segments be the this value.
         // 2. Perform ? RequireInternalSlot(segments, [[SegmentsSegmenter]]).
         let object = this.as_object();

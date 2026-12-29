@@ -1,6 +1,6 @@
 use super::{IndexOperand, RegisterOperand};
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
+    Context, JsExpect, RawResult, RawValue,
     error::JsNativeError,
     object::internal_methods::InternalMethodPropertyContext,
     vm::{CallFrameFlags, opcode::Operation},
@@ -21,7 +21,7 @@ impl GetFunctionObject {
     pub(super) fn operation(
         function_object: RegisterOperand,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let env = {
             let frame = context.vm.frame();
             frame
@@ -56,7 +56,7 @@ pub(crate) struct This;
 
 impl This {
     #[inline(always)]
-    pub(super) fn operation(dst: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation(dst: RegisterOperand, context: &mut Context) -> RawResult<()> {
         if context.vm.frame().has_this_value_cached() {
             let this = context.vm.stack.get_this(context.vm.frame());
             context.vm.set_register(dst.into(), this);
@@ -94,7 +94,7 @@ pub(crate) struct ThisForObjectEnvironmentName;
 
 impl ThisForObjectEnvironmentName {
     #[inline(always)]
-    pub(super) fn operation(dst: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation(dst: RegisterOperand, context: &mut Context) -> RawResult<()> {
         // The preceding `GetNameAndLocator` opcode already resolved the binding and
         // pushed the resolved locator onto the binding stack. Reuse that resolution
         // to derive the `this` value (`WithBaseObject`) instead of scanning the
@@ -108,7 +108,7 @@ impl ThisForObjectEnvironmentName {
             .js_expect("locator should have been pushed by GetNameAndLocator")?;
         let this = context
             .this_from_resolved_object_environment_binding(&binding_locator)
-            .map_or(JsValue::undefined(), Into::into);
+            .map_or(RawValue::undefined(), Into::into);
         context.vm.set_register(dst.into(), this);
         Ok(())
     }
@@ -129,7 +129,7 @@ pub(crate) struct SuperCall;
 
 impl SuperCall {
     #[inline(always)]
-    pub(super) fn operation(argument_count: IndexOperand, context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation(argument_count: IndexOperand, context: &mut Context) -> RawResult<()> {
         let super_constructor = context
             .vm
             .stack
@@ -181,7 +181,7 @@ pub(crate) struct SuperCallSpread;
 
 impl SuperCallSpread {
     #[inline(always)]
-    pub(super) fn operation((): (), context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation((): (), context: &mut Context) -> RawResult<()> {
         // Get the arguments that are stored as an array object on the stack.
         let arguments_array = context.vm.stack.pop();
         let arguments_array_object = arguments_array
@@ -247,7 +247,7 @@ pub(crate) struct SuperCallDerived;
 
 impl SuperCallDerived {
     #[inline(always)]
-    pub(super) fn operation((): (), context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation((): (), context: &mut Context) -> RawResult<()> {
         let this_env = {
             let frame = context.vm.frame();
             frame
@@ -273,7 +273,7 @@ impl SuperCallDerived {
                 .into());
         }
 
-        context.vm.stack.push(JsValue::undefined());
+        context.vm.stack.push(RawValue::undefined());
         context.vm.stack.push(super_constructor.clone());
         for argument in Vec::from(context.vm.stack.get_arguments(context.vm.frame())) {
             context.vm.stack.push(argument.clone());
@@ -302,7 +302,7 @@ pub(crate) struct BindThisValue;
 
 impl BindThisValue {
     #[inline(always)]
-    pub(super) fn operation(value: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation(value: RegisterOperand, context: &mut Context) -> RawResult<()> {
         // Taken from `SuperCall : super Arguments` steps 7-12.
         //
         // <https://tc39.es/ecma262/#sec-super-keyword-runtime-semantics-evaluation>

@@ -1,6 +1,6 @@
 use super::Array;
 use crate::{
-    Context, JsNativeErrorKind, JsValue, TestAction, builtins::Number, error::RuntimeLimitError,
+    Context, JsNativeErrorKind, RawValue, TestAction, builtins::Number, error::RuntimeLimitError,
     js_string, run_test_actions,
 };
 use boa_macros::js_str;
@@ -41,7 +41,7 @@ fn of() {
         TestAction::run("let a = Array.of.call(Date, 'a', undefined, 3);"),
         TestAction::assert("a instanceof Date"),
         TestAction::assert_eq("a[0]", js_str!("a")),
-        TestAction::assert_eq("a[1]", JsValue::undefined()),
+        TestAction::assert_eq("a[1]", RawValue::undefined()),
         TestAction::assert_eq("a[2]", 3),
         TestAction::assert_eq("a.length", 3),
     ]);
@@ -249,7 +249,7 @@ fn pop() {
                 var one = [1];
                 var many = [1, 2, 3, 4];
             "#}),
-        TestAction::assert_eq("[].pop()", JsValue::undefined()),
+        TestAction::assert_eq("[].pop()", RawValue::undefined()),
         TestAction::assert_eq("one.pop()", 1),
         TestAction::assert("arrayEquals(one, [])"),
         TestAction::assert_eq("many.pop()", 4),
@@ -265,7 +265,7 @@ fn shift() {
                 var one = [1];
                 var many = [1, 2, 3, 4];
             "#}),
-        TestAction::assert_eq("[].shift()", JsValue::undefined()),
+        TestAction::assert_eq("[].shift()", RawValue::undefined()),
         TestAction::assert_eq("one.shift()", 1),
         TestAction::assert("arrayEquals(one, [])"),
         TestAction::assert_eq("many.shift()", 1),
@@ -907,8 +907,8 @@ fn array_spread_non_iterable() {
 #[test]
 fn get_relative_start() {
     #[track_caller]
-    fn assert(context: &mut Context, arg: Option<&JsValue>, len: u64, expected: u64) {
-        const UNDEFINED: &JsValue = &JsValue::undefined();
+    fn assert(context: &mut Context, arg: Option<&RawValue>, len: u64, expected: u64) {
+        const UNDEFINED: &RawValue = &RawValue::undefined();
         let arg = arg.unwrap_or(UNDEFINED);
         assert_eq!(
             Array::get_relative_start(context, arg, len).unwrap(),
@@ -917,26 +917,26 @@ fn get_relative_start() {
     }
     run_test_actions([TestAction::inspect_context(|ctx| {
         assert(ctx, None, 10, 0);
-        assert(ctx, Some(&JsValue::undefined()), 10, 0);
-        assert(ctx, Some(&JsValue::new(f64::NEG_INFINITY)), 10, 0);
-        assert(ctx, Some(&JsValue::new(f64::INFINITY)), 10, 10);
-        assert(ctx, Some(&JsValue::new(-1)), 10, 9);
-        assert(ctx, Some(&JsValue::new(1)), 10, 1);
-        assert(ctx, Some(&JsValue::new(-11)), 10, 0);
-        assert(ctx, Some(&JsValue::new(11)), 10, 10);
-        assert(ctx, Some(&JsValue::new(f64::MIN)), 10, 0);
-        assert(ctx, Some(&JsValue::new(Number::MIN_SAFE_INTEGER)), 10, 0);
-        assert(ctx, Some(&JsValue::new(f64::MAX)), 10, 10);
+        assert(ctx, Some(&RawValue::undefined()), 10, 0);
+        assert(ctx, Some(&RawValue::new(f64::NEG_INFINITY)), 10, 0);
+        assert(ctx, Some(&RawValue::new(f64::INFINITY)), 10, 10);
+        assert(ctx, Some(&RawValue::new(-1)), 10, 9);
+        assert(ctx, Some(&RawValue::new(1)), 10, 1);
+        assert(ctx, Some(&RawValue::new(-11)), 10, 0);
+        assert(ctx, Some(&RawValue::new(11)), 10, 10);
+        assert(ctx, Some(&RawValue::new(f64::MIN)), 10, 0);
+        assert(ctx, Some(&RawValue::new(Number::MIN_SAFE_INTEGER)), 10, 0);
+        assert(ctx, Some(&RawValue::new(f64::MAX)), 10, 10);
         // This test is relevant only on 32-bit archs (where usize == u32 thus `len` is u32)
-        assert(ctx, Some(&JsValue::new(Number::MAX_SAFE_INTEGER)), 10, 10);
+        assert(ctx, Some(&RawValue::new(Number::MAX_SAFE_INTEGER)), 10, 10);
     })]);
 }
 
 #[test]
 fn get_relative_end() {
     #[track_caller]
-    fn assert(context: &mut Context, arg: Option<&JsValue>, len: u64, expected: u64) {
-        const UNDEFINED: &JsValue = &JsValue::undefined();
+    fn assert(context: &mut Context, arg: Option<&RawValue>, len: u64, expected: u64) {
+        const UNDEFINED: &RawValue = &RawValue::undefined();
         let arg = arg.unwrap_or(UNDEFINED);
         assert_eq!(
             Array::get_relative_end(context, arg, len).unwrap(),
@@ -945,18 +945,18 @@ fn get_relative_end() {
     }
     run_test_actions([TestAction::inspect_context(|ctx| {
         assert(ctx, None, 10, 10);
-        assert(ctx, Some(&JsValue::undefined()), 10, 10);
-        assert(ctx, Some(&JsValue::new(f64::NEG_INFINITY)), 10, 0);
-        assert(ctx, Some(&JsValue::new(f64::INFINITY)), 10, 10);
-        assert(ctx, Some(&JsValue::new(-1)), 10, 9);
-        assert(ctx, Some(&JsValue::new(1)), 10, 1);
-        assert(ctx, Some(&JsValue::new(-11)), 10, 0);
-        assert(ctx, Some(&JsValue::new(11)), 10, 10);
-        assert(ctx, Some(&JsValue::new(f64::MIN)), 10, 0);
-        assert(ctx, Some(&JsValue::new(Number::MIN_SAFE_INTEGER)), 10, 0);
-        assert(ctx, Some(&JsValue::new(f64::MAX)), 10, 10);
+        assert(ctx, Some(&RawValue::undefined()), 10, 10);
+        assert(ctx, Some(&RawValue::new(f64::NEG_INFINITY)), 10, 0);
+        assert(ctx, Some(&RawValue::new(f64::INFINITY)), 10, 10);
+        assert(ctx, Some(&RawValue::new(-1)), 10, 9);
+        assert(ctx, Some(&RawValue::new(1)), 10, 1);
+        assert(ctx, Some(&RawValue::new(-11)), 10, 0);
+        assert(ctx, Some(&RawValue::new(11)), 10, 10);
+        assert(ctx, Some(&RawValue::new(f64::MIN)), 10, 0);
+        assert(ctx, Some(&RawValue::new(Number::MIN_SAFE_INTEGER)), 10, 0);
+        assert(ctx, Some(&RawValue::new(f64::MAX)), 10, 10);
         // This test is relevant only on 32-bit archs (where usize == u32 thus `len` is u32)
-        assert(ctx, Some(&JsValue::new(Number::MAX_SAFE_INTEGER)), 10, 10);
+        assert(ctx, Some(&RawValue::new(Number::MAX_SAFE_INTEGER)), 10, 10);
     })]);
 }
 

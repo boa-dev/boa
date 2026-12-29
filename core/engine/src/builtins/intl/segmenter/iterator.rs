@@ -5,7 +5,7 @@ use icu_segmenter::{
 };
 
 use crate::{
-    Context, JsData, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsData, JsExpect, JsNativeError, JsString, JsSymbol, RawObject, RawResult, RawValue,
     builtins::{BuiltInBuilder, IntrinsicObject, iterable::create_iter_result_object},
     context::intrinsics::Intrinsics,
     js_string,
@@ -53,7 +53,7 @@ impl NativeSegmentIterator<'_, '_> {
 
 #[derive(Debug, Trace, Finalize, JsData)]
 pub(crate) struct SegmentIterator {
-    segmenter: JsObject,
+    segmenter: RawObject,
     string: JsString,
     next_segment_index: usize,
 }
@@ -70,7 +70,7 @@ impl IntrinsicObject for SegmentIterator {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().iterator_prototypes().segment()
     }
 }
@@ -79,14 +79,18 @@ impl SegmentIterator {
     /// [`CreateSegmentIterator ( segmenter, string )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-createsegmentiterator
-    pub(crate) fn create(segmenter: JsObject, string: JsString, context: &mut Context) -> JsObject {
+    pub(crate) fn create(
+        segmenter: RawObject,
+        string: JsString,
+        context: &mut Context,
+    ) -> RawObject {
         // 1. Let internalSlotsList be « [[IteratingSegmenter]], [[IteratedString]], [[IteratedStringNextSegmentCodeUnitIndex]] ».
         // 2. Let iterator be OrdinaryObjectCreate(%SegmentIteratorPrototype%, internalSlotsList).
         // 3. Set iterator.[[IteratingSegmenter]] to segmenter.
         // 4. Set iterator.[[IteratedString]] to string.
         // 5. Set iterator.[[IteratedStringNextSegmentCodeUnitIndex]] to 0.
         // 6. Return iterator.
-        JsObject::from_proto_and_data_with_shared_shape(
+        RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context
                 .intrinsics()
@@ -104,13 +108,13 @@ impl SegmentIterator {
     /// [`%SegmentIteratorPrototype%.next ( )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-%segmentiteratorprototype%.next
-    fn next(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn next(this: &RawValue, _: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let iterator be the this value.
         // 2. Perform ? RequireInternalSlot(iterator, [[IteratingSegmenter]]).
         let object = this.as_object();
         let mut iter = object
             .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+            .and_then(RawObject::downcast_mut::<Self>)
             .ok_or_else(|| {
                 JsNativeError::typ()
                     .with_message("`next` can only be called on a `Segment Iterator` object")
@@ -138,7 +142,7 @@ impl SegmentIterator {
             // 7. If endIndex is not finite, then
             //     a. Return CreateIterResultObject(undefined, true).
             return Ok(create_iter_result_object(
-                JsValue::undefined(),
+                RawValue::undefined(),
                 true,
                 context,
             ));

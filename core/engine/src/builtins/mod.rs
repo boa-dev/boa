@@ -87,7 +87,7 @@ pub(crate) use self::{
 };
 
 use crate::{
-    Context, JsResult, JsString, JsValue,
+    Context, JsString, RawResult, RawValue,
     builtins::{
         array::ArrayIterator,
         array_buffer::{ArrayBuffer, SharedArrayBuffer},
@@ -113,7 +113,7 @@ use crate::{
     },
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     js_string,
-    object::JsObject,
+    object::RawObject,
     property::{Attribute, PropertyDescriptor},
     realm::Realm,
 };
@@ -132,7 +132,7 @@ pub(crate) trait IntrinsicObject {
     fn init(realm: &Realm);
 
     /// Gets the intrinsic object.
-    fn get(intrinsics: &Intrinsics) -> JsObject;
+    fn get(intrinsics: &Intrinsics) -> RawObject;
 }
 
 /// A [built-in object].
@@ -195,13 +195,13 @@ pub(crate) trait BuiltInConstructor: BuiltInObject {
 
     /// The native constructor function.
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue>;
+    ) -> RawResult<RawValue>;
 }
 
-fn global_binding<B: BuiltInObject>(context: &mut Context) -> JsResult<()> {
+fn global_binding<B: BuiltInObject>(context: &mut Context) -> RawResult<()> {
     let name = B::NAME;
     let attr = B::ATTRIBUTE;
     let intrinsic = B::get(context.intrinsics());
@@ -230,9 +230,9 @@ fn global_binding<B: BuiltInObject>(context: &mut Context) -> JsResult<()> {
 ///    2. Return key.
 ///
 /// [spec]: https://tc39.es/ecma262/multipage/keyed-collections.html#sec-canonicalizekeyedcollectionkey
-pub(crate) fn canonicalize_keyed_collection_key(value: JsValue) -> JsValue {
+pub(crate) fn canonicalize_keyed_collection_key(value: RawValue) -> RawValue {
     match value.as_number() {
-        Some(n) if n.is_zero() => JsValue::new(0),
+        Some(n) if n.is_zero() => RawValue::new(0),
         _ => value,
     }
 }
@@ -356,7 +356,7 @@ impl Realm {
 /// Abstract operation [`SetDefaultGlobalBindings ( realmRec )`][spec].
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-setdefaultglobalbindings
-pub(crate) fn set_default_global_bindings(context: &mut Context) -> JsResult<()> {
+pub(crate) fn set_default_global_bindings(context: &mut Context) -> RawResult<()> {
     let global_object = context.global_object();
 
     global_object.define_property_or_throw(
@@ -384,7 +384,7 @@ pub(crate) fn set_default_global_bindings(context: &mut Context) -> JsResult<()>
     )?;
     global_object.define_property_or_throw(
         js_string!("undefined"),
-        restricted.value(JsValue::undefined()),
+        restricted.value(RawValue::undefined()),
         context,
     )?;
 

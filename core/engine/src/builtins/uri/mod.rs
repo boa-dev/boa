@@ -21,10 +21,10 @@ use self::consts::{
 
 use super::{BuiltInBuilder, BuiltInObject, IntrinsicObject};
 use crate::{
-    Context, JsArgs, JsExpect, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsArgs, JsExpect, JsNativeError, JsString, RawResult, RawValue,
     context::intrinsics::Intrinsics,
     js_string,
-    object::{JsFunction, JsObject},
+    object::{JsFunction, RawObject},
     realm::Realm,
     string::{CodePoint, StaticJsStrings},
 };
@@ -87,7 +87,7 @@ impl IntrinsicObject for DecodeUri {
             .length(1)
             .build();
     }
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().uri_functions().decode_uri().into()
     }
 }
@@ -105,7 +105,7 @@ impl IntrinsicObject for DecodeUriComponent {
             .length(1)
             .build();
     }
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics
             .objects()
             .uri_functions()
@@ -127,7 +127,7 @@ impl IntrinsicObject for EncodeUri {
             .length(1)
             .build();
     }
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().uri_functions().encode_uri().into()
     }
 }
@@ -144,7 +144,7 @@ impl IntrinsicObject for EncodeUriComponent {
             .length(1)
             .build();
     }
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics
             .objects()
             .uri_functions()
@@ -171,10 +171,10 @@ impl BuiltInObject for EncodeUriComponent {
 /// [spec]: https://tc39.es/ecma262/#sec-decodeuri-encodeduri
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/decodeURI
 pub(crate) fn decode_uri(
-    _: &JsValue,
-    args: &[JsValue],
+    _: &RawValue,
+    args: &[RawValue],
     context: &mut Context,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     let encoded_uri = args.get_or_undefined(0);
 
     // 1. Let uriString be ? ToString(encodedURI).
@@ -184,7 +184,7 @@ pub(crate) fn decode_uri(
     let reserved_uri_set = is_uri_reserved_or_number_sign;
 
     // 3. Return ? Decode(uriString, reservedURISet).
-    Ok(JsValue::from(decode(&uri_string, reserved_uri_set)?))
+    Ok(RawValue::from(decode(&uri_string, reserved_uri_set)?))
 }
 /// Builtin JavaScript `decodeURIComponent ( encodedURIComponent )` function.
 ///
@@ -199,10 +199,10 @@ pub(crate) fn decode_uri(
 /// [spec]: https://tc39.es/ecma262/#sec-decodeuricomponent-encodeduricomponent
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/decodeURIComponent
 pub(crate) fn decode_uri_component(
-    _: &JsValue,
-    args: &[JsValue],
+    _: &RawValue,
+    args: &[RawValue],
     context: &mut Context,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     let encoded_uri_component = args.get_or_undefined(0);
 
     // 1. Let componentString be ? ToString(encodedURIComponent).
@@ -212,7 +212,7 @@ pub(crate) fn decode_uri_component(
     let reserved_uri_component_set = |_: u16| false;
 
     // 3. Return ? Decode(componentString, reservedURIComponentSet).
-    Ok(JsValue::from(decode(
+    Ok(RawValue::from(decode(
         &component_string,
         reserved_uri_component_set,
     )?))
@@ -231,10 +231,10 @@ pub(crate) fn decode_uri_component(
 /// [spec]: https://tc39.es/ecma262/#sec-encodeuri-uri
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/encodeURI
 pub(crate) fn encode_uri(
-    _: &JsValue,
-    args: &[JsValue],
+    _: &RawValue,
+    args: &[RawValue],
     context: &mut Context,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     let uri = args.get_or_undefined(0);
 
     // 1. Let uriString be ? ToString(uri).
@@ -244,7 +244,7 @@ pub(crate) fn encode_uri(
     let unescaped_uri_set = is_uri_reserved_or_uri_unescaped_or_number_sign;
 
     // 3. Return ? Encode(uriString, unescapedURISet).
-    Ok(JsValue::from(encode(&uri_string, unescaped_uri_set)?))
+    Ok(RawValue::from(encode(&uri_string, unescaped_uri_set)?))
 }
 
 /// Builtin JavaScript `encodeURIComponent ( uriComponent )` function.
@@ -260,10 +260,10 @@ pub(crate) fn encode_uri(
 /// [spec]: https://tc39.es/ecma262/#sec-encodeuricomponent-uricomponent
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/encodeURIComponent
 pub(crate) fn encode_uri_component(
-    _: &JsValue,
-    args: &[JsValue],
+    _: &RawValue,
+    args: &[RawValue],
     context: &mut Context,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     let uri_component = args.get_or_undefined(0);
 
     // 1. Let componentString be ? ToString(uriComponent).
@@ -273,7 +273,7 @@ pub(crate) fn encode_uri_component(
     let unescaped_uri_component_set = is_uri_unescaped;
 
     // 3. Return ? Encode(componentString, unescapedURIComponentSet).
-    Ok(JsValue::from(encode(
+    Ok(RawValue::from(encode(
         &component_string,
         unescaped_uri_component_set,
     )?))
@@ -289,7 +289,7 @@ pub(crate) fn encode_uri_component(
 ///  - [ECMAScript reference][spec]
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-encode
-fn encode<F>(string: &JsString, unescaped_set: F) -> JsResult<JsString>
+fn encode<F>(string: &JsString, unescaped_set: F) -> RawResult<JsString>
 where
     F: Fn(u16) -> bool,
 {
@@ -363,7 +363,7 @@ where
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-decode
 #[allow(clippy::many_single_char_names)]
-fn decode<F>(string: &JsString, reserved_set: F) -> JsResult<JsString>
+fn decode<F>(string: &JsString, reserved_set: F) -> RawResult<JsString>
 where
     F: Fn(u16) -> bool,
 {

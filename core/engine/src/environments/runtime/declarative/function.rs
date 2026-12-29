@@ -2,11 +2,11 @@ use boa_ast::scope::Scope;
 use boa_gc::{Finalize, GcRefCell, Trace, custom_trace};
 use std::cell::RefCell;
 
-use crate::{JsNativeError, JsObject, JsResult, JsValue, builtins::function::OrdinaryFunction};
+use crate::{JsNativeError, RawObject, RawResult, RawValue, builtins::function::OrdinaryFunction};
 
 #[derive(Debug, Trace, Finalize)]
 pub(crate) struct FunctionEnvironment {
-    bindings: GcRefCell<Vec<Option<JsValue>>>,
+    bindings: GcRefCell<Vec<Option<RawValue>>>,
     #[unsafe_ignore_trace]
     deletable_bindings: RefCell<Vec<bool>>,
     #[unsafe_ignore_trace]
@@ -46,7 +46,7 @@ impl FunctionEnvironment {
     ///
     /// Panics if the binding value is out of range or not initialized.
     #[track_caller]
-    pub(crate) fn get(&self, index: u32) -> Option<JsValue> {
+    pub(crate) fn get(&self, index: u32) -> Option<RawValue> {
         self.bindings.borrow()[index as usize].clone()
     }
 
@@ -56,7 +56,7 @@ impl FunctionEnvironment {
     ///
     /// Panics if the binding value is out of range.
     #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
+    pub(crate) fn set(&self, index: u32, value: RawValue) {
         self.bindings.borrow_mut()[index as usize] = Some(value);
     }
 
@@ -134,7 +134,7 @@ impl FunctionEnvironment {
     ///  - [ECMAScript specification][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-bindthisvalue
-    pub(crate) fn bind_this_value(&self, value: JsObject) -> JsResult<()> {
+    pub(crate) fn bind_this_value(&self, value: RawObject) -> RawResult<()> {
         let mut this = self.slots.this.borrow_mut();
         match &*this {
             ThisBindingStatus::Lexical => {
@@ -209,7 +209,7 @@ impl FunctionEnvironment {
     ///  - [ECMAScript specification][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-function-environment-records-getthisbinding
-    pub(crate) fn get_this_binding(&self) -> JsResult<Option<JsValue>> {
+    pub(crate) fn get_this_binding(&self) -> RawResult<Option<RawValue>> {
         match &*self.slots.this.borrow() {
             ThisBindingStatus::Lexical => Ok(None),
             // 2. If envRec.[[ThisBindingStatus]] is uninitialized, throw a ReferenceError exception.
@@ -233,7 +233,7 @@ pub(crate) enum ThisBindingStatus {
     /// Function has a `this` binding, but is uninitialized. (derived constructors)
     Uninitialized,
     /// Function has an initialized `this` binding. (base constructors and most callable objects)
-    Initialized(JsValue),
+    Initialized(RawValue),
 }
 
 unsafe impl Trace for ThisBindingStatus {
@@ -252,18 +252,18 @@ pub(crate) struct FunctionSlots {
     this: GcRefCell<ThisBindingStatus>,
 
     /// The `[[FunctionObject]]` internal slot.
-    function_object: JsObject,
+    function_object: RawObject,
 
     /// The `[[NewTarget]]` internal slot.
-    new_target: Option<JsObject>,
+    new_target: Option<RawObject>,
 }
 
 impl FunctionSlots {
     /// Creates a new `FunctionSluts`.
     pub(crate) fn new(
         this: ThisBindingStatus,
-        function_object: JsObject,
-        new_target: Option<JsObject>,
+        function_object: RawObject,
+        new_target: Option<RawObject>,
     ) -> Self {
         Self {
             this: GcRefCell::new(this),
@@ -273,12 +273,12 @@ impl FunctionSlots {
     }
 
     /// Returns the value of the `[[FunctionObject]]` internal slot.
-    pub(crate) const fn function_object(&self) -> &JsObject {
+    pub(crate) const fn function_object(&self) -> &RawObject {
         &self.function_object
     }
 
     /// Returns the value of the `[[NewTarget]]` internal slot.
-    pub(crate) const fn new_target(&self) -> Option<&JsObject> {
+    pub(crate) const fn new_target(&self) -> Option<&RawObject> {
         self.new_target.as_ref()
     }
 }

@@ -21,8 +21,8 @@ use super::{
     options::{IntlOptions, coerce_options_to_object},
 };
 use crate::{
-    Context, JsArgs, JsData, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
-    JsValue, NativeFunction,
+    Context, JsArgs, JsData, JsExpect, JsNativeError, JsString, JsSymbol, NativeFunction,
+    RawObject, RawResult, RawValue,
     builtins::{
         BuiltInConstructor, BuiltInObject, IntrinsicObject, OrdinaryObject,
         builder::BuiltInBuilder, options::get_option,
@@ -189,7 +189,7 @@ impl IntrinsicObject for NumberFormat {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -210,10 +210,10 @@ impl BuiltInConstructor for NumberFormat {
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-intl.numberformat
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let locales = args.get_or_undefined(0);
         let options = args.get_or_undefined(1);
 
@@ -242,7 +242,7 @@ impl BuiltInConstructor for NumberFormat {
 
         let number_format = Self::new(locales, options, context)?;
 
-        let number_format = JsObject::from_proto_and_data_with_shared_shape(
+        let number_format = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             number_format,
@@ -269,7 +269,7 @@ impl BuiltInConstructor for NumberFormat {
 
         // 1. If newTarget is undefined and ? OrdinaryHasInstance(%Intl.NumberFormat%, this) is true, then
         if new_target.is_undefined()
-            && JsValue::ordinary_has_instance(&constructor.into(), &this, context)?
+            && RawValue::ordinary_has_instance(&constructor.into(), &this, context)?
         {
             let fallback_symbol = context
                 .intrinsics()
@@ -301,10 +301,10 @@ impl BuiltInConstructor for NumberFormat {
 impl NumberFormat {
     /// Creates a new instance of `NumberFormat`.
     pub(crate) fn new(
-        locales: &JsValue,
-        options: &JsValue,
+        locales: &RawValue,
+        options: &RawValue,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         // 3. Perform ? InitializeNumberFormat(numberFormat, locales, options).
 
         // `InitializeNumberFormat ( numberFormat, locales, options )`
@@ -570,10 +570,10 @@ impl NumberFormat {
     /// [spec]: https://tc39.es/ecma402/#sec-intl.numberformat.supportedlocalesof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/NumberFormat/supportedLocalesOf
     fn supported_locales_of(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let locales = args.get_or_undefined(0);
         let options = args.get_or_undefined(1);
 
@@ -582,13 +582,13 @@ impl NumberFormat {
         let requested_locales = canonicalize_locale_list(locales, context)?;
 
         // 3. Return ? FilterLocales(availableLocales, requestedLocales, options).
-        filter_locales::<Self>(requested_locales, options, context).map(JsValue::from)
+        filter_locales::<Self>(requested_locales, options, context).map(RawValue::from)
     }
 
     /// [`get Intl.NumberFormat.prototype.format`][spec].
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-intl.numberformat.prototype.format
-    fn get_format(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn get_format(this: &RawValue, _: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let nf be the this value.
         // 2. If the implementation supports the normative optional constructor mode of 4.3 Note 1, then
         //     a. Set nf to ? UnwrapNumberFormat(nf).
@@ -640,10 +640,10 @@ impl NumberFormat {
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-intl.numberformat.prototype.formattoparts
     fn format_to_parts(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         #[derive(Debug, Clone)]
         struct PartsCollector(Vec<(&'static str, String)>);
 
@@ -735,7 +735,11 @@ impl NumberFormat {
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-intl.numberformat.prototype.resolvedoptions
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/NumberFormat/resolvedOptions
-    fn resolved_options(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn resolved_options(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // This function provides access to the locale and options computed during initialization of the object.
 
         // 1. Let nf be the this value.
@@ -845,7 +849,7 @@ impl NumberFormat {
 
         let use_grouping = match nf.use_grouping {
             GroupingStrategy::Auto => js_string!("auto").into(),
-            GroupingStrategy::Never => JsValue::from(false),
+            GroupingStrategy::Never => RawValue::from(false),
             GroupingStrategy::Always => js_string!("always").into(),
             GroupingStrategy::Min2 => js_string!("min2").into(),
             _ => {
@@ -920,7 +924,10 @@ impl NumberFormat {
 /// call to `RequireInternalSlot`.
 ///
 /// [spec]: https://tc39.es/ecma402/#sec-unwrapnumberformat
-fn unwrap_number_format(nf: &JsValue, context: &mut Context) -> JsResult<JsObject<NumberFormat>> {
+fn unwrap_number_format(
+    nf: &RawValue,
+    context: &mut Context,
+) -> RawResult<RawObject<NumberFormat>> {
     // 1. If Type(nf) is not Object, throw a TypeError exception.
     let nf_o = nf.as_object().ok_or_else(|| {
         JsNativeError::typ().with_message("value was not an `Intl.NumberFormat` object")
@@ -938,7 +945,7 @@ fn unwrap_number_format(nf: &JsValue, context: &mut Context) -> JsResult<JsObjec
         .constructors()
         .number_format()
         .constructor();
-    if JsValue::ordinary_has_instance(&constructor.into(), nf, context)? {
+    if RawValue::ordinary_has_instance(&constructor.into(), nf, context)? {
         let fallback_symbol = context
             .intrinsics()
             .objects()
@@ -966,9 +973,9 @@ fn unwrap_number_format(nf: &JsValue, context: &mut Context) -> JsResult<JsObjec
 ///
 /// [spec]: https://tc39.es/ecma402/#sec-tointlmathematicalvalue
 pub(crate) fn to_intl_mathematical_value(
-    value: &JsValue,
+    value: &RawValue,
     context: &mut Context,
-) -> JsResult<Decimal> {
+) -> RawResult<Decimal> {
     // 1. Let primValue be ? ToPrimitive(value, number).
     let prim_value = value.to_primitive(context, PreferredType::Number)?;
 

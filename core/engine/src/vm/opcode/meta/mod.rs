@@ -1,6 +1,6 @@
 use super::RegisterOperand;
 use crate::{
-    Context, JsObject, JsValue,
+    Context, RawObject, RawValue,
     module::ModuleKind,
     vm::{ActiveRunnable, opcode::Operation},
 };
@@ -26,7 +26,7 @@ impl NewTarget {
         } {
             new_target.into()
         } else {
-            JsValue::undefined()
+            RawValue::undefined()
         };
         context.vm.set_register(dst.into(), new_target);
     }
@@ -73,7 +73,7 @@ impl ImportMeta {
             .borrow_mut()
             .get_or_insert_with(|| {
                 // a. Set importMeta to OrdinaryObjectCreate(null).
-                let import_meta = JsObject::with_null_proto();
+                let import_meta = RawObject::with_null_proto();
 
                 // b. Let importMetaValues be HostGetImportMetaProperties(module).
                 // c. For each Record { [[Key]], [[Value]] } p of importMetaValues, do

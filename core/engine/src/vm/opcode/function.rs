@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
+    Context, JsExpect, RawResult, RawValue,
     builtins::function::OrdinaryFunction,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
@@ -16,7 +16,7 @@ impl SetHomeObject {
     pub(crate) fn operation(
         (function, home): (RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let function = context.vm.get_register(function.into());
         let home = context.vm.get_register(home.into());
 
@@ -52,7 +52,7 @@ pub(crate) struct GetHomeObject;
 
 impl GetHomeObject {
     #[inline(always)]
-    pub(crate) fn operation(function: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation(function: RegisterOperand, context: &mut Context) -> RawResult<()> {
         let function_v = context.vm.get_register(function.into());
 
         let home_object = function_v
@@ -61,7 +61,7 @@ impl GetHomeObject {
             .downcast_ref::<OrdinaryFunction>()
             .js_expect("must be function object")?
             .get_home_object()
-            .map_or_else(JsValue::null, |o| o.clone().into());
+            .map_or_else(RawValue::null, |o| o.clone().into());
 
         context.vm.set_register(function.into(), home_object);
         Ok(())
@@ -93,7 +93,7 @@ impl GetMethod {
     pub(crate) fn operation(
         (object, name_index): (RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let function_val = context.vm.take_register(object.into());
         let code_block = context.vm.frame().code_block();
         let key = code_block.constant_string(name_index.into());
@@ -102,7 +102,7 @@ impl GetMethod {
 
         context.vm.set_register(
             object.into(),
-            method.map_or_else(JsValue::undefined, JsValue::from),
+            method.map_or_else(RawValue::undefined, RawValue::from),
         );
 
         Ok(())

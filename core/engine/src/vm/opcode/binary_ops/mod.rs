@@ -1,5 +1,5 @@
 use super::{IndexOperand, RegisterOperand};
-use crate::{Context, JsExpect, JsResult, error::JsNativeError, vm::opcode::Operation};
+use crate::{Context, JsExpect, RawResult, error::JsNativeError, vm::opcode::Operation};
 
 pub(crate) mod logical;
 pub(crate) mod macro_defined;
@@ -71,7 +71,7 @@ impl In {
     pub(super) fn operation(
         (dst, lhs, rhs): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let rhs = context.vm.get_register(rhs.into()).clone();
         let Some(rhs) = rhs.as_object() else {
             return Err(JsNativeError::typ()
@@ -107,7 +107,7 @@ impl InPrivate {
     pub(super) fn operation(
         (dst, index, rhs): (RegisterOperand, IndexOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let name = context
             .vm
             .frame()

@@ -16,7 +16,7 @@ mod promise;
 mod spread;
 mod to_string;
 
-use crate::{JsNativeErrorKind, JsValue, TestAction, run_test_actions};
+use crate::{JsNativeErrorKind, RawValue, TestAction, run_test_actions};
 
 #[test]
 fn length_correct_value_on_string_literal() {
@@ -25,7 +25,7 @@ fn length_correct_value_on_string_literal() {
 
 #[test]
 fn empty_let_decl_undefined() {
-    run_test_actions([TestAction::assert_eq("let a; a", JsValue::undefined())]);
+    run_test_actions([TestAction::assert_eq("let a; a", RawValue::undefined())]);
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn semicolon_expression_stop() {
 
 #[test]
 fn empty_var_decl_undefined() {
-    run_test_actions([TestAction::assert_eq("var a; a", JsValue::undefined())]);
+    run_test_actions([TestAction::assert_eq("var a; a", RawValue::undefined())]);
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn var_decl_hoisting_2_variables_hoisting_2() {
             var y = 5;
             x;
         "#},
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 
@@ -157,7 +157,7 @@ fn var_decl_hoisting_2_variables_hoisting_3() {
             var x = 10;
             y;
         "#},
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 
@@ -369,12 +369,12 @@ fn multiline_str_concat() {
 
 #[test]
 fn result_of_empty_block() {
-    run_test_actions([TestAction::assert_eq("{}", JsValue::undefined())]);
+    run_test_actions([TestAction::assert_eq("{}", RawValue::undefined())]);
 }
 
 #[test]
 fn undefined_constant() {
-    run_test_actions([TestAction::assert_eq("undefined", JsValue::undefined())]);
+    run_test_actions([TestAction::assert_eq("undefined", RawValue::undefined())]);
 }
 
 #[test]

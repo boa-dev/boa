@@ -8,7 +8,7 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString,
+    Context, JsArgs, JsData, JsString, RawResult,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         date::utils::{
@@ -22,12 +22,12 @@ use crate::{
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::{JsValue, PreferredType},
+    value::{PreferredType, RawValue},
 };
 use boa_gc::{Finalize, Trace};
 use boa_macros::js_str;
@@ -209,7 +209,7 @@ impl IntrinsicObject for Date {
         builder.build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -236,17 +236,17 @@ impl BuiltInConstructor for Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date-constructor
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/Date
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, then
         if new_target.is_undefined() {
             // a. Let now be the time value (UTC) identifying the current time.
             let now = context.clock().system_time_millis();
 
             // b. Return ToDateString(now).
-            return Ok(JsValue::from(to_date_string_t(
+            return Ok(RawValue::from(to_date_string_t(
                 now as f64,
                 context.host_hooks().as_ref(),
             )));
@@ -265,7 +265,7 @@ impl BuiltInConstructor for Date {
                 // b. If value is an Object and value has a [[DateValue]] internal slot, then
                 let object = value.as_object();
                 let tv =
-                    if let Some(date) = object.as_ref().and_then(JsObject::downcast_ref::<Self>) {
+                    if let Some(date) = object.as_ref().and_then(RawObject::downcast_ref::<Self>) {
                         // i. Let tv be value.[[DateValue]].
                         date.0
                     }
@@ -341,7 +341,7 @@ impl BuiltInConstructor for Date {
 
         // 7. Set O.[[DateValue]] to dv.
         let obj =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, dv);
+            RawObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, dv);
 
         // 8. Return O.
         Ok(obj.into())
@@ -360,8 +360,8 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.now
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/now
     #[allow(clippy::unnecessary_wraps)]
-    pub(crate) fn now(_: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        Ok(JsValue::new(context.clock().system_time_millis()))
+    pub(crate) fn now(_: &RawValue, _: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
+        Ok(RawValue::new(context.clock().system_time_millis()))
     }
 
     /// `Date.parse()`
@@ -376,10 +376,14 @@ impl Date {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-date.parse
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/parse
-    pub(crate) fn parse(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn parse(
+        _: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let date = args.get_or_undefined(0).to_string(context)?;
         Ok(parse_date(&date, context.host_hooks().as_ref())
-            .map_or(JsValue::from(f64::NAN), JsValue::from))
+            .map_or(RawValue::from(f64::NAN), RawValue::from))
     }
 
     /// `Date.UTC()`
@@ -392,7 +396,11 @@ impl Date {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-date.utc
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/UTC
-    pub(crate) fn utc(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn utc(
+        _: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let y be ? ToNumber(year).
         let y = args.get_or_undefined(0).to_number(context)?;
 
@@ -430,7 +438,7 @@ impl Date {
         let yr = make_full_year(y);
 
         // 9. Return TimeClip(MakeDate(MakeDay(yr, m, dt), MakeTime(h, min, s, milli))).
-        Ok(JsValue::from(time_clip(make_date(
+        Ok(RawValue::from(time_clip(make_date(
             make_day(yr, m, dt),
             make_time(h, min, s, milli),
         ))))
@@ -444,10 +452,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.getdate
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.getutcdate
     pub(crate) fn get_date<const LOCAL: bool>(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let t be dateObject.[[DateValue]].
@@ -456,18 +464,18 @@ impl Date {
 
         // 4. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::new(f64::NAN));
+            return Ok(RawValue::new(f64::NAN));
         }
 
         if LOCAL {
             // 5. Return DateFromTime(LocalTime(t)).
-            Ok(JsValue::from(date_from_time(local_time(
+            Ok(RawValue::from(date_from_time(local_time(
                 t,
                 context.host_hooks().as_ref(),
             ))))
         } else {
             // 5. Return DateFromTime(t).
-            Ok(JsValue::from(date_from_time(t)))
+            Ok(RawValue::from(date_from_time(t)))
         }
     }
 
@@ -480,10 +488,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.getday
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.getutcday
     pub(crate) fn get_day<const LOCAL: bool>(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let t be dateObject.[[DateValue]].
@@ -492,18 +500,18 @@ impl Date {
 
         // 4. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         if LOCAL {
             // 5. Return WeekDay(LocalTime(t)).
-            Ok(JsValue::from(week_day(local_time(
+            Ok(RawValue::from(week_day(local_time(
                 t,
                 context.host_hooks().as_ref(),
             ))))
         } else {
             // 5. Return WeekDay(t).
-            Ok(JsValue::from(week_day(t)))
+            Ok(RawValue::from(week_day(t)))
         }
     }
 
@@ -519,10 +527,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype.getyear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/getYear
     pub(crate) fn get_year(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let t be dateObject.[[DateValue]].
@@ -531,11 +539,11 @@ impl Date {
 
         // 4. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         // 5. Return YearFromTime(LocalTime(t)) - 1900𝔽.
-        Ok(JsValue::from(
+        Ok(RawValue::from(
             year_from_time(local_time(t, context.host_hooks().as_ref())) - 1900,
         ))
     }
@@ -548,10 +556,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.getfullyear
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.getutcfullyear
     pub(crate) fn get_full_year<const LOCAL: bool>(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let t be dateObject.[[DateValue]].
@@ -560,18 +568,18 @@ impl Date {
 
         // 4. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         if LOCAL {
             // 5. Return YearFromTime(LocalTime(t)).
-            Ok(JsValue::from(year_from_time(local_time(
+            Ok(RawValue::from(year_from_time(local_time(
                 t,
                 context.host_hooks().as_ref(),
             ))))
         } else {
             // 5. Return YearFromTime(t).
-            Ok(JsValue::from(year_from_time(t)))
+            Ok(RawValue::from(year_from_time(t)))
         }
     }
 
@@ -583,10 +591,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.gethours
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.getutchours
     pub(crate) fn get_hours<const LOCAL: bool>(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let t be dateObject.[[DateValue]].
@@ -595,18 +603,18 @@ impl Date {
 
         // 4. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         if LOCAL {
             // 5. Return HourFromTime(LocalTime(t)).
-            Ok(JsValue::from(hour_from_time(local_time(
+            Ok(RawValue::from(hour_from_time(local_time(
                 t,
                 context.host_hooks().as_ref(),
             ))))
         } else {
             // 5. Return HourFromTime(t).
-            Ok(JsValue::from(hour_from_time(t)))
+            Ok(RawValue::from(hour_from_time(t)))
         }
     }
 
@@ -618,10 +626,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.getmilliseconds
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.getutcmilliseconds
     pub(crate) fn get_milliseconds<const LOCAL: bool>(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let t be dateObject.[[DateValue]].
@@ -630,18 +638,18 @@ impl Date {
 
         // 4. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         if LOCAL {
             // 5. Return msFromTime(LocalTime(t)).
-            Ok(JsValue::from(ms_from_time(local_time(
+            Ok(RawValue::from(ms_from_time(local_time(
                 t,
                 context.host_hooks().as_ref(),
             ))))
         } else {
             // 5. Return msFromTime(t).
-            Ok(JsValue::from(ms_from_time(t)))
+            Ok(RawValue::from(ms_from_time(t)))
         }
     }
 
@@ -653,10 +661,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.getminutes
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.getutcminutes
     pub(crate) fn get_minutes<const LOCAL: bool>(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let t be dateObject.[[DateValue]].
@@ -665,18 +673,18 @@ impl Date {
 
         // 4. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         if LOCAL {
             // 5. Return MinFromTime(LocalTime(t)).
-            Ok(JsValue::from(min_from_time(local_time(
+            Ok(RawValue::from(min_from_time(local_time(
                 t,
                 context.host_hooks().as_ref(),
             ))))
         } else {
             // 5. Return MinFromTime(t).
-            Ok(JsValue::from(min_from_time(t)))
+            Ok(RawValue::from(min_from_time(t)))
         }
     }
 
@@ -689,10 +697,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.getmonth
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.getutcmonth
     pub(crate) fn get_month<const LOCAL: bool>(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let t be dateObject.[[DateValue]].
@@ -701,18 +709,18 @@ impl Date {
 
         // 4. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         if LOCAL {
             // 5. Return MonthFromTime(LocalTime(t)).
-            Ok(JsValue::from(month_from_time(local_time(
+            Ok(RawValue::from(month_from_time(local_time(
                 t,
                 context.host_hooks().as_ref(),
             ))))
         } else {
             // 5. Return MonthFromTime(t).
-            Ok(JsValue::from(month_from_time(t)))
+            Ok(RawValue::from(month_from_time(t)))
         }
     }
 
@@ -724,10 +732,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.getseconds
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.getutcseconds
     pub(crate) fn get_seconds<const LOCAL: bool>(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let t be dateObject.[[DateValue]].
@@ -736,18 +744,18 @@ impl Date {
 
         // 4. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         if LOCAL {
             // 5. Return SecFromTime(LocalTime(t)).
-            Ok(JsValue::from(sec_from_time(local_time(
+            Ok(RawValue::from(sec_from_time(local_time(
                 t,
                 context.host_hooks().as_ref(),
             ))))
         } else {
             // 5. Return SecFromTime(t).
-            Ok(JsValue::from(sec_from_time(t)))
+            Ok(RawValue::from(sec_from_time(t)))
         }
     }
 
@@ -762,10 +770,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype.gettime
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/getTime
     pub(crate) fn get_time(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Return dateObject.[[DateValue]].
@@ -785,10 +793,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype.gettimezoneoffset
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/getTimezoneOffset
     pub(crate) fn get_timezone_offset(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let t be dateObject.[[DateValue]].
@@ -797,11 +805,11 @@ impl Date {
 
         // 4. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         // 5. Return (t - LocalTime(t)) / msPerMinute.
-        Ok(JsValue::from(
+        Ok(RawValue::from(
             (t - local_time(t, context.host_hooks().as_ref())) / MS_PER_MINUTE,
         ))
     }
@@ -815,10 +823,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.setdate
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.setutcdate
     pub(crate) fn set_date<const LOCAL: bool>(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         let date_obj = this.require_internal_slot::<Self>()?;
@@ -831,7 +839,7 @@ impl Date {
 
         // 5. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         if LOCAL {
@@ -857,7 +865,7 @@ impl Date {
         date_obj.borrow_mut().data_mut().0 = u;
 
         // 10. Return u.
-        Ok(JsValue::from(u))
+        Ok(RawValue::from(u))
     }
 
     /// [`Date.prototype.setFullYear ( year [ , month [ , date ] ] )`][local] and
@@ -869,10 +877,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.setfullyear
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.setutcfullyear
     pub(crate) fn set_full_year<const LOCAL: bool>(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         let date_obj = this.require_internal_slot::<Self>()?;
@@ -924,7 +932,7 @@ impl Date {
         date_obj.borrow_mut().data_mut().0 = u;
 
         // 11. Return u.
-        Ok(JsValue::from(u))
+        Ok(RawValue::from(u))
     }
 
     /// [`Date.prototype.setHours ( hour [ , min [ , sec [ , ms ] ] ] )`][local] and
@@ -938,10 +946,10 @@ impl Date {
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.setutchours
     #[allow(clippy::many_single_char_names)]
     pub(crate) fn set_hours<const LOCAL: bool>(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         let date_obj = this.require_internal_slot::<Self>()?;
@@ -963,7 +971,7 @@ impl Date {
 
         // 8. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         if LOCAL {
@@ -995,7 +1003,7 @@ impl Date {
         date_obj.borrow_mut().data_mut().0 = u;
 
         // 16. Return u.
-        Ok(JsValue::from(u))
+        Ok(RawValue::from(u))
     }
 
     /// [`Date.prototype.setMilliseconds ( ms )`[local] and
@@ -1006,10 +1014,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.setmilliseconds
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.setutcmilliseconds
     pub(crate) fn set_milliseconds<const LOCAL: bool>(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         let date_obj = this.require_internal_slot::<Self>()?;
@@ -1022,7 +1030,7 @@ impl Date {
 
         // 5. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         if LOCAL {
@@ -1053,7 +1061,7 @@ impl Date {
         date_obj.borrow_mut().data_mut().0 = u;
 
         // 10. Return u.
-        Ok(JsValue::from(u))
+        Ok(RawValue::from(u))
     }
 
     /// [`Date.prototype.setMinutes ( min [ , sec [ , ms ] ] )`][local] and
@@ -1064,10 +1072,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.setminutes
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.setutcminutes
     pub(crate) fn set_minutes<const LOCAL: bool>(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         let date_obj = this.require_internal_slot::<Self>()?;
@@ -1086,7 +1094,7 @@ impl Date {
 
         // 7. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         if LOCAL {
@@ -1115,7 +1123,7 @@ impl Date {
         date_obj.borrow_mut().data_mut().0 = u;
 
         // 14. Return u.
-        Ok(JsValue::from(u))
+        Ok(RawValue::from(u))
     }
 
     /// [`Date.prototype.setMonth ( month [ , date ] )`][local] and
@@ -1127,10 +1135,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.setmonth
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.setutcmonth
     pub(crate) fn set_month<const LOCAL: bool>(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         let date_obj = this.require_internal_slot::<Self>()?;
@@ -1146,7 +1154,7 @@ impl Date {
 
         // 6. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         // 7. Set t to LocalTime(t).
@@ -1175,7 +1183,7 @@ impl Date {
         date_obj.borrow_mut().data_mut().0 = u;
 
         // 12. Return u.
-        Ok(JsValue::from(u))
+        Ok(RawValue::from(u))
     }
 
     /// [`Date.prototype.setSeconds ( sec [ , ms ] )`[local] and
@@ -1186,10 +1194,10 @@ impl Date {
     /// [local]: https://tc39.es/ecma262/#sec-date.prototype.setseconds
     /// [utc]: https://tc39.es/ecma262/#sec-date.prototype.setutcseconds
     pub(crate) fn set_seconds<const LOCAL: bool>(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         let date_obj = this.require_internal_slot::<Self>()?;
@@ -1205,7 +1213,7 @@ impl Date {
 
         // 6. If t is NaN, return NaN.
         if t.is_nan() {
-            return Ok(JsValue::from(f64::NAN));
+            return Ok(RawValue::from(f64::NAN));
         }
 
         // 7. Set t to LocalTime(t).
@@ -1234,7 +1242,7 @@ impl Date {
         date_obj.borrow_mut().data_mut().0 = u;
 
         // 12. Return u.
-        Ok(JsValue::from(u))
+        Ok(RawValue::from(u))
     }
 
     /// [`Date.prototype.setYear()`][spec].
@@ -1252,10 +1260,10 @@ impl Date {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/setYear
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype.setyear
     pub(crate) fn set_year(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         let date_obj = this.require_internal_slot::<Self>()?;
@@ -1289,7 +1297,7 @@ impl Date {
         date_obj.borrow_mut().data_mut().0 = u;
 
         // 11. Return u.
-        Ok(JsValue::from(u))
+        Ok(RawValue::from(u))
     }
 
     /// [`Date.prototype.setTime()`][spec].
@@ -1303,10 +1311,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype.settime
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/setTime
     pub(crate) fn set_time(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         let date_obj = this.require_internal_slot::<Self>()?;
@@ -1321,7 +1329,7 @@ impl Date {
         date_obj.borrow_mut().data_mut().0 = v;
 
         // 6. Return v.
-        Ok(JsValue::from(v))
+        Ok(RawValue::from(v))
     }
 
     /// [`Date.prototype.toDateString()`][spec].
@@ -1334,10 +1342,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype.todatestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toDateString
     pub(crate) fn to_date_string(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let tv be dateObject.[[DateValue]].
@@ -1353,7 +1361,7 @@ impl Date {
         let t = local_time(tv, context.host_hooks().as_ref());
 
         // 6. Return DateString(t).
-        Ok(JsValue::from(date_string(t)))
+        Ok(RawValue::from(date_string(t)))
     }
 
     /// [`Date.prototype.toISOString()`][spec].
@@ -1368,10 +1376,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype.toisostring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString
     pub(crate) fn to_iso_string(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         _: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let tv be dateObject.[[DateValue]].
@@ -1409,7 +1417,7 @@ impl Date {
         let mut binding = [0; 3];
         let millisecond = pad_three(ms_from_time(tv), &mut binding);
 
-        Ok(JsValue::from(js_string!(
+        Ok(RawValue::from(js_string!(
             &year,
             js_str!("-"),
             month,
@@ -1437,10 +1445,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype.tojson
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toJSON
     pub(crate) fn to_json(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? ToObject(this value).
         let o = this.to_object(context)?;
 
@@ -1449,7 +1457,7 @@ impl Date {
 
         // 3. If Type(tv) is Number and tv is not finite, return null.
         if tv.as_number().is_some_and(|x| !f64::is_finite(x)) {
-            return Ok(JsValue::null());
+            return Ok(RawValue::null());
         }
 
         // 4. Return ? Invoke(O, "toISOString").
@@ -1463,12 +1471,12 @@ impl Date {
     #[cfg(feature = "intl")]
     #[inline]
     fn to_locale_string_with(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         required: FormatType,
         defaults: FormatDefaults,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let x be dateObject.[[DateValue]].
@@ -1476,7 +1484,7 @@ impl Date {
 
         // 4. If x is NaN, return "Invalid Date".
         if x.is_nan() {
-            return Ok(JsValue::new(js_string!("Invalid Date")));
+            return Ok(RawValue::new(js_string!("Invalid Date")));
         }
 
         // 5. Let dateFormat be ? CreateDateTimeFormat(%Intl.DateTimeFormat%, locales, options, required, defaults).
@@ -1498,10 +1506,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma402/#sup-date.prototype.tolocaledatestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toLocaleDateString
     pub(crate) fn to_locale_date_string(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         #[cfg(feature = "intl")]
         {
             Self::to_locale_string_with(this, args, FormatType::Date, FormatDefaults::Date, context)
@@ -1522,10 +1530,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma402/#sup-date.prototype.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toLocaleString
     pub(crate) fn to_locale_string(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         #[cfg(feature = "intl")]
         {
             Self::to_locale_string_with(this, args, FormatType::Any, FormatDefaults::All, context)
@@ -1547,10 +1555,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma402/#sup-date.prototype.tolocaletimestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toLocaleTimeString
     pub(crate) fn to_locale_time_string(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         #[cfg(feature = "intl")]
         {
             Self::to_locale_string_with(this, args, FormatType::Time, FormatDefaults::Time, context)
@@ -1571,10 +1579,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype.tostring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toString
     pub(crate) fn to_string(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let tv be dateObject.[[DateValue]].
@@ -1582,7 +1590,7 @@ impl Date {
         let tv = date.borrow().data().0;
 
         // 4. Return ToDateString(tv).
-        Ok(JsValue::from(to_date_string_t(
+        Ok(RawValue::from(to_date_string_t(
             tv,
             context.host_hooks().as_ref(),
         )))
@@ -1599,10 +1607,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype.totimestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toTimeString
     pub(crate) fn to_time_string(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let tv be dateObject.[[DateValue]].
@@ -1618,7 +1626,7 @@ impl Date {
         let t = local_time(tv, context.host_hooks().as_ref());
 
         // 6. Return the string-concatenation of TimeString(t) and TimeZoneString(tv).
-        Ok(JsValue::from(js_string!(
+        Ok(RawValue::from(js_string!(
             &time_string(t),
             &time_zone_string(t, context.host_hooks().as_ref())
         )))
@@ -1634,10 +1642,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype.toutcstring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toUTCString
     pub(crate) fn to_utc_string(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Let tv be dateObject.[[DateValue]].
@@ -1710,7 +1718,7 @@ impl Date {
         // paddedYear,
         // the code unit 0x0020 (SPACE),
         // and TimeString(tv).
-        Ok(JsValue::from(js_string!(
+        Ok(RawValue::from(js_string!(
             weekday,
             js_str!(","),
             js_str!(" "),
@@ -1735,10 +1743,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype.valueof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/valueOf
     pub(crate) fn value_of(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dateObject be the this value.
         // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
         // 3. Return dateObject.[[DateValue]].
@@ -1756,10 +1764,10 @@ impl Date {
     /// [spec]: https://tc39.es/ecma262/#sec-date.prototype-@@toprimitive
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/@@toPrimitive
     pub(crate) fn to_primitive(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If Type(O) is not Object, throw a TypeError exception.
         let o = this.as_object().ok_or_else(|| {
@@ -1799,10 +1807,10 @@ impl Date {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toTemporalInstant/
     #[cfg(feature = "temporal")]
     pub(crate) fn to_temporal_instant(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         use crate::{builtins::temporal::create_temporal_instant, js_error};
         use num_traits::FromPrimitive;
         use temporal_rs::Instant;

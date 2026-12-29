@@ -1,7 +1,7 @@
 use std::{rc::Rc, time::Duration};
 
 use crate::{
-    Context, JsValue,
+    Context, RawValue,
     builtins::atomics::Atomics,
     js_string,
     module::IdleModuleLoader,
@@ -37,7 +37,7 @@ fn waiterlist_block_indexedposition_wake() {
                 let i32a = JsInt32Array::from_shared_array_buffer(buffer, context).unwrap();
 
                 Atomics::add(
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     &[i32a.clone().into(), RUNNING.into(), 1.into()],
                     context,
                 )
@@ -45,7 +45,7 @@ fn waiterlist_block_indexedposition_wake() {
 
                 let promise = JsPromise::try_from_js(
                     &Atomics::wait::<true>(
-                        &JsValue::undefined(),
+                        &RawValue::undefined(),
                         &[
                             i32a.clone().into(),
                             idx.into(),
@@ -77,7 +77,7 @@ fn waiterlist_block_indexedposition_wake() {
         }
 
         while Atomics::load(
-            &JsValue::undefined(),
+            &RawValue::undefined(),
             &[i32a.clone().into(), RUNNING.into()],
             context,
         )
@@ -91,7 +91,7 @@ fn waiterlist_block_indexedposition_wake() {
 
         assert_eq!(
             Atomics::load(
-                &JsValue::undefined(),
+                &RawValue::undefined(),
                 &[i32a.clone().into(), RUNNING.into()],
                 context,
             )
@@ -104,7 +104,7 @@ fn waiterlist_block_indexedposition_wake() {
         for missing in [1, 3] {
             assert_eq!(
                 Atomics::notify(
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     &[i32a.clone().into(), missing.into()],
                     context
                 )
@@ -118,7 +118,7 @@ fn waiterlist_block_indexedposition_wake() {
         for exists in [2, 0] {
             assert_eq!(
                 Atomics::notify(
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     &[i32a.clone().into(), exists.into()],
                     context
                 )

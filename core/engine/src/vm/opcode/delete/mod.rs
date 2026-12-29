@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsError, JsResult, error::JsNativeError,
+    Context, RawError, RawResult, error::JsNativeError,
     object::internal_methods::InternalMethodPropertyContext, vm::opcode::Operation,
 };
 
@@ -17,7 +17,7 @@ impl DeletePropertyByName {
     pub(super) fn operation(
         (object_register, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let object = context.vm.take_register(object_register.into());
         let object = object.to_object(context)?;
         let code_block = context.vm.frame().code_block();
@@ -55,7 +55,7 @@ impl DeletePropertyByValue {
     pub(super) fn operation(
         (object_register, key): (RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let object = context.vm.get_register(object_register.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
         let object = object.to_object(context)?;
@@ -95,7 +95,7 @@ impl DeleteName {
     pub(super) fn operation(
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let mut binding_locator =
             context.vm.frame().code_block.bindings[usize::from(index)].clone();
         context.find_runtime_binding(&mut binding_locator)?;
@@ -120,7 +120,7 @@ pub(crate) struct DeleteSuperThrow;
 
 impl DeleteSuperThrow {
     #[inline(always)]
-    pub(super) fn operation((): (), _: &mut Context) -> JsError {
+    pub(super) fn operation((): (), _: &mut Context) -> RawError {
         JsNativeError::reference()
             .with_message("cannot delete a property of `super`")
             .into()

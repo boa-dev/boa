@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsArgs, JsObject, JsResult, JsSymbol, JsValue,
+    Context, JsArgs, JsSymbol, RawObject, RawResult, RawValue,
     builtins::{
         IntrinsicObject, Number,
         array::Array,
@@ -73,7 +73,7 @@ impl IntrinsicObject for Iterator {
         builder.build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.constructors().iterator().prototype()
     }
 }
@@ -87,10 +87,10 @@ impl Iterator {
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.constructor
     #[allow(clippy::unnecessary_wraps)]
     fn get_constructor(
-        _this: &JsValue,
-        _args: &[JsValue],
+        _this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Ok(context
             .intrinsics()
             .constructors()
@@ -108,10 +108,10 @@ impl Iterator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.constructor
     fn set_constructor(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Self::setter_that_ignores_prototype_properties(
             this,
             &context.intrinsics().constructors().iterator().prototype(),
@@ -129,10 +129,10 @@ impl Iterator {
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype-%40%40tostringtag
     #[allow(clippy::unnecessary_wraps)]
     fn get_to_string_tag(
-        _this: &JsValue,
-        _args: &[JsValue],
+        _this: &RawValue,
+        _args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Ok(js_string!("Iterator").into())
     }
 
@@ -145,10 +145,10 @@ impl Iterator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype-%40%40tostringtag
     fn set_to_string_tag(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Self::setter_that_ignores_prototype_properties(
             this,
             &context.intrinsics().constructors().iterator().prototype(),
@@ -165,12 +165,12 @@ impl Iterator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-SetterThatIgnoresPrototypeProperties
     fn setter_that_ignores_prototype_properties<K: Into<PropertyKey>>(
-        this: &JsValue,
-        home: &JsObject,
+        this: &RawValue,
+        home: &RawObject,
         p: K,
-        v: &JsValue,
+        v: &RawValue,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let p = p.into();
 
         // 1. If this is not an Object, then
@@ -180,7 +180,7 @@ impl Iterator {
         };
 
         // 2. If this is home, then
-        if JsObject::equals(&this_obj, home) {
+        if RawObject::equals(&this_obj, home) {
             // a. NOTE: Throwing here emulates the behavior of a Set handler ...
             // b. Throw a TypeError exception.
             return Err(js_error!(TypeError: "Cannot set property directly on the prototype"));
@@ -200,7 +200,7 @@ impl Iterator {
         }
 
         // 6. Return undefined.
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     // ==================== Prototype Methods — Lazy ====================
@@ -211,7 +211,7 @@ impl Iterator {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.map
-    fn map(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn map(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this
@@ -219,7 +219,7 @@ impl Iterator {
             .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.map called on non-object"))?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, RawValue::undefined());
 
         // 4. If IsCallable(mapper) is false, then
         //    a. Let error be ThrowCompletion(a newly created TypeError object).
@@ -249,7 +249,7 @@ impl Iterator {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.filter
-    fn filter(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn filter(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this.as_object().ok_or_else(
@@ -257,7 +257,7 @@ impl Iterator {
         )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, RawValue::undefined());
 
         // 4. If IsCallable(predicate) is false, then
         //    a. Let error be ThrowCompletion(a newly created TypeError object).
@@ -289,7 +289,7 @@ impl Iterator {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.take
-    fn take(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn take(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this
@@ -297,7 +297,7 @@ impl Iterator {
             .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.take called on non-object"))?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, RawValue::undefined());
 
         // 4. Let numLimit be Completion(ToNumber(limit)).
         // 5. IfAbruptCloseIterator(numLimit, iterated).
@@ -364,7 +364,7 @@ impl Iterator {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.drop
-    fn drop(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn drop(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this
@@ -372,7 +372,7 @@ impl Iterator {
             .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.drop called on non-object"))?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o.clone(), JsValue::undefined());
+        let iterated = IteratorRecord::new(o.clone(), RawValue::undefined());
 
         // 4. Let numLimit be Completion(ToNumber(limit)).
         // 5. IfAbruptCloseIterator(numLimit, iterated).
@@ -438,7 +438,7 @@ impl Iterator {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.flatmap
-    fn flat_map(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn flat_map(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this.as_object().ok_or_else(
@@ -446,7 +446,7 @@ impl Iterator {
         )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, RawValue::undefined());
 
         // 4. If IsCallable(mapper) is false, then
         //    a. Let error be ThrowCompletion(a newly created TypeError object).
@@ -476,7 +476,7 @@ impl Iterator {
 
     /// `Iterator.prototype.includes ( searchElement [, skippedElements ] )`
     #[cfg(feature = "experimental")] // Stage 2.7 iterator-includes proposal
-    fn includes(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn includes(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let obj = this.as_object().ok_or_else(
@@ -484,7 +484,7 @@ impl Iterator {
         )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(obj.clone(), JsValue::undefined());
+        let iterated = IteratorRecord::new(obj.clone(), RawValue::undefined());
 
         let search_element = args.get_or_undefined(0);
 
@@ -495,7 +495,7 @@ impl Iterator {
         // i. Let error be ThrowCompletion(a newly created TypeError object).
         // ii. Return ? IteratorClose(iterated, error).
         // b. Let toSkip be the extended mathematical value of skippedElements.
-        let to_skip = match args.get_or_undefined(1).map(JsValue::as_number) {
+        let to_skip = match args.get_or_undefined(1).map(RawValue::as_number) {
             // Step 4.a
             None => 0,
             // Step 5.b
@@ -532,7 +532,7 @@ impl Iterator {
                 // i. Set skipped to skipped + 1.
                 skipped += 1;
             // d. Else if SameValueZero(value, searchElement) is true, then
-            } else if JsValue::same_value_zero(&value, search_element) {
+            } else if RawValue::same_value_zero(&value, search_element) {
                 // i. Return ? IteratorClose(iterated, NormalCompletion(true)).
                 return iterated.close(Ok(true.into()), context);
             }
@@ -552,7 +552,7 @@ impl Iterator {
     ///
     /// [spec]: https://tc39.es/proposal-iterator-join/
     #[cfg(feature = "experimental")]
-    fn join(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn join(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this
@@ -560,7 +560,7 @@ impl Iterator {
             .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.join called on non-object"))?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o.clone(), JsValue::undefined());
+        let iterated = IteratorRecord::new(o.clone(), RawValue::undefined());
 
         // 4. If separator is undefined, let sep be ",".
         //    Else,
@@ -615,7 +615,7 @@ impl Iterator {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.reduce
-    fn reduce(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn reduce(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this.as_object().ok_or_else(
@@ -623,7 +623,7 @@ impl Iterator {
         )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, RawValue::undefined());
 
         // 4. If IsCallable(reducer) is false, then
         let Some(reducer) = args.get_or_undefined(0).as_callable() else {
@@ -663,8 +663,8 @@ impl Iterator {
         while let Some(value) = iterated.step_value(context)? {
             // c. Let result be Completion(Call(reducer, undefined, « accumulator, value, 𝔽(counter) »)).
             let result = reducer.call(
-                &JsValue::undefined(),
-                &[accumulator, value, JsValue::new(counter)],
+                &RawValue::undefined(),
+                &[accumulator, value, RawValue::new(counter)],
                 context,
             );
 
@@ -686,7 +686,7 @@ impl Iterator {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.toarray
-    fn to_array(this: &JsValue, _args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_array(this: &RawValue, _args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this.as_object().ok_or_else(
@@ -710,7 +710,7 @@ impl Iterator {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.foreach
-    fn for_each(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn for_each(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this.as_object().ok_or_else(
@@ -718,7 +718,7 @@ impl Iterator {
         )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, RawValue::undefined());
 
         // 4. If IsCallable(fn) is false, then
         let Some(func) = args.get_or_undefined(0).as_callable() else {
@@ -744,8 +744,8 @@ impl Iterator {
         while let Some(value) = iterated.step_value(context)? {
             // c. Let result be Completion(Call(procedure, undefined, « value, 𝔽(counter) »)).
             let result = func.call(
-                &JsValue::undefined(),
-                &[value, JsValue::new(counter)],
+                &RawValue::undefined(),
+                &[value, RawValue::new(counter)],
                 context,
             );
 
@@ -757,7 +757,7 @@ impl Iterator {
         }
 
         // Step 7.b
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     /// `Iterator.prototype.some ( predicate )`
@@ -766,7 +766,7 @@ impl Iterator {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.some
-    fn some(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn some(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this
@@ -774,7 +774,7 @@ impl Iterator {
             .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.some called on non-object"))?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, RawValue::undefined());
 
         // 4. If IsCallable(predicate) is false, then
         let Some(predicate) = args.get_or_undefined(0).as_callable() else {
@@ -799,8 +799,8 @@ impl Iterator {
         while let Some(value) = iterated.step_value(context)? {
             // c. Let result be Completion(Call(predicate, undefined, « value, 𝔽(counter) »)).
             let result = predicate.call(
-                &JsValue::undefined(),
-                &[value, JsValue::new(counter)],
+                &RawValue::undefined(),
+                &[value, RawValue::new(counter)],
                 context,
             );
             // d. IfAbruptCloseIterator(result, iterated).
@@ -808,7 +808,7 @@ impl Iterator {
 
             // e. If ToBoolean(result) is true, return ? IteratorClose(iterated, NormalCompletion(true)).
             if result.to_boolean() {
-                return iterated.close(Ok(JsValue::new(true)), context);
+                return iterated.close(Ok(RawValue::new(true)), context);
             }
 
             // f. Set counter to counter + 1.
@@ -825,7 +825,7 @@ impl Iterator {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.every
-    fn every(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn every(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this
@@ -833,7 +833,7 @@ impl Iterator {
             .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.every called on non-object"))?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, RawValue::undefined());
 
         // 4. If IsCallable(predicate) is false, then
         let Some(predicate) = args.get_or_undefined(0).as_callable() else {
@@ -859,8 +859,8 @@ impl Iterator {
         while let Some(value) = iterated.step_value(context)? {
             // c. Let result be Completion(Call(predicate, undefined, « value, 𝔽(counter) »)).
             let result = predicate.call(
-                &JsValue::undefined(),
-                &[value, JsValue::new(counter)],
+                &RawValue::undefined(),
+                &[value, RawValue::new(counter)],
                 context,
             );
             // d. IfAbruptCloseIterator(result, iterated).
@@ -868,7 +868,7 @@ impl Iterator {
 
             // e. If ToBoolean(result) is false, return ? IteratorClose(iterated, NormalCompletion(false)).
             if !result.to_boolean() {
-                return iterated.close(Ok(JsValue::new(false)), context);
+                return iterated.close(Ok(RawValue::new(false)), context);
             }
 
             // f. Set counter to counter + 1.
@@ -885,7 +885,7 @@ impl Iterator {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype.find
-    fn find(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn find(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this
@@ -893,7 +893,7 @@ impl Iterator {
             .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.find called on non-object"))?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, RawValue::undefined());
 
         // 4. If IsCallable(predicate) is false, then
         let Some(predicate) = args.get_or_undefined(0).as_callable() else {
@@ -918,8 +918,8 @@ impl Iterator {
         while let Some(value) = iterated.step_value(context)? {
             // c. Let result be Completion(Call(predicate, undefined, « value, 𝔽(counter) »)).
             let result = predicate.call(
-                &JsValue::undefined(),
-                &[value.clone(), JsValue::new(counter)],
+                &RawValue::undefined(),
+                &[value.clone(), RawValue::new(counter)],
                 context,
             );
 
@@ -936,6 +936,6 @@ impl Iterator {
         }
 
         // Step 7.b
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 }

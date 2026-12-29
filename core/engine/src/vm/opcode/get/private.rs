@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect, RawResult,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
 
@@ -15,7 +15,7 @@ impl GetPrivateField {
     pub(crate) fn operation(
         (dst, object, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let name = context
             .vm
             .frame()

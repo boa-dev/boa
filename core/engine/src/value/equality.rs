@@ -1,20 +1,20 @@
-use super::{JsBigInt, JsObject, JsResult, JsValue, PreferredType};
+use super::{JsBigInt, PreferredType, RawObject, RawResult, RawValue};
 #[cfg(feature = "annex-b")]
 use crate::builtins::is_html_dda::IsHTMLDDA;
 use crate::{Context, JsVariant, builtins::Number};
 use std::collections::HashSet;
 
-impl JsValue {
+impl RawValue {
     /// Inner loop of the deep equality comparison, strict.
     pub(crate) fn deep_strict_equals_inner(
         &self,
         other: &Self,
         encounters: &mut HashSet<usize>,
         context: &mut Context,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         match (self.as_object(), other.as_object()) {
             (None, None) => Ok(self.strict_equals(other)),
-            (Some(x), Some(y)) => JsObject::deep_strict_equals_inner(&x, &y, encounters, context),
+            (Some(x), Some(y)) => RawObject::deep_strict_equals_inner(&x, &y, encounters, context),
             _ => Ok(false),
         }
     }
@@ -23,7 +23,7 @@ impl JsValue {
     ///
     /// If the value is an object/array, also compare the key-values.
     /// It uses `strict_equals()` for non-object values.
-    pub fn deep_strict_equals(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
+    pub fn deep_strict_equals(&self, other: &Self, context: &mut Context) -> RawResult<bool> {
         self.deep_strict_equals_inner(other, &mut HashSet::new(), context)
     }
 
@@ -63,7 +63,7 @@ impl JsValue {
     /// This method is executed when doing abstract equality comparisons with the `==` operator.
     ///  For more information, check <https://tc39.es/ecma262/#sec-abstract-equality-comparison>
     #[allow(clippy::float_cmp)]
-    pub fn equals(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
+    pub fn equals(&self, other: &Self, context: &mut Context) -> RawResult<bool> {
         // 1. If Type(x) is the same as Type(y), then
         //     a. Return the result of performing Strict Equality Comparison x === y.
         if self.get_type() == other.get_type() {
@@ -116,11 +116,13 @@ impl JsValue {
 
             // 8. If Type(x) is Boolean, return the result of the comparison ! ToNumber(x) == y.
             (JsVariant::Boolean(x), _) => {
-                return other.equals(&JsValue::new(i32::from(x)), context);
+                return other.equals(&RawValue::new(i32::from(x)), context);
             }
 
             // 9. If Type(y) is Boolean, return the result of the comparison x == ! ToNumber(y).
-            (_, JsVariant::Boolean(y)) => return self.equals(&JsValue::new(i32::from(y)), context),
+            (_, JsVariant::Boolean(y)) => {
+                return self.equals(&RawValue::new(i32::from(y)), context);
+            }
 
             // 10. If Type(x) is either String, Number, BigInt, or Symbol and Type(y) is Object, return the result
             // of the comparison x == ? ToPrimitive(y).
@@ -171,7 +173,7 @@ impl JsValue {
     ///
     /// This method is executed when doing abstract equality comparisons with the `!=` operator.
     /// It uses [`Self::equals`] to perform the comparison and negates the result.
-    pub fn not_equals(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
+    pub fn not_equals(&self, other: &Self, context: &mut Context) -> RawResult<bool> {
         Ok(!self.equals(other, context)?)
     }
 
@@ -245,7 +247,7 @@ impl JsValue {
             }
             (JsVariant::String(x), JsVariant::String(y)) => x == y,
             (JsVariant::Boolean(x), JsVariant::Boolean(y)) => x == y,
-            (JsVariant::Object(x), JsVariant::Object(y)) => JsObject::equals(&x, &y),
+            (JsVariant::Object(x), JsVariant::Object(y)) => RawObject::equals(&x, &y),
             (JsVariant::Symbol(x), JsVariant::Symbol(y)) => x == y,
             _ => false,
         }

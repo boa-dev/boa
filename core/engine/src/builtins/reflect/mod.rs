@@ -13,12 +13,12 @@
 use super::{Array, BuiltInBuilder, IntrinsicObject};
 use crate::value::JsVariant;
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString, RawResult, RawValue,
     builtins::{self, BuiltInObject},
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     js_string,
-    object::{JsObject, internal_methods::InternalMethodPropertyContext},
+    object::{RawObject, internal_methods::InternalMethodPropertyContext},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
@@ -62,7 +62,7 @@ impl IntrinsicObject for Reflect {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().reflect()
     }
 }
@@ -80,10 +80,14 @@ impl Reflect {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.apply
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/apply
-    pub(crate) fn apply(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn apply(
+        _: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let target = args
             .first()
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .ok_or_else(|| JsNativeError::typ().with_message("target must be a function"))?;
         let this_arg = args.get_or_undefined(1);
         let args_list = args.get_or_undefined(2);
@@ -106,10 +110,10 @@ impl Reflect {
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.construct
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/construct
     pub(crate) fn construct(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If IsConstructor(target) is false, throw a TypeError exception.
         let target = args
             .get_or_undefined(0)
@@ -134,7 +138,7 @@ impl Reflect {
         // 5. Return ? Construct(target, args, newTarget).
         target
             .construct(&args, Some(&new_target), context)
-            .map(JsValue::from)
+            .map(RawValue::from)
     }
 
     /// Defines a property on an object.
@@ -146,18 +150,18 @@ impl Reflect {
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.defineProperty
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/defineProperty
     pub(crate) fn define_property(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let target = args
             .first()
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .ok_or_else(|| JsNativeError::typ().with_message("target must be an object"))?;
         let key = args.get_or_undefined(1).to_property_key(context)?;
-        let prop_desc: JsValue = args
+        let prop_desc: RawValue = args
             .get(2)
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .ok_or_else(|| {
                 JsNativeError::typ().with_message("property descriptor must be an object")
             })?
@@ -181,13 +185,13 @@ impl Reflect {
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.deleteproperty
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/deleteProperty
     pub(crate) fn delete_property(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let target = args
             .first()
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .ok_or_else(|| JsNativeError::typ().with_message("target must be an object"))?;
         let key = args.get_or_undefined(1).to_property_key(context)?;
 
@@ -204,11 +208,15 @@ impl Reflect {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.get
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/get
-    pub(crate) fn get(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn get(
+        _: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. If Type(target) is not Object, throw a TypeError exception.
         let target = args
             .first()
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .ok_or_else(|| JsNativeError::typ().with_message("target must be an object"))?;
         // 2. Let key be ? ToPropertyKey(propertyKey).
         let key = args.get_or_undefined(1).to_property_key(context)?;
@@ -236,15 +244,15 @@ impl Reflect {
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.getownpropertydescriptor
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/getOwnPropertyDescriptor
     pub(crate) fn get_own_property_descriptor(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         if args.get_or_undefined(0).is_object() {
             // This function is the same as Object.prototype.getOwnPropertyDescriptor, that why
             // it is invoked here.
             builtins::object::OrdinaryObject::get_own_property_descriptor(
-                &JsValue::undefined(),
+                &RawValue::undefined(),
                 args,
                 context,
             )
@@ -264,17 +272,17 @@ impl Reflect {
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.getprototypeof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/getPrototypeOf
     pub(crate) fn get_prototype_of(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let target = args
             .first()
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .ok_or_else(|| JsNativeError::typ().with_message("target must be an object"))?;
         Ok(target
             .__get_prototype_of__(&mut InternalMethodPropertyContext::new(context))?
-            .map_or(JsValue::null(), JsValue::new))
+            .map_or(RawValue::null(), RawValue::new))
     }
 
     /// Returns `true` if the object has the property, `false` otherwise.
@@ -285,14 +293,18 @@ impl Reflect {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.has
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/has
-    pub(crate) fn has(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn has(
+        _: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let target = args
             .first()
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .ok_or_else(|| JsNativeError::typ().with_message("target must be an object"))?;
         let key = args
             .get(1)
-            .unwrap_or(&JsValue::undefined())
+            .unwrap_or(&RawValue::undefined())
             .to_property_key(context)?;
 
         Ok(target
@@ -309,13 +321,13 @@ impl Reflect {
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.isextensible
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/isExtensible
     pub(crate) fn is_extensible(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let target = args
             .first()
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .ok_or_else(|| JsNativeError::typ().with_message("target must be an object"))?;
         Ok(target
             .__is_extensible__(&mut InternalMethodPropertyContext::new(context))?
@@ -331,16 +343,16 @@ impl Reflect {
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.ownkeys
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/ownKeys
     pub(crate) fn own_keys(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let target = args
             .first()
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .ok_or_else(|| JsNativeError::typ().with_message("target must be an object"))?;
 
-        let keys: Vec<JsValue> = target
+        let keys: Vec<RawValue> = target
             .__own_property_keys__(&mut InternalMethodPropertyContext::new(context))?
             .into_iter()
             .map(Into::into)
@@ -358,13 +370,13 @@ impl Reflect {
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.preventextensions
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/preventExtensions
     pub(crate) fn prevent_extensions(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let target = args
             .first()
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .ok_or_else(|| JsNativeError::typ().with_message("target must be an object"))?;
 
         Ok(target
@@ -380,10 +392,14 @@ impl Reflect {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.set
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/set
-    pub(crate) fn set(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn set(
+        _: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let target = args
             .first()
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .ok_or_else(|| JsNativeError::typ().with_message("target must be an object"))?;
         let key = args.get_or_undefined(1).to_property_key(context)?;
         let value = args.get_or_undefined(2);
@@ -411,13 +427,13 @@ impl Reflect {
     /// [spec]: https://tc39.es/ecma262/#sec-reflect.setprototypeof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/setPrototypeOf
     pub(crate) fn set_prototype_of(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let target = args
             .first()
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .ok_or_else(|| JsNativeError::typ().with_message("target must be an object"))?;
         let proto = match args.get_or_undefined(1).variant() {
             JsVariant::Object(obj) => Some(obj.clone()),

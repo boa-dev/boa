@@ -1,13 +1,13 @@
 //! Boa's implementation of ECMAScript's `IteratorRecord` and iterator prototype objects.
 
 use crate::{
-    Context, JsResult, JsValue,
+    Context, RawResult, RawValue,
     builtins::{BuiltInBuilder, IntrinsicObject},
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     js_error, js_string,
     native_function::{CoroutineBranch, CoroutineState},
-    object::JsObject,
+    object::RawObject,
     realm::Realm,
     symbol::JsSymbol,
     vm::CompletionRecord,
@@ -55,55 +55,55 @@ use super::OrdinaryObject;
 #[derive(Debug, Trace, Finalize)]
 pub struct IteratorPrototypes {
     /// The `IteratorPrototype` object.
-    iterator: JsObject,
+    iterator: RawObject,
 
     /// The `AsyncIteratorPrototype` object.
-    async_iterator: JsObject,
+    async_iterator: RawObject,
 
     /// The `AsyncFromSyncIteratorPrototype` prototype object.
-    async_from_sync_iterator: JsObject,
+    async_from_sync_iterator: RawObject,
 
     /// The `ArrayIteratorPrototype` prototype object.
-    array: JsObject,
+    array: RawObject,
 
     /// The `SetIteratorPrototype` prototype object.
-    set: JsObject,
+    set: RawObject,
 
     /// The `StringIteratorPrototype` prototype object.
-    string: JsObject,
+    string: RawObject,
 
     /// The `RegExpStringIteratorPrototype` prototype object.
-    regexp_string: JsObject,
+    regexp_string: RawObject,
 
     /// The `MapIteratorPrototype` prototype object.
-    map: JsObject,
+    map: RawObject,
 
     /// The `%SegmentIteratorPrototype%` prototype object.
     #[cfg(feature = "intl")]
-    segment: JsObject,
+    segment: RawObject,
 
     /// The `%IteratorHelperPrototype%` prototype object.
-    iterator_helper: JsObject,
+    iterator_helper: RawObject,
 
     /// The `%WrapForValidIteratorPrototype%` prototype object.
-    wrap_for_valid_iterator: JsObject,
+    wrap_for_valid_iterator: RawObject,
 }
 
 impl Default for IteratorPrototypes {
     fn default() -> Self {
         Self {
-            iterator: JsObject::with_null_proto(),
-            async_iterator: JsObject::with_null_proto(),
-            async_from_sync_iterator: JsObject::with_null_proto(),
-            array: JsObject::with_null_proto(),
-            set: JsObject::with_null_proto(),
-            string: JsObject::with_null_proto(),
-            regexp_string: JsObject::with_null_proto(),
-            map: JsObject::with_null_proto(),
+            iterator: RawObject::with_null_proto(),
+            async_iterator: RawObject::with_null_proto(),
+            async_from_sync_iterator: RawObject::with_null_proto(),
+            array: RawObject::with_null_proto(),
+            set: RawObject::with_null_proto(),
+            string: RawObject::with_null_proto(),
+            regexp_string: RawObject::with_null_proto(),
+            map: RawObject::with_null_proto(),
             #[cfg(feature = "intl")]
-            segment: JsObject::with_null_proto(),
-            iterator_helper: JsObject::with_null_proto(),
-            wrap_for_valid_iterator: JsObject::with_null_proto(),
+            segment: RawObject::with_null_proto(),
+            iterator_helper: RawObject::with_null_proto(),
+            wrap_for_valid_iterator: RawObject::with_null_proto(),
         }
     }
 }
@@ -112,49 +112,49 @@ impl IteratorPrototypes {
     /// Returns the `ArrayIteratorPrototype` object.
     #[inline]
     #[must_use]
-    pub fn array(&self) -> JsObject {
+    pub fn array(&self) -> RawObject {
         self.array.clone()
     }
 
     /// Returns the `AsyncIteratorPrototype` object.
     #[inline]
     #[must_use]
-    pub fn async_iterator(&self) -> JsObject {
+    pub fn async_iterator(&self) -> RawObject {
         self.async_iterator.clone()
     }
 
     /// Returns the `AsyncFromSyncIteratorPrototype` object.
     #[inline]
     #[must_use]
-    pub fn async_from_sync_iterator(&self) -> JsObject {
+    pub fn async_from_sync_iterator(&self) -> RawObject {
         self.async_from_sync_iterator.clone()
     }
 
     /// Returns the `SetIteratorPrototype` object.
     #[inline]
     #[must_use]
-    pub fn set(&self) -> JsObject {
+    pub fn set(&self) -> RawObject {
         self.set.clone()
     }
 
     /// Returns the `StringIteratorPrototype` object.
     #[inline]
     #[must_use]
-    pub fn string(&self) -> JsObject {
+    pub fn string(&self) -> RawObject {
         self.string.clone()
     }
 
     /// Returns the `RegExpStringIteratorPrototype` object.
     #[inline]
     #[must_use]
-    pub fn regexp_string(&self) -> JsObject {
+    pub fn regexp_string(&self) -> RawObject {
         self.regexp_string.clone()
     }
 
     /// Returns the `MapIteratorPrototype` object.
     #[inline]
     #[must_use]
-    pub fn map(&self) -> JsObject {
+    pub fn map(&self) -> RawObject {
         self.map.clone()
     }
 
@@ -162,21 +162,21 @@ impl IteratorPrototypes {
     #[inline]
     #[must_use]
     #[cfg(feature = "intl")]
-    pub fn segment(&self) -> JsObject {
+    pub fn segment(&self) -> RawObject {
         self.segment.clone()
     }
 
     /// Returns the `%IteratorHelperPrototype%` object.
     #[inline]
     #[must_use]
-    pub fn iterator_helper(&self) -> JsObject {
+    pub fn iterator_helper(&self) -> RawObject {
         self.iterator_helper.clone()
     }
 
     /// Returns the `%WrapForValidIteratorPrototype%` object.
     #[inline]
     #[must_use]
-    pub fn wrap_for_valid_iterator(&self) -> JsObject {
+    pub fn wrap_for_valid_iterator(&self) -> RawObject {
         self.wrap_for_valid_iterator.clone()
     }
 }
@@ -196,7 +196,7 @@ impl IntrinsicObject for AsyncIterator {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().iterator_prototypes().async_iterator()
     }
 }
@@ -204,7 +204,7 @@ impl IntrinsicObject for AsyncIterator {
 /// `CreateIterResultObject( value, done )`
 ///
 /// Generates an object supporting the `IteratorResult` interface.
-pub fn create_iter_result_object(value: JsValue, done: bool, context: &mut Context) -> JsValue {
+pub fn create_iter_result_object(value: RawValue, done: bool, context: &mut Context) -> RawValue {
     // 1. Assert: Type(done) is Boolean.
     // 2. Let obj be ! OrdinaryObjectCreate(%Object.prototype%).
     // 3. Perform ! CreateDataPropertyOrThrow(obj, "value", value).
@@ -229,7 +229,7 @@ pub enum IteratorHint {
     Async,
 }
 
-impl JsValue {
+impl RawValue {
     /// `GetIteratorFromMethod ( obj, method )`
     ///
     /// More information:
@@ -238,9 +238,9 @@ impl JsValue {
     /// [spec]: https://tc39.es/ecma262/#sec-getiteratorfrommethod
     pub fn get_iterator_from_method(
         &self,
-        method: &JsObject,
+        method: &RawObject,
         context: &mut Context,
-    ) -> JsResult<IteratorRecord> {
+    ) -> RawResult<IteratorRecord> {
         // 1. Let iterator be ? Call(method, obj).
         let iterator = method.call(self, &[], context)?;
         // 2. If iterator is not an Object, throw a TypeError exception.
@@ -264,7 +264,7 @@ impl JsValue {
         &self,
         hint: IteratorHint,
         context: &mut Context,
-    ) -> JsResult<IteratorRecord> {
+    ) -> RawResult<IteratorRecord> {
         let method = match hint {
             // 1. If kind is async, then
             IteratorHint::Async => {
@@ -310,15 +310,15 @@ impl JsValue {
     }
 }
 
-impl JsObject {
+impl RawObject {
     /// `JsValue::get_iterator_from_method`, but specialized for `JsObject`.
     pub fn get_iterator_from_method(
         &self,
-        method: &JsObject,
+        method: &RawObject,
         context: &mut Context,
-    ) -> JsResult<IteratorRecord> {
+    ) -> RawResult<IteratorRecord> {
         // 1. Let iterator be ? Call(method, obj).
-        let iterator = method.call(&JsValue::from(self.clone()), &[], context)?;
+        let iterator = method.call(&RawValue::from(self.clone()), &[], context)?;
         // 2. If iterator is not an Object, throw a TypeError exception.
         let iterator_obj = iterator
             .as_object()
@@ -335,7 +335,7 @@ impl JsObject {
         &self,
         hint: IteratorHint,
         context: &mut Context,
-    ) -> JsResult<IteratorRecord> {
+    ) -> RawResult<IteratorRecord> {
         let method = match hint {
             // 1. If kind is async, then
             IteratorHint::Async => {
@@ -378,13 +378,13 @@ impl JsObject {
 /// The result of the iteration process.
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct IteratorResult {
-    object: JsObject,
+    object: RawObject,
 }
 
 impl IteratorResult {
     /// Gets a new `IteratorResult` from a value. Returns `Err` if
     /// the value is not a [`JsObject`]
-    pub(crate) fn from_value(value: JsValue) -> JsResult<Self> {
+    pub(crate) fn from_value(value: RawValue) -> RawResult<Self> {
         if let Some(object) = value.into_object() {
             Ok(Self { object })
         } else {
@@ -395,7 +395,7 @@ impl IteratorResult {
     }
 
     /// Gets the inner object of this `IteratorResult`.
-    pub(crate) const fn object(&self) -> &JsObject {
+    pub(crate) const fn object(&self) -> &RawObject {
         &self.object
     }
 
@@ -409,7 +409,7 @@ impl IteratorResult {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iteratorcomplete
     #[inline]
-    pub fn complete(&self, context: &mut Context) -> JsResult<bool> {
+    pub fn complete(&self, context: &mut Context) -> RawResult<bool> {
         // 1. Return ToBoolean(? Get(iterResult, "done")).
         Ok(self.object.get(js_string!("done"), context)?.to_boolean())
     }
@@ -425,7 +425,7 @@ impl IteratorResult {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iteratorvalue
     #[inline]
-    pub fn value(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn value(&self, context: &mut Context) -> RawResult<RawValue> {
         // 1. Return ? Get(iterResult, "value").
         self.object.get(js_string!("value"), context)
     }
@@ -445,12 +445,12 @@ pub struct IteratorRecord {
     /// `[[Iterator]]`
     ///
     /// An object that conforms to the `Iterator` or `AsyncIterator` interface.
-    iterator: JsObject,
+    iterator: RawObject,
 
     /// `[[NextMethod]]`
     ///
     /// The `next` method of the `[[Iterator]]` object.
-    next_method: JsValue,
+    next_method: RawValue,
 
     /// `[[Done]]`
     ///
@@ -465,24 +465,24 @@ impl IteratorRecord {
     /// Creates a new `IteratorRecord` with the given iterator object, next method and `done` flag.
     #[inline]
     #[must_use]
-    pub fn new(iterator: JsObject, next_method: JsValue) -> Self {
+    pub fn new(iterator: RawObject, next_method: RawValue) -> Self {
         Self {
             iterator,
             next_method,
             done: false,
             last_result: IteratorResult {
-                object: JsObject::with_null_proto(),
+                object: RawObject::with_null_proto(),
             },
         }
     }
 
     /// Get the `[[Iterator]]` field of the `IteratorRecord`.
-    pub(crate) const fn iterator(&self) -> &JsObject {
+    pub(crate) const fn iterator(&self) -> &RawObject {
         &self.iterator
     }
 
     /// Gets the `[[NextMethod]]` field of the `IteratorRecord`.
-    pub(crate) const fn next_method(&self) -> &JsValue {
+    pub(crate) const fn next_method(&self) -> &RawValue {
         &self.next_method
     }
 
@@ -493,9 +493,9 @@ impl IteratorRecord {
 
     /// Runs `f`, setting the `done` field of this `IteratorRecord` to `true` if `f` returns
     /// an error.
-    fn set_done_on_err<R, F>(&mut self, f: F) -> JsResult<R>
+    fn set_done_on_err<R, F>(&mut self, f: F) -> RawResult<R>
     where
-        F: FnOnce(&mut Self) -> JsResult<R>,
+        F: FnOnce(&mut Self) -> RawResult<R>,
     {
         let result = f(self);
         if result.is_err() {
@@ -505,7 +505,7 @@ impl IteratorRecord {
     }
 
     /// Gets the current value of the `IteratorRecord`.
-    pub(crate) fn value(&mut self, context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn value(&mut self, context: &mut Context) -> RawResult<RawValue> {
         self.set_done_on_err(|iter| iter.last_result.value(context))
     }
 
@@ -515,7 +515,11 @@ impl IteratorRecord {
     }
 
     /// Updates the current result value of this iterator record.
-    pub(crate) fn update_result(&mut self, result: JsValue, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn update_result(
+        &mut self,
+        result: RawValue,
+        context: &mut Context,
+    ) -> RawResult<()> {
         self.set_done_on_err(|iter| {
             // 3. If Type(result) is not Object, throw a TypeError exception.
             // 4. Return result.
@@ -548,9 +552,9 @@ impl IteratorRecord {
     /// [spec]: https://tc39.es/ecma262/#sec-iteratornext
     pub(crate) fn next(
         &mut self,
-        value: Option<&JsValue>,
+        value: Option<&RawValue>,
         context: &mut Context,
-    ) -> JsResult<IteratorResult> {
+    ) -> RawResult<IteratorResult> {
         // 1. If value is not present, then
         //     a. Let result be Completion(Call(iteratorRecord.[[NextMethod]], iteratorRecord.[[Iterator]])).
         // 2. Else,
@@ -586,7 +590,7 @@ impl IteratorRecord {
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iteratorstep
-    pub(crate) fn step(&mut self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn step(&mut self, context: &mut Context) -> RawResult<bool> {
         self.set_done_on_err(|iter| {
             // 1. Let result be ? IteratorNext(iteratorRecord).
             let result = iter.next(None, context)?;
@@ -617,7 +621,7 @@ impl IteratorRecord {
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iteratorstepvalue
-    pub fn step_value(&mut self, context: &mut Context) -> JsResult<Option<JsValue>> {
+    pub fn step_value(&mut self, context: &mut Context) -> RawResult<Option<RawValue>> {
         // 1. Let result be ? IteratorStep(iteratorRecord).
         if self.step(context)? {
             // 2. If result is done, then
@@ -665,7 +669,11 @@ impl IteratorRecord {
     ///  - [ECMA reference][spec]
     ///
     ///  [spec]: https://tc39.es/ecma262/#sec-iteratorclose
-    pub fn close(&self, completion: JsResult<JsValue>, context: &mut Context) -> JsResult<JsValue> {
+    pub fn close(
+        &self,
+        completion: RawResult<RawValue>,
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Assert: Type(iteratorRecord.[[Iterator]]) is Object.
 
         // 2. Let iterator be iteratorRecord.[[Iterator]].
@@ -720,7 +728,7 @@ impl IteratorRecord {
     ///  - [ECMA reference][spec]
     ///
     ///  [spec]: https://tc39.es/ecma262/#sec-iteratortolist
-    pub(crate) fn into_list(mut self, context: &mut Context) -> JsResult<Vec<JsValue>> {
+    pub(crate) fn into_list(mut self, context: &mut Context) -> RawResult<Vec<RawValue>> {
         // 1. Let values be a new empty List.
         let mut values = Vec::new();
 
@@ -748,9 +756,9 @@ impl IteratorRecord {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-getiteratordirect
 pub(crate) fn get_iterator_direct(
-    obj: &JsObject,
+    obj: &RawObject,
     context: &mut Context,
-) -> JsResult<IteratorRecord> {
+) -> RawResult<IteratorRecord> {
     // 1. Let nextMethod be ? Get(obj, "next").
     let next_method = obj.get(js_string!("next"), context)?;
     // 2. Let iteratorRecord be the Iterator Record { [[Iterator]]: obj, [[NextMethod]]: nextMethod, [[Done]]: false }.
@@ -769,10 +777,10 @@ pub(crate) fn get_iterator_direct(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-getiteratorflattenable
 pub(crate) fn get_iterator_flattenable(
-    obj: &JsValue,
+    obj: &RawValue,
     iterate_strings: bool,
     context: &mut Context,
-) -> JsResult<IteratorRecord> {
+) -> RawResult<IteratorRecord> {
     // 1. If obj is not an Object, then
     if !obj.is_object() {
         // a. If stringHandling is reject-strings or obj is not a String, throw a TypeError exception.
@@ -818,9 +826,9 @@ pub(crate) fn get_iterator_flattenable(
 /// <https://tc39.es/ecma262/#sec-iteratorcloseall>
 pub(crate) fn iterator_close_all(
     iters: impl IntoIterator<Item = IteratorRecord, IntoIter: DoubleEndedIterator>,
-    mut completion: JsResult<JsValue>,
+    mut completion: RawResult<RawValue>,
     context: &mut Context,
-) -> JsResult<()> {
+) -> RawResult<()> {
     // 1. For each element iterator of iterators, in reverse List order, do
     for iterator in iters.into_iter().rev() {
         // 1.a. Set completion to Completion(IteratorClose(iterator, completion)).

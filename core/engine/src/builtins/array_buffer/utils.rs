@@ -3,9 +3,9 @@ use std::{ptr, slice::SliceIndex, sync::atomic::Ordering};
 use portable_atomic::{AtomicU8, AtomicU64};
 
 use crate::{
-    Context, JsResult,
+    Context, RawResult,
     builtins::typed_array::{ClampedU8, Element, TypedArrayElement, TypedArrayKind},
-    object::JsObject,
+    object::RawObject,
 };
 
 use super::ArrayBuffer;
@@ -192,7 +192,7 @@ impl SliceRef<'_> {
     /// [`CloneArrayBuffer ( srcBuffer, srcByteOffset, srcLength )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-clonearraybuffer
-    pub(crate) fn clone(&self, context: &mut Context) -> JsResult<JsObject<ArrayBuffer>> {
+    pub(crate) fn clone(&self, context: &mut Context) -> RawResult<RawObject<ArrayBuffer>> {
         // 1. Assert: IsDetachedBuffer(srcBuffer) is false.
 
         // 2. Let targetBuffer be ? AllocateArrayBuffer(%ArrayBuffer%, srcLength).

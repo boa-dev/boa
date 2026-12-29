@@ -12,7 +12,7 @@ use crate::object::internal_methods::InternalMethodPropertyContext;
 #[cfg(feature = "experimental")]
 use crate::property::PropertyKey;
 use crate::{
-    Context, JsArgs, JsError, JsExpect, JsResult, JsString,
+    Context, JsArgs, JsExpect, JsString, RawError, RawResult,
     builtins::{Array, BuiltInObject},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
@@ -20,14 +20,14 @@ use crate::{
     js_string,
     native_function::NativeFunction,
     object::{
-        CONSTRUCTOR, FunctionObjectBuilder, JsFunction, JsObject,
+        CONSTRUCTOR, FunctionObjectBuilder, JsFunction, RawObject,
         internal_methods::get_prototype_from_constructor,
     },
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::RawValue,
 };
 use boa_gc::{Finalize, Gc, GcRefCell, Trace, custom_trace};
 use boa_macros::JsData;
@@ -43,9 +43,9 @@ pub enum PromiseState {
     /// The promise hasn't been resolved.
     Pending,
     /// The promise was fulfilled with a success value.
-    Fulfilled(JsValue),
+    Fulfilled(RawValue),
     /// The promise was rejected with a failure reason.
-    Rejected(JsValue),
+    Rejected(RawValue),
 }
 
 unsafe impl Trace for PromiseState {
@@ -61,7 +61,7 @@ impl PromiseState {
     /// Gets the inner `JsValue` of a fulfilled promise state, or returns `None` if
     /// the state is not `Fulfilled`.
     #[must_use]
-    pub const fn as_fulfilled(&self) -> Option<&JsValue> {
+    pub const fn as_fulfilled(&self) -> Option<&RawValue> {
         match self {
             Self::Fulfilled(v) => Some(v),
             _ => None,
@@ -71,7 +71,7 @@ impl PromiseState {
     /// Gets the inner `JsValue` of a rejected promise state, or returns `None` if
     /// the state is not `Rejected`.
     #[must_use]
-    pub const fn as_rejected(&self) -> Option<&JsValue> {
+    pub const fn as_rejected(&self) -> Option<&RawValue> {
         match self {
             Self::Rejected(v) => Some(v),
             _ => None,
@@ -153,7 +153,7 @@ macro_rules! if_abrupt_reject_promise {
                 // a. Perform ? Call(capability.[[Reject]], undefined, « value.[[Value]] »).
                 $capability
                     .reject()
-                    .call(&JsValue::undefined(), &[err], $context)?;
+                    .call(&RawValue::undefined(), &[err], $context)?;
 
                 // b. Return capability.[[Promise]].
                 return Ok($capability.promise().clone().into());
@@ -175,7 +175,7 @@ pub(crate) use if_abrupt_reject_promise;
 #[derive(Debug, Clone, Finalize)]
 pub(crate) struct PromiseCapability {
     /// The `[[Promise]]` field.
-    pub(crate) promise: JsObject,
+    pub(crate) promise: RawObject,
 
     /// The resolving functions,
     pub(crate) functions: ResolvingFunctions,
@@ -227,11 +227,11 @@ impl PromiseCapability {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-newpromisecapability
-    pub(crate) fn new(c: &JsObject, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn new(c: &RawObject, context: &mut Context) -> RawResult<Self> {
         #[derive(Debug, Clone, Trace, Finalize)]
         struct RejectResolve {
-            reject: JsValue,
-            resolve: JsValue,
+            reject: RawValue,
+            resolve: RawValue,
         }
 
         // 1. If IsConstructor(C) is false, throw a TypeError exception.
@@ -244,8 +244,8 @@ impl PromiseCapability {
         // 2. NOTE: C is assumed to be a constructor function that supports the parameter conventions of the Promise constructor (see 27.2.3.1).
         // 3. Let promiseCapability be the PromiseCapability Record { [[Promise]]: undefined, [[Resolve]]: undefined, [[Reject]]: undefined }.
         let promise_capability = Gc::new(GcRefCell::new(RejectResolve {
-            reject: JsValue::undefined(),
-            resolve: JsValue::undefined(),
+            reject: RawValue::undefined(),
+            resolve: RawValue::undefined(),
         }));
 
         // 4. Let executorClosure be a new Abstract Closure with parameters (resolve, reject) that captures promiseCapability and performs the following steps when called:
@@ -253,7 +253,7 @@ impl PromiseCapability {
         let executor = FunctionObjectBuilder::new(
             context.realm(),
             NativeFunction::from_copy_closure_with_captures(
-                |_this, args: &[JsValue], captures, _| {
+                |_this, args: &[RawValue], captures, _| {
                     let mut promise_capability = captures.borrow_mut();
                     // a. If promiseCapability.[[Resolve]] is not undefined, throw a TypeError exception.
                     if !promise_capability.resolve.is_undefined() {
@@ -279,7 +279,7 @@ impl PromiseCapability {
                     promise_capability.reject = reject.clone();
 
                     // e. Return undefined.
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 promise_capability.clone(),
             ),
@@ -322,7 +322,7 @@ impl PromiseCapability {
     }
 
     /// Returns the promise object.
-    pub(crate) const fn promise(&self) -> &JsObject {
+    pub(crate) const fn promise(&self) -> &RawObject {
         &self.promise
     }
 
@@ -376,7 +376,7 @@ impl IntrinsicObject for Promise {
         builder.build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -400,10 +400,10 @@ impl BuiltInConstructor for Promise {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-promise-executor
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(JsNativeError::typ()
@@ -421,7 +421,7 @@ impl BuiltInConstructor for Promise {
         let promise =
             get_prototype_from_constructor(new_target, StandardConstructors::promise, context)?;
 
-        let promise = JsObject::from_proto_and_data_with_shared_shape(
+        let promise = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             promise,
             // 4. Set promise.[[PromiseState]] to pending.
@@ -436,7 +436,7 @@ impl BuiltInConstructor for Promise {
 
         // 9. Let completion Completion(Call(executor, undefined, « resolvingFunctions.[[Resolve]], resolvingFunctions.[[Reject]] »)be ).
         let completion = executor.call(
-            &JsValue::undefined(),
+            &RawValue::undefined(),
             &[
                 resolving_functions.resolve.clone().into(),
                 resolving_functions.reject.clone().into(),
@@ -450,7 +450,7 @@ impl BuiltInConstructor for Promise {
             // a. Perform ? Call(resolvingFunctions.[[Reject]], undefined, « completion.[[Value]] »).
             resolving_functions
                 .reject
-                .call(&JsValue::undefined(), &[e], context)?;
+                .call(&RawValue::undefined(), &[e], context)?;
         }
 
         // 11. Return promise.
@@ -481,10 +481,10 @@ impl Promise {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-promise.try
     pub(crate) fn r#try(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let callback = args.get_or_undefined(0);
         let callback_args = args.get(1..).unwrap_or(&[]);
 
@@ -495,17 +495,17 @@ impl Promise {
         })?;
 
         // 3. Let status be Completion(Call(callback, undefined, args)).
-        let status = callback.call(&JsValue::undefined(), callback_args, context);
+        let status = callback.call(&RawValue::undefined(), callback_args, context);
 
         match status {
             // 4. If status is an abrupt completion, then
             //     a. Let promiseCapability be ? NewPromiseCapability(ctor).
             //     b. Perform ? Call(promiseCapability.[[Reject]], undefined, « status.[[Value]] »).
             //     c. Return promiseCapability.[[Promise]].
-            Err(err) => Self::promise_reject(&c, err, context).map(JsValue::from),
+            Err(err) => Self::promise_reject(&c, err, context).map(RawValue::from),
             // 5. Else,
             //     a. Return ? PromiseResolve(ctor, ! status).
-            Ok(value) => Self::promise_resolve(&c, value, context).map(JsValue::from),
+            Ok(value) => Self::promise_resolve(&c, value, context).map(RawValue::from),
         }
     }
 
@@ -516,10 +516,10 @@ impl Promise {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-promise.withResolvers
     pub(crate) fn with_resolvers(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let C be the this value.
 
         use super::OrdinaryObject;
@@ -555,10 +555,10 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-promise.all
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all
     pub(crate) fn all(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let C be the this value.
         let c = this.as_object().ok_or_else(|| {
             JsNativeError::typ().with_message("Promise.all() called on a non-object")
@@ -591,7 +591,7 @@ impl Promise {
             &promise_resolve,
             context,
         )
-        .map(JsValue::from);
+        .map(RawValue::from);
 
         // 8. If result is an abrupt completion, then
         if result.is_err() {
@@ -618,17 +618,17 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-performpromiseall
     pub(crate) fn perform_promise_all(
         iterator_record: &mut IteratorRecord,
-        constructor: &JsObject,
+        constructor: &RawObject,
         result_capability: &PromiseCapability,
-        promise_resolve: &JsObject,
+        promise_resolve: &RawObject,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         #[derive(Debug, Trace, Finalize)]
         struct ResolveElementCaptures {
             #[unsafe_ignore_trace]
             already_called: Rc<Cell<bool>>,
             index: usize,
-            values: Gc<GcRefCell<Vec<JsValue>>>,
+            values: Gc<GcRefCell<Vec<RawValue>>>,
             capability_resolve: JsFunction,
             #[unsafe_ignore_trace]
             remaining_elements_count: Rc<Cell<i32>>,
@@ -646,7 +646,7 @@ impl Promise {
         // 4. Repeat,
         while let Some(next) = iterator_record.step_value(context)? {
             // c. Append undefined to values.
-            values.borrow_mut().push(JsValue::undefined());
+            values.borrow_mut().push(RawValue::undefined());
 
             // d. Let nextPromise be ? Call(promiseResolve, constructor, « next »).
             let next_promise =
@@ -669,7 +669,7 @@ impl Promise {
                         // 1. Let F be the active function object.
                         // 2. If F.[[AlreadyCalled]] is true, return undefined.
                         if captures.already_called.get() {
-                            return Ok(JsValue::undefined());
+                            return Ok(RawValue::undefined());
                         }
 
                         // 3. Set F.[[AlreadyCalled]] to true.
@@ -699,14 +699,14 @@ impl Promise {
 
                             // b. Return ? Call(promiseCapability.[[Resolve]], undefined, « valuesArray »).
                             return captures.capability_resolve.call(
-                                &JsValue::undefined(),
+                                &RawValue::undefined(),
                                 &[values_array.into()],
                                 context,
                             );
                         }
 
                         // 11. Return undefined.
-                        Ok(JsValue::undefined())
+                        Ok(RawValue::undefined())
                     },
                     ResolveElementCaptures {
                         already_called: Rc::new(Cell::new(false)),
@@ -751,7 +751,7 @@ impl Promise {
 
             // 2. Perform ? Call(resultCapability.[[Resolve]], undefined, « valuesArray »).
             result_capability.functions.resolve.call(
-                &JsValue::undefined(),
+                &RawValue::undefined(),
                 &[values_array.into()],
                 context,
             )?;
@@ -770,10 +770,10 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-promise.allsettled
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled
     pub(crate) fn all_settled(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let C be the this value.
         let c = this.as_object().ok_or_else(|| {
             JsNativeError::typ().with_message("Promise.allSettled() called on a non-object")
@@ -806,7 +806,7 @@ impl Promise {
             &promise_resolve,
             context,
         )
-        .map(JsValue::from);
+        .map(RawValue::from);
 
         // 8. If result is an abrupt completion, then
         if result.is_err() {
@@ -833,17 +833,17 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-performpromiseallsettled
     pub(crate) fn perform_promise_all_settled(
         iterator_record: &mut IteratorRecord,
-        constructor: &JsObject,
+        constructor: &RawObject,
         result_capability: &PromiseCapability,
-        promise_resolve: &JsObject,
+        promise_resolve: &RawObject,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         #[derive(Debug, Trace, Finalize)]
         struct ResolveRejectElementCaptures {
             #[unsafe_ignore_trace]
             already_called: Rc<Cell<bool>>,
             index: usize,
-            values: Gc<GcRefCell<Vec<JsValue>>>,
+            values: Gc<GcRefCell<Vec<RawValue>>>,
             capability: JsFunction,
             #[unsafe_ignore_trace]
             remaining_elements: Rc<Cell<i32>>,
@@ -861,7 +861,7 @@ impl Promise {
         // 4. Repeat,
         while let Some(next) = iterator_record.step_value(context)? {
             // c. Append undefined to values.
-            values.borrow_mut().push(JsValue::undefined());
+            values.borrow_mut().push(RawValue::undefined());
 
             // d. Let nextPromise be ? Call(promiseResolve, constructor, « next »).
             let next_promise =
@@ -889,7 +889,7 @@ impl Promise {
 
                         // 3. If alreadyCalled.[[Value]] is true, return undefined.
                         if captures.already_called.get() {
-                            return Ok(JsValue::undefined());
+                            return Ok(RawValue::undefined());
                         }
 
                         // 4. Set alreadyCalled.[[Value]] to true.
@@ -901,7 +901,7 @@ impl Promise {
                         // 8. Let remainingElementsCount be F.[[RemainingElements]].
 
                         // 9. Let obj be OrdinaryObjectCreate(%Object.prototype%).
-                        let obj = JsObject::with_object_proto(context.intrinsics());
+                        let obj = RawObject::with_object_proto(context.intrinsics());
 
                         // 10. Perform ! CreateDataPropertyOrThrow(obj, "status", "fulfilled").
                         obj.create_data_property_or_throw(
@@ -937,14 +937,14 @@ impl Promise {
 
                             // b. Return ? Call(promiseCapability.[[Resolve]], undefined, « valuesArray »).
                             return captures.capability.call(
-                                &JsValue::undefined(),
+                                &RawValue::undefined(),
                                 &[values_array.into()],
                                 context,
                             );
                         }
 
                         // 15. Return undefined.
-                        Ok(JsValue::undefined())
+                        Ok(RawValue::undefined())
                     },
                     ResolveRejectElementCaptures {
                         already_called: already_called.clone(),
@@ -979,7 +979,7 @@ impl Promise {
 
                         // 3. If alreadyCalled.[[Value]] is true, return undefined.
                         if captures.already_called.get() {
-                            return Ok(JsValue::undefined());
+                            return Ok(RawValue::undefined());
                         }
 
                         // 4. Set alreadyCalled.[[Value]] to true.
@@ -991,7 +991,7 @@ impl Promise {
                         // 8. Let remainingElementsCount be F.[[RemainingElements]].
 
                         // 9. Let obj be OrdinaryObjectCreate(%Object.prototype%).
-                        let obj = JsObject::with_object_proto(context.intrinsics());
+                        let obj = RawObject::with_object_proto(context.intrinsics());
 
                         // 10. Perform ! CreateDataPropertyOrThrow(obj, "status", "rejected").
                         obj.create_data_property_or_throw(
@@ -1027,14 +1027,14 @@ impl Promise {
 
                             // b. Return ? Call(promiseCapability.[[Resolve]], undefined, « valuesArray »).
                             return captures.capability.call(
-                                &JsValue::undefined(),
+                                &RawValue::undefined(),
                                 &[values_array.into()],
                                 context,
                             );
                         }
 
                         // 15. Return undefined.
-                        Ok(JsValue::undefined())
+                        Ok(RawValue::undefined())
                     },
                     ResolveRejectElementCaptures {
                         already_called,
@@ -1076,7 +1076,7 @@ impl Promise {
 
             // 2. Perform ? Call(resultCapability.[[Resolve]], undefined, « valuesArray »).
             result_capability.functions.resolve.call(
-                &JsValue::undefined(),
+                &RawValue::undefined(),
                 &[values_array.into()],
                 context,
             )?;
@@ -1094,10 +1094,10 @@ impl Promise {
     /// [spec]: https://tc39.es/proposal-await-dictionary/#sec-promise.allkeyed
     #[cfg(feature = "experimental")]
     pub(crate) fn all_keyed(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Self::keyed_common(this, args, context, KeyedVariant::All, "allKeyed")
     }
 
@@ -1109,10 +1109,10 @@ impl Promise {
     /// [spec]: https://tc39.es/proposal-await-dictionary/#sec-promise.allsettledkeyed
     #[cfg(feature = "experimental")]
     pub(crate) fn all_settled_keyed(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Self::keyed_common(
             this,
             args,
@@ -1125,12 +1125,12 @@ impl Promise {
     /// Shared entry-point logic for `Promise.allKeyed` and `Promise.allSettledKeyed`.
     #[cfg(feature = "experimental")]
     fn keyed_common(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
         variant: KeyedVariant,
         name: &str,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let C be the this value.
         let c = this.as_object().ok_or_else(|| {
             JsNativeError::typ().with_message(format!("Promise.{name}() called on a non-object"))
@@ -1155,7 +1155,7 @@ impl Promise {
                 .into_opaque(context);
             // b. Perform ? Call(promiseCapability.[[Reject]], undefined, « error »).
             promise_capability.functions.reject.call(
-                &JsValue::undefined(),
+                &RawValue::undefined(),
                 &[error.into()],
                 context,
             )?;
@@ -1189,12 +1189,12 @@ impl Promise {
     #[cfg(feature = "experimental")]
     fn perform_promise_all_keyed(
         variant: KeyedVariant,
-        promises: &JsObject,
-        constructor: &JsObject,
+        promises: &RawObject,
+        constructor: &RawObject,
         result_capability: &PromiseCapability,
-        promise_resolve: &JsObject,
+        promise_resolve: &RawObject,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         #[derive(Debug, Trace, Finalize)]
         struct KeyedResolveCaptures {
             #[unsafe_ignore_trace]
@@ -1204,7 +1204,7 @@ impl Promise {
             variant: KeyedVariant,
             #[unsafe_ignore_trace]
             keys: Rc<RefCell<Vec<PropertyKey>>>,
-            values: Gc<GcRefCell<Vec<JsValue>>>,
+            values: Gc<GcRefCell<Vec<RawValue>>>,
             capability: JsFunction,
             #[unsafe_ignore_trace]
             remaining_elements: Rc<Cell<i32>>,
@@ -1242,11 +1242,14 @@ impl Promise {
                 keys.borrow_mut().push(key);
 
                 // iii. Append undefined to values.
-                values.borrow_mut().push(JsValue::undefined());
+                values.borrow_mut().push(RawValue::undefined());
 
                 // iv. Let nextPromise be ? Call(promiseResolve, constructor, « value »).
-                let next_promise =
-                    promise_resolve.call(&JsValue::from(constructor.clone()), &[value], context)?;
+                let next_promise = promise_resolve.call(
+                    &RawValue::from(constructor.clone()),
+                    &[value],
+                    context,
+                )?;
 
                 // v. Let alreadyCalled be the Record { [[Value]]: false }.
                 let already_called = Rc::new(Cell::new(false));
@@ -1258,7 +1261,7 @@ impl Promise {
                         |_, args, captures, context| {
                             // 1. If alreadyCalled.[[Value]] is true, return undefined.
                             if captures.already_called.get() {
-                                return Ok(JsValue::undefined());
+                                return Ok(RawValue::undefined());
                             }
 
                             // 2. Set alreadyCalled.[[Value]] to true.
@@ -1273,7 +1276,7 @@ impl Promise {
                             } else {
                                 // 4. Else (variant is all-settled)
                                 // a. Let obj be OrdinaryObjectCreate(%Object.prototype%).
-                                let obj = JsObject::with_object_proto(context.intrinsics());
+                                let obj = RawObject::with_object_proto(context.intrinsics());
                                 // b. Perform ! CreateDataPropertyOrThrow(obj, "status", "fulfilled").
                                 obj.create_data_property_or_throw(
                                     js_string!("status"),
@@ -1303,14 +1306,14 @@ impl Promise {
                                 );
                                 // b. Return ? Call(resultCapability.[[Resolve]], undefined, « result »).
                                 return captures.capability.call(
-                                    &JsValue::undefined(),
+                                    &RawValue::undefined(),
                                     &[result.into()],
                                     context,
                                 );
                             }
 
                             // 7. Return undefined.
-                            Ok(JsValue::undefined())
+                            Ok(RawValue::undefined())
                         },
                         KeyedResolveCaptures {
                             already_called: already_called.clone(),
@@ -1340,7 +1343,7 @@ impl Promise {
                             |_, args, captures, context| {
                                 // 1. If alreadyCalled.[[Value]] is true, return undefined.
                                 if captures.already_called.get() {
-                                    return Ok(JsValue::undefined());
+                                    return Ok(RawValue::undefined());
                                 }
 
                                 // 2. Set alreadyCalled.[[Value]] to true.
@@ -1349,7 +1352,7 @@ impl Promise {
                                 let x = args.get_or_undefined(0).clone();
 
                                 // 3. Let obj be OrdinaryObjectCreate(%Object.prototype%).
-                                let obj = JsObject::with_object_proto(context.intrinsics());
+                                let obj = RawObject::with_object_proto(context.intrinsics());
                                 // 4. Perform ! CreateDataPropertyOrThrow(obj, "status", "rejected").
                                 obj.create_data_property_or_throw(
                                     js_string!("status"),
@@ -1376,14 +1379,14 @@ impl Promise {
                                         context,
                                     );
                                     return captures.capability.call(
-                                        &JsValue::undefined(),
+                                        &RawValue::undefined(),
                                         &[result.into()],
                                         context,
                                     );
                                 }
 
                                 // 9. Return undefined.
-                                Ok(JsValue::undefined())
+                                Ok(RawValue::undefined())
                             },
                             KeyedResolveCaptures {
                                 already_called,
@@ -1428,7 +1431,7 @@ impl Promise {
             let result = create_keyed_result_object(&keys.borrow(), &values.borrow(), context);
             // b. Perform ? Call(resultCapability.[[Resolve]], undefined, « result »).
             result_capability.functions.resolve.call(
-                &JsValue::undefined(),
+                &RawValue::undefined(),
                 &[result.into()],
                 context,
             )?;
@@ -1447,10 +1450,10 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-promise.any
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/any
     pub(crate) fn any(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let C be the this value.
         let c = this.as_object().ok_or_else(|| {
             JsNativeError::typ().with_message("Promise.any() called on a non-object")
@@ -1483,7 +1486,7 @@ impl Promise {
             &promise_resolve,
             context,
         )
-        .map(JsValue::from);
+        .map(RawValue::from);
 
         // 8. If result is an abrupt completion, then
         if result.is_err() {
@@ -1510,17 +1513,17 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-performpromiseany
     pub(crate) fn perform_promise_any(
         iterator_record: &mut IteratorRecord,
-        constructor: &JsObject,
+        constructor: &RawObject,
         result_capability: &PromiseCapability,
-        promise_resolve: &JsObject,
+        promise_resolve: &RawObject,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         #[derive(Debug, Trace, Finalize)]
         struct RejectElementCaptures {
             #[unsafe_ignore_trace]
             already_called: Rc<Cell<bool>>,
             index: usize,
-            errors: Gc<GcRefCell<Vec<JsValue>>>,
+            errors: Gc<GcRefCell<Vec<RawValue>>>,
             capability_reject: JsFunction,
             #[unsafe_ignore_trace]
             remaining_elements_count: Rc<Cell<i32>>,
@@ -1539,7 +1542,7 @@ impl Promise {
         //     a. Let next be ? IteratorStepValue(iteratorRecord).
         while let Some(next) = iterator_record.step_value(context)? {
             // c. Append undefined to errors.
-            errors.borrow_mut().push(JsValue::undefined());
+            errors.borrow_mut().push(RawValue::undefined());
 
             // d. Let nextPromise be ? Call(promiseResolve, constructor, « next »).
             let next_promise =
@@ -1563,7 +1566,7 @@ impl Promise {
 
                         // 2. If F.[[AlreadyCalled]] is true, return undefined.
                         if captures.already_called.get() {
-                            return Ok(JsValue::undefined());
+                            return Ok(RawValue::undefined());
                         }
 
                         // 3. Set F.[[AlreadyCalled]] to true.
@@ -1593,21 +1596,21 @@ impl Promise {
                                     .borrow()
                                     .iter()
                                     .cloned()
-                                    .map(JsError::from_opaque)
+                                    .map(RawError::from_opaque)
                                     .collect(),
                             )
                             .with_message("no promise in Promise.any was fulfilled.");
 
                             // c. Return ? Call(promiseCapability.[[Reject]], undefined, « error »).
                             return captures.capability_reject.call(
-                                &JsValue::undefined(),
+                                &RawValue::undefined(),
                                 &[error.into_opaque(context).into()],
                                 context,
                             );
                         }
 
                         // 11. Return undefined.
-                        Ok(JsValue::undefined())
+                        Ok(RawValue::undefined())
                     },
                     RejectElementCaptures {
                         already_called: Rc::new(Cell::new(false)),
@@ -1651,7 +1654,7 @@ impl Promise {
                     .borrow()
                     .iter()
                     .cloned()
-                    .map(JsError::from_opaque)
+                    .map(RawError::from_opaque)
                     .collect(),
             )
             .with_message("no promise in Promise.any was fulfilled.");
@@ -1677,10 +1680,10 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-promise.race
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/race
     pub(crate) fn race(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let iterable = args.get_or_undefined(0);
 
         // 1. Let C be the this value.
@@ -1713,7 +1716,7 @@ impl Promise {
             &promise_resolve,
             context,
         )
-        .map(JsValue::from);
+        .map(RawValue::from);
 
         // 8. If result is an abrupt completion, then
         if result.is_err() {
@@ -1745,11 +1748,11 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-performpromiserace
     pub(crate) fn perform_promise_race(
         iterator_record: &mut IteratorRecord,
-        constructor: &JsObject,
+        constructor: &RawObject,
         result_capability: &PromiseCapability,
-        promise_resolve: &JsObject,
+        promise_resolve: &RawObject,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         let constructor = constructor.clone().into();
 
         // 1. Repeat,
@@ -1782,10 +1785,10 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-promise.reject
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/reject
     pub(crate) fn reject(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let r = args.get_or_undefined(0).clone();
 
         // 1. Let C be the this value.
@@ -1793,15 +1796,15 @@ impl Promise {
             JsNativeError::typ().with_message("Promise.reject() called on a non-object")
         })?;
 
-        Self::promise_reject(&c, JsError::from_opaque(r), context).map(JsValue::from)
+        Self::promise_reject(&c, RawError::from_opaque(r), context).map(RawValue::from)
     }
 
     /// Utility function to create a rejected promise.
     pub(crate) fn promise_reject(
-        c: &JsObject,
-        e: JsError,
+        c: &RawObject,
+        e: RawError,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         let e = e.into_opaque(context)?;
 
         // 2. Let promiseCapability be ? NewPromiseCapability(C).
@@ -1811,7 +1814,7 @@ impl Promise {
         promise_capability
             .functions
             .reject
-            .call(&JsValue::undefined(), &[e], context)?;
+            .call(&RawValue::undefined(), &[e], context)?;
 
         // 4. Return promiseCapability.[[Promise]].
         Ok(promise_capability.promise.clone())
@@ -1826,10 +1829,10 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-promise.resolve
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/resolve
     pub(crate) fn resolve(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let x = args.get_or_undefined(0);
 
         // 1. Let C be the this value.
@@ -1839,7 +1842,7 @@ impl Promise {
         })?;
 
         // 3. Return ? PromiseResolve(C, x).
-        Self::promise_resolve(&c, x.clone(), context).map(JsValue::from)
+        Self::promise_resolve(&c, x.clone(), context).map(RawValue::from)
     }
 
     /// `PromiseResolve ( C, x )`
@@ -1853,10 +1856,10 @@ impl Promise {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-promise-resolve
     pub(crate) fn promise_resolve(
-        c: &JsObject,
-        x: JsValue,
+        c: &RawObject,
+        x: RawValue,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 1. If IsPromise(x) is true, then
         if let Some(x) = x.as_promise_object() {
             let x = x.upcast();
@@ -1865,7 +1868,7 @@ impl Promise {
             // b. If SameValue(xConstructor, C) is true, return x.
             if x_constructor
                 .as_object()
-                .is_some_and(|o| JsObject::equals(&o, c))
+                .is_some_and(|o| RawObject::equals(&o, c))
             {
                 return Ok(x);
             }
@@ -1878,7 +1881,7 @@ impl Promise {
         promise_capability
             .functions
             .resolve
-            .call(&JsValue::undefined(), &[x], context)?;
+            .call(&RawValue::undefined(), &[x], context)?;
 
         // 4. Return promiseCapability.[[Promise]].
         Ok(promise_capability.promise.clone())
@@ -1895,7 +1898,7 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-get-promise-@@species
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/@@species
     #[allow(clippy::unnecessary_wraps)]
-    fn get_species(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_species(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Return the this value.
         Ok(this.clone())
     }
@@ -1909,10 +1912,10 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-promise.prototype.catch
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/catch
     pub(crate) fn catch(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let on_rejected = args.get_or_undefined(0);
 
         // 1. Let promise be the this value.
@@ -1920,7 +1923,7 @@ impl Promise {
         // 2. Return ? Invoke(promise, "then", « undefined, onRejected »).
         promise.invoke(
             js_string!("then"),
-            &[JsValue::undefined(), on_rejected.clone()],
+            &[RawValue::undefined(), on_rejected.clone()],
             context,
         )
     }
@@ -1934,10 +1937,10 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-promise.prototype.finally
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/finally
     pub(crate) fn finally(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let promise be the this value.
         let promise = this;
 
@@ -1974,7 +1977,7 @@ impl Promise {
     }
 
     pub(crate) fn then_catch_finally_closures(
-        c: JsObject,
+        c: RawObject,
         on_finally: JsFunction,
         context: &mut Context,
     ) -> (JsFunction, JsFunction) {
@@ -1982,7 +1985,7 @@ impl Promise {
         #[derive(Debug, Trace, Finalize)]
         struct FinallyCaptures {
             on_finally: JsFunction,
-            c: JsObject,
+            c: RawObject,
         }
 
         // a. Let thenFinallyClosure be a new Abstract Closure with parameters (value) that captures onFinally and C and performs the following steps when called:
@@ -1993,7 +1996,7 @@ impl Promise {
                     /// Capture object for the abstract `returnValue` closure.
                     #[derive(Debug, Trace, Finalize)]
                     struct ReturnValueCaptures {
-                        value: JsValue,
+                        value: RawValue,
                     }
 
                     let value = args.get_or_undefined(0);
@@ -2001,7 +2004,7 @@ impl Promise {
                     // i. Let result be ? Call(onFinally, undefined).
                     let result = captures
                         .on_finally
-                        .call(&JsValue::undefined(), &[], context)?;
+                        .call(&RawValue::undefined(), &[], context)?;
 
                     // ii. Let promise be ? PromiseResolve(C, result).
                     let promise = Self::promise_resolve(&captures.c, result, context)?;
@@ -2044,7 +2047,7 @@ impl Promise {
                     /// Capture object for the abstract `throwReason` closure.
                     #[derive(Debug, Trace, Finalize)]
                     struct ThrowReasonCaptures {
-                        reason: JsValue,
+                        reason: RawValue,
                     }
 
                     let reason = args.get_or_undefined(0);
@@ -2052,7 +2055,7 @@ impl Promise {
                     // i. Let result be ? Call(onFinally, undefined).
                     let result = captures
                         .on_finally
-                        .call(&JsValue::undefined(), &[], context)?;
+                        .call(&RawValue::undefined(), &[], context)?;
 
                     // ii. Let promise be ? PromiseResolve(C, result).
                     let promise = Self::promise_resolve(&captures.c, result, context)?;
@@ -2063,7 +2066,7 @@ impl Promise {
                         NativeFunction::from_copy_closure_with_captures(
                             |_this, _args, captures, _context| {
                                 // 1. Return ThrowCompletion(reason).
-                                Err(JsError::from_opaque(captures.reason.clone()))
+                                Err(RawError::from_opaque(captures.reason.clone()))
                             },
                             ThrowReasonCaptures {
                                 reason: reason.clone(),
@@ -2096,10 +2099,10 @@ impl Promise {
     /// [spec]: https://tc39.es/ecma262/#sec-promise.prototype.then
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/then
     pub(crate) fn then(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let promise be the this value.
         // 2. If IsPromise(promise) is false, throw a TypeError exception.
         let promise = this.require_internal_slot::<Promise>()?;
@@ -2114,17 +2117,17 @@ impl Promise {
             .and_then(JsFunction::from_object);
 
         // continues in `Promise::inner_then`
-        Self::inner_then(&promise, on_fulfilled, on_rejected, context).map(JsValue::from)
+        Self::inner_then(&promise, on_fulfilled, on_rejected, context).map(RawValue::from)
     }
 
     /// Schedules callback functions for the eventual completion of `promise` — either fulfillment
     /// or rejection.
     pub(crate) fn inner_then(
-        promise: &JsObject<Promise>,
+        promise: &RawObject<Promise>,
         on_fulfilled: Option<JsFunction>,
         on_rejected: Option<JsFunction>,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 3. Let C be ? SpeciesConstructor(promise, %Promise%).
         let c = promise
             .clone()
@@ -2154,7 +2157,7 @@ impl Promise {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-performpromisethen
     pub(crate) fn perform_promise_then(
-        promise: &JsObject<Promise>,
+        promise: &RawObject<Promise>,
         on_fulfilled: Option<JsFunction>,
         on_rejected: Option<JsFunction>,
         result_capability: Option<PromiseCapability>,
@@ -2270,9 +2273,9 @@ impl Promise {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-getpromiseresolve
     pub(crate) fn get_promise_resolve(
-        promise_constructor: &JsObject,
+        promise_constructor: &RawObject,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 1. Let promiseResolve be ? Get(promiseConstructor, "resolve").
         let promise_resolve = promise_constructor.get(js_string!("resolve"), context)?;
 
@@ -2291,7 +2294,7 @@ impl Promise {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createresolvingfunctions
     pub(crate) fn create_resolving_functions(
-        promise: &JsObject<Promise>,
+        promise: &RawObject<Promise>,
         context: &mut Context,
     ) -> ResolvingFunctions {
         /// `TriggerPromiseReactions ( reactions, argument )`
@@ -2309,7 +2312,7 @@ impl Promise {
         /// [spec]: https://tc39.es/ecma262/#sec-triggerpromisereactions
         fn trigger_promise_reactions(
             reactions: Vec<ReactionRecord>,
-            argument: &JsValue,
+            argument: &RawValue,
             context: &mut Context,
         ) {
             // 1. For each element reaction of reactions, do
@@ -2336,7 +2339,7 @@ impl Promise {
         /// # Panics
         ///
         /// Panics if `Promise` is not pending.
-        fn fulfill_promise(promise: &JsObject<Promise>, value: JsValue, context: &mut Context) {
+        fn fulfill_promise(promise: &RawObject<Promise>, value: RawValue, context: &mut Context) {
             let mut promise = promise.borrow_mut();
             let promise = promise.data_mut();
 
@@ -2378,7 +2381,7 @@ impl Promise {
         /// # Panics
         ///
         /// Panics if `Promise` is not pending.
-        fn reject_promise(promise: &JsObject<Promise>, reason: JsValue, context: &mut Context) {
+        fn reject_promise(promise: &RawObject<Promise>, reason: RawValue, context: &mut Context) {
             let handled = {
                 let mut promise = promise.borrow_mut();
                 let promise = promise.data_mut();
@@ -2441,13 +2444,13 @@ impl Promise {
                     // 5. If alreadyResolved.[[Value]] is true, return undefined.
                     // 6. Set alreadyResolved.[[Value]] to true.
                     let Some(promise) = captures.take() else {
-                        return Ok(JsValue::undefined());
+                        return Ok(RawValue::undefined());
                     };
 
                     let resolution = args.get_or_undefined(0);
 
                     // 7. If SameValue(resolution, promise) is true, then
-                    if JsValue::same_value(resolution, &promise.clone().into()) {
+                    if RawValue::same_value(resolution, &promise.clone().into()) {
                         //   a. Let selfResolutionError be a newly created TypeError object.
                         let self_resolution_error = JsNativeError::typ()
                             .with_message("SameValue(resolution, promise) is true")
@@ -2457,7 +2460,7 @@ impl Promise {
                         reject_promise(&promise, self_resolution_error.into(), context);
 
                         //   c. Return undefined.
-                        return Ok(JsValue::undefined());
+                        return Ok(RawValue::undefined());
                     }
 
                     let Some(then) = resolution.as_object() else {
@@ -2466,7 +2469,7 @@ impl Promise {
                         fulfill_promise(&promise, resolution.clone(), context);
 
                         //   b. Return undefined.
-                        return Ok(JsValue::undefined());
+                        return Ok(RawValue::undefined());
                     };
 
                     // 9. Let then be Completion(Get(resolution, "then")).
@@ -2477,7 +2480,7 @@ impl Promise {
                             reject_promise(&promise, e.into_opaque(context)?, context);
 
                             //   b. Return undefined.
-                            return Ok(JsValue::undefined());
+                            return Ok(RawValue::undefined());
                         }
                         // 11. Let thenAction be then.[[Value]].
                         Ok(then) => then,
@@ -2491,7 +2494,7 @@ impl Promise {
                         fulfill_promise(&promise, resolution.clone(), context);
 
                         //   b. Return undefined.
-                        return Ok(JsValue::undefined());
+                        return Ok(RawValue::undefined());
                     };
 
                     // 13. Let thenJobCallback be HostMakeJobCallback(thenAction).
@@ -2510,7 +2513,7 @@ impl Promise {
                     context.job_executor().enqueue_job(job.into(), context);
 
                     // 16. Return undefined.
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 promise.clone(),
             ),
@@ -2538,14 +2541,14 @@ impl Promise {
                     // 5. If alreadyResolved.[[Value]] is true, return undefined.
                     // 6. Set alreadyResolved.[[Value]] to true.
                     let Some(promise) = captures.take() else {
-                        return Ok(JsValue::undefined());
+                        return Ok(RawValue::undefined());
                     };
 
                     // 7. Perform RejectPromise(promise, reason).
                     reject_promise(&promise, args.get_or_undefined(0).clone(), context);
 
                     // 8. Return undefined.
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 promise,
             ),
@@ -2566,7 +2569,7 @@ impl Promise {
 /// [spec]: https://tc39.es/ecma262/#sec-newpromisereactionjob
 fn new_promise_reaction_job(
     mut reaction: ReactionRecord,
-    argument: JsValue,
+    argument: RawValue,
     context: &mut Context,
 ) -> PromiseJob {
     // Inverting order since `job` captures `reaction` by value.
@@ -2608,7 +2611,7 @@ fn new_promise_reaction_job(
             //   e. Else, let handlerResult be Completion(HostCallJobCallback(handler, undefined, « argument »)).
             Some(handler) => match context.host_hooks().call_job_callback(
                 &handler,
-                &JsValue::undefined(),
+                &RawValue::undefined(),
                 std::slice::from_ref(&argument),
                 context,
             ) {
@@ -2627,7 +2630,7 @@ fn new_promise_reaction_job(
                 );
 
                 // ii. Return empty.
-                Ok(JsValue::undefined())
+                Ok(RawValue::undefined())
             }
             Some(promise_capability_record) => {
                 // g. Assert: promiseCapability is a PromiseCapability Record.
@@ -2640,13 +2643,13 @@ fn new_promise_reaction_job(
                     // h. If handlerResult is an abrupt completion, then
                     Err(value) => {
                         // i. Return ? Call(promiseCapability.[[Reject]], undefined, « handlerResult.[[Value]] »).
-                        reject.call(&JsValue::undefined(), &[value], context)
+                        reject.call(&RawValue::undefined(), &[value], context)
                     }
 
                     // i. Else,
                     Ok(value) => {
                         // i. Return ? Call(promiseCapability.[[Resolve]], undefined, « handlerResult.[[Value]] »).
-                        resolve.call(&JsValue::undefined(), &[value], context)
+                        resolve.call(&RawValue::undefined(), &[value], context)
                     }
                 }
             }
@@ -2662,8 +2665,8 @@ fn new_promise_reaction_job(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-newpromiseresolvethenablejob
 fn new_promise_resolve_thenable_job(
-    promise_to_resolve: JsObject<Promise>,
-    thenable: JsValue,
+    promise_to_resolve: RawObject<Promise>,
+    thenable: RawValue,
     then: JobCallback,
     context: &mut Context,
 ) -> PromiseJob {
@@ -2700,7 +2703,7 @@ fn new_promise_resolve_thenable_job(
             //    i. Return ? Call(resolvingFunctions.[[Reject]], undefined, « thenCallResult.[[Value]] »).
             return resolving_functions
                 .reject
-                .call(&JsValue::undefined(), &[value], context);
+                .call(&RawValue::undefined(), &[value], context);
         }
 
         //    d. Return ? thenCallResult.
@@ -2732,14 +2735,14 @@ enum KeyedVariant {
 /// [spec]: https://tc39.es/proposal-await-dictionary/#sec-createkeyedpromisecombinatorresultobject
 fn create_keyed_result_object(
     keys: &[PropertyKey],
-    values: &[JsValue],
+    values: &[RawValue],
     context: &mut Context,
-) -> JsObject {
+) -> RawObject {
     // 1. Assert: The number of elements in keys is the same as the number of elements in values.
     debug_assert_eq!(keys.len(), values.len());
 
     // 2. Let obj be OrdinaryObjectCreate(null).
-    let obj = JsObject::with_null_proto();
+    let obj = RawObject::with_null_proto();
 
     // 3. For each integer i such that 0 ≤ i < the number of elements in keys, in ascending order, do
     for (key, value) in keys.iter().zip(values.iter()) {

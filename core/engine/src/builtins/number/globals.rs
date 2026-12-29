@@ -1,8 +1,8 @@
 use crate::{
-    Context, JsArgs, JsResult, JsStr, JsString, JsValue,
+    Context, JsArgs, JsStr, JsString, RawResult, RawValue,
     builtins::{BuiltInBuilder, BuiltInObject, IntrinsicObject},
     context::intrinsics::Intrinsics,
-    object::JsObject,
+    object::RawObject,
     realm::Realm,
     string::StaticJsStrings,
 };
@@ -24,7 +24,7 @@ use boa_string::JsStrVariant;
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-isfinite-number
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/isFinite
-fn is_finite(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+fn is_finite(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
     if let Some(value) = args.first() {
         let number = value.to_number(context)?;
         Ok(number.is_finite().into())
@@ -43,7 +43,7 @@ impl IntrinsicObject for IsFinite {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().is_finite().into()
     }
 }
@@ -66,7 +66,11 @@ impl BuiltInObject for IsFinite {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-isnan-number
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/isNaN
-pub(crate) fn is_nan(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+pub(crate) fn is_nan(
+    _: &RawValue,
+    args: &[RawValue],
+    context: &mut Context,
+) -> RawResult<RawValue> {
     if let Some(value) = args.first() {
         let number = value.to_number(context)?;
         Ok(number.is_nan().into())
@@ -85,7 +89,7 @@ impl IntrinsicObject for IsNaN {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().is_nan().into()
     }
 }
@@ -153,17 +157,21 @@ fn from_js_str_radix(src: JsStr<'_>, radix: u8) -> Option<f64> {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-parseint-string-radix
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/parseInt
-pub(crate) fn parse_int(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+pub(crate) fn parse_int(
+    _: &RawValue,
+    args: &[RawValue],
+    context: &mut Context,
+) -> RawResult<RawValue> {
     let (Some(string), radix) = (args.first(), args.get_or_undefined(1)) else {
         // Not enough arguments to parseInt.
-        return Ok(JsValue::nan());
+        return Ok(RawValue::nan());
     };
 
     // OPTIMIZATION: We can skip the round-trip when the value is already a number.
     if let Some(int) = string.as_i32()
         && radix.is_null_or_undefined()
     {
-        return Ok(JsValue::new(int));
+        return Ok(RawValue::new(int));
     }
 
     // 1. Let inputString be ? ToString(string).
@@ -198,7 +206,7 @@ pub(crate) fn parse_int(_: &JsValue, args: &[JsValue], context: &mut Context) ->
     let mut r = if r != 0 {
         //     a. If R < 2 or R > 36, return NaN.
         if !(2..=36).contains(&r) {
-            return Ok(JsValue::nan());
+            return Ok(RawValue::nan());
         }
 
         //     b. If R ≠ 16, set stripPrefix to false.
@@ -238,7 +246,7 @@ pub(crate) fn parse_int(_: &JsValue, args: &[JsValue], context: &mut Context) ->
 
     // 13. If Z is empty, return NaN.
     if z.is_empty() {
-        return Ok(JsValue::nan());
+        return Ok(RawValue::nan());
     }
 
     // 14. Let mathInt be the integer value that is represented by Z in radix-R notation, using the
@@ -254,14 +262,14 @@ pub(crate) fn parse_int(_: &JsValue, args: &[JsValue], context: &mut Context) ->
     //     b. Return +0𝔽.
     if math_int == 0_f64 {
         if sign == -1 {
-            return Ok(JsValue::new(-0_f64));
+            return Ok(RawValue::new(-0_f64));
         }
 
-        return Ok(JsValue::new(0));
+        return Ok(RawValue::new(0));
     }
 
     // 16. Return 𝔽(sign × mathInt).
-    Ok(JsValue::new(f64::from(sign) * math_int))
+    Ok(RawValue::new(f64::from(sign) * math_int))
 }
 
 pub(crate) struct ParseInt;
@@ -274,7 +282,7 @@ impl IntrinsicObject for ParseInt {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().parse_int().into()
     }
 }
@@ -299,19 +307,19 @@ impl BuiltInObject for ParseInt {
 /// [spec]: https://tc39.es/ecma262/#sec-parsefloat-string
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/parseFloat
 pub(crate) fn parse_float(
-    _: &JsValue,
-    args: &[JsValue],
+    _: &RawValue,
+    args: &[RawValue],
     context: &mut Context,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     let Some(string) = args.first() else {
-        return Ok(JsValue::nan());
+        return Ok(RawValue::nan());
     };
 
     // OPTIMIZATION: We can skip the round-trip when the value is already a number.
     if string.is_number() {
         // Special case for negative zero - it should become positive zero
         if string.is_negative_zero() {
-            return Ok(JsValue::new(0));
+            return Ok(RawValue::new(0));
         }
 
         return Ok(string.clone());
@@ -349,14 +357,14 @@ pub(crate) fn parse_float(
 
     if prefix.starts_with(js_str!("Infinity")) {
         if positive {
-            return Ok(JsValue::positive_infinity());
+            return Ok(RawValue::positive_infinity());
         }
-        return Ok(JsValue::negative_infinity());
+        return Ok(RawValue::negative_infinity());
     } else if let Some('I' | 'i') = prefix
         .code_unit_at(0)
         .and_then(|c| char::from_u32(u32::from(c)))
     {
-        return Ok(JsValue::nan());
+        return Ok(RawValue::nan());
     }
 
     let value = match trimmed_string.variant() {
@@ -369,12 +377,12 @@ pub(crate) fn parse_float(
     };
 
     Ok(value.map_or_else(
-        |_| JsValue::nan(),
+        |_| RawValue::nan(),
         |(f, len)| {
             if len > 0 {
-                JsValue::new(f)
+                RawValue::new(f)
             } else {
-                JsValue::nan()
+                RawValue::nan()
             }
         },
     ))
@@ -390,7 +398,7 @@ impl IntrinsicObject for ParseFloat {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().parse_float().into()
     }
 }

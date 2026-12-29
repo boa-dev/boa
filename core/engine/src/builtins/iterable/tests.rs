@@ -1,6 +1,6 @@
 //! Tests for the Iterator Helpers proposal implementation (#4444).
 
-use crate::{JsNativeErrorKind, JsValue, TestAction, run_test_actions};
+use crate::{JsNativeErrorKind, RawValue, TestAction, run_test_actions};
 use boa_macros::js_str;
 
 // ── Iterator Constructor ──────────────────────────────────────────────────────
@@ -381,7 +381,7 @@ fn iterator_find_found() {
 fn iterator_find_not_found() {
     run_test_actions([TestAction::assert_eq(
         "Iterator.from([1,2,3]).find(x => x > 99)",
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 

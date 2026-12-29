@@ -6,15 +6,15 @@
 //! [spec]: https://tc39.es/ecma262/#sec-asyncgeneratorfunction-objects
 
 use crate::{
-    Context, JsResult, JsString,
+    Context, JsString, RawResult,
     builtins::{BuiltInObject, function::BuiltInFunctionObject},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    object::{JsObject, PROTOTYPE},
+    object::{PROTOTYPE, RawObject},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::RawValue,
 };
 
 use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
@@ -44,7 +44,7 @@ impl IntrinsicObject for AsyncGeneratorFunction {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -68,10 +68,10 @@ impl BuiltInConstructor for AsyncGeneratorFunction {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-asyncgeneratorfunction
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let active_function = context.active_function_object().unwrap_or_else(|| {
             context
                 .intrinsics()

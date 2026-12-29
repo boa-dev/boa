@@ -2,7 +2,7 @@ use boa_gc::Gc;
 use boa_parser::Source;
 
 use crate::{
-    Context, JsObject, JsResult, JsValue, TestAction,
+    Context, RawObject, RawResult, RawValue, TestAction,
     builtins::{OrdinaryObject, function::OrdinaryFunction},
     js_string,
     object::{
@@ -317,7 +317,7 @@ fn set_internal_method() {
     assert_eq!(context.slot().index, slot.index);
 }
 
-fn get_codeblock(value: &JsValue) -> Option<(JsObject, Gc<CodeBlock>)> {
+fn get_codeblock(value: &RawValue) -> Option<(RawObject, Gc<CodeBlock>)> {
     let object = value.as_object()?.clone();
     let code = object.downcast_ref::<OrdinaryFunction>()?.code.clone();
 
@@ -325,7 +325,7 @@ fn get_codeblock(value: &JsValue) -> Option<(JsObject, Gc<CodeBlock>)> {
 }
 
 #[test]
-fn set_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
+fn set_property_by_name_set_inline_cache_on_property_load() -> RawResult<()> {
     let context = &mut Context::default();
     let function = context.eval(Source::from_bytes("(function (o) { return o.test; })"))?;
     let (function, code) = get_codeblock(&function).unwrap();
@@ -338,7 +338,7 @@ fn set_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
         .build();
     let o_shape = o.borrow().shape().clone();
 
-    function.call(&JsValue::undefined(), &[o.clone().into()], context)?;
+    function.call(&RawValue::undefined(), &[o.clone().into()], context)?;
 
     assert_eq!(code.ic[0].entries.borrow().len(), 1);
     assert_eq!(
@@ -354,7 +354,7 @@ fn set_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
 }
 
 #[test]
-fn get_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
+fn get_property_by_name_set_inline_cache_on_property_load() -> RawResult<()> {
     let context = &mut Context::default();
     let function = context.eval(Source::from_bytes("(function (o) { o.test = 30; })"))?;
     let (function, code) = get_codeblock(&function).unwrap();
@@ -367,7 +367,7 @@ fn get_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
         .build();
     let o_shape = o.borrow().shape().clone();
 
-    function.call(&JsValue::undefined(), &[o.clone().into()], context)?;
+    function.call(&RawValue::undefined(), &[o.clone().into()], context)?;
 
     assert_eq!(code.ic[0].entries.borrow().len(), 1);
     assert_eq!(
@@ -383,7 +383,7 @@ fn get_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
 }
 
 #[test]
-fn test_polymorphic_inline_cache() -> JsResult<()> {
+fn test_polymorphic_inline_cache() -> RawResult<()> {
     let context = &mut Context::default();
     let function = context.eval(Source::from_bytes("(function (o) { return o.test; })"))?;
     let (function, code) = get_codeblock(&function).unwrap();
@@ -411,7 +411,7 @@ fn test_polymorphic_inline_cache() -> JsResult<()> {
     ];
 
     for o in &shapes {
-        function.call(&JsValue::undefined(), &[o.clone().into()], context)?;
+        function.call(&RawValue::undefined(), &[o.clone().into()], context)?;
     }
 
     assert_eq!(code.ic[0].entries.borrow().len(), 4);
@@ -421,7 +421,7 @@ fn test_polymorphic_inline_cache() -> JsResult<()> {
 }
 
 #[test]
-fn test_megamorphic_inline_cache() -> JsResult<()> {
+fn test_megamorphic_inline_cache() -> RawResult<()> {
     let context = &mut Context::default();
     let function = context.eval(Source::from_bytes("(function (o) { return o.test; })"))?;
     let (function, code) = get_codeblock(&function).unwrap();
@@ -449,7 +449,7 @@ fn test_megamorphic_inline_cache() -> JsResult<()> {
     ];
 
     for o in &shapes {
-        function.call(&JsValue::undefined(), &[o.clone().into()], context)?;
+        function.call(&RawValue::undefined(), &[o.clone().into()], context)?;
     }
 
     assert_eq!(code.ic[0].entries.borrow().len(), 0);
@@ -460,7 +460,7 @@ fn test_megamorphic_inline_cache() -> JsResult<()> {
         .property(js_string!("e"), 1, Attribute::all())
         .property(js_string!("test"), 1, Attribute::all())
         .build();
-    function.call(&JsValue::undefined(), &[o6.clone().into()], context)?;
+    function.call(&RawValue::undefined(), &[o6.clone().into()], context)?;
     assert_eq!(code.ic[0].entries.borrow().len(), 0);
     assert!(code.ic[0].megamorphic.get());
 

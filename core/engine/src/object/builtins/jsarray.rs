@@ -1,9 +1,9 @@
 //! A Rust API wrapper for Boa's `Array` Builtin ECMAScript Object
 use crate::{
-    Context, JsExpect, JsResult, JsString, JsValue,
+    Context, JsExpect, JsString, RawResult, RawValue,
     builtins::Array,
     error::JsNativeError,
-    object::{JsFunction, JsObject},
+    object::{JsFunction, RawObject},
     value::{IntoOrUndefined, TryFromJs},
 };
 use boa_gc::{Finalize, Trace};
@@ -12,7 +12,7 @@ use std::ops::Deref;
 /// `JsArray` provides a wrapper for Boa's implementation of the JavaScript `Array` object.
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct JsArray {
-    inner: JsObject,
+    inner: RawObject,
 }
 
 impl JsArray {
@@ -22,7 +22,7 @@ impl JsArray {
     ///
     /// Returns a `PanicError` if creating the array fails due to an engine bug.
     #[inline]
-    pub fn new(context: &mut Context) -> JsResult<Self> {
+    pub fn new(context: &mut Context) -> RawResult<Self> {
         let inner = Array::array_create(0, None, context)
             .js_expect("creating an empty array with the default prototype must not fail")?;
 
@@ -32,7 +32,7 @@ impl JsArray {
     /// Create an array from a `IntoIterator<Item = JsValue>` convertible object.
     pub fn from_iter<I>(elements: I, context: &mut Context) -> Self
     where
-        I: IntoIterator<Item = JsValue>,
+        I: IntoIterator<Item = RawValue>,
     {
         Self {
             inner: Array::create_array_from_list(elements, context),
@@ -43,7 +43,7 @@ impl JsArray {
     ///
     /// This does not clone the fields of the array, it only does a shallow clone of the object.
     #[inline]
-    pub fn from_object(object: JsObject) -> JsResult<Self> {
+    pub fn from_object(object: RawObject) -> RawResult<Self> {
         if object.is_array() {
             Ok(Self { inner: object })
         } else {
@@ -57,38 +57,38 @@ impl JsArray {
     ///
     /// Same as `array.length` in JavaScript.
     #[inline]
-    pub fn length(&self, context: &mut Context) -> JsResult<u64> {
+    pub fn length(&self, context: &mut Context) -> RawResult<u64> {
         self.inner.length_of_array_like(context)
     }
 
     /// Check if the array is empty, i.e. the `length` is zero.
     #[inline]
-    pub fn is_empty(&self, context: &mut Context) -> JsResult<bool> {
+    pub fn is_empty(&self, context: &mut Context) -> RawResult<bool> {
         self.inner.length_of_array_like(context).map(|len| len == 0)
     }
 
     /// Push an element to the array.
-    pub fn push<T>(&self, value: T, context: &mut Context) -> JsResult<JsValue>
+    pub fn push<T>(&self, value: T, context: &mut Context) -> RawResult<RawValue>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         self.push_items(&[value.into()], context)
     }
 
     /// Pushes a slice of elements to the array.
     #[inline]
-    pub fn push_items(&self, items: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn push_items(&self, items: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         Array::push(&self.inner.clone().into(), items, context)
     }
 
     /// Pops an element from the array.
     #[inline]
-    pub fn pop(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn pop(&self, context: &mut Context) -> RawResult<RawValue> {
         Array::pop(&self.inner.clone().into(), &[], context)
     }
 
     /// Calls `Array.prototype.at()`.
-    pub fn at<T>(&self, index: T, context: &mut Context) -> JsResult<JsValue>
+    pub fn at<T>(&self, index: T, context: &mut Context) -> RawResult<RawValue>
     where
         T: Into<i64>,
     {
@@ -97,26 +97,26 @@ impl JsArray {
 
     /// Calls `Array.prototype.shift()`.
     #[inline]
-    pub fn shift(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn shift(&self, context: &mut Context) -> RawResult<RawValue> {
         Array::shift(&self.inner.clone().into(), &[], context)
     }
 
     /// Calls `Array.prototype.unshift()`.
     #[inline]
-    pub fn unshift(&self, items: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn unshift(&self, items: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         Array::unshift(&self.inner.clone().into(), items, context)
     }
 
     /// Calls `Array.prototype.reverse()`.
     #[inline]
-    pub fn reverse(&self, context: &mut Context) -> JsResult<Self> {
+    pub fn reverse(&self, context: &mut Context) -> RawResult<Self> {
         Array::reverse(&self.inner.clone().into(), &[], context)?;
         Ok(self.clone())
     }
 
     /// Calls `Array.prototype.concat()`.
     #[inline]
-    pub fn concat(&self, items: &[JsValue], context: &mut Context) -> JsResult<Self> {
+    pub fn concat(&self, items: &[RawValue], context: &mut Context) -> RawResult<Self> {
         let object = Array::concat(&self.inner.clone().into(), items, context)?
             .as_object()
             .js_expect("Array.prototype.concat should always return object")?;
@@ -126,7 +126,7 @@ impl JsArray {
 
     /// Calls `Array.prototype.join()`.
     #[inline]
-    pub fn join(&self, separator: Option<JsString>, context: &mut Context) -> JsResult<JsString> {
+    pub fn join(&self, separator: Option<JsString>, context: &mut Context) -> RawResult<JsString> {
         let result = Array::join(
             &self.inner.clone().into(),
             &[separator.into_or_undefined()],
@@ -145,9 +145,9 @@ impl JsArray {
         start: Option<u32>,
         end: Option<u32>,
         context: &mut Context,
-    ) -> JsResult<Self>
+    ) -> RawResult<Self>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         Array::fill(
             &self.inner.clone().into(),
@@ -167,9 +167,9 @@ impl JsArray {
         search_element: T,
         from_index: Option<u32>,
         context: &mut Context,
-    ) -> JsResult<Option<u32>>
+    ) -> RawResult<Option<u32>>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         let index = Array::index_of(
             &self.inner.clone().into(),
@@ -193,9 +193,9 @@ impl JsArray {
         search_element: T,
         from_index: Option<u32>,
         context: &mut Context,
-    ) -> JsResult<Option<u32>>
+    ) -> RawResult<Option<u32>>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         let index = Array::last_index_of(
             &self.inner.clone().into(),
@@ -218,9 +218,9 @@ impl JsArray {
     pub fn find(
         &self,
         predicate: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Array::find(
             &self.inner.clone().into(),
             &[predicate.into(), this_arg.into_or_undefined()],
@@ -233,9 +233,9 @@ impl JsArray {
     pub fn filter(
         &self,
         callback: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         let object = Array::filter(
             &self.inner.clone().into(),
             &[callback.into(), this_arg.into_or_undefined()],
@@ -252,9 +252,9 @@ impl JsArray {
     pub fn map(
         &self,
         callback: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         let object = Array::map(
             &self.inner.clone().into(),
             &[callback.into(), this_arg.into_or_undefined()],
@@ -271,9 +271,9 @@ impl JsArray {
     pub fn every(
         &self,
         callback: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         let result = Array::every(
             &self.inner.clone().into(),
             &[callback.into(), this_arg.into_or_undefined()],
@@ -290,9 +290,9 @@ impl JsArray {
     pub fn some(
         &self,
         callback: JsFunction,
-        this_arg: Option<JsValue>,
+        this_arg: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         let result = Array::some(
             &self.inner.clone().into(),
             &[callback.into(), this_arg.into_or_undefined()],
@@ -306,7 +306,7 @@ impl JsArray {
 
     /// Calls `Array.prototype.sort()`.
     #[inline]
-    pub fn sort(&self, compare_fn: Option<JsFunction>, context: &mut Context) -> JsResult<Self> {
+    pub fn sort(&self, compare_fn: Option<JsFunction>, context: &mut Context) -> RawResult<Self> {
         Array::sort(
             &self.inner.clone().into(),
             &[compare_fn.into_or_undefined()],
@@ -323,7 +323,7 @@ impl JsArray {
         start: Option<u32>,
         end: Option<u32>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         let object = Array::slice(
             &self.inner.clone().into(),
             &[start.into_or_undefined(), end.into_or_undefined()],
@@ -337,7 +337,7 @@ impl JsArray {
 
     /// Calls `Array.prototype.values()`.
     #[inline]
-    pub fn values(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn values(&self, context: &mut Context) -> RawResult<RawValue> {
         Array::values(&self.inner.clone().into(), &[], context)
     }
 
@@ -369,11 +369,11 @@ impl JsArray {
         &self,
         start: u32,
         delete_count: Option<u32>,
-        items: &[JsValue],
+        items: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<Self> {
-        let start = JsValue::from(start);
-        let delete_count = delete_count.map(JsValue::from);
+    ) -> RawResult<Self> {
+        let start = RawValue::from(start);
+        let delete_count = delete_count.map(RawValue::from);
         let object = Array::splice_internal(
             &self.inner.clone().into(),
             Some(&start),
@@ -392,9 +392,9 @@ impl JsArray {
     pub fn reduce(
         &self,
         callback: JsFunction,
-        initial_value: Option<JsValue>,
+        initial_value: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Array::reduce(
             &self.inner.clone().into(),
             &[callback.into(), initial_value.into_or_undefined()],
@@ -407,9 +407,9 @@ impl JsArray {
     pub fn reduce_right(
         &self,
         callback: JsFunction,
-        initial_value: Option<JsValue>,
+        initial_value: Option<RawValue>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Array::reduce_right(
             &self.inner.clone().into(),
             &[callback.into(), initial_value.into_or_undefined()],
@@ -419,7 +419,7 @@ impl JsArray {
 
     /// Calls `Array.prototype.toReversed`.
     #[inline]
-    pub fn to_reversed(&self, context: &mut Context) -> JsResult<Self> {
+    pub fn to_reversed(&self, context: &mut Context) -> RawResult<Self> {
         let array = Array::to_reversed(&self.inner.clone().into(), &[], context)?;
 
         Ok(Self {
@@ -435,7 +435,7 @@ impl JsArray {
         &self,
         compare_fn: Option<JsFunction>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         let array = Array::to_sorted(
             &self.inner.clone().into(),
             &[compare_fn.into_or_undefined()],
@@ -451,7 +451,7 @@ impl JsArray {
 
     /// Calls `Array.prototype.with`.
     #[inline]
-    pub fn with(&self, index: u64, value: JsValue, context: &mut Context) -> JsResult<Self> {
+    pub fn with(&self, index: u64, value: RawValue, context: &mut Context) -> RawResult<Self> {
         let array = Array::with(&self.inner.clone().into(), &[index.into(), value], context)?;
 
         Ok(Self {
@@ -462,14 +462,14 @@ impl JsArray {
     }
 }
 
-impl From<JsArray> for JsObject {
+impl From<JsArray> for RawObject {
     #[inline]
     fn from(o: JsArray) -> Self {
         o.inner.clone()
     }
 }
 
-impl From<JsArray> for JsValue {
+impl From<JsArray> for RawValue {
     #[inline]
     fn from(o: JsArray) -> Self {
         o.inner.clone().into()
@@ -477,7 +477,7 @@ impl From<JsArray> for JsValue {
 }
 
 impl Deref for JsArray {
-    type Target = JsObject;
+    type Target = RawObject;
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -486,7 +486,7 @@ impl Deref for JsArray {
 }
 
 impl TryFromJs for JsArray {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             Self::from_object(o.clone())
         } else {
@@ -503,7 +503,7 @@ mod tests {
     #[test]
     fn splice_remove() {
         let context = &mut Context::default();
-        let array = JsArray::from_iter([1, 2, 3].map(JsValue::from), context);
+        let array = JsArray::from_iter([1, 2, 3].map(RawValue::from), context);
 
         let removed = array.splice(1, Some(1), &[], context).unwrap();
 
@@ -514,10 +514,15 @@ mod tests {
     #[test]
     fn splice_insert() {
         let context = &mut Context::default();
-        let array = JsArray::from_iter([1, 2, 3].map(JsValue::from), context);
+        let array = JsArray::from_iter([1, 2, 3].map(RawValue::from), context);
 
         let removed = array
-            .splice(1, Some(0), &[JsValue::from(10), JsValue::from(20)], context)
+            .splice(
+                1,
+                Some(0),
+                &[RawValue::from(10), RawValue::from(20)],
+                context,
+            )
             .unwrap();
 
         assert_eq!(array.length(context).unwrap(), 5);
@@ -527,10 +532,10 @@ mod tests {
     #[test]
     fn splice_replace() {
         let context = &mut Context::default();
-        let array = JsArray::from_iter([1, 2, 3].map(JsValue::from), context);
+        let array = JsArray::from_iter([1, 2, 3].map(RawValue::from), context);
 
         let removed = array
-            .splice(1, Some(1), &[JsValue::from(99)], context)
+            .splice(1, Some(1), &[RawValue::from(99)], context)
             .unwrap();
 
         assert_eq!(array.length(context).unwrap(), 3);
@@ -540,7 +545,7 @@ mod tests {
     #[test]
     fn splice_from_start() {
         let context = &mut Context::default();
-        let array = JsArray::from_iter([1, 2, 3].map(JsValue::from), context);
+        let array = JsArray::from_iter([1, 2, 3].map(RawValue::from), context);
 
         let removed = array.splice(0, Some(1), &[], context).unwrap();
 

@@ -5,7 +5,7 @@
 //! plus an interpreter to execute those instructions
 
 use crate::{
-    Context, JsError, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsValue, Module,
+    Context, JsExpect, JsNativeError, JsString, Module, RawError, RawObject, RawResult, RawValue,
     builtins::promise::{PromiseCapability, ResolvingFunctions},
     environments::EnvironmentStack,
     error::RuntimeLimitError,
@@ -70,7 +70,7 @@ pub struct Vm {
 
     pub(crate) stack: Stack,
 
-    pub(crate) return_value: JsValue,
+    pub(crate) return_value: RawValue,
 
     /// When an error is thrown, the pending exception is set.
     ///
@@ -80,12 +80,12 @@ pub struct Vm {
     /// See [`ReThrow`](crate::vm::Opcode::ReThrow) and [`ReThrow`](crate::vm::Opcode::Exception) opcodes.
     ///
     /// This eliminates the conversion between [`crate::JsNativeError`] and [`crate::JsValue`] if not needed.
-    pub(crate) pending_exception: Option<JsError>,
+    pub(crate) pending_exception: Option<RawError>,
     pub(crate) runtime_limits: RuntimeLimits,
 
     /// This is used to assign a native (rust) function as the active function,
     /// because we don't push a frame for them.
-    pub(crate) native_active_function: Option<JsObject>,
+    pub(crate) native_active_function: Option<RawObject>,
 
     /// Number of nested host calls that re-enter the VM via `Context::run()`.
     ///
@@ -124,7 +124,7 @@ pub struct Vm {
 /// ```
 #[derive(Clone, Debug, Trace, Finalize)]
 pub(crate) struct Stack {
-    stack: Vec<JsValue>,
+    stack: Vec<RawValue>,
 }
 
 impl Stack {
@@ -136,12 +136,12 @@ impl Stack {
     }
 
     /// Get a register value by index, relative to the given frame's `rp`.
-    pub(crate) fn get_register(&self, frame: &CallFrame, index: usize) -> Option<&JsValue> {
+    pub(crate) fn get_register(&self, frame: &CallFrame, index: usize) -> Option<&RawValue> {
         self.stack.get(frame.rp as usize + index)
     }
 
     /// Set a register value by index, relative to the given frame's `rp`.
-    pub(crate) fn set_register(&mut self, frame: &CallFrame, index: usize, value: JsValue) {
+    pub(crate) fn set_register(&mut self, frame: &CallFrame, index: usize, value: RawValue) {
         self.stack[frame.rp as usize + index] = value;
     }
 
@@ -159,17 +159,17 @@ impl Stack {
     }
 
     /// Get the `this` value of the given frame.
-    pub(crate) fn get_this(&self, frame: &CallFrame) -> JsValue {
+    pub(crate) fn get_this(&self, frame: &CallFrame) -> RawValue {
         self.stack[frame.this_index()].clone()
     }
 
     /// Set the `this` value of the given frame.
-    pub(crate) fn set_this(&mut self, frame: &CallFrame, this: JsValue) {
+    pub(crate) fn set_this(&mut self, frame: &CallFrame, this: RawValue) {
         self.stack[frame.this_index()] = this;
     }
 
     /// Get the function object of the given frame.
-    pub(crate) fn get_function(&self, frame: &CallFrame) -> Option<JsObject> {
+    pub(crate) fn get_function(&self, frame: &CallFrame) -> Option<RawObject> {
         if let Some(object) = self.stack[frame.function_index()].as_object() {
             return Some(object.clone());
         }
@@ -177,17 +177,17 @@ impl Stack {
     }
 
     /// Get the function arguments of the given frame.
-    pub(crate) fn get_arguments(&self, frame: &CallFrame) -> &[JsValue] {
+    pub(crate) fn get_arguments(&self, frame: &CallFrame) -> &[RawValue] {
         &self.stack[frame.arguments_range()]
     }
 
     /// Get a single function argument of the given frame by index.
-    pub(crate) fn get_argument(&self, frame: &CallFrame, index: usize) -> Option<&JsValue> {
+    pub(crate) fn get_argument(&self, frame: &CallFrame, index: usize) -> Option<&RawValue> {
         self.get_arguments(frame).get(index)
     }
 
     /// Get the rest arguments of the given frame.
-    pub(crate) fn pop_rest_arguments(&mut self, frame: &CallFrame) -> Option<Vec<JsValue>> {
+    pub(crate) fn pop_rest_arguments(&mut self, frame: &CallFrame) -> Option<Vec<RawValue>> {
         let argument_count = frame.argument_count as usize;
         let param_count = frame.code_block().parameter_length as usize;
         if argument_count < param_count {
@@ -207,7 +207,7 @@ impl Stack {
     /// Push a value on the stack.
     pub(crate) fn push<T>(&mut self, value: T)
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         self.stack.push(value.into());
     }
@@ -218,7 +218,7 @@ impl Stack {
     ///
     /// If there is nothing to pop, then this will panic.
     #[track_caller]
-    pub(crate) fn pop(&mut self) -> JsValue {
+    pub(crate) fn pop(&mut self) -> RawValue {
         self.stack.pop().expect("stack was empty")
     }
 
@@ -227,20 +227,20 @@ impl Stack {
     pub(crate) fn calling_convention_pop_arguments(
         &mut self,
         argument_count: usize,
-    ) -> Vec<JsValue> {
+    ) -> Vec<RawValue> {
         let index = self.stack.len() - argument_count;
         self.stack.split_off(index)
     }
 
     /// Push the function arguments according to the calling convention.
     /// This will push the given values onto the stack.
-    pub(crate) fn calling_convention_push_arguments(&mut self, values: &[JsValue]) {
+    pub(crate) fn calling_convention_push_arguments(&mut self, values: &[RawValue]) {
         self.stack.extend_from_slice(values);
     }
 
     /// Get the function object at the top of the stack according to the calling convention.
     #[track_caller]
-    pub(crate) fn calling_convention_get_function(&self, argument_count: usize) -> &JsValue {
+    pub(crate) fn calling_convention_get_function(&self, argument_count: usize) -> &RawValue {
         let index = self.stack.len() - 1 - argument_count;
         self.stack
             .get(index)
@@ -252,7 +252,7 @@ impl Stack {
     pub(crate) fn calling_convention_set_function(
         &mut self,
         argument_count: usize,
-        function: JsValue,
+        function: RawValue,
     ) {
         let index = self.stack.len() - 1 - argument_count;
         self.stack[index] = function;
@@ -260,7 +260,11 @@ impl Stack {
 
     /// Set the `this` value at the top of the stack according to the calling convention.
     #[track_caller]
-    pub(crate) fn calling_convention_set_this(&mut self, argument_count: usize, function: JsValue) {
+    pub(crate) fn calling_convention_set_this(
+        &mut self,
+        argument_count: usize,
+        function: RawValue,
+    ) {
         let index = self.stack.len() - 2 - argument_count;
         self.stack[index] = function;
     }
@@ -270,7 +274,7 @@ impl Stack {
     pub(crate) fn calling_convention_insert_arguments(
         &mut self,
         existing_argument_count: usize,
-        arguments: &[JsValue],
+        arguments: &[RawValue],
     ) {
         let index = self.stack.len() - existing_argument_count;
         self.stack.splice(index..index, arguments.iter().cloned());
@@ -282,7 +286,7 @@ impl Stack {
     const MAX_STACK_WIDTH: usize = 68;
 
     #[cfg(feature = "trace")]
-    fn raw_value(value: &JsValue) -> String {
+    fn raw_value(value: &RawValue) -> String {
         match value {
             v if v.is_callable() => "func".to_string(),
             v if v.is_object() => "obj".to_string(),
@@ -435,7 +439,7 @@ impl Vm {
         Self {
             frames,
             stack: Stack::new(1024),
-            return_value: JsValue::undefined(),
+            return_value: RawValue::undefined(),
             pending_exception: None,
             runtime_limits: RuntimeLimits::default(),
             native_active_function: None,
@@ -451,7 +455,7 @@ impl Vm {
 
     #[track_caller]
     #[inline]
-    pub(crate) fn set_register(&mut self, index: usize, value: JsValue) {
+    pub(crate) fn set_register(&mut self, index: usize, value: RawValue) {
         let rp = self.frame().rp as usize;
         debug_assert!(
             rp + index < self.stack.stack.len(),
@@ -468,7 +472,7 @@ impl Vm {
 
     #[track_caller]
     #[inline]
-    pub(crate) fn get_register(&self, index: usize) -> &JsValue {
+    pub(crate) fn get_register(&self, index: usize) -> &RawValue {
         let rp = self.frame().rp as usize;
         debug_assert!(
             rp + index < self.stack.stack.len(),
@@ -487,7 +491,7 @@ impl Vm {
     /// consumed and won't be read again, to avoid unnecessary Gc refcount increments.
     #[track_caller]
     #[inline]
-    pub(crate) fn take_register(&mut self, index: usize) -> JsValue {
+    pub(crate) fn take_register(&mut self, index: usize) -> RawValue {
         let rp = self.frame().rp as usize;
         debug_assert!(
             rp + index < self.stack.stack.len(),
@@ -505,7 +509,7 @@ impl Vm {
     pub(crate) fn set_promise_capability(
         &mut self,
         promise_capability: PromiseCapability,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         #[cfg(debug_assertions)]
         {
             if !self.frame().code_block().is_async() {
@@ -530,7 +534,7 @@ impl Vm {
 
     /// Get the promise capability for the current frame.
     #[track_caller]
-    pub(crate) fn get_promise_capability(&self) -> JsResult<PromiseCapability> {
+    pub(crate) fn get_promise_capability(&self) -> RawResult<PromiseCapability> {
         #[cfg(debug_assertions)]
         if !self.frame().code_block().is_async() {
             return Err(crate::error::PanicError::new(
@@ -544,20 +548,20 @@ impl Vm {
             .stack
             .stack
             .get(rp + CallFrame::PROMISE_CAPABILITY_PROMISE_REGISTER_INDEX)
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .js_expect("registers must have a promise capability")?;
         let resolve = self
             .stack
             .stack
             .get(rp + CallFrame::PROMISE_CAPABILITY_RESOLVE_REGISTER_INDEX)
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .and_then(JsFunction::from_object)
             .js_expect("registers must have a resolve function")?;
         let reject = self
             .stack
             .stack
             .get(rp + CallFrame::PROMISE_CAPABILITY_REJECT_REGISTER_INDEX)
-            .and_then(JsValue::as_object)
+            .and_then(RawValue::as_object)
             .and_then(JsFunction::from_object)
             .js_expect("registers must have a reject function")?;
 
@@ -569,7 +573,7 @@ impl Vm {
 
     /// Get the async generator object for the current frame.
     #[track_caller]
-    pub(crate) fn async_generator_object(&self) -> Option<JsObject> {
+    pub(crate) fn async_generator_object(&self) -> Option<RawObject> {
         if !self.frame().code_block().is_async_generator() {
             return None;
         }
@@ -608,7 +612,7 @@ impl Vm {
 
     pub(crate) fn push_frame(&mut self, mut frame: CallFrame) {
         // Each function call starts with an implicit `undefined` return value.
-        self.return_value = JsValue::undefined();
+        self.return_value = RawValue::undefined();
 
         // NOTE: We need to check if we already pushed the registers,
         //       since generator-like functions push the same call
@@ -621,7 +625,7 @@ impl Vm {
             frame.rp = self.stack.stack.len() as u32;
             self.stack.stack.resize(
                 self.stack.stack.len() + register_count,
-                JsValue::undefined(),
+                RawValue::undefined(),
             );
         }
 
@@ -642,8 +646,8 @@ impl Vm {
     pub(crate) fn push_frame_with_stack(
         &mut self,
         frame: CallFrame,
-        this: JsValue,
-        function: JsValue,
+        this: RawValue,
+        function: RawValue,
     ) {
         self.stack.push(this);
         self.stack.push(function);
@@ -683,15 +687,15 @@ impl Vm {
         true
     }
 
-    pub(crate) fn get_return_value(&self) -> JsValue {
+    pub(crate) fn get_return_value(&self) -> RawValue {
         self.return_value.clone()
     }
 
-    pub(crate) fn set_return_value(&mut self, value: JsValue) {
+    pub(crate) fn set_return_value(&mut self, value: RawValue) {
         self.return_value = value;
     }
 
-    pub(crate) fn take_return_value(&mut self) -> JsValue {
+    pub(crate) fn take_return_value(&mut self) -> RawValue {
         std::mem::take(&mut self.return_value)
     }
 }
@@ -821,7 +825,7 @@ impl Context {
         self.execute_instruction(f, opcode)
     }
 
-    fn handle_error(&mut self, mut err: JsError) -> ControlFlow<CompletionRecord> {
+    fn handle_error(&mut self, mut err: RawError) -> ControlFlow<CompletionRecord> {
         // Capture the backtrace early, before any exception handler check,
         // so that errors caught by internal handlers (e.g. async module
         // evaluation) still carry source position information.
@@ -1002,7 +1006,7 @@ impl Context {
             }
         }
 
-        CompletionRecord::Throw(JsError::from_native(JsNativeError::error()))
+        CompletionRecord::Throw(RawError::from_native(JsNativeError::error()))
     }
 
     pub(crate) fn run(&mut self) -> CompletionRecord {
@@ -1030,7 +1034,7 @@ impl Context {
             }
         }
 
-        CompletionRecord::Throw(JsError::from_native(JsNativeError::error()))
+        CompletionRecord::Throw(RawError::from_native(JsNativeError::error()))
     }
 
     /// Checks that `extra_depth` levels of native recursion (for example, nested objects visited
@@ -1039,7 +1043,7 @@ impl Context {
     /// Native builtins that recurse over user-controlled data without re-entering the VM
     /// don't go through [`Context::check_runtime_limits`], so a deeply nested input would
     /// otherwise overflow the native stack and abort the process.
-    pub(crate) fn check_native_recursion(&self, extra_depth: usize) -> JsResult<()> {
+    pub(crate) fn check_native_recursion(&self, extra_depth: usize) -> RawResult<()> {
         let recursion_depth = (self.vm.frames.len() - 1)
             .saturating_add(self.vm.host_call_depth)
             .saturating_add(extra_depth);
@@ -1050,7 +1054,7 @@ impl Context {
     }
 
     /// Checks if we haven't exceeded the defined runtime limits.
-    pub(crate) fn check_runtime_limits(&self) -> JsResult<()> {
+    pub(crate) fn check_runtime_limits(&self) -> RawResult<()> {
         // Must throw if the number of recursive calls exceeds the defined limit.
         //
         // `host_call_depth` accounts for nested host calls that re-enter the VM by invoking

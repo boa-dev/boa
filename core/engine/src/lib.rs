@@ -167,7 +167,7 @@ pub trait TryIntoJsResult {
     /// # Errors
     /// Any parsing errors that may occur during the conversion, or any
     /// error that happened during the call to a function.
-    fn try_into_js_result(self, context: &mut Context) -> JsResult<JsValue>;
+    fn try_into_js_result(self, context: &mut Context) -> RawResult<RawValue>;
 }
 
 mod try_into_js_result_impls;
@@ -182,12 +182,12 @@ pub trait JsArgs {
     /// `args.get(n).unwrap_or(&undefined)`.
     ///
     /// This returns a reference for efficiency, in case you only need to call methods of `JsValue`.
-    fn get_or_undefined(&self, index: usize) -> &JsValue;
+    fn get_or_undefined(&self, index: usize) -> &RawValue;
 }
 
-impl JsArgs for [JsValue] {
-    fn get_or_undefined(&self, index: usize) -> &JsValue {
-        const UNDEFINED: &JsValue = &JsValue::undefined();
+impl JsArgs for [RawValue] {
+    fn get_or_undefined(&self, index: usize) -> &RawValue {
+        const UNDEFINED: &RawValue = &RawValue::undefined();
         self.get(index).unwrap_or(UNDEFINED)
     }
 }
@@ -199,7 +199,7 @@ pub(crate) trait JsExpect<V> {
     fn js_expect<S: Into<Box<str>>>(self, msg: S) -> StdResult<V, PanicError>;
 }
 
-impl<V> JsExpect<V> for JsResult<V> {
+impl<V> JsExpect<V> for RawResult<V> {
     fn js_expect<S: Into<Box<str>>>(self, msg: S) -> StdResult<V, PanicError> {
         self.map_err(|err| PanicError::new(msg).with_source(err))
     }
@@ -238,15 +238,15 @@ enum Inner {
     },
     AssertEq {
         source: Cow<'static, str>,
-        expected: JsValue,
+        expected: RawValue,
     },
     AssertWithOp {
         source: Cow<'static, str>,
-        op: fn(JsValue, &mut Context) -> bool,
+        op: fn(RawValue, &mut Context) -> bool,
     },
     AssertOpaqueError {
         source: Cow<'static, str>,
-        expected: JsValue,
+        expected: RawValue,
     },
     AssertNativeError {
         source: Cow<'static, str>,
@@ -298,7 +298,7 @@ impl TestAction {
     }
 
     /// Asserts that the script returns `expected` when evaluating `source`.
-    fn assert_eq(source: impl Into<Cow<'static, str>>, expected: impl Into<JsValue>) -> Self {
+    fn assert_eq(source: impl Into<Cow<'static, str>>, expected: impl Into<RawValue>) -> Self {
         Self(Inner::AssertEq {
             source: source.into(),
             expected: expected.into(),
@@ -310,7 +310,7 @@ impl TestAction {
     /// Useful to check properties of the obtained value that cannot be checked from JS code.
     fn assert_with_op(
         source: impl Into<Cow<'static, str>>,
-        op: fn(JsValue, &mut Context) -> bool,
+        op: fn(RawValue, &mut Context) -> bool,
     ) -> Self {
         Self(Inner::AssertWithOp {
             source: source.into(),
@@ -321,7 +321,7 @@ impl TestAction {
     /// Asserts that evaluating `source` throws the opaque error `value`.
     fn assert_opaque_error(
         source: impl Into<Cow<'static, str>>,
-        value: impl Into<JsValue>,
+        value: impl Into<RawValue>,
     ) -> Self {
         Self(Inner::AssertOpaqueError {
             source: source.into(),
@@ -384,7 +384,7 @@ fn run_test_actions(actions: impl IntoIterator<Item = TestAction>) {
 #[track_caller]
 fn run_test_actions_with(actions: impl IntoIterator<Item = TestAction>, context: &mut Context) {
     #[track_caller]
-    fn forward_val(context: &mut Context, source: &str) -> JsResult<JsValue> {
+    fn forward_val(context: &mut Context, source: &str) -> RawResult<RawValue> {
         context.eval(Source::from_bytes(source))
     }
 

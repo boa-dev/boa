@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsResult,
+    Context, RawResult,
     vm::opcode::{Operation, RegisterOperand},
 };
 
@@ -14,7 +14,7 @@ use crate::{
 pub(crate) struct AddDisposableResource;
 
 impl AddDisposableResource {
-    pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> RawResult<()> {
         let value = context.vm.get_register(value.into()).clone();
 
         // Per spec: If value is null or undefined, return

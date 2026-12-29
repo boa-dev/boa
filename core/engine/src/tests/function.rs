@@ -1,4 +1,4 @@
-use crate::{JsNativeErrorKind, JsValue, TestAction, run_test_actions};
+use crate::{JsNativeErrorKind, RawValue, TestAction, run_test_actions};
 use boa_macros::js_str;
 use indoc::indoc;
 
@@ -20,7 +20,7 @@ fn generator_function_constructors_inherit_from_function() {
 fn function_declaration_returns_undefined() {
     run_test_actions([TestAction::assert_eq(
         "function abc() {}",
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 
@@ -28,7 +28,7 @@ fn function_declaration_returns_undefined() {
 fn empty_function_returns_undefined() {
     run_test_actions([TestAction::assert_eq(
         "(function () {}) ()",
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 
@@ -48,7 +48,7 @@ fn implicit_return_does_not_leak_last_evaluated_expression() {
             let outer = g(f());
             seen;
         "#},
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 
@@ -76,7 +76,7 @@ fn implicit_return_does_not_leak_from_previous_eval() {
         TestAction::run("let seen; function g(inner) { seen = inner; }"),
         TestAction::run("5;"),
         TestAction::run("let outer = g(f());"),
-        TestAction::assert_eq("seen", JsValue::undefined()),
+        TestAction::assert_eq("seen", RawValue::undefined()),
     ]);
 }
 
@@ -92,7 +92,7 @@ fn implicit_return_does_not_leak_completion_value_from_same_eval() {
                 let outer = g(f());
             `);
         "#}),
-        TestAction::assert_eq("globalThis.seen", JsValue::undefined()),
+        TestAction::assert_eq("globalThis.seen", RawValue::undefined()),
     ]);
 }
 
@@ -282,7 +282,7 @@ fn calling_function_with_unspecified_arguments() {
 
             test(10)
         "#},
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 
@@ -342,7 +342,7 @@ fn eval_out_of_scope() {
             }
         "#
         }),
-        TestAction::assert_eq("f()", JsValue::null()),
+        TestAction::assert_eq("f()", RawValue::null()),
     ]);
 }
 

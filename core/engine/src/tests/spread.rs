@@ -1,4 +1,4 @@
-use crate::{JsNativeErrorKind, JsValue, TestAction, run_test_actions};
+use crate::{JsNativeErrorKind, RawValue, TestAction, run_test_actions};
 use boa_macros::js_str;
 use indoc::indoc;
 
@@ -127,7 +127,7 @@ fn spread_getters_in_initializer() {
                 var a = { x: 42 };
                 var aWithXGetter = { ...a, get x() { throw new Error('not thrown yet') } };
             "#},
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 
@@ -147,7 +147,7 @@ fn spread_getters_in_object() {
 fn spread_setters() {
     run_test_actions([TestAction::assert_eq(
         "var z = { set x(nexX) { throw new Error() }, ... { x: 1 } }",
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 

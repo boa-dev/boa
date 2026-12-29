@@ -3,7 +3,7 @@ use crate::js_error;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::JsVariant;
 use crate::{
-    Context, JsExpect, JsResult, JsSymbol, JsValue,
+    Context, JsExpect, JsSymbol, RawResult, RawValue,
     builtins::{
         Array, Proxy,
         function::{BoundFunction, ClassFieldDefinition, OrdinaryFunction, set_function_name},
@@ -11,7 +11,7 @@ use crate::{
     context::intrinsics::{StandardConstructor, StandardConstructors},
     error::JsNativeError,
     native_function::NativeFunctionObject,
-    object::{CONSTRUCTOR, JsObject, PROTOTYPE, PrivateElement, PrivateName},
+    object::{CONSTRUCTOR, PROTOTYPE, PrivateElement, PrivateName, RawObject},
     property::{PropertyDescriptor, PropertyDescriptorBuilder, PropertyKey, PropertyNameKind},
     realm::Realm,
     string::StaticJsStrings,
@@ -53,7 +53,7 @@ impl IntegrityLevel {
     }
 }
 
-impl JsObject {
+impl RawObject {
     /// Check if object is extensible.
     ///
     /// More information:
@@ -61,7 +61,7 @@ impl JsObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-isextensible-o
     #[inline]
-    pub fn is_extensible(&self, context: &mut Context) -> JsResult<bool> {
+    pub fn is_extensible(&self, context: &mut Context) -> RawResult<bool> {
         // 1. Return ? O.[[IsExtensible]]().
         self.__is_extensible__(context)
     }
@@ -72,7 +72,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-o-p
-    pub fn get<K>(&self, key: K, context: &mut Context) -> JsResult<JsValue>
+    pub fn get<K>(&self, key: K, context: &mut Context) -> RawResult<RawValue>
     where
         K: Into<PropertyKey>,
     {
@@ -92,10 +92,10 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-set-o-p-v-throw
-    pub fn set<K, V>(&self, key: K, value: V, throw: bool, context: &mut Context) -> JsResult<bool>
+    pub fn set<K, V>(&self, key: K, value: V, throw: bool, context: &mut Context) -> RawResult<bool>
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         let key = key.into();
         // 1. Assert: Type(O) is Object.
@@ -129,10 +129,10 @@ impl JsObject {
         key: K,
         value: V,
         context: &mut Context,
-    ) -> JsResult<bool>
+    ) -> RawResult<bool>
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         // 1. Assert: Type(O) is Object.
         // 2. Assert: IsPropertyKey(P) is true.
@@ -161,10 +161,10 @@ impl JsObject {
         key: K,
         value: V,
         context: &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<bool>
+    ) -> RawResult<bool>
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         // 1. Assert: Type(O) is Object.
         // 2. Assert: IsPropertyKey(P) is true.
@@ -191,10 +191,10 @@ impl JsObject {
         key: K,
         value: V,
         context: &mut InternalMethodPropertyContext<'_>,
-    ) -> JsResult<()>
+    ) -> RawResult<()>
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         // 1. Assert: homeObject is an ordinary, extensible object with no non-configurable properties.
         // 2. If key is a Private Name, then
@@ -225,10 +225,10 @@ impl JsObject {
         key: K,
         value: V,
         context: &mut Context,
-    ) -> JsResult<bool>
+    ) -> RawResult<bool>
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         let key = key.into();
         // 1. Assert: Type(O) is Object.
@@ -258,7 +258,7 @@ impl JsObject {
         context: &mut Context,
     ) where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         // 1. Assert: O is an ordinary, extensible object with no non-configurable properties.
 
@@ -293,7 +293,7 @@ impl JsObject {
         key: K,
         desc: P,
         context: &mut Context,
-    ) -> JsResult<bool>
+    ) -> RawResult<bool>
     where
         K: Into<PropertyKey>,
         P: Into<PropertyDescriptor>,
@@ -323,7 +323,7 @@ impl JsObject {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-deletepropertyorthrow
-    pub fn delete_property_or_throw<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
+    pub fn delete_property_or_throw<K>(&self, key: K, context: &mut Context) -> RawResult<bool>
     where
         K: Into<PropertyKey>,
     {
@@ -348,7 +348,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-hasproperty
-    pub fn has_property<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
+    pub fn has_property<K>(&self, key: K, context: &mut Context) -> RawResult<bool>
     where
         K: Into<PropertyKey>,
     {
@@ -373,7 +373,7 @@ impl JsObject {
     ///
     /// [spec0]: https://tc39.es/ecma262/#sec-hasproperty
     /// [spec1]: https://tc39.es/ecma262/#sec-get-o-p
-    pub(crate) fn try_get<K>(&self, key: K, context: &mut Context) -> JsResult<Option<JsValue>>
+    pub(crate) fn try_get<K>(&self, key: K, context: &mut Context) -> RawResult<Option<RawValue>>
     where
         K: Into<PropertyKey>,
     {
@@ -390,7 +390,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-hasownproperty
-    pub fn has_own_property<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
+    pub fn has_own_property<K>(&self, key: K, context: &mut Context) -> RawResult<bool>
     where
         K: Into<PropertyKey>,
     {
@@ -411,7 +411,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-ownpropertykeys
-    pub fn own_property_keys(&self, context: &mut Context) -> JsResult<Vec<PropertyKey>> {
+    pub fn own_property_keys(&self, context: &mut Context) -> RawResult<Vec<PropertyKey>> {
         self.__own_property_keys__(context)
     }
 
@@ -429,10 +429,10 @@ impl JsObject {
     #[inline]
     pub fn call(
         &self,
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // SKIP: 1. If argumentsList is not present, set argumentsList to a new empty List.
         // SKIP: 2. If IsCallable(F) is false, throw a TypeError exception.
         // NOTE(HalidOdat): For object's that are not callable we implement a special __call__ internal method
@@ -480,14 +480,14 @@ impl JsObject {
     #[inline]
     pub fn construct(
         &self,
-        args: &[JsValue],
+        args: &[RawValue],
         new_target: Option<&Self>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         // 1. If newTarget is not present, set newTarget to F.
         let new_target = new_target.unwrap_or(self);
 
-        context.vm.stack.push(JsValue::undefined());
+        context.vm.stack.push(RawValue::undefined());
         context.vm.stack.push(self.clone()); // func
         let argument_count = args.len();
         context.vm.stack.calling_convention_push_arguments(args);
@@ -533,7 +533,7 @@ impl JsObject {
         &self,
         level: IntegrityLevel,
         context: &mut Context,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         // 1. Assert: Type(O) is Object.
         // 2. Assert: level is either sealed or frozen.
 
@@ -606,7 +606,7 @@ impl JsObject {
         &self,
         level: IntegrityLevel,
         context: &mut Context,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         // 1. Assert: Type(O) is Object.
         // 2. Assert: level is either sealed or frozen.
 
@@ -653,7 +653,7 @@ impl JsObject {
     /// Returns the value of the "length" property of an array-like object.
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-lengthofarraylike
-    pub(crate) fn length_of_array_like(&self, context: &mut Context) -> JsResult<u64> {
+    pub(crate) fn length_of_array_like(&self, context: &mut Context) -> RawResult<u64> {
         // 1. Assert: Type(obj) is Object.
 
         // NOTE: This is an optimization, most of the cases that `LengthOfArrayLike` will be called
@@ -687,7 +687,7 @@ impl JsObject {
         &self,
         default_constructor: F,
         context: &mut Context,
-    ) -> JsResult<Self>
+    ) -> RawResult<Self>
     where
         F: FnOnce(&StandardConstructors) -> &StandardConstructor,
     {
@@ -735,7 +735,7 @@ impl JsObject {
         &self,
         kind: PropertyNameKind,
         context: &mut Context,
-    ) -> JsResult<Vec<JsValue>> {
+    ) -> RawResult<Vec<RawValue>> {
         // 1. Assert: Type(O) is Object.
         // 2. Let ownKeys be ? O.[[OwnPropertyKeys]]().
         let own_keys =
@@ -797,7 +797,7 @@ impl JsObject {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-getmethod
-    pub fn get_method<K>(&self, key: K, context: &mut Context) -> JsResult<Option<Self>>
+    pub fn get_method<K>(&self, key: K, context: &mut Context) -> RawResult<Option<Self>>
     where
         K: Into<PropertyKey>,
     {
@@ -834,7 +834,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-isarray
-    pub(crate) fn is_array_abstract(&self) -> JsResult<bool> {
+    pub(crate) fn is_array_abstract(&self) -> RawResult<bool> {
         // Note: The spec specifies this function for JsValue.
         // It is implemented for JsObject for convenience.
 
@@ -860,7 +860,7 @@ impl JsObject {
     /// Abstract operation [`GetFunctionRealm`][spec].
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-getfunctionrealm
-    pub(crate) fn get_function_realm(&self, context: &mut Context) -> JsResult<Realm> {
+    pub(crate) fn get_function_realm(&self, context: &mut Context) -> RawResult<Realm> {
         if let Some(fun) = self.downcast_ref::<OrdinaryFunction>() {
             return Ok(fun.realm().clone());
         }
@@ -890,10 +890,10 @@ impl JsObject {
     /// [spec]: https://tc39.es/ecma262/#sec-copydataproperties
     pub fn copy_data_properties<K>(
         &self,
-        source: &JsValue,
+        source: &RawValue,
         excluded_keys: Vec<K>,
         context: &mut Context,
-    ) -> JsResult<()>
+    ) -> RawResult<()>
     where
         K: Into<PropertyKey>,
     {
@@ -995,9 +995,9 @@ impl JsObject {
     pub(crate) fn private_field_add(
         &self,
         name: &PrivateName,
-        value: JsValue,
+        value: RawValue,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. If the host is a web browser, then
         //    a. Perform ? HostEnsureCanAddPrivateElement(O).
         context
@@ -1042,7 +1042,7 @@ impl JsObject {
         name: &PrivateName,
         method: &PrivateElement,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. Assert: method.[[Kind]] is either method or accessor.
         assert!(matches!(
             method,
@@ -1111,7 +1111,7 @@ impl JsObject {
         &self,
         name: &PrivateName,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let entry be PrivateElementFind(O, P).
         let entry = self.private_element_find(name, true, true);
 
@@ -1152,9 +1152,9 @@ impl JsObject {
     pub(crate) fn private_set(
         &self,
         name: &PrivateName,
-        value: JsValue,
+        value: RawValue,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. Let entry be PrivateElementFind(O, P).
         // Note: This function is inlined here for mutable access.
         let mut object_mut = self.borrow_mut();
@@ -1217,7 +1217,7 @@ impl JsObject {
         &self,
         field_record: &ClassFieldDefinition,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 2. Let initializer be fieldRecord.[[Initializer]].
         let initializer = match field_record {
             ClassFieldDefinition::Public(_, function, _)
@@ -1272,7 +1272,7 @@ impl JsObject {
         &self,
         constructor: &Self,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let constructor_function = constructor
             .downcast_ref::<OrdinaryFunction>()
             .js_expect("class constructor must be function object")?;
@@ -1308,13 +1308,13 @@ impl JsObject {
     pub(crate) fn invoke<K>(
         &self,
         key: K,
-        args: &[JsValue],
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue>
+    ) -> RawResult<RawValue>
     where
         K: Into<PropertyKey>,
     {
-        let this_value: JsValue = self.clone().into();
+        let this_value: RawValue = self.clone().into();
 
         // 1. If argumentsList is not present, set argumentsList to a new empty List.
         // 2. Let func be ? GetV(V, P).
@@ -1329,7 +1329,7 @@ impl JsObject {
     }
 }
 
-impl JsValue {
+impl RawValue {
     /// Abstract operation `GetV ( V, P )`.
     ///
     /// Retrieves the value of a specific property of an ECMAScript language value. If the value is
@@ -1340,7 +1340,7 @@ impl JsValue {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-getv
-    pub(crate) fn get_v<K>(&self, key: K, context: &mut Context) -> JsResult<Self>
+    pub(crate) fn get_v<K>(&self, key: K, context: &mut Context) -> RawResult<Self>
     where
         K: Into<PropertyKey>,
     {
@@ -1364,7 +1364,11 @@ impl JsValue {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-getmethod
-    pub(crate) fn get_method<K>(&self, key: K, context: &mut Context) -> JsResult<Option<JsObject>>
+    pub(crate) fn get_method<K>(
+        &self,
+        key: K,
+        context: &mut Context,
+    ) -> RawResult<Option<RawObject>>
     where
         K: Into<PropertyKey>,
     {
@@ -1394,7 +1398,7 @@ impl JsValue {
         &self,
         element_types: &[Type],
         context: &mut Context,
-    ) -> JsResult<Vec<Self>> {
+    ) -> RawResult<Vec<Self>> {
         // 1. If elementTypes is not present, set elementTypes to « Undefined, Null, Boolean, String, Symbol, Number, BigInt, Object ».
         let types = if element_types.is_empty() {
             &[
@@ -1455,7 +1459,12 @@ impl JsValue {
     /// [call]: https://tc39.es/ecma262/#sec-call
     #[inline]
     #[cfg_attr(feature = "native-backtrace", track_caller)]
-    pub(crate) fn call(&self, this: &Self, args: &[Self], context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn call(
+        &self,
+        this: &Self,
+        args: &[Self],
+        context: &mut Context,
+    ) -> RawResult<Self> {
         let Some(object) = self.as_object() else {
             return Err(JsNativeError::typ()
                 .with_message(format!(
@@ -1477,7 +1486,7 @@ impl JsValue {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-invoke
     #[cfg_attr(feature = "native-backtrace", track_caller)]
-    pub(crate) fn invoke<K>(&self, key: K, args: &[Self], context: &mut Context) -> JsResult<Self>
+    pub(crate) fn invoke<K>(&self, key: K, args: &[Self], context: &mut Context) -> RawResult<Self>
     where
         K: Into<PropertyKey>,
     {
@@ -1499,7 +1508,7 @@ impl JsValue {
         function: &Self,
         object: &Self,
         context: &mut Context,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         // 1. If IsCallable(C) is false, return false.
         let Some(function) = function.as_callable() else {
             return Ok(false);
@@ -1538,7 +1547,7 @@ impl JsValue {
             };
 
             // c. If SameValue(P, O) is true, return true.
-            if JsObject::equals(&object, &prototype) {
+            if RawObject::equals(&object, &prototype) {
                 return Ok(true);
             }
         }

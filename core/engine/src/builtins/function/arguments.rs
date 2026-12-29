@@ -1,9 +1,9 @@
 use crate::{
-    Context, JsData, JsExpect, JsResult, JsValue,
+    Context, JsData, JsExpect, RawResult, RawValue,
     bytecompiler::ToJsString,
     environments::DeclarativeEnvironment,
     object::{
-        JsObject,
+        RawObject,
         internal_methods::{
             InternalMethodPropertyContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
             ordinary_define_own_property, ordinary_delete, ordinary_get, ordinary_get_own_property,
@@ -30,7 +30,7 @@ impl UnmappedArguments {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createunmappedargumentsobject
     #[allow(clippy::new_ret_no_self)]
-    pub(crate) fn new(arguments_list: &[JsValue], context: &mut Context) -> JsObject {
+    pub(crate) fn new(arguments_list: &[RawValue], context: &mut Context) -> RawObject {
         // 1. Let len be the number of elements in argumentsList.
         let len = arguments_list.len();
 
@@ -125,7 +125,7 @@ impl MappedArguments {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-makearggetter
-    pub(crate) fn get(&self, index: u32) -> Option<JsValue> {
+    pub(crate) fn get(&self, index: u32) -> Option<RawValue> {
         let binding_index = self
             .binding_indices
             .get(index as usize)
@@ -142,7 +142,7 @@ impl MappedArguments {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-makeargsetter
-    pub(crate) fn set(&self, index: u32, value: &JsValue) {
+    pub(crate) fn set(&self, index: u32, value: &RawValue) {
         if let Some(binding_index) = self.binding_indices.get(index as usize).copied().flatten() {
             self.environment.set(binding_index, value.clone());
         }
@@ -219,12 +219,12 @@ impl MappedArguments {
     /// <https://tc39.es/ecma262/#sec-createmappedargumentsobject>
     #[allow(clippy::new_ret_no_self)]
     pub(crate) fn new(
-        func: &JsObject,
+        func: &RawObject,
         binding_indices: &[Option<u32>],
-        arguments_list: &[JsValue],
+        arguments_list: &[RawValue],
         env: &Gc<DeclarativeEnvironment>,
         context: &Context,
-    ) -> JsObject {
+    ) -> RawObject {
         // 1. Assert: formals does not contain a rest parameter, any binding patterns, or any initializers.
         // It may contain duplicate identifiers.
         // 2. Let len be the number of elements in argumentsList.
@@ -287,10 +287,10 @@ impl MappedArguments {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-arguments-exotic-objects-getownproperty-p
 pub(crate) fn arguments_exotic_get_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<Option<CompletePropertyDescriptor>> {
+) -> RawResult<Option<CompletePropertyDescriptor>> {
     // 1. Let desc be OrdinaryGetOwnProperty(args, P).
     // 2. If desc is undefined, return desc.
     let Some(desc) = ordinary_get_own_property(obj, key, context)? else {
@@ -327,11 +327,11 @@ pub(crate) fn arguments_exotic_get_own_property(
 /// [spec]: https://tc39.es/ecma262/#sec-arguments-exotic-objects-defineownproperty-p-desc
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn arguments_exotic_define_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     desc: PropertyDescriptor,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 2. Let isMapped be HasOwnProperty(map, P).
     let mapped = if let &PropertyKey::Index(index) = &key {
         // 1. Let map be args.[[ParameterMap]].
@@ -420,11 +420,11 @@ pub(crate) fn arguments_exotic_define_own_property(
 /// [spec0]: https://tc39.es/ecma262/#sec-ordinaryhasproperty
 /// [spec1]: https://tc39.es/ecma262/#sec-arguments-exotic-objects-get-p-receiver
 pub(crate) fn arguments_exotic_try_get(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
-    receiver: JsValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<Option<JsValue>> {
+) -> RawResult<Option<RawValue>> {
     // 1. Let map be args.[[ParameterMap]].
     // 2. Let isMapped be ! HasOwnProperty(map, P).
     if let PropertyKey::Index(index) = key
@@ -450,11 +450,11 @@ pub(crate) fn arguments_exotic_try_get(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-arguments-exotic-objects-get-p-receiver
 pub(crate) fn arguments_exotic_get(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
-    receiver: JsValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     // 1. Let map be args.[[ParameterMap]].
     // 2. Let isMapped be ! HasOwnProperty(map, P).
     if let PropertyKey::Index(index) = key
@@ -480,17 +480,17 @@ pub(crate) fn arguments_exotic_get(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-arguments-exotic-objects-set-p-v-receiver
 pub(crate) fn arguments_exotic_set(
-    obj: &JsObject,
+    obj: &RawObject,
     key: PropertyKey,
-    value: JsValue,
-    receiver: JsValue,
+    value: RawValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. If SameValue(args, Receiver) is false, then
     // a. Let isMapped be false.
     // 2. Else,
     if let PropertyKey::Index(index) = &key
-        && JsValue::same_value(&obj.clone().into(), &receiver)
+        && RawValue::same_value(&obj.clone().into(), &receiver)
     {
         // a. Let map be args.[[ParameterMap]].
         // b. Let isMapped be ! HasOwnProperty(map, P).
@@ -513,10 +513,10 @@ pub(crate) fn arguments_exotic_set(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-arguments-exotic-objects-delete-p
 pub(crate) fn arguments_exotic_delete(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 3. Let result be ? OrdinaryDelete(args, P).
     let result = ordinary_delete(obj, key, context)?;
 

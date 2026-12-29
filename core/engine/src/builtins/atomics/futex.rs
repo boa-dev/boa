@@ -146,7 +146,7 @@ use std::{
 };
 
 use crate::{
-    Context, JsNativeError, JsResult, JsValue,
+    Context, JsNativeError, RawResult, RawValue,
     builtins::{
         array_buffer::{SharedArrayBuffer, utils::SliceRef},
         promise::ResolvingFunctions,
@@ -249,7 +249,7 @@ unsafe impl Send for FutexWaiters {}
 
 impl FutexWaiters {
     /// Gets the map of all shared data addresses and its corresponding list of agents waiting on that location.
-    fn get() -> JsResult<MutexGuard<'static, Self>> {
+    fn get() -> RawResult<MutexGuard<'static, Self>> {
         static CRITICAL_SECTION: Mutex<FutexWaiters> = Mutex::new(FutexWaiters {
             waiters: SmallBTreeMap::new(),
         });
@@ -385,7 +385,7 @@ pub(super) unsafe fn wait<E: Element + PartialEq>(
     offset: usize,
     check: E,
     timeout: Option<Duration>,
-) -> JsResult<AtomicsWaitResult> {
+) -> RawResult<AtomicsWaitResult> {
     // 11. Let block be buffer.[[ArrayBufferData]].
     // 12. Let offset be typedArray.[[ByteOffset]].
     // 13. Let byteIndexInBuffer be (i × 4) + offset.
@@ -496,7 +496,7 @@ pub(super) unsafe fn wait_async<E: Element + PartialEq>(
     timeout: Option<Duration>,
     functions: ResolvingFunctions,
     context: &mut Context,
-) -> JsResult<AtomicsWaitResult> {
+) -> RawResult<AtomicsWaitResult> {
     // 11. Let block be buffer.[[ArrayBufferData]].
     // 12. Let offset be typedArray.[[ByteOffset]].
     // 13. Let byteIndexInBuffer be (i × 4) + offset.
@@ -580,7 +580,7 @@ pub(super) unsafe fn wait_async<E: Element + PartialEq>(
 
                 //    c. Perform LeaveCriticalSection(WL).
                 //    d. Return unused.
-                Ok(JsValue::undefined())
+                Ok(RawValue::undefined())
             },
             // 3. Let currentRealm be the current Realm Record.
             context.realm().clone(),
@@ -606,7 +606,7 @@ pub(super) unsafe fn wait_async<E: Element + PartialEq>(
                 functions
                     .resolve
                     .call(
-                        &JsValue::undefined(),
+                        &RawValue::undefined(),
                         &[result.to_js_string().into()],
                         &mut context.borrow_mut(),
                     )
@@ -622,7 +622,7 @@ pub(super) unsafe fn wait_async<E: Element + PartialEq>(
                 token.cancel(&mut context.borrow_mut());
             }
 
-            Ok(JsValue::undefined())
+            Ok(RawValue::undefined())
         })
         .into(),
     );
@@ -631,7 +631,7 @@ pub(super) unsafe fn wait_async<E: Element + PartialEq>(
 }
 
 /// Notifies at most `count` agents waiting on the memory address pointed to by `buffer[offset..]`.
-pub(super) fn notify(buffer: &SharedArrayBuffer, offset: usize, count: u64) -> JsResult<u64> {
+pub(super) fn notify(buffer: &SharedArrayBuffer, offset: usize, count: u64) -> RawResult<u64> {
     let addr = buffer.as_ptr().addr() + offset;
 
     // 7. Let WL be GetWaiterList(block, indexedPosition).

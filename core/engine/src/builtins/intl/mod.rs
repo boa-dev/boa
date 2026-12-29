@@ -14,11 +14,11 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsString, RawResult, RawValue,
     builtins::{Array, BuiltInBuilder, BuiltInObject, IntrinsicObject},
     context::{icu::IntlProvider, intrinsics::Intrinsics},
     js_string,
-    object::JsObject,
+    object::RawObject,
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
@@ -185,7 +185,7 @@ impl IntrinsicObject for Intl {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().intl().upcast()
     }
 }
@@ -206,17 +206,17 @@ impl Intl {
     /// [spec]: https://tc39.es/ecma402/#sec-intl.getcanonicallocales
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/getCanonicalLocales
     pub(crate) fn get_canonical_locales(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let locales = args.get_or_undefined(0);
 
         // 1. Let ll be ? CanonicalizeLocaleList(locales).
         let ll = locale::canonicalize_locale_list(locales, context)?;
 
         // 2. Return CreateArrayFromList(ll).
-        Ok(JsValue::new(Array::create_array_from_list(
+        Ok(RawValue::new(Array::create_array_from_list(
             ll.into_iter().map(|loc| js_string!(loc.to_string()).into()),
             context,
         )))

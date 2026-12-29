@@ -1,7 +1,7 @@
 //! A value that can be `null` in JavaScript, but not `undefined`.
 
 use crate::value::{TryFromJs, TryIntoJs};
-use boa_engine::{Context, JsResult, JsValue};
+use boa_engine::{Context, RawResult, RawValue};
 
 #[cfg(test)]
 mod tests;
@@ -228,7 +228,7 @@ impl<T> IntoIterator for Nullable<T> {
 }
 
 impl<T: TryFromJs> TryFromJs for Nullable<T> {
-    fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, context: &mut Context) -> RawResult<Self> {
         if value.is_null() {
             Ok(Nullable::Null)
         } else {
@@ -238,9 +238,9 @@ impl<T: TryFromJs> TryFromJs for Nullable<T> {
 }
 
 impl<T: TryIntoJs> TryIntoJs for Nullable<T> {
-    fn try_into_js(&self, context: &mut Context) -> JsResult<JsValue> {
+    fn try_into_js(&self, context: &mut Context) -> RawResult<RawValue> {
         match self {
-            Nullable::Null => Ok(JsValue::null()),
+            Nullable::Null => Ok(RawValue::null()),
             Nullable::NonNull(t) => t.try_into_js(context),
         }
     }

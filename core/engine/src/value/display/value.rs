@@ -6,7 +6,7 @@ use crate::builtins::weak_map::WeakMap;
 use crate::builtins::weak_set::WeakSet;
 use crate::property::CompletePropertyDescriptor;
 use crate::{
-    JsError, JsString, JsValue, JsVariant,
+    JsString, JsVariant, RawError, RawValue,
     builtins::{
         Array, Promise,
         error::Error,
@@ -27,7 +27,7 @@ pub(super) const COMPACT_DEPTH_LIMIT: u32 = 2;
 
 pub(crate) fn log_value_to(
     f: &mut fmt::Formatter<'_>,
-    x: &JsValue,
+    x: &RawValue,
     print_internals: bool,
     print_children: bool,
 ) -> fmt::Result {
@@ -104,7 +104,7 @@ pub(crate) fn log_value_to(
                     PromiseState::Pending => f.write_str("<pending>")?,
                     PromiseState::Fulfilled(val) => Display::fmt(&val.display(), f)?,
                     PromiseState::Rejected(reason) => {
-                        write!(f, "<rejected> {}", JsError::from_opaque(reason.clone()))?;
+                        write!(f, "<rejected> {}", RawError::from_opaque(reason.clone()))?;
                     }
                 }
                 f.write_str(" }")
@@ -182,7 +182,7 @@ fn escape_regexp_source(source: &str) -> String {
 /// This method is used for printing arguments of a function to the console.
 pub(super) fn log_value_compact(
     f: &mut fmt::Formatter<'_>,
-    x: &JsValue,
+    x: &RawValue,
     depth: u32,
     print_internals: bool,
     encounters: &mut HashSet<usize>,
@@ -226,7 +226,7 @@ pub(super) fn log_value_compact(
                         log_value_compact(f, val, depth + 1, print_internals, encounters)?;
                     }
                     PromiseState::Rejected(reason) => {
-                        write!(f, "<rejected> {}", JsError::from_opaque(reason.clone()))?;
+                        write!(f, "<rejected> {}", RawError::from_opaque(reason.clone()))?;
                     }
                 }
                 f.write_str(" }")

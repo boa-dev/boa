@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
+    Context, JsExpect, RawResult, RawValue,
     error::JsNativeError,
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::PropertyKey,
@@ -21,7 +21,7 @@ impl GetName {
     pub(crate) fn operation(
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let mut binding_locator =
             context.vm.frame().code_block.bindings[usize::from(index)].clone();
         context.find_runtime_binding(&mut binding_locator)?;
@@ -52,7 +52,7 @@ impl GetNameGlobal {
     pub(crate) fn operation(
         (dst, index, ic_index): (RegisterOperand, IndexOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let mut binding_locator =
             context.vm.frame().code_block.bindings[usize::from(index)].clone();
         context.find_runtime_binding(&mut binding_locator)?;
@@ -134,7 +134,7 @@ pub(crate) struct GetLocator;
 
 impl GetLocator {
     #[inline(always)]
-    pub(crate) fn operation(index: IndexOperand, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation(index: IndexOperand, context: &mut Context) -> RawResult<()> {
         let mut binding_locator =
             context.vm.frame().code_block.bindings[usize::from(index)].clone();
         context.find_runtime_binding(&mut binding_locator)?;
@@ -164,7 +164,7 @@ impl GetNameAndLocator {
     pub(crate) fn operation(
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let mut binding_locator =
             context.vm.frame().code_block.bindings[usize::from(index)].clone();
         context.find_runtime_binding(&mut binding_locator)?;
@@ -197,7 +197,7 @@ impl GetNameOrUndefined {
     pub(crate) fn operation(
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let mut binding_locator =
             context.vm.frame().code_block.bindings[usize::from(index)].clone();
 
@@ -208,7 +208,7 @@ impl GetNameOrUndefined {
         let result = if let Some(value) = context.get_binding(&binding_locator)? {
             value
         } else if is_global {
-            JsValue::undefined()
+            RawValue::undefined()
         } else {
             let name = binding_locator.name().to_std_string_escaped();
             return Err(JsNativeError::reference()

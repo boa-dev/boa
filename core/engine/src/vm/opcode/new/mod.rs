@@ -1,5 +1,5 @@
 use super::IndexOperand;
-use crate::{Context, JsExpect, JsResult, error::JsNativeError, vm::opcode::Operation};
+use crate::{Context, JsExpect, RawResult, error::JsNativeError, vm::opcode::Operation};
 
 /// `New` implements the Opcode Operation for `Opcode::New`
 ///
@@ -10,7 +10,7 @@ pub(crate) struct New;
 
 impl New {
     #[inline(always)]
-    pub(super) fn operation(argument_count: IndexOperand, context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation(argument_count: IndexOperand, context: &mut Context) -> RawResult<()> {
         let func = context
             .vm
             .stack
@@ -46,7 +46,7 @@ pub(crate) struct NewSpread;
 
 impl NewSpread {
     #[inline(always)]
-    pub(super) fn operation((): (), context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation((): (), context: &mut Context) -> RawResult<()> {
         // Get the arguments that are stored as an array object on the stack.
         let arguments_array = context.vm.stack.pop();
         let arguments_array_object = arguments_array

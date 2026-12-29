@@ -29,7 +29,7 @@ pub use self::{
 };
 
 use crate::{
-    Context, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsNativeError, JsString, JsSymbol, RawObject, RawResult, RawValue,
     builtins::{
         BuiltInBuilder, BuiltInObject, IntrinsicObject,
         temporal::calendar::get_temporal_calendar_slot_value_with_default,
@@ -153,7 +153,7 @@ impl IntrinsicObject for Temporal {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().temporal()
     }
 }
@@ -161,9 +161,9 @@ impl IntrinsicObject for Temporal {
 // -- Temporal Abstract Operations --
 
 pub(crate) fn get_relative_to_option(
-    options: &JsObject,
+    options: &RawObject,
     context: &mut Context,
-) -> JsResult<Option<RelativeTo>> {
+) -> RawResult<Option<RelativeTo>> {
     // Let value be ? Get(options, "relativeTo").
     let value = options.get(js_string!("relativeTo"), context)?;
     // 2. If value is undefined, return the Record { [[PlainRelativeTo]]: undefined, [[ZonedRelativeTo]]: undefined }.
@@ -244,9 +244,9 @@ pub(crate) fn get_relative_to_option(
 
 // 13.26 IsPartialTemporalObject ( object )
 pub(crate) fn is_partial_temporal_object(
-    value: &JsValue,
+    value: &RawValue,
     context: &mut Context,
-) -> JsResult<Option<JsObject>> {
+) -> RawResult<Option<RawObject>> {
     // 1. If value is not an Object, return false.
     let Some(obj) = value.as_object() else {
         return Ok(None);
@@ -282,8 +282,8 @@ pub(crate) fn is_partial_temporal_object(
     Ok(Some(obj))
 }
 
-impl JsValue {
-    pub(crate) fn to_finitef64(&self, context: &mut Context) -> JsResult<FiniteF64> {
+impl RawValue {
+    pub(crate) fn to_finitef64(&self, context: &mut Context) -> RawResult<FiniteF64> {
         let number = self.to_number(context)?;
         let result = FiniteF64::try_from(number)?;
         Ok(result)
@@ -291,19 +291,19 @@ impl JsValue {
 }
 
 fn extract_from_temporal_type<DF, DTF, YMF, MDF, ZDTF, Ret>(
-    object: &JsObject,
+    object: &RawObject,
     date_f: DF,
     datetime_f: DTF,
     year_month_f: YMF,
     month_day_f: MDF,
     zoned_datetime_f: ZDTF,
-) -> JsResult<Option<Ret>>
+) -> RawResult<Option<Ret>>
 where
-    DF: FnOnce(&PlainDate) -> JsResult<Option<Ret>>,
-    DTF: FnOnce(&PlainDateTime) -> JsResult<Option<Ret>>,
-    YMF: FnOnce(&PlainYearMonth) -> JsResult<Option<Ret>>,
-    MDF: FnOnce(&PlainMonthDay) -> JsResult<Option<Ret>>,
-    ZDTF: FnOnce(&ZonedDateTime) -> JsResult<Option<Ret>>,
+    DF: FnOnce(&PlainDate) -> RawResult<Option<Ret>>,
+    DTF: FnOnce(&PlainDateTime) -> RawResult<Option<Ret>>,
+    YMF: FnOnce(&PlainYearMonth) -> RawResult<Option<Ret>>,
+    MDF: FnOnce(&PlainMonthDay) -> RawResult<Option<Ret>>,
+    ZDTF: FnOnce(&ZonedDateTime) -> RawResult<Option<Ret>>,
 {
     if let Some(date) = object.downcast_ref::<PlainDate>() {
         return date_f(&date);

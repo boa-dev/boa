@@ -16,7 +16,7 @@ use boa_gc::{Finalize, Gc, GcRefCell, Trace};
 use boa_parser::{Parser, Source, source::ReadChar};
 
 use crate::{
-    Context, HostDefined, JsResult, JsString, JsValue, Module, SpannedSourceText,
+    Context, HostDefined, JsString, Module, RawResult, RawValue, SpannedSourceText,
     bytecompiler::{ByteCompiler, global_declaration_instantiation_context},
     environments::EnvironmentStack,
     js_string,
@@ -90,7 +90,7 @@ impl Script {
         src: Source<'_, R>,
         realm: Option<Realm>,
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         let path = src.path().map(Path::to_path_buf);
         let mut parser = Parser::new(src);
         parser.set_identifier(context.next_parser_identifier());
@@ -120,7 +120,7 @@ impl Script {
     /// Compiles the codeblock of this script.
     ///
     /// This is a no-op if this has been called previously.
-    pub fn codeblock(&self, context: &mut Context) -> JsResult<Gc<CodeBlock>> {
+    pub fn codeblock(&self, context: &mut Context) -> RawResult<Gc<CodeBlock>> {
         let cb = {
             let phase = self.inner.phase.borrow();
             let source = match &*phase {
@@ -175,7 +175,7 @@ impl Script {
     /// on the context or [`JobExecutor::run_jobs`] on the provided queue to run them.
     ///
     /// [`JobExecutor::run_jobs`]: crate::job::JobExecutor::run_jobs
-    pub fn evaluate(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn evaluate(&self, context: &mut Context) -> RawResult<RawValue> {
         let mut context = restore_frame_depth_on_drop(context);
         self.prepare_run(&mut context)?;
         context.run().consume()
@@ -188,7 +188,7 @@ impl Script {
     /// execution is suspended. See [`Script::evaluate_async_with_budget`] if you want to also
     /// customize this parameter.
     #[allow(clippy::future_not_send)]
-    pub async fn evaluate_async(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub async fn evaluate_async(&self, context: &mut Context) -> RawResult<RawValue> {
         self.evaluate_async_with_budget(context, 256).await
     }
 
@@ -204,13 +204,13 @@ impl Script {
         &self,
         context: &mut Context,
         budget: u32,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let mut context = restore_frame_depth_on_drop(context);
         self.prepare_run(&mut context)?;
         context.run_async_with_budget(budget).await.consume()
     }
 
-    fn prepare_run(&self, context: &mut Context) -> JsResult<()> {
+    fn prepare_run(&self, context: &mut Context) -> RawResult<()> {
         let codeblock = self.codeblock(context)?;
 
         let global_env = EnvironmentStack::new();
@@ -223,8 +223,8 @@ impl Script {
             )
             .with_env_fp(0)
             .with_flags(CallFrameFlags::EXIT_EARLY),
-            JsValue::undefined(),
-            JsValue::null(),
+            RawValue::undefined(),
+            RawValue::null(),
         );
 
         self.realm().resize_global_env();

@@ -4,7 +4,7 @@
 
 #[cfg(feature = "annex-b")]
 use crate::builtins::is_html_dda::IsHTMLDDA;
-use crate::{JsBigInt, JsObject, JsSymbol, value::Type};
+use crate::{JsBigInt, JsSymbol, RawObject, value::Type};
 use boa_engine::JsVariant;
 use boa_gc::{Finalize, Trace, custom_trace};
 use boa_string::JsString;
@@ -17,7 +17,7 @@ pub(crate) enum EnumBasedValue {
     Integer32(i32),
     Float64(f64),
     BigInt(JsBigInt),
-    Object(JsObject),
+    Object(RawObject),
     Symbol(JsSymbol),
     String(JsString),
 }
@@ -86,7 +86,7 @@ impl EnumBasedValue {
     /// Returns a `InnerValue` from a boxed `[JsObject]`.
     #[must_use]
     #[inline]
-    pub(crate) fn object(value: JsObject) -> Self {
+    pub(crate) fn object(value: RawObject) -> Self {
         Self::Object(value)
     }
 
@@ -240,7 +240,7 @@ impl EnumBasedValue {
     /// Returns the value as a boxed `[JsObject]`.
     #[must_use]
     #[inline]
-    pub(crate) fn as_object(&self) -> Option<JsObject> {
+    pub(crate) fn as_object(&self) -> Option<RawObject> {
         match self {
             Self::Object(value) => Some(value.clone()),
             _ => None,

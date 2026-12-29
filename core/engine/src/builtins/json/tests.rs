@@ -2,7 +2,7 @@ use boa_macros::js_str;
 use indoc::indoc;
 
 use crate::{
-    JsNativeErrorKind, JsValue, TestAction, error::RuntimeLimitError, js_string, run_test_actions,
+    JsNativeErrorKind, RawValue, TestAction, error::RuntimeLimitError, js_string, run_test_actions,
 };
 
 #[test]
@@ -123,7 +123,7 @@ fn json_stringify_function_replacer_propagate_error() {
 fn json_stringify_function() {
     run_test_actions([TestAction::assert_eq(
         "JSON.stringify(() => {})",
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 
@@ -131,7 +131,7 @@ fn json_stringify_function() {
 fn json_stringify_undefined() {
     run_test_actions([TestAction::assert_eq(
         "JSON.stringify(undefined)",
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 
@@ -139,7 +139,7 @@ fn json_stringify_undefined() {
 fn json_stringify_symbol() {
     run_test_actions([TestAction::assert_eq(
         "JSON.stringify(Symbol())",
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 
@@ -147,7 +147,7 @@ fn json_stringify_symbol() {
 fn json_stringify_no_args() {
     run_test_actions([TestAction::assert_eq(
         "JSON.stringify()",
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 

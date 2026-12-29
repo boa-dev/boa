@@ -5,7 +5,7 @@ use dynify::Dynify;
 
 use super::{IndexOperand, RegisterOperand};
 use crate::{
-    Context, JsError, JsExpect, JsObject, JsResult, JsValue, NativeFunction,
+    Context, JsExpect, NativeFunction, RawError, RawObject, RawResult, RawValue,
     builtins::{Promise, promise::PromiseCapability},
     error::JsNativeError,
     job::NativeAsyncJob,
@@ -26,7 +26,7 @@ impl CallEval {
     pub(super) fn operation(
         (argument_count, scope_index): (IndexOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let func = context
             .vm
             .stack
@@ -46,7 +46,7 @@ impl CallEval {
         // 6. If ref is a Reference Record, IsPropertyReference(ref) is false, and ref.[[ReferencedName]] is "eval", then
         //     a. If SameValue(func, %eval%) is true, then
         let eval = context.intrinsics().objects().eval();
-        if JsObject::equals(&object, &eval) {
+        if RawObject::equals(&object, &eval) {
             let arguments = context
                 .vm
                 .stack
@@ -76,7 +76,7 @@ impl CallEval {
                 context.vm.stack.push(result);
             } else {
                 // NOTE: This is a deviation from the spec, to optimize the case when we dont pass anything to `eval`.
-                context.vm.stack.push(JsValue::undefined());
+                context.vm.stack.push(RawValue::undefined());
             }
 
             return Ok(());
@@ -102,7 +102,7 @@ pub(crate) struct CallEvalSpread;
 
 impl CallEvalSpread {
     #[inline(always)]
-    pub(super) fn operation(index: IndexOperand, context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation(index: IndexOperand, context: &mut Context) -> RawResult<()> {
         // Get the arguments that are stored as an array object on the stack.
         let arguments_array = context.vm.stack.pop();
         let arguments_array_object = arguments_array
@@ -129,7 +129,7 @@ impl CallEvalSpread {
         // 6. If ref is a Reference Record, IsPropertyReference(ref) is false, and ref.[[ReferencedName]] is "eval", then
         //     a. If SameValue(func, %eval%) is true, then
         let eval = context.intrinsics().objects().eval();
-        if JsObject::equals(&object, &eval) {
+        if RawObject::equals(&object, &eval) {
             let _func = context.vm.stack.pop();
             let _this = context.vm.stack.pop();
             if let Some(x) = arguments.first() {
@@ -151,7 +151,7 @@ impl CallEvalSpread {
                 context.vm.stack.push(result);
             } else {
                 // NOTE: This is a deviation from the spec, to optimize the case when we dont pass anything to `eval`.
-                context.vm.stack.push(JsValue::undefined());
+                context.vm.stack.push(RawValue::undefined());
             }
 
             return Ok(());
@@ -183,7 +183,7 @@ pub(crate) struct Call;
 
 impl Call {
     #[inline(always)]
-    pub(super) fn operation(argument_count: IndexOperand, context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation(argument_count: IndexOperand, context: &mut Context) -> RawResult<()> {
         let func = context
             .vm
             .stack
@@ -200,7 +200,7 @@ impl Call {
 
     #[cold]
     #[inline(never)]
-    fn handle_not_callable() -> JsError {
+    fn handle_not_callable() -> RawError {
         JsNativeError::typ()
             .with_message("not a callable function")
             .into()
@@ -218,7 +218,7 @@ pub(crate) struct CallSpread;
 
 impl CallSpread {
     #[inline(always)]
-    pub(super) fn operation((): (), context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation((): (), context: &mut Context) -> RawResult<()> {
         // Get the arguments that are stored as an array object on the stack.
         let arguments_array = context.vm.stack.pop();
         let arguments_array_object = arguments_array
@@ -261,9 +261,9 @@ impl Operation for CallSpread {
 /// Parses the import attributes from the options object.
 fn parse_import_attributes(
     specifier: JsString,
-    options: &JsValue,
+    options: &RawValue,
     context: &mut Context,
-) -> JsResult<ModuleRequest> {
+) -> RawResult<ModuleRequest> {
     // Taken from `EvaluateImportCall`
     //
     // <https://tc39.es/ecma262/#sec-evaluate-import-call>
@@ -347,7 +347,7 @@ async fn load_dyn_import(
     cap: PromiseCapability,
     phase: u32,
     context: &RefCell<&mut Context>,
-) -> JsResult<()> {
+) -> RawResult<()> {
     let loader = context.borrow().module_loader();
     let fut = loader.load_imported_module(referrer.clone(), request.clone(), context);
     let mut stack = [MaybeUninit::<u8>::uninit(); 16];
@@ -366,7 +366,7 @@ async fn load_dyn_import(
             // a. Perform ! Call(promiseCapability.[[Reject]], undefined, « moduleCompletion.[[Value]] »).
             let err = err.into_opaque(&mut context.borrow_mut())?;
             cap.reject()
-                .call(&JsValue::undefined(), &[err], &mut context.borrow_mut())
+                .call(&RawValue::undefined(), &[err], &mut context.borrow_mut())
                 .expect("default `reject` function cannot throw");
 
             // b. Return unused.
@@ -418,9 +418,9 @@ async fn load_dyn_import(
         let err = JsNativeError::syntax()
             .with_message("import.defer() and import.source() require the 'experimental' feature")
             .into();
-        let err = JsError::into_opaque(err, &mut context.borrow_mut())?;
+        let err = RawError::into_opaque(err, &mut context.borrow_mut())?;
         cap.reject()
-            .call(&JsValue::undefined(), &[err], &mut context.borrow_mut())
+            .call(&RawValue::undefined(), &[err], &mut context.borrow_mut())
             .expect("default `reject` function cannot throw");
         return Ok(());
     }
@@ -435,9 +435,9 @@ async fn load_dyn_import(
         let err = JsNativeError::syntax()
             .with_message("source phase import is not available for this module")
             .into();
-        let err = JsError::into_opaque(err, &mut context.borrow_mut())?;
+        let err = RawError::into_opaque(err, &mut context.borrow_mut())?;
         cap.reject()
-            .call(&JsValue::undefined(), &[err], &mut context.borrow_mut())
+            .call(&RawValue::undefined(), &[err], &mut context.borrow_mut())
             .expect("default `reject` function cannot throw");
         return Ok(());
     }
@@ -454,11 +454,11 @@ async fn load_dyn_import(
             |_, args, cap, context| {
                 //     a. Perform ! Call(promiseCapability.[[Reject]], undefined, « reason »).
                 cap.reject()
-                    .call(&JsValue::undefined(), args, context)
+                    .call(&RawValue::undefined(), args, context)
                     .expect("default `reject` function cannot throw");
 
                 //     b. Return unused.
-                Ok(JsValue::undefined())
+                Ok(RawValue::undefined())
             },
             cap.clone(),
         ),
@@ -477,10 +477,10 @@ async fn load_dyn_import(
                     // i. Perform ! Call(promiseCapability.[[Reject]], undefined, « link.[[Value]] »).
                     let e = e.into_opaque(context)?;
                     cap.reject()
-                        .call(&JsValue::undefined(), &[e], context)
+                        .call(&RawValue::undefined(), &[e], context)
                         .expect("default `reject` function cannot throw");
                     // ii. Return unused.
-                    return Ok(JsValue::undefined());
+                    return Ok(RawValue::undefined());
                 }
 
                 // c. Let evaluatePromise be module.Evaluate().
@@ -497,11 +497,11 @@ async fn load_dyn_import(
 
                             // ii. Perform ! Call(promiseCapability.[[Resolve]], undefined, « namespace »).
                             cap.resolve()
-                                .call(&JsValue::undefined(), &[namespace.into()], context)
+                                .call(&RawValue::undefined(), &[namespace.into()], context)
                                 .expect("default `resolve` function cannot throw");
 
                             // iii. Return unused.
-                            Ok(JsValue::undefined())
+                            Ok(RawValue::undefined())
                         },
                         (module.clone(), cap.clone()),
                     ),
@@ -518,7 +518,7 @@ async fn load_dyn_import(
                 );
 
                 // g. Return unused.
-                Ok(JsValue::undefined())
+                Ok(RawValue::undefined())
             },
             (module.clone(), cap.clone(), on_rejected.clone()),
         ),
@@ -550,7 +550,7 @@ impl ImportCall {
     pub(super) fn operation(
         (specifier_op, options_op, phase_op): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // Import Calls
         // Runtime Semantics: Evaluation
         // https://tc39.es/ecma262/#sec-import-call-runtime-semantics-evaluation
@@ -584,7 +584,7 @@ impl ImportCall {
             // 7. IfAbruptRejectPromise(specifierString, promiseCapability).
             Err(err) => {
                 let err = err.into_opaque(context)?;
-                cap.reject().call(&JsValue::undefined(), &[err], context)?;
+                cap.reject().call(&RawValue::undefined(), &[err], context)?;
                 context.vm.set_register(specifier_op.into(), promise.into());
                 return Ok(());
             }
@@ -594,7 +594,7 @@ impl ImportCall {
             Ok(req) => req,
             Err(err) => {
                 let err = err.into_opaque(context)?;
-                cap.reject().call(&JsValue::undefined(), &[err], context)?;
+                cap.reject().call(&RawValue::undefined(), &[err], context)?;
                 context.vm.set_register(specifier_op.into(), promise.into());
                 return Ok(());
             }
@@ -604,7 +604,7 @@ impl ImportCall {
         let job = NativeAsyncJob::with_realm(
             async move |context| {
                 load_dyn_import(referrer, request, cap, phase, context).await?;
-                Ok(JsValue::undefined())
+                Ok(RawValue::undefined())
             },
             context.realm().clone(),
         );

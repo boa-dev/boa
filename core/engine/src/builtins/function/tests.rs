@@ -1,9 +1,9 @@
 use crate::{
-    JsNativeErrorKind, JsValue, TestAction,
+    JsNativeErrorKind, RawValue, TestAction,
     error::JsNativeError,
     js_string,
     native_function::NativeFunction,
-    object::{FunctionObjectBuilder, JsObject},
+    object::{FunctionObjectBuilder, RawObject},
     property::{Attribute, PropertyDescriptor},
     run_test_actions,
 };
@@ -54,10 +54,10 @@ fn function_prototype() {
     run_test_actions([
         TestAction::assert_eq("Function.prototype.name", js_string!()),
         TestAction::assert_eq("Function.prototype.length", 0),
-        TestAction::assert_eq("Function.prototype()", JsValue::undefined()),
+        TestAction::assert_eq("Function.prototype()", RawValue::undefined()),
         TestAction::assert_eq(
             "Function.prototype(1, '', new String(''))",
-            JsValue::undefined(),
+            RawValue::undefined(),
         ),
         TestAction::assert_native_error(
             "new Function.prototype()",
@@ -133,7 +133,7 @@ fn closure_capture_clone() {
     run_test_actions([
         TestAction::inspect_context(|ctx| {
             let string = js_string!("Hello");
-            let object = JsObject::with_object_proto(ctx.intrinsics());
+            let object = RawObject::with_object_proto(ctx.intrinsics());
             object
                 .define_property_or_throw(
                     js_string!("key"),
@@ -159,7 +159,7 @@ fn closure_capture_clone() {
                                     &js_string!("key").into(),
                                     &mut context.into()
                                 )?
-                                .and_then(|prop| prop.value().and_then(JsValue::as_string))
+                                .and_then(|prop| prop.value().and_then(RawValue::as_string))
                                 .ok_or_else(
                                     || JsNativeError::typ().with_message("invalid `key` property")
                                 )?
@@ -212,7 +212,7 @@ fn function_constructor_conditional_declaration_in_strict_context() {
         ),
         TestAction::assert_eq(
             r#"Function('"use strict"; return this;')()"#,
-            JsValue::undefined(),
+            RawValue::undefined(),
         ),
     ]);
 }

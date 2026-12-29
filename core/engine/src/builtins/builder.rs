@@ -1,5 +1,5 @@
 use crate::{
-    JsObject, JsString, JsValue, NativeFunction, js_string,
+    JsString, NativeFunction, RawObject, RawValue, js_string,
     native_function::{NativeFunctionObject, NativeFunctionPointer},
     object::{
         CONSTRUCTOR, FunctionBinding, JsFunction, JsPrototype, PROTOTYPE,
@@ -16,7 +16,7 @@ use super::{BuiltInConstructor, IntrinsicObject, function::ConstructorKind};
 // TODO: Remove this marker and use `Constructor` directly.
 #[allow(dead_code)]
 pub(crate) struct Constructor {
-    prototype: JsObject,
+    prototype: RawObject,
     inherits: JsPrototype,
     attributes: Attribute,
 }
@@ -60,11 +60,11 @@ pub(crate) struct OrdinaryObject;
 
 /// Applies the pending builder data to the object.
 pub(crate) trait ApplyToObject {
-    fn apply_to(self, object: &JsObject);
+    fn apply_to(self, object: &RawObject);
 }
 
 impl ApplyToObject for Constructor {
-    fn apply_to(self, object: &JsObject) {
+    fn apply_to(self, object: &RawObject) {
         object.insert(
             PROTOTYPE,
             CompletePropertyDescriptor::Data {
@@ -92,15 +92,15 @@ impl ApplyToObject for Constructor {
 }
 
 impl ApplyToObject for ConstructorNoProto {
-    fn apply_to(self, _: &JsObject) {}
+    fn apply_to(self, _: &RawObject) {}
 }
 
 impl ApplyToObject for OrdinaryFunction {
-    fn apply_to(self, _: &JsObject) {}
+    fn apply_to(self, _: &RawObject) {}
 }
 
 impl<S: ApplyToObject + IsConstructor> ApplyToObject for Callable<S> {
-    fn apply_to(self, object: &JsObject) {
+    fn apply_to(self, object: &RawObject) {
         {
             let mut function = object
                 .downcast_mut::<NativeFunctionObject>()
@@ -133,7 +133,7 @@ impl<S: ApplyToObject + IsConstructor> ApplyToObject for Callable<S> {
 }
 
 impl ApplyToObject for OrdinaryObject {
-    fn apply_to(self, _: &JsObject) {}
+    fn apply_to(self, _: &RawObject) {}
 }
 
 /// Builder for creating built-in objects, like `Array`.
@@ -144,9 +144,9 @@ impl ApplyToObject for OrdinaryObject {
 #[must_use = "You need to call the `build` method in order for this to correctly assign the inner data"]
 pub(crate) struct BuiltInBuilder<'ctx, Kind> {
     realm: &'ctx Realm,
-    object: JsObject,
+    object: RawObject,
     kind: Kind,
-    prototype: JsObject,
+    prototype: RawObject,
 }
 
 impl<'ctx> BuiltInBuilder<'ctx, OrdinaryObject> {
@@ -169,18 +169,18 @@ pub(crate) struct BuiltInConstructorWithPrototype<'ctx> {
     length: usize,
 
     constructor_property_table: PropertyTableInner,
-    constructor_storage: Vec<JsValue>,
-    constructor: JsObject,
+    constructor_storage: Vec<RawValue>,
+    constructor: RawObject,
     #[cfg(debug_assertions)]
     constructor_storage_slots_expected: usize,
 
     prototype_property_table: PropertyTableInner,
-    prototype_storage: Vec<JsValue>,
-    prototype: JsObject,
+    prototype_storage: Vec<RawValue>,
+    prototype: RawObject,
     #[cfg(debug_assertions)]
     prototype_storage_slots_expected: usize,
     __proto__: JsPrototype,
-    inherits: Option<JsObject>,
+    inherits: Option<RawObject>,
     attributes: Attribute,
 }
 
@@ -249,7 +249,7 @@ impl BuiltInConstructorWithPrototype<'_> {
     pub(crate) fn static_property<K, V>(mut self, key: K, value: V, attribute: Attribute) -> Self
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         let key = key.into();
 
@@ -281,8 +281,8 @@ impl BuiltInConstructorWithPrototype<'_> {
         debug_assert!(!self.constructor_property_table.map.contains_key(&key));
         self.constructor_property_table.insert(key, attributes);
         self.constructor_storage.extend([
-            get.map_or_default(JsValue::new),
-            set.map_or_default(JsValue::new),
+            get.map_or_default(RawValue::new),
+            set.map_or_default(RawValue::new),
         ]);
         self
     }
@@ -290,7 +290,7 @@ impl BuiltInConstructorWithPrototype<'_> {
     /// Specify the `[[Prototype]]` internal field of the builtin object.
     ///
     /// Default is `Function.prototype` for constructors and `Object.prototype` for statics.
-    pub(crate) fn prototype(mut self, prototype: JsObject) -> Self {
+    pub(crate) fn prototype(mut self, prototype: RawObject) -> Self {
         self.__proto__ = Some(prototype);
         self
     }
@@ -329,7 +329,7 @@ impl BuiltInConstructorWithPrototype<'_> {
     pub(crate) fn property<K, V>(mut self, key: K, value: V, attribute: Attribute) -> Self
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         let key = key.into();
 
@@ -361,8 +361,8 @@ impl BuiltInConstructorWithPrototype<'_> {
         debug_assert!(!self.prototype_property_table.map.contains_key(&key));
         self.prototype_property_table.insert(key, attributes);
         self.prototype_storage.extend([
-            get.map_or_default(JsValue::new),
-            set.map_or_default(JsValue::new),
+            get.map_or_default(RawValue::new),
+            set.map_or_default(RawValue::new),
         ]);
         self
     }
@@ -525,7 +525,7 @@ impl BuiltInCallable<'_> {
                 constructor: None,
                 realm: Some(self.realm.clone()),
             },
-            vec![JsValue::new(self.length), JsValue::new(self.name)],
+            vec![RawValue::new(self.length), RawValue::new(self.name)],
         );
 
         JsFunction::from_object_unchecked(object)
@@ -565,7 +565,7 @@ impl<'ctx> BuiltInBuilder<'ctx, OrdinaryObject> {
 
     pub(crate) fn callable_with_object(
         realm: &'ctx Realm,
-        object: JsObject,
+        object: RawObject,
         function: NativeFunctionPointer,
     ) -> BuiltInBuilder<'ctx, Callable<OrdinaryFunction>> {
         BuiltInBuilder {
@@ -659,7 +659,7 @@ impl<T> BuiltInBuilder<'_, T> {
     pub(crate) fn static_property<K, V>(self, key: K, value: V, attribute: Attribute) -> Self
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         self.object.insert(
             key,
@@ -702,7 +702,7 @@ impl<T> BuiltInBuilder<'_, T> {
     /// Specify the `[[Prototype]]` internal field of the builtin object.
     ///
     /// Default is `Function.prototype` for constructors and `Object.prototype` for statics.
-    pub(crate) fn prototype(mut self, prototype: JsObject) -> Self {
+    pub(crate) fn prototype(mut self, prototype: RawObject) -> Self {
         self.prototype = prototype;
         self
     }
@@ -729,7 +729,7 @@ impl<FnTyp> BuiltInBuilder<'_, Callable<FnTyp>> {
 
 impl BuiltInBuilder<'_, OrdinaryObject> {
     /// Build the builtin object.
-    pub(crate) fn build(self) -> JsObject {
+    pub(crate) fn build(self) -> RawObject {
         self.kind.apply_to(&self.object);
 
         self.object.set_prototype(Some(self.prototype));

@@ -9,7 +9,7 @@ use icu_collator::{
 use icu_locale::{Locale, extensions::unicode};
 
 use crate::{
-    Context, JsArgs, JsData, JsExpect, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsExpect, JsNativeError, JsString, RawResult, RawValue,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject, OrdinaryObject,
         options::get_option,
@@ -18,7 +18,7 @@ use crate::{
     js_string,
     native_function::NativeFunction,
     object::{
-        FunctionObjectBuilder, JsFunction, JsObject,
+        FunctionObjectBuilder, JsFunction, RawObject,
         internal_methods::get_prototype_from_constructor,
     },
     property::Attribute,
@@ -95,7 +95,7 @@ impl IntrinsicObject for Collator {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -122,10 +122,10 @@ impl BuiltInConstructor for Collator {
     /// [spec]: https://tc39.es/ecma402/#sec-intl.collator
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/Collator
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, let newTarget be the active function object, else let newTarget be NewTarget.
         let new_target = &if new_target.is_undefined() {
             context
@@ -273,7 +273,7 @@ impl BuiltInConstructor for Collator {
 
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::collator, context)?;
-        let collator = JsObject::from_proto_and_data_with_shared_shape(
+        let collator = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             Self {
@@ -308,10 +308,10 @@ impl Collator {
     /// [spec]: https://tc39.es/ecma402/#sec-intl.collator.supportedlocalesof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/Collator/supportedLocalesOf
     fn supported_locales_of(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let locales = args.get_or_undefined(0);
         let options = args.get_or_undefined(1);
 
@@ -320,7 +320,7 @@ impl Collator {
         let requested_locales = canonicalize_locale_list(locales, context)?;
 
         // 3. Return ? FilterLocales(availableLocales, requestedLocales, options).
-        filter_locales::<Self>(requested_locales, options, context).map(JsValue::from)
+        filter_locales::<Self>(requested_locales, options, context).map(RawValue::from)
     }
 
     /// [`get Intl.Collator.prototype.compare`][spec].
@@ -332,7 +332,7 @@ impl Collator {
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-intl.collator.prototype.compare
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/Collator/compare
-    fn compare(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn compare(this: &RawValue, _: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let collator be the this value.
         // 2. Perform ? RequireInternalSlot(collator, [[InitializedCollator]]).
         let this = this.as_object().ok_or_else(|| {
@@ -410,7 +410,11 @@ impl Collator {
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-intl.collator.prototype.resolvedoptions
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/Collator/resolvedOptions
-    fn resolved_options(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn resolved_options(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let collator be the this value.
         // 2. Perform ? RequireInternalSlot(collator, [[InitializedCollator]]).
         let collator = this.require_internal_slot::<Self>()?;

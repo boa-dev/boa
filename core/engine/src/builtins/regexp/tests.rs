@@ -1,5 +1,5 @@
 use crate::{
-    JsNativeErrorKind, JsValue, TestAction, js_string, native_function::NativeFunctionObject,
+    JsNativeErrorKind, RawValue, TestAction, js_string, native_function::NativeFunctionObject,
     run_test_actions,
 };
 use boa_macros::js_str;
@@ -58,7 +58,7 @@ fn species() {
         TestAction::assert("!name.writable"),
         TestAction::assert("name.configurable"),
         // symbol-species
-        TestAction::assert_eq("descriptor.set", JsValue::undefined()),
+        TestAction::assert_eq("descriptor.set", RawValue::undefined()),
         TestAction::assert_with_op("accessor", |v, _| {
             v.as_object()
                 .is_some_and(|o| o.is::<NativeFunctionObject>())
@@ -325,7 +325,7 @@ fn regexp_no_panic_on_empty_class_quantifier() {
     // Regression test for https://github.com/boa-dev/boa/issues/2718
     // `/[]*1/u.exec()` previously caused a panic in the regress crate.
     // It should return null without panicking.
-    run_test_actions([TestAction::assert_eq("/[]*1/u.exec()", JsValue::null())]);
+    run_test_actions([TestAction::assert_eq("/[]*1/u.exec()", RawValue::null())]);
 }
 
 #[test]
@@ -591,9 +591,9 @@ fn sticky_exec() {
         TestAction::assert_eq("second.index", 1),
         TestAction::assert(r#"arrayEquals(third, ["a"])"#),
         TestAction::assert_eq("third.index", 2),
-        TestAction::assert_eq("done", JsValue::null()),
+        TestAction::assert_eq("done", RawValue::null()),
         TestAction::assert_eq("re.lastIndex", 0),
-        TestAction::assert_eq("/a/y.exec('baa')", JsValue::null()),
+        TestAction::assert_eq("/a/y.exec('baa')", RawValue::null()),
     ]);
 }
 

@@ -3,7 +3,7 @@ use std::{cell::Cell, ops::ControlFlow};
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    JsExpect, JsObject, JsValue,
+    JsExpect, RawObject, RawValue,
     builtins::{
         Array,
         iterable::{IteratorRecord, iterator_close_all},
@@ -43,7 +43,7 @@ pub(crate) enum Zip {
     Yielding {
         iters: Vec<Option<IteratorRecord>>,
         mode: ZipMode,
-        padding: Vec<JsValue>,
+        padding: Vec<RawValue>,
         result_kind: ZipResultKind,
     },
 }
@@ -59,7 +59,7 @@ impl Zip {
     pub(crate) fn new(
         iters: Vec<IteratorRecord>,
         mode: ZipMode,
-        padding: Vec<JsValue>,
+        padding: Vec<RawValue>,
         result_kind: ZipResultKind,
     ) -> NativeCoroutine {
         let iters = iters.into_iter().map(Some).collect();
@@ -157,7 +157,7 @@ impl Zip {
                             // 3.b.iii.3.d.ii.1. Return ? IteratorCloseAll(openIters, ReturnCompletion(undefined)).
                             return ControlFlow::Break(iterator_close_all(
                                 iters.into_iter().flatten(),
-                                Ok(JsValue::undefined()),
+                                Ok(RawValue::undefined()),
                                 context,
                             ));
                         }
@@ -252,7 +252,7 @@ impl Zip {
                     ZipResultKind::Keyed(keys) => {
                         // `Iterator.zipKeyed ( iterables [ , options ] )`
                         // 15.a. Let obj be OrdinaryObjectCreate(null).
-                        let obj = JsObject::with_null_proto();
+                        let obj = RawObject::with_null_proto();
 
                         // 15.b. For each integer i such that 0 ≤ i < iterCount, in ascending order, do
                         for (key, value) in keys.iter().zip(results) {

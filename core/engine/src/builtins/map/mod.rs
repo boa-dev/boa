@@ -11,12 +11,12 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map
 
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString, RawResult, RawValue,
     builtins::{BuiltInObject, iterable::IteratorHint, map::ordered_map::MapLock},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_error, js_string,
-    object::{JsFunction, JsObject, internal_methods::get_prototype_from_constructor},
+    object::{JsFunction, RawObject, internal_methods::get_prototype_from_constructor},
     property::{Attribute, PropertyNameKind},
     realm::Realm,
     string::StaticJsStrings,
@@ -41,10 +41,10 @@ mod tests;
 
 /// The `Map` object.
 #[derive(Debug, Trace, Finalize, JsData)]
-pub struct Map(pub(crate) OrderedMap<JsValue>);
+pub struct Map(pub(crate) OrderedMap<RawValue>);
 
-impl AsMut<OrderedMap<JsValue>> for Map {
-    fn as_mut(&mut self) -> &mut OrderedMap<JsValue> {
+impl AsMut<OrderedMap<RawValue>> for Map {
+    fn as_mut(&mut self) -> &mut OrderedMap<RawValue> {
         &mut self.0
     }
 }
@@ -109,7 +109,7 @@ impl IntrinsicObject for Map {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -137,10 +137,10 @@ impl BuiltInConstructor for Map {
     /// [spec]: https://tc39.es/ecma262/#sec-map-iterable
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/Map
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(js_error!(
@@ -152,10 +152,10 @@ impl BuiltInConstructor for Map {
         // 3. Set map.[[MapData]] to a new empty List.
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::map, context)?;
-        let map = JsObject::from_proto_and_data_with_shared_shape(
+        let map = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
-            Map(<OrderedMap<JsValue>>::new()),
+            Map(<OrderedMap<RawValue>>::new()),
         )
         .upcast();
 
@@ -191,7 +191,7 @@ impl Map {
     /// [spec]: https://tc39.es/ecma262/#sec-get-map-@@species
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/@@species
     #[allow(clippy::unnecessary_wraps)]
-    fn get_species(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_species(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Return the this value.
         Ok(this.clone())
     }
@@ -207,10 +207,10 @@ impl Map {
     /// [spec]: https://tc39.es/ecma262/#sec-map.prototype.entries
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/entries
     pub(crate) fn entries(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         let this = this.require_internal_slot::<Self>()?;
 
@@ -232,7 +232,11 @@ impl Map {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-map.prototype.keys
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/keys
-    pub(crate) fn keys(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn keys(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         let this = this.require_internal_slot::<Self>()?;
 
@@ -254,7 +258,7 @@ impl Map {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-map.prototype.set
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/set
-    pub(crate) fn set(this: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn set(this: &RawValue, args: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let value = args.get_or_undefined(1);
 
         // 1. Let M be the this value.
@@ -286,7 +290,11 @@ impl Map {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-map.prototype.size
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/size
-    pub(crate) fn get_size(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn get_size(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[MapData]]).
         // 3. Let entries be the List that is M.[[MapData]].
@@ -314,7 +322,11 @@ impl Map {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-map.prototype.delete
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/delete
-    pub(crate) fn delete(this: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn delete(
+        this: &RawValue,
+        args: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[MapData]]).
         let map = this.require_internal_slot::<Self>()?;
@@ -341,7 +353,7 @@ impl Map {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-map.prototype.get
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/get
-    pub(crate) fn get(this: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn get(this: &RawValue, args: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[MapData]]).
         let map = this.require_internal_slot::<Self>()?;
@@ -365,7 +377,7 @@ impl Map {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-map.prototype.clear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/clear
-    pub(crate) fn clear(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn clear(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[MapData]]).
         let map = this.require_internal_slot::<Self>()?;
@@ -376,7 +388,7 @@ impl Map {
         map.borrow_mut().data_mut().0.clear();
 
         // 4. Return undefined.
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     /// `Map.prototype.has( key )`
@@ -389,7 +401,7 @@ impl Map {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-map.prototype.has
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/has
-    pub(crate) fn has(this: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn has(this: &RawValue, args: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[MapData]]).
         let map = this.require_internal_slot::<Self>()?;
@@ -414,10 +426,10 @@ impl Map {
     /// [spec]: https://tc39.es/ecma262/#sec-map.prototype.foreach
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/forEach
     pub(crate) fn for_each(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[MapData]]).
         let map = this.require_internal_slot::<Self>()?;
@@ -455,7 +467,7 @@ impl Map {
                         .map(|(k, v)| [v.clone(), k.clone(), this.clone()])
                 } else {
                     // 6. Return undefined.
-                    return Ok(JsValue::undefined());
+                    return Ok(RawValue::undefined());
                 }
             };
 
@@ -477,9 +489,9 @@ impl Map {
     /// 2. Perform ? RequireInternalSlot(M, [[MapData]]).
     /// 3. If IsCallable(callbackfn) is false, throw a TypeError exception.
     /// ```
-    pub(crate) fn for_each_native<F>(this: &JsValue, mut f: F) -> JsResult<()>
+    pub(crate) fn for_each_native<F>(this: &RawValue, mut f: F) -> RawResult<()>
     where
-        F: FnMut(JsValue, JsValue) -> JsResult<()>,
+        F: FnMut(RawValue, RawValue) -> RawResult<()>,
     {
         // See `Self::for_each` for comments on the algo.
 
@@ -519,10 +531,10 @@ impl Map {
     /// [spec]: https://tc39.es/ecma262/#sec-map.prototype.values
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/values
     pub(crate) fn values(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Return ? CreateMapIterator(M, value).
 
@@ -547,10 +559,10 @@ impl Map {
     /// [spec]: https://tc39.es/proposal-upsert/#sec-map.prototype.getOrInsert
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/getOrInsert
     pub(crate) fn get_or_insert(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         _: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let value = args.get_or_undefined(1);
 
         // 1. Let M be the this value.
@@ -587,10 +599,10 @@ impl Map {
     /// [spec]: https://tc39.es/proposal-upsert/#sec-map.prototype.getOrInsertComputed
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/getOrInsertComputed
     pub(crate) fn get_or_insert_computed(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[MapData]]).
 
@@ -614,7 +626,8 @@ impl Map {
 
         // 6. Let value be ? Call(callback, undefined, « key »).
         // 7. NOTE: The Map may have been modified during execution of callback.
-        let value = callback_fn.call(&JsValue::undefined(), std::slice::from_ref(&key), context)?;
+        let value =
+            callback_fn.call(&RawValue::undefined(), std::slice::from_ref(&key), context)?;
 
         // 8. For each Record { [[Key]], [[Value]] } p of M.[[MapData]], do
         //    a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, then
@@ -635,10 +648,10 @@ impl Map {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-map.groupby
     pub(crate) fn group_by(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         use std::hash::BuildHasherDefault;
 
         use indexmap::IndexMap;
@@ -666,7 +679,7 @@ impl Map {
         })?;
 
         // 3. Let groups be a new empty List.
-        let mut groups: IndexMap<JsValue, Vec<JsValue>, BuildHasherDefault<FxHasher>> =
+        let mut groups: IndexMap<RawValue, Vec<RawValue>, BuildHasherDefault<FxHasher>> =
             IndexMap::default();
 
         // 4. Let iteratorRecord be ? GetIterator(items, sync).
@@ -699,7 +712,7 @@ impl Map {
             let value = next;
 
             // e. Let key be Completion(Call(callbackfn, undefined, « value, 𝔽(k) »)).
-            let key = callback.call(&JsValue::undefined(), &[value.clone(), k.into()], context);
+            let key = callback.call(&RawValue::undefined(), &[value.clone(), k.into()], context);
 
             // f. IfAbruptCloseIterator(key, iteratorRecord).
             let key = if_abrupt_close_iterator!(key, iterator, context);
@@ -717,7 +730,7 @@ impl Map {
         }
 
         // 2. Let map be ! Construct(%Map%).
-        let mut map: OrderedMap<JsValue> = OrderedMap::new();
+        let mut map: OrderedMap<RawValue> = OrderedMap::new();
 
         // 3. For each Record { [[Key]], [[Elements]] } g of groups, do
         for (key, elements) in groups {
@@ -733,7 +746,7 @@ impl Map {
 
         // 4. Return map.
         Ok(
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, Map(map))
+            RawObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, Map(map))
                 .into(),
         )
     }
@@ -748,11 +761,11 @@ impl Map {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-add-entries-from-iterable
 pub(crate) fn add_entries_from_iterable(
-    target: &JsObject,
-    iterable: &JsValue,
+    target: &RawObject,
+    iterable: &RawValue,
     adder: &JsFunction,
     context: &mut Context,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     // 1. Let iteratorRecord be ? GetIterator(iterable, sync).
     let mut iterator_record = iterable.get_iterator(IteratorHint::Sync, context)?;
 

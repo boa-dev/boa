@@ -1,7 +1,7 @@
 #[cfg(feature = "experimental")]
-use crate::JsError;
+use crate::RawError;
 use crate::{
-    Context, JsValue,
+    Context, RawValue,
     vm::opcode::{Operation, RegisterOperand},
 };
 
@@ -20,7 +20,7 @@ impl PushDisposalScope {
         #[cfg(not(feature = "experimental"))]
         let len = 0_u32;
 
-        context.vm.set_register(dst.into(), JsValue::from(len));
+        context.vm.set_register(dst.into(), RawValue::from(len));
     }
 }
 
@@ -47,7 +47,7 @@ impl DisposeResources {
     pub(crate) fn operation(
         (base, error, has_error): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> crate::JsResult<()> {
+    ) -> crate::RawResult<()> {
         #[cfg(feature = "experimental")]
         {
             let base_len = context
@@ -59,7 +59,7 @@ impl DisposeResources {
                 .vm
                 .get_register(has_error.into())
                 .to_boolean()
-                .then(|| JsError::from_opaque(context.vm.get_register(error.into()).clone()));
+                .then(|| RawError::from_opaque(context.vm.get_register(error.into()).clone()));
             let mut disposal_error = false;
 
             // Dispose resources pushed in this scope in reverse order (LIFO).
@@ -95,7 +95,11 @@ impl Operation for DisposeResources {
 
 /// Helper function to create a `SuppressedError`.
 #[cfg(feature = "experimental")]
-fn create_suppressed_error(error: JsError, suppressed: &JsError, context: &mut Context) -> JsError {
+fn create_suppressed_error(
+    error: RawError,
+    suppressed: &RawError,
+    context: &mut Context,
+) -> RawError {
     // Create a proper SuppressedError using the builtin constructor
     // Call SuppressedError(error, suppressed)
     let Ok(error_val) = error.into_opaque(context) else {
@@ -103,7 +107,7 @@ fn create_suppressed_error(error: JsError, suppressed: &JsError, context: &mut C
         return suppressed.clone();
     };
     let Ok(suppressed_val) = suppressed.clone().into_opaque(context) else {
-        return JsError::from_opaque(error_val);
+        return RawError::from_opaque(error_val);
     };
 
     let args = [error_val, suppressed_val];
@@ -115,8 +119,8 @@ fn create_suppressed_error(error: JsError, suppressed: &JsError, context: &mut C
         .constructor();
 
     // Call the constructor as a function
-    match suppressed_error_constructor.call(&JsValue::undefined(), &args, context) {
-        Ok(obj) => JsError::from_opaque(obj),
+    match suppressed_error_constructor.call(&RawValue::undefined(), &args, context) {
+        Ok(obj) => RawError::from_opaque(obj),
         Err(e) => e, // Fallback if construction fails
     }
 }

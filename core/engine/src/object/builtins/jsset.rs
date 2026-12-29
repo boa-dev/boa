@@ -4,20 +4,20 @@ use std::ops::Deref;
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    Context, JsResult, JsValue,
+    Context, RawResult, RawValue,
     builtins::{
         Set, canonicalize_keyed_collection_key, iterable::IteratorHint,
         set::ordered_set::OrderedSet,
     },
     error::JsNativeError,
-    object::{JsFunction, JsObject, JsSetIterator},
+    object::{JsFunction, JsSetIterator, RawObject},
     value::TryFromJs,
 };
 
 /// `JsSet` provides a wrapper for Boa's implementation of the ECMAScript `Set` object.
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct JsSet {
-    inner: JsObject<Set>,
+    inner: RawObject<Set>,
 }
 
 impl JsSet {
@@ -41,7 +41,7 @@ impl JsSet {
     #[inline]
     pub fn new(context: &mut Context) -> Self {
         Self {
-            inner: JsObject::from_proto_and_data_with_shared_shape(
+            inner: RawObject::from_proto_and_data_with_shared_shape(
                 context.root_shape(),
                 context.intrinsics().constructors().set().prototype(),
                 Set(OrderedSet::new()),
@@ -109,9 +109,9 @@ impl JsSet {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn add<T>(&self, value: T, context: &mut Context) -> JsResult<JsValue>
+    pub fn add<T>(&self, value: T, context: &mut Context) -> RawResult<RawValue>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         self.add_items(&[value.into()], context)
     }
@@ -142,7 +142,7 @@ impl JsSet {
     /// # }
     /// ```
     #[inline]
-    pub fn add_items(&self, items: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub fn add_items(&self, items: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         Set::add(&self.inner.clone().into(), items, context)
     }
 
@@ -207,7 +207,7 @@ impl JsSet {
     /// ```
     pub fn delete<T>(&self, value: T) -> bool
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         self.borrow_mut()
             .data_mut()
@@ -242,7 +242,7 @@ impl JsSet {
     #[must_use]
     pub fn has<T>(&self, value: T) -> bool
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         self.borrow()
             .data()
@@ -281,9 +281,10 @@ impl JsSet {
     /// # }
     /// ```
     #[inline]
-    pub fn values(&self, context: &mut Context) -> JsResult<JsSetIterator> {
-        let iterator_object = Set::values(&self.inner.clone().into(), &[JsValue::null()], context)?
-            .get_iterator(IteratorHint::Sync, context)?;
+    pub fn values(&self, context: &mut Context) -> RawResult<JsSetIterator> {
+        let iterator_object =
+            Set::values(&self.inner.clone().into(), &[RawValue::null()], context)?
+                .get_iterator(IteratorHint::Sync, context)?;
 
         JsSetIterator::from_object(iterator_object.iterator().clone())
     }
@@ -316,9 +317,10 @@ impl JsSet {
     /// # }
     /// ```
     #[inline]
-    pub fn keys(&self, context: &mut Context) -> JsResult<JsSetIterator> {
-        let iterator_object = Set::values(&self.inner.clone().into(), &[JsValue::null()], context)?
-            .get_iterator(IteratorHint::Sync, context)?;
+    pub fn keys(&self, context: &mut Context) -> RawResult<JsSetIterator> {
+        let iterator_object =
+            Set::values(&self.inner.clone().into(), &[RawValue::null()], context)?
+                .get_iterator(IteratorHint::Sync, context)?;
 
         JsSetIterator::from_object(iterator_object.iterator().clone())
     }
@@ -360,9 +362,9 @@ impl JsSet {
     pub fn for_each(
         &self,
         callback: JsFunction,
-        this_arg: JsValue,
+        this_arg: RawValue,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Set::for_each(
             &self.inner.clone().into(),
             &[callback.into(), this_arg],
@@ -396,9 +398,9 @@ impl JsSet {
     /// # }
     /// ```
     #[inline]
-    pub fn for_each_native<F>(&self, f: F) -> JsResult<()>
+    pub fn for_each_native<F>(&self, f: F) -> RawResult<()>
     where
-        F: FnMut(JsValue) -> JsResult<()>,
+        F: FnMut(RawValue) -> RawResult<()>,
     {
         let this = self.inner.clone().into();
         Set::for_each_native(&this, f)
@@ -425,7 +427,7 @@ impl JsSet {
     /// assert!(JsSet::from_object(ordinary).is_err());
     /// ```
     #[inline]
-    pub fn from_object(object: JsObject) -> Result<Self, JsObject> {
+    pub fn from_object(object: RawObject) -> Result<Self, RawObject> {
         object.downcast::<Set>().map(|o| Self { inner: o })
     }
 
@@ -447,7 +449,7 @@ impl JsSet {
     /// ```
     pub fn from_iter<I>(elements: I, context: &mut Context) -> Self
     where
-        I: IntoIterator<Item = JsValue>,
+        I: IntoIterator<Item = RawValue>,
     {
         let elements = elements.into_iter();
 
@@ -461,7 +463,7 @@ impl JsSet {
         }
 
         Self {
-            inner: JsObject::from_proto_and_data_with_shared_shape(
+            inner: RawObject::from_proto_and_data_with_shared_shape(
                 context.root_shape(),
                 context.intrinsics().constructors().set().prototype(),
                 Set(set),
@@ -470,20 +472,20 @@ impl JsSet {
     }
 }
 
-impl From<JsObject<Set>> for JsSet {
-    fn from(value: JsObject<Set>) -> Self {
+impl From<RawObject<Set>> for JsSet {
+    fn from(value: RawObject<Set>) -> Self {
         Self { inner: value }
     }
 }
 
-impl From<JsSet> for JsObject {
+impl From<JsSet> for RawObject {
     #[inline]
     fn from(o: JsSet) -> Self {
         o.inner.clone().upcast()
     }
 }
 
-impl From<JsSet> for JsValue {
+impl From<JsSet> for RawValue {
     #[inline]
     fn from(o: JsSet) -> Self {
         o.inner.clone().into()
@@ -491,7 +493,7 @@ impl From<JsSet> for JsValue {
 }
 
 impl Deref for JsSet {
-    type Target = JsObject<Set>;
+    type Target = RawObject<Set>;
     #[inline]
     fn deref(&self) -> &Self::Target {
         &self.inner
@@ -499,7 +501,7 @@ impl Deref for JsSet {
 }
 
 impl TryFromJs for JsSet {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object()
             && let Ok(set) = Self::from_object(o.clone())
         {

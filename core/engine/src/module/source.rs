@@ -26,8 +26,8 @@ use indexmap::IndexSet;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use crate::{
-    Context, JsArgs, JsError, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsValue,
-    NativeFunction, SpannedSourceText,
+    Context, JsArgs, JsExpect, JsNativeError, JsString, NativeFunction, RawError, RawObject,
+    RawResult, RawValue, SpannedSourceText,
     builtins::{Promise, promise::PromiseCapability},
     bytecompiler::{BindingAccessOpcode, ByteCompiler, FunctionSpec, ToJsString},
     environments::{DeclarativeEnvironment, EnvironmentStack},
@@ -97,7 +97,7 @@ enum ModuleStatus {
         environment: Gc<DeclarativeEnvironment>,
         top_level_capability: Option<PromiseCapability>,
         cycle_root: Module,
-        error: Option<JsError>,
+        error: Option<RawError>,
     },
 }
 
@@ -178,7 +178,7 @@ impl ModuleStatus {
     }
 
     /// If this module is in the evaluated state, gets its `error` field.
-    const fn evaluation_error(&self) -> Option<&JsError> {
+    const fn evaluation_error(&self) -> Option<&RawError> {
         match &self {
             Self::Evaluated { error, .. } => error.as_ref(),
             _ => None,
@@ -254,7 +254,7 @@ pub(crate) struct SourceTextModule {
     status: GcRefCell<ModuleStatus>,
     loaded_modules: GcRefCell<FxHashMap<super::ModuleRequest, Module>>,
     async_parent_modules: GcRefCell<Vec<Module>>,
-    import_meta: GcRefCell<Option<JsObject>>,
+    import_meta: GcRefCell<Option<RawObject>>,
     #[unsafe_ignore_trace]
     code: ModuleCode,
 }
@@ -511,7 +511,7 @@ impl SourceTextModule {
             src: Module,
             state: Rc<GraphLoadingState>,
             context: &RefCell<&mut Context>,
-        ) -> JsResult<()> {
+        ) -> RawResult<()> {
             let loader = context.borrow().module_loader();
             let fut = loader.load_imported_module(
                 Referrer::Module(src.clone()),
@@ -571,7 +571,7 @@ impl SourceTextModule {
                     state
                         .capability
                         .reject()
-                        .call(&JsValue::undefined(), &[err], &mut context.borrow_mut())
+                        .call(&RawValue::undefined(), &[err], &mut context.borrow_mut())
                         .js_expect("cannot fail for the default reject function")?;
                 }
             }
@@ -611,7 +611,7 @@ impl SourceTextModule {
                     let async_job = NativeAsyncJob::with_realm(
                         async move |context| {
                             finish_loading_imported_module(request, src, state, context).await?;
-                            Ok(JsValue::undefined())
+                            Ok(RawValue::undefined())
                         },
                         context.realm().clone(),
                     );
@@ -821,7 +821,7 @@ impl SourceTextModule {
     /// Concrete method [`Link ( )`][spec].
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-moduledeclarationlinking
-    pub(super) fn link(&self, module_self: &Module, context: &mut Context) -> JsResult<()> {
+    pub(super) fn link(&self, module_self: &Module, context: &mut Context) -> RawResult<()> {
         // 1. Assert: module.[[Status]] is one of unlinked, linked, evaluating-async, or evaluated.
         debug_assert!(matches!(
             &*self.status.borrow(),
@@ -885,7 +885,7 @@ impl SourceTextModule {
         stack: &mut Vec<Module>,
         mut index: usize,
         context: &mut Context,
-    ) -> JsResult<usize> {
+    ) -> RawResult<usize> {
         // 2. If module.[[Status]] is one of linking, linked, evaluating-async, or evaluated, then
         if matches!(
             &*self.status.borrow(),
@@ -1034,7 +1034,7 @@ impl SourceTextModule {
         &self,
         module_self: &Module,
         context: &mut Context,
-    ) -> JsResult<JsPromise> {
+    ) -> RawResult<JsPromise> {
         // 1. Assert: This call to Evaluate is not happening at the same time as another call to Evaluate within the surrounding agent.
         let (module, promise) = {
             match &*self.status.borrow() {
@@ -1114,7 +1114,7 @@ impl SourceTextModule {
                     //    ii. Perform ! Call(capability.[[Resolve]], undefined, « undefined »).
                     capability
                         .resolve()
-                        .call(&JsValue::undefined(), &[], context)
+                        .call(&RawValue::undefined(), &[], context)
                         .js_expect("cannot fail for the default resolve function")?;
                 }
 
@@ -1161,7 +1161,11 @@ impl SourceTextModule {
                 // d. Perform ! Call(capability.[[Reject]], undefined, « result.[[Value]] »).
                 capability
                     .reject()
-                    .call(&JsValue::undefined(), &[err.into_opaque(context)?], context)
+                    .call(
+                        &RawValue::undefined(),
+                        &[err.into_opaque(context)?],
+                        context,
+                    )
                     .js_expect("cannot fail for the default reject function")?;
             }
         }
@@ -1181,13 +1185,13 @@ impl SourceTextModule {
         mut index: usize,
         capability: Option<PromiseCapability>,
         context: &mut Context,
-    ) -> JsResult<usize> {
+    ) -> RawResult<usize> {
         // TODO: this count should be part of the `context` instead, and we should
         // reset it after the last module has executed.
         /// [`IncrementModuleAsyncEvaluationCount ( )`][spec]
         ///
         /// [spec]: https://tc39.es/ecma262/#sec-IncrementModuleAsyncEvaluationCount
-        fn increment_module_async_evaluation_count() -> JsResult<usize> {
+        fn increment_module_async_evaluation_count() -> RawResult<usize> {
             thread_local! {
                 static ASYNC_EVAL_QUEUE_INDEX: Cell<usize> = const { Cell::new(0) };
             }
@@ -1482,7 +1486,7 @@ impl SourceTextModule {
                     //     a. Perform AsyncModuleExecutionFulfilled(module).
                     async_module_execution_fulfilled(module, context)?;
                     //     b. Return undefined.
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 module_self.clone(),
             ),
@@ -1495,11 +1499,11 @@ impl SourceTextModule {
             context.realm(),
             NativeFunction::from_copy_closure_with_captures(
                 |_, args, module, context| {
-                    let error = JsError::from_opaque(args.get_or_undefined(0).clone());
+                    let error = RawError::from_opaque(args.get_or_undefined(0).clone());
                     // a. Perform AsyncModuleExecutionRejected(module, error).
                     async_module_execution_rejected(module, &error, context)?;
                     // b. Return undefined.
-                    Ok(JsValue::undefined())
+                    Ok(RawValue::undefined())
                 },
                 module_self.clone(),
             ),
@@ -1588,7 +1592,7 @@ impl SourceTextModule {
     /// Abstract operation [`InitializeEnvironment ( )`][spec].
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-source-text-module-record-initialize-environment
-    fn initialize_environment(&self, module_self: &Module, context: &mut Context) -> JsResult<()> {
+    fn initialize_environment(&self, module_self: &Module, context: &mut Context) -> RawResult<()> {
         #[derive(Debug)]
         enum ImportBinding {
             Namespace {
@@ -1846,7 +1850,7 @@ impl SourceTextModule {
         );
         context
             .vm
-            .push_frame_with_stack(call_frame, JsValue::undefined(), JsValue::null());
+            .push_frame_with_stack(call_frame, RawValue::undefined(), RawValue::null());
 
         // 17. Push moduleContext onto the execution context stack; moduleContext is now the running execution context.
 
@@ -1959,7 +1963,7 @@ impl SourceTextModule {
         module_self: &Module,
         capability: Option<PromiseCapability>,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. Let moduleContext be a new ECMAScript code execution context.
         let SourceTextContext {
             codeblock,
@@ -1990,7 +1994,7 @@ impl SourceTextModule {
         // 8. Suspend the running execution context.
         context
             .vm
-            .push_frame_with_stack(callframe, JsValue::undefined(), JsValue::null());
+            .push_frame_with_stack(callframe, RawValue::undefined(), RawValue::null());
 
         if let Some(capability) = capability {
             context.vm.set_promise_capability(capability)?;
@@ -2026,7 +2030,7 @@ impl SourceTextModule {
 
     /// Gets the import meta object of this module, or initializes
     /// it using the provided callback.
-    pub(crate) fn import_meta(&self) -> &GcRefCell<Option<JsObject>> {
+    pub(crate) fn import_meta(&self) -> &GcRefCell<Option<RawObject>> {
         &self.import_meta
     }
 
@@ -2040,7 +2044,7 @@ impl SourceTextModule {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-async-module-execution-fulfilled
 #[allow(clippy::mutable_key_type)]
-fn async_module_execution_fulfilled(module: &Module, context: &mut Context) -> JsResult<()> {
+fn async_module_execution_fulfilled(module: &Module, context: &mut Context) -> RawResult<()> {
     let ModuleKind::SourceText(module_src) = module.kind() else {
         unreachable!("async executed module must be a source text module");
     };
@@ -2083,7 +2087,7 @@ fn async_module_execution_fulfilled(module: &Module, context: &mut Context) -> J
 
         // b. Perform ! Call(module.[[TopLevelCapability]].[[Resolve]], undefined, « undefined »).
         cap.resolve()
-            .call(&JsValue::undefined(), &[], context)
+            .call(&RawValue::undefined(), &[], context)
             .js_expect("default `resolve` function cannot fail")?;
     }
 
@@ -2146,7 +2150,7 @@ fn async_module_execution_fulfilled(module: &Module, context: &mut Context) -> J
         if let Err(e) = result {
             // eagerly convert to an opaque error so that we can exit immediately
             // if there was an EngineError.
-            let e = &JsError::from_opaque(e.into_opaque(context)?);
+            let e = &RawError::from_opaque(e.into_opaque(context)?);
 
             // 1. Perform AsyncModuleExecutionRejected(m, result.[[Value]]).
             async_module_execution_rejected(module, e, context)?;
@@ -2180,7 +2184,7 @@ fn async_module_execution_fulfilled(module: &Module, context: &mut Context) -> J
 
             // b. Perform ! Call(m.[[TopLevelCapability]].[[Resolve]], undefined, « undefined »).
             cap.resolve()
-                .call(&JsValue::undefined(), &[JsValue::undefined()], context)
+                .call(&RawValue::undefined(), &[RawValue::undefined()], context)
                 .js_expect("default `resolve` function cannot fail")?;
         }
     }
@@ -2193,9 +2197,9 @@ fn async_module_execution_fulfilled(module: &Module, context: &mut Context) -> J
 /// [spec]: https://tc39.es/ecma262/#sec-async-module-execution-rejected
 fn async_module_execution_rejected(
     module: &Module,
-    error: &JsError,
+    error: &RawError,
     context: &mut Context,
-) -> JsResult<()> {
+) -> RawResult<()> {
     let ModuleKind::SourceText(module_src) = module.kind() else {
         unreachable!("async executed module must be a source text module");
     };
@@ -2247,7 +2251,7 @@ fn async_module_execution_rejected(
             // b. Perform ! Call(module.[[TopLevelCapability]].[[Reject]], undefined, « error »).
             cap.reject()
                 .call(
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     &[error.clone().into_opaque(context)?],
                     context,
                 )

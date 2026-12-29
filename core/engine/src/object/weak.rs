@@ -3,7 +3,7 @@
 //! A [`WeakJsObject`] is a weak reference to a [`JsObject`], allowing an embedder to hold a
 //! reference to an object without keeping it alive across garbage collections.
 
-use super::{ErasedObjectData, JsObject, NativeObject, jsobject::VTableObject};
+use super::{ErasedObjectData, NativeObject, RawObject, jsobject::VTableObject};
 use boa_gc::{Finalize, Trace, WeakGc};
 use std::fmt::{self, Debug};
 
@@ -33,7 +33,7 @@ impl<T: NativeObject> WeakJsObject<T> {
     /// Creates a new weak reference to the given [`JsObject`].
     #[inline]
     #[must_use]
-    pub fn new(object: &JsObject<T>) -> Self {
+    pub fn new(object: &RawObject<T>) -> Self {
         Self {
             inner: WeakGc::new(object.inner()),
         }
@@ -43,8 +43,8 @@ impl<T: NativeObject> WeakJsObject<T> {
     /// or returns `None` if it was already garbage collected.
     #[inline]
     #[must_use]
-    pub fn upgrade(&self) -> Option<JsObject<T>> {
-        self.inner.upgrade().map(JsObject::from_inner)
+    pub fn upgrade(&self) -> Option<RawObject<T>> {
+        self.inner.upgrade().map(RawObject::from_inner)
     }
 
     /// Checks whether this weak reference can still be upgraded to a live [`JsObject`].
@@ -55,8 +55,8 @@ impl<T: NativeObject> WeakJsObject<T> {
     }
 }
 
-impl<T: NativeObject> From<&JsObject<T>> for WeakJsObject<T> {
-    fn from(object: &JsObject<T>) -> Self {
+impl<T: NativeObject> From<&RawObject<T>> for WeakJsObject<T> {
+    fn from(object: &RawObject<T>) -> Self {
         Self::new(object)
     }
 }

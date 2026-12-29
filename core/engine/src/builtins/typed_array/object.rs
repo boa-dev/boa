@@ -3,10 +3,10 @@
 use std::sync::atomic::Ordering;
 
 use crate::{
-    Context, JsExpect, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsExpect, JsNativeError, JsString, RawResult, RawValue,
     builtins::array_buffer::{BufferObject, BufferRef},
     object::{
-        JsData, JsObject,
+        JsData, RawObject,
         internal_methods::{
             InternalMethodPropertyContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
             ordinary_define_own_property, ordinary_delete, ordinary_get, ordinary_get_own_property,
@@ -202,7 +202,10 @@ impl TypedArray {
     /// Abstract operation [`ValidateTypedArray ( O, order )`][spec].
     ///
     /// [spec]: https://tc39.es/ecma262/sec-validatetypedarray
-    pub(crate) fn validate(this: &JsValue, order: Ordering) -> JsResult<(JsObject<Self>, usize)> {
+    pub(crate) fn validate(
+        this: &RawValue,
+        order: Ordering,
+    ) -> RawResult<(RawObject<Self>, usize)> {
         // 1. Perform ? RequireInternalSlot(O, [[TypedArrayName]]).
         let obj = this.require_internal_slot::<Self>()?;
 
@@ -309,9 +312,9 @@ impl TypedArray {
 // 1. If IsTypedArrayFixedLength(O) is false, return false.
 // 2. Return OrdinaryPreventExtensions(O).
 pub(crate) fn typed_array_exotic_prevent_extensions(
-    obj: &JsObject,
+    obj: &RawObject,
     context: &mut Context,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     let is_fixed_length = {
         let ta = obj
             .downcast_ref::<TypedArray>()
@@ -361,10 +364,10 @@ fn canonical_numeric_index_string(argument: &JsString) -> Option<f64> {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-typedarray-getownproperty
 pub(crate) fn typed_array_exotic_get_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<Option<CompletePropertyDescriptor>> {
+) -> RawResult<Option<CompletePropertyDescriptor>> {
     let p = match key {
         PropertyKey::String(key) => {
             // 1.a. Let numericIndex be CanonicalNumericIndexString(P).
@@ -401,10 +404,10 @@ pub(crate) fn typed_array_exotic_get_own_property(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-typedarray-hasproperty
 pub(crate) fn typed_array_exotic_has_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     let p = match key {
         PropertyKey::String(key) => {
             // 1.a. Let numericIndex be CanonicalNumericIndexString(P).
@@ -431,11 +434,11 @@ pub(crate) fn typed_array_exotic_has_property(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-typedarray-defineownproperty
 pub(crate) fn typed_array_exotic_define_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     desc: PropertyDescriptor,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     let p = match key {
         PropertyKey::String(key) => {
             // 1.a. Let numericIndex be CanonicalNumericIndexString(P).
@@ -497,11 +500,11 @@ pub(crate) fn typed_array_exotic_define_own_property(
 /// [spec0]: https://tc39.es/ecma262/#sec-typedarray-hasproperty
 /// [spec1]: https://tc39.es/ecma262/#sec-typedarray-get
 pub(crate) fn typed_array_exotic_try_get(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
-    receiver: JsValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<Option<JsValue>> {
+) -> RawResult<Option<RawValue>> {
     let p = match key {
         PropertyKey::String(key) => {
             // 1.a. Let numericIndex be CanonicalNumericIndexString(P).
@@ -529,11 +532,11 @@ pub(crate) fn typed_array_exotic_try_get(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-typedarray-get
 pub(crate) fn typed_array_exotic_get(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
-    receiver: JsValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     let p = match key {
         PropertyKey::String(key) => {
             // 1.a. Let numericIndex be CanonicalNumericIndexString(P).
@@ -561,12 +564,12 @@ pub(crate) fn typed_array_exotic_get(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-typedarray-set
 pub(crate) fn typed_array_exotic_set(
-    obj: &JsObject,
+    obj: &RawObject,
     key: PropertyKey,
-    value: JsValue,
-    receiver: JsValue,
+    value: RawValue,
+    receiver: RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     let p = match &key {
         PropertyKey::String(key) => {
             // 1.a. Let numericIndex be CanonicalNumericIndexString(P).
@@ -580,7 +583,7 @@ pub(crate) fn typed_array_exotic_set(
     // 1.b. If numericIndex is not undefined, then
     if let Some(numeric_index) = p {
         // i. If SameValue(O, Receiver) is true, then
-        if JsValue::same_value(&obj.clone().into(), &receiver) {
+        if RawValue::same_value(&obj.clone().into(), &receiver) {
             // 1. Perform ? IntegerIndexedElementSet(O, numericIndex, V).
             typed_array_set_element(obj, numeric_index, &value, context)?;
 
@@ -605,10 +608,10 @@ pub(crate) fn typed_array_exotic_set(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-typedarray-delete
 pub(crate) fn typed_array_exotic_delete(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     let p = match &key {
         PropertyKey::String(key) => {
             // 1.a. Let numericIndex be CanonicalNumericIndexString(P).
@@ -637,9 +640,9 @@ pub(crate) fn typed_array_exotic_delete(
 /// [spec]: https://tc39.es/ecma262/#sec-typedarray-ownpropertykeys
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn typed_array_exotic_own_property_keys(
-    obj: &JsObject,
+    obj: &RawObject,
     _context: &mut Context,
-) -> JsResult<Vec<PropertyKey>> {
+) -> RawResult<Vec<PropertyKey>> {
     let inner = obj
         .downcast_ref::<TypedArray>()
         .js_expect("TypedArray exotic method should only be callable from TypedArray objects")?;
@@ -680,7 +683,7 @@ pub(crate) fn typed_array_exotic_own_property_keys(
 ///  - [ECMAScript reference][spec]
 ///
 /// [spec]: https://tc39.es/ecma262/sec-typedarraygetelement
-fn typed_array_get_element(obj: &JsObject, index: f64) -> JsResult<Option<JsValue>> {
+fn typed_array_get_element(obj: &RawObject, index: f64) -> RawResult<Option<RawValue>> {
     let inner = obj
         .downcast_ref::<TypedArray>()
         .js_expect("typed_array_get_element should only be called on TypedArray objects")?;
@@ -727,11 +730,11 @@ fn typed_array_get_element(obj: &JsObject, index: f64) -> JsResult<Option<JsValu
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-typedarraysetelement
 pub(crate) fn typed_array_set_element(
-    obj: &JsObject,
+    obj: &RawObject,
     index: f64,
-    value: &JsValue,
+    value: &RawValue,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<()> {
+) -> RawResult<()> {
     let obj = obj
         .clone()
         .require_internal_slot::<TypedArray>()

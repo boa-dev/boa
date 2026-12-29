@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsNativeError, JsResult,
+    Context, JsNativeError, RawResult,
     object::internal_methods::InternalMethodPropertyContext,
     property::PropertyDescriptor,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
@@ -17,7 +17,7 @@ impl DefineOwnPropertyByName {
     pub(crate) fn operation(
         (object, value, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let object = context.vm.get_register(object.into()).clone();
         let value = context.vm.get_register(value.into()).clone();
         let name = context
@@ -58,7 +58,7 @@ impl DefineOwnPropertyByValue {
     pub(crate) fn operation(
         (value, key, object): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let value = context.vm.get_register(value.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
         let object = context.vm.get_register(object.into()).clone();

@@ -1,7 +1,7 @@
 //! Intl.DateTimeFormat options module
 
 use crate::{
-    Context, JsError, JsNativeError, JsObject, JsResult, JsValue,
+    Context, JsNativeError, RawError, RawObject, RawResult, RawValue,
     builtins::{
         intl::{
             ServicePreferences, date_time_format::FormatType, locale::validate_extension,
@@ -42,7 +42,7 @@ pub(crate) enum HourCycle {
 }
 
 impl OptionType for HourCycle {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "h11" => Ok(Self::H11),
             "h12" => Ok(Self::H12),
@@ -54,7 +54,7 @@ impl OptionType for HourCycle {
 }
 
 impl TryFrom<HourCycle> for IcuHourCycle {
-    type Error = JsError;
+    type Error = RawError;
     fn try_from(hc: HourCycle) -> Result<Self, Self::Error> {
         match hc {
             HourCycle::H11 => Ok(IcuHourCycle::H11),
@@ -72,7 +72,7 @@ pub(super) enum FormatMatcher {
 }
 
 impl OptionType for FormatMatcher {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "basic" => Ok(Self::Basic),
             "best fit" => Ok(Self::BestFit),
@@ -90,7 +90,7 @@ pub(super) enum FieldStyle {
 }
 
 impl OptionType for FieldStyle {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "full" => Ok(Self::Full),
             "long" => Ok(Self::Long),
@@ -141,7 +141,7 @@ impl From<FieldStyle> for TimePrecision {
 }
 
 impl OptionType for CalendarAlgorithm {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         let s = value.to_string(context)?.to_std_string_escaped();
         Value::try_from_str(&s)
             .ok()
@@ -158,7 +158,7 @@ impl OptionType for CalendarAlgorithm {
 // https://github.com/tc39/ecma402/issues/1002 for resolution on
 // `HourCycle::H24`.
 impl OptionType for IcuHourCycle {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_str() {
             "h11" => Ok(IcuHourCycle::H11),
             "h12" => Ok(IcuHourCycle::H12),
@@ -190,10 +190,10 @@ pub(super) struct FormatOptions {
 
 impl FormatOptions {
     pub(super) fn try_init(
-        options: &JsObject,
+        options: &RawObject,
         hour_cycle: Option<IcuHourCycle>, // TODO: Is option correct?
         context: &mut Context,
-    ) -> JsResult<Self> {
+    ) -> RawResult<Self> {
         // Below is adapted and inlined from Step 24 of `CreateDateTimeFormat`
         let week_day = get_option::<WeekDay>(options, js_string!("weekday"), context)?;
         let era = get_option::<Era>(options, js_string!("era"), context)?;
@@ -358,7 +358,7 @@ pub(crate) enum WeekDay {
 }
 
 impl OptionType for WeekDay {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "narrow" => Ok(Self::Narrow),
             "short" => Ok(Self::Short),
@@ -396,7 +396,7 @@ impl Era {
 }
 
 impl OptionType for Era {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "narrow" => Ok(Self::Narrow),
             "short" => Ok(Self::Short),
@@ -413,7 +413,7 @@ pub(crate) enum Year {
 }
 
 impl OptionType for Year {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "2-digit" => Ok(Self::TwoDigit),
             "numeric" => Ok(Self::Numeric),
@@ -444,7 +444,7 @@ impl Month {
 }
 
 impl OptionType for Month {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "2-digit" => Ok(Self::TwoDigit),
             "numeric" => Ok(Self::Numeric),
@@ -463,7 +463,7 @@ pub(crate) enum Day {
 }
 
 impl OptionType for Day {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "2-digit" => Ok(Self::TwoDigit),
             "numeric" => Ok(Self::Numeric),
@@ -490,7 +490,7 @@ impl DayPeriod {
 }
 
 impl OptionType for DayPeriod {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "narrow" => Ok(Self::Narrow),
             "short" => Ok(Self::Short),
@@ -507,7 +507,7 @@ pub(crate) enum Hour {
 }
 
 impl OptionType for Hour {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "2-digit" => Ok(Self::TwoDigit),
             "numeric" => Ok(Self::Numeric),
@@ -523,7 +523,7 @@ pub(crate) enum Minute {
 }
 
 impl OptionType for Minute {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "2-digit" => Ok(Self::TwoDigit),
             "numeric" => Ok(Self::Numeric),
@@ -539,7 +539,7 @@ pub(crate) enum Second {
 }
 
 impl OptionType for Second {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "2-digit" => Ok(Self::TwoDigit),
             "numeric" => Ok(Self::Numeric),
@@ -595,7 +595,7 @@ pub(crate) enum TimeZoneName {
 }
 
 impl OptionType for TimeZoneName {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "short" => Ok(Self::Short),
             "long" => Ok(Self::Long),

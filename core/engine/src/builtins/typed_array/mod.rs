@@ -13,17 +13,17 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/TypedArray
 
 use crate::{
-    Context, JsArgs, JsResult, JsString,
+    Context, JsArgs, JsString, RawResult,
     builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::{JsValue, Numeric},
+    value::{Numeric, RawValue},
 };
 use boa_gc::{Finalize, Trace};
 
@@ -47,7 +47,7 @@ pub(crate) trait TypedArrayMarker {
 }
 
 impl<T: TypedArrayMarker> IntrinsicObject for T {
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 
@@ -125,10 +125,10 @@ impl<T: TypedArrayMarker> BuiltInConstructor for T {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-typedarray
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(JsNativeError::typ()
@@ -166,7 +166,7 @@ impl<T: TypedArrayMarker> BuiltInConstructor for T {
 
             // iii. Return ? AllocateTypedArray(constructorName, NewTarget, proto, elementLength).
             return BuiltinTypedArray::allocate::<T>(new_target, element_length, context)
-                .map(JsValue::from);
+                .map(RawValue::from);
         };
 
         let first_argument = first_argument.clone();
@@ -181,7 +181,7 @@ impl<T: TypedArrayMarker> BuiltInConstructor for T {
 
                 // v. Return O.
                 return BuiltinTypedArray::initialize_from_typed_array::<T>(proto, &arr, context)
-                    .map(JsValue::from);
+                    .map(RawValue::from);
             }
             Err(obj) => obj,
         };
@@ -205,7 +205,7 @@ impl<T: TypedArrayMarker> BuiltInConstructor for T {
                     length,
                     context,
                 )
-                .map(JsValue::from);
+                .map(RawValue::from);
             }
             Err(obj) => obj,
         };
@@ -221,7 +221,7 @@ impl<T: TypedArrayMarker> BuiltInConstructor for T {
         // 3. If usingIterator is not undefined, then
         if let Some(using_iterator) = using_iterator {
             // a. Let values be ? IteratorToList(? GetIteratorFromMethod(firstArgument, usingIterator)).
-            let values = JsValue::from(first_argument.clone())
+            let values = RawValue::from(first_argument.clone())
                 .get_iterator_from_method(&using_iterator, context)?
                 .into_list(context)?;
 
@@ -234,7 +234,7 @@ impl<T: TypedArrayMarker> BuiltInConstructor for T {
             // b. Perform ? InitializeTypedArrayFromArrayLike(O, firstArgument).
             BuiltinTypedArray::initialize_from_array_like::<T>(proto, &first_argument, context)
         }
-        .map(JsValue::from)
+        .map(RawValue::from)
 
         // v. Return O.
     }
@@ -524,9 +524,9 @@ impl TypedArrayKind {
     /// Convert `value` into the typed array element corresponding to this `TypedArrayKind`.
     pub(crate) fn get_element(
         self,
-        value: &JsValue,
+        value: &RawValue,
         context: &mut Context,
-    ) -> JsResult<TypedArrayElement> {
+    ) -> RawResult<TypedArrayElement> {
         match self {
             TypedArrayKind::Int8 => value.to_int8(context).map(TypedArrayElement::Int8),
             TypedArrayKind::Uint8 => value.to_uint8(context).map(TypedArrayElement::Uint8),
@@ -755,7 +755,7 @@ impl From<f64> for TypedArrayElement {
     }
 }
 
-impl From<TypedArrayElement> for JsValue {
+impl From<TypedArrayElement> for RawValue {
     fn from(value: TypedArrayElement) -> Self {
         match value {
             TypedArrayElement::Int8(value) => Numeric::from(value),

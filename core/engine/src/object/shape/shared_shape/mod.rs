@@ -10,7 +10,7 @@ use bitflags::bitflags;
 use boa_gc::{Finalize, Gc, Trace, WeakGc, empty_trace};
 use indexmap::IndexMap;
 
-use crate::{JsObject, object::JsPrototype, property::PropertyKey};
+use crate::{RawObject, object::JsPrototype, property::PropertyKey};
 
 use self::forward_transition::ForwardTransition;
 
@@ -159,7 +159,7 @@ impl SharedShape {
     }
     /// Check if the shape has the given prototype.
     #[must_use]
-    pub fn has_prototype(&self, prototype: &JsObject) -> bool {
+    pub fn has_prototype(&self, prototype: &RawObject) -> bool {
         self.inner.prototype.as_ref() == Some(prototype)
     }
 

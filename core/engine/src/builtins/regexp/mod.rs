@@ -10,20 +10,20 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString,
+    Context, JsArgs, JsData, JsString, RawResult,
     builtins::{BuiltInObject, array::Array, string},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
     object::{
-        CONSTRUCTOR, JsFunction, JsObject,
+        CONSTRUCTOR, JsFunction, RawObject,
         internal_methods::{InternalMethodPropertyContext, get_prototype_from_constructor},
     },
     property::{Attribute, CompletePropertyDescriptor, PropertyKey},
     realm::Realm,
     string::{CodePoint, CommonJsStringBuilder, JsStrVariant, StaticJsStrings},
     symbol::JsSymbol,
-    value::JsValue,
+    value::RawValue,
 };
 use boa_gc::{Finalize, Trace};
 use boa_macros::{js_str, utf16};
@@ -197,7 +197,7 @@ impl IntrinsicObject for RegExp {
         regexp.build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -221,10 +221,10 @@ impl BuiltInConstructor for RegExp {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-regexp-pattern-flags
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let pattern = args.get_or_undefined(0);
         let flags = args.get_or_undefined(1);
 
@@ -237,7 +237,7 @@ impl BuiltInConstructor for RegExp {
             // a. Let newTarget be the active function object.
             let new_target = context
                 .active_function_object()
-                .map_or(JsValue::undefined(), JsValue::new);
+                .map_or(RawValue::undefined(), RawValue::new);
 
             // b. If patternIsRegExp is true and flags is undefined, then
             if let Some(pattern) = &pattern_is_regexp
@@ -247,7 +247,7 @@ impl BuiltInConstructor for RegExp {
                 let pattern_constructor = pattern.get(CONSTRUCTOR, context)?;
 
                 // ii. If SameValue(newTarget, patternConstructor) is true, return pattern.
-                if JsValue::same_value(&new_target, &pattern_constructor) {
+                if RawValue::same_value(&new_target, &pattern_constructor) {
                     return Ok(pattern.clone().into());
                 }
             }
@@ -256,7 +256,7 @@ impl BuiltInConstructor for RegExp {
         // 4. If pattern is an Object and pattern has a [[RegExpMatcher]] internal slot, then
         let object = pattern.clone().as_object();
         let (p, f) =
-            if let Some(pattern) = object.as_ref().and_then(JsObject::downcast_ref::<RegExp>) {
+            if let Some(pattern) = object.as_ref().and_then(RawObject::downcast_ref::<RegExp>) {
                 // a. Let P be pattern.[[OriginalSource]].
                 let p = pattern.original_source.clone().into();
 
@@ -310,9 +310,9 @@ impl RegExp {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-isregexp
     pub(crate) fn is_reg_exp(
-        argument: &JsValue,
+        argument: &RawValue,
         context: &mut Context,
-    ) -> JsResult<Option<JsObject>> {
+    ) -> RawResult<Option<RawObject>> {
         // 1. If argument is not an Object, return false.
         let Some(argument) = argument.as_object() else {
             return Ok(None);
@@ -341,10 +341,10 @@ impl RegExp {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-regexpinitialize
     fn compile_native_regexp(
-        pattern: &JsValue,
-        flags: &JsValue,
+        pattern: &RawValue,
+        flags: &RawValue,
         context: &mut Context,
-    ) -> JsResult<RegExp> {
+    ) -> RawResult<RegExp> {
         // 1. If pattern is undefined, let P be the empty String.
         // 2. Else, let P be ? ToString(pattern).
         let p = if pattern.is_undefined() {
@@ -431,11 +431,11 @@ impl RegExp {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-regexpinitialize
     pub(crate) fn initialize(
-        prototype: Option<JsObject>,
-        pattern: &JsValue,
-        flags: &JsValue,
+        prototype: Option<RawObject>,
+        pattern: &RawValue,
+        flags: &RawValue,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // Has the steps  of `RegExpInitialize`.
         let regexp = Self::compile_native_regexp(pattern, flags, context)?;
 
@@ -466,7 +466,7 @@ impl RegExp {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-regexpcreate
-    pub(crate) fn create(p: &JsValue, f: &JsValue, context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn create(p: &RawValue, f: &RawValue, context: &mut Context) -> RawResult<RawValue> {
         // 1. Let obj be ? RegExpAlloc(%RegExp%).
         // 2. Return ? RegExpInitialize(obj, P, F).
         Self::initialize(None, p, f, context)
@@ -483,15 +483,15 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-get-regexp-@@species
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/@@species
     #[allow(clippy::unnecessary_wraps)]
-    fn get_species(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_species(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Return the this value.
         Ok(this.clone())
     }
 
-    fn regexp_has_flag(this: &JsValue, flag: u8, context: &mut Context) -> JsResult<JsValue> {
+    fn regexp_has_flag(this: &RawValue, flag: u8, context: &mut Context) -> RawResult<RawValue> {
         if let Some(object) = this.as_object() {
             if let Some(regexp) = object.downcast_ref::<RegExp>() {
-                return Ok(JsValue::new(match flag {
+                return Ok(RawValue::new(match flag {
                     b'd' => regexp.flags.contains(RegExpFlags::HAS_INDICES),
                     b'g' => regexp.flags.contains(RegExpFlags::GLOBAL),
                     b'm' => regexp.flags.contains(RegExpFlags::MULTILINE),
@@ -504,11 +504,11 @@ impl RegExp {
                 }));
             }
 
-            if JsObject::equals(
+            if RawObject::equals(
                 &object,
                 &context.intrinsics().constructors().regexp().prototype(),
             ) {
-                return Ok(JsValue::undefined());
+                return Ok(RawValue::undefined());
             }
         }
 
@@ -540,10 +540,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-get-regexp.prototype.hasindices
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/global
     pub(crate) fn get_has_indices(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Self::regexp_has_flag(this, b'd', context)
     }
 
@@ -558,10 +558,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-get-regexp.prototype.global
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/global
     pub(crate) fn get_global(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Self::regexp_has_flag(this, b'g', context)
     }
 
@@ -576,10 +576,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-get-regexp.prototype.ignorecase
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/ignoreCase
     pub(crate) fn get_ignore_case(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Self::regexp_has_flag(this, b'i', context)
     }
 
@@ -594,10 +594,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-get-regexp.prototype.multiline
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/multiline
     pub(crate) fn get_multiline(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Self::regexp_has_flag(this, b'm', context)
     }
 
@@ -612,10 +612,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-get-regexp.prototype.dotAll
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/dotAll
     pub(crate) fn get_dot_all(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Self::regexp_has_flag(this, b's', context)
     }
 
@@ -631,10 +631,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-get-regexp.prototype.unicode
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/unicode
     pub(crate) fn get_unicode(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Self::regexp_has_flag(this, b'u', context)
     }
 
@@ -647,10 +647,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-get-regexp.prototype.unicodesets
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/unicodeSets
     pub(crate) fn get_unicode_sets(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Self::regexp_has_flag(this, b'v', context)
     }
 
@@ -666,10 +666,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-get-regexp.prototype.sticky
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/sticky
     pub(crate) fn get_sticky(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Self::regexp_has_flag(this, b'y', context)
     }
 
@@ -685,10 +685,10 @@ impl RegExp {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/flags
     /// [flags]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_Expressions#Advanced_searching_with_flags_2
     pub(crate) fn get_flags(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let R be the this value.
         // 2. If R is not an Object, throw a TypeError exception.
         let Some(object) = this.as_object() else {
@@ -765,10 +765,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-get-regexp.prototype.source
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/source
     pub(crate) fn get_source(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let R be the this value.
         // 2. If Type(R) is not Object, throw a TypeError exception.
         let Some(object) = this.as_object() else {
@@ -783,11 +783,11 @@ impl RegExp {
             None => {
                 // a. If SameValue(R, %RegExp.prototype%) is true, return "(?:)".
                 // b. Otherwise, throw a TypeError exception.
-                if JsValue::same_value(
+                if RawValue::same_value(
                     this,
-                    &JsValue::new(context.intrinsics().constructors().regexp().prototype()),
+                    &RawValue::new(context.intrinsics().constructors().regexp().prototype()),
                 ) {
-                    Ok(JsValue::new(js_string!("(?:)")))
+                    Ok(RawValue::new(js_string!("(?:)")))
                 } else {
                     Err(JsNativeError::typ()
                         .with_message("RegExp.prototype.source method called on incompatible value")
@@ -813,7 +813,7 @@ impl RegExp {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-escaperegexppattern
-    fn escape_pattern(src: &JsString, _flags: &JsString) -> JsValue {
+    fn escape_pattern(src: &JsString, _flags: &JsString) -> RawValue {
         if src.is_empty() {
             js_string!("(?:)").into()
         } else {
@@ -842,7 +842,7 @@ impl RegExp {
                 escaped = !escaped && c == CodePoint::Unicode('\\');
             }
 
-            JsValue::new(js_string!(&s[..]))
+            RawValue::new(js_string!(&s[..]))
         }
     }
 
@@ -889,7 +889,7 @@ impl RegExp {
         )
     }
 
-    pub(crate) fn escape(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn escape(_: &RawValue, args: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let arg = args.get_or_undefined(0);
 
         // 1. If S is not a String, throw a TypeError exception.
@@ -1000,7 +1000,7 @@ impl RegExp {
         }
 
         // 5. Return escaped.
-        Ok(JsValue::new(escaped.build()))
+        Ok(RawValue::new(escaped.build()))
     }
 
     /// `RegExp.prototype.test( string )`
@@ -1016,10 +1016,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-regexp.prototype.test
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/test
     pub(crate) fn test(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let R be the this value.
         // 2. If Type(R) is not Object, throw a TypeError exception.
         let this = this.as_object().ok_or_else(|| {
@@ -1039,9 +1039,9 @@ impl RegExp {
 
         // 5. If match is not null, return true; else return false.
         if m.is_some() {
-            Ok(JsValue::new(true))
+            Ok(RawValue::new(true))
         } else {
-            Ok(JsValue::new(false))
+            Ok(RawValue::new(false))
         }
     }
 
@@ -1058,10 +1058,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-regexp.prototype.exec
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/exec
     pub(crate) fn exec(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let R be the this value.
         // 2. Perform ? RequireInternalSlot(R, [[RegExpMatcher]]).
         let obj = this.require_internal_slot::<Self>()?;
@@ -1071,7 +1071,7 @@ impl RegExp {
 
         // 4. Return ? RegExpBuiltinExec(R, S).
         (Self::abstract_builtin_exec(obj, &arg_str, context)?)
-            .map_or_else(|| Ok(JsValue::null()), |v| Ok(v.into()))
+            .map_or_else(|| Ok(RawValue::null()), |v| Ok(v.into()))
     }
 
     /// `22.2.5.2.1 RegExpExec ( R, S )`
@@ -1081,10 +1081,10 @@ impl RegExp {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-regexpexec
     pub(crate) fn abstract_exec(
-        this: &JsObject,
+        this: &RawObject,
         input: JsString,
         context: &mut Context,
-    ) -> JsResult<Option<JsObject>> {
+    ) -> RawResult<Option<RawObject>> {
         // 1. Assert: Type(R) is Object.
         // 2. Assert: Type(S) is String.
 
@@ -1121,10 +1121,10 @@ impl RegExp {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-regexpbuiltinexec
     pub(crate) fn abstract_builtin_exec(
-        this: JsObject<RegExp>,
+        this: RawObject<RegExp>,
         input: &JsString,
         context: &mut Context,
-    ) -> JsResult<Option<JsObject>> {
+    ) -> RawResult<Option<RawObject>> {
         // Clone only the cheap `Rc` matcher and flags; the compiled program is shared.
         let (matcher, original_flags) = {
             let borrowed = this.borrow();
@@ -1282,8 +1282,8 @@ impl RegExp {
         #[allow(clippy::if_not_else)]
         let (groups, group_names) = if !named_groups.clone().is_empty() {
             // a. Let groups be OrdinaryObjectCreate(null).
-            let groups = JsObject::with_null_proto();
-            let group_names = JsObject::with_null_proto();
+            let groups = RawObject::with_null_proto();
+            let group_names = RawObject::with_null_proto();
 
             // e. If the ith capture of R was defined with a GroupName, then
             // i. Let s be the CapturingGroupName of that GroupName.
@@ -1312,7 +1312,7 @@ impl RegExp {
                 } else {
                     groups.create_data_property_or_throw(
                         name.clone(),
-                        JsValue::undefined(),
+                        RawValue::undefined(),
                         context,
                     )?;
 
@@ -1322,7 +1322,7 @@ impl RegExp {
                     // d. Perform ! CreateDataPropertyOrThrow(A, ! ToString(𝔽(i)), matchIndexPair).
                     group_names.create_data_property_or_throw(
                         name,
-                        JsValue::undefined(),
+                        RawValue::undefined(),
                         context,
                     )?;
                 }
@@ -1331,7 +1331,7 @@ impl RegExp {
             (groups.into(), group_names.into())
         } else {
             // a. Let groups be undefined.
-            (JsValue::undefined(), JsValue::undefined())
+            (RawValue::undefined(), RawValue::undefined())
         };
 
         // 22.2.7.8 MakeMatchIndicesIndexPairArray ( S, indices, groupNames, hasGroups )
@@ -1349,7 +1349,7 @@ impl RegExp {
             // b. If captureI is undefined, let capturedValue be undefined.
             // c. Else if fullUnicode is true, then
             // d. Else,
-            let captured_value = capture.clone().map_or_else(JsValue::undefined, |range| {
+            let captured_value = capture.clone().map_or_else(RawValue::undefined, |range| {
                 js_string!(input.get_expect(range)).into()
             });
 
@@ -1362,7 +1362,7 @@ impl RegExp {
                 // i. Let matchIndexPair be GetMatchIndexPair(S, matchIndices).
                 // c. Else,
                 // i. Let matchIndexPair be undefined.
-                let indices_range = capture.map_or_else(JsValue::undefined, |range| {
+                let indices_range = capture.map_or_else(RawValue::undefined, |range| {
                     Array::create_array_from_list([range.start.into(), range.end.into()], context)
                         .into()
                 });
@@ -1394,10 +1394,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-regexp.prototype-@@match
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/@@match
     pub(crate) fn r#match(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let rx be the this value.
         // 2. If rx is not an Object, throw a TypeError exception.
         let Some(rx) = this.as_object() else {
@@ -1416,7 +1416,7 @@ impl RegExp {
         if !flags.contains(b'g') {
             // a. Return ? RegExpExec(rx, S).
             return (Self::abstract_exec(&rx, arg_str, context)?)
-                .map_or_else(|| Ok(JsValue::null()), |v| Ok(v.into()));
+                .map_or_else(|| Ok(RawValue::null()), |v| Ok(v.into()));
         }
 
         // 6. Else,
@@ -1460,7 +1460,7 @@ impl RegExp {
                     // c. Perform ? Set(rx, "lastIndex", 𝔽(nextIndex), true).
                     rx.set(
                         js_string!("lastIndex"),
-                        JsValue::new(next_index),
+                        RawValue::new(next_index),
                         true,
                         context,
                     )?;
@@ -1471,7 +1471,7 @@ impl RegExp {
             } else {
                 // 1. If n = 0, return null.
                 if n == 0 {
-                    return Ok(JsValue::null());
+                    return Ok(RawValue::null());
                 }
                 // 2. Return A.
                 return Ok(a.into());
@@ -1491,10 +1491,10 @@ impl RegExp {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/toString
     #[allow(clippy::wrong_self_convention)]
     pub(crate) fn to_string(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let R be the this value.
         // 2. If R is not an Object, throw a TypeError exception.
         let regexp = this.as_object().ok_or_else(|| {
@@ -1528,10 +1528,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-regexp-prototype-matchall
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/@@matchAll
     pub(crate) fn match_all(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let R be the this value.
         // 2. If Type(R) is not Object, throw a TypeError exception.
         let regexp = this.as_object().ok_or_else(|| {
@@ -1592,13 +1592,13 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-regexp.prototype-@@replace
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/@@replace
     pub(crate) fn replace(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // Helper enum.
         enum CallableOrString {
-            FunctionalReplace(JsObject),
+            FunctionalReplace(RawObject),
             ReplaceValue(JsString),
         }
 
@@ -1693,7 +1693,7 @@ impl RegExp {
                 // c. Perform ? Set(rx, "lastIndex", 𝔽(nextIndex), true).
                 rx.set(
                     js_string!("lastIndex"),
-                    JsValue::new(next_index),
+                    RawValue::new(next_index),
                     true,
                     context,
                 )?;
@@ -1763,7 +1763,7 @@ impl RegExp {
                 // k. If functionalReplace is true, then
                 CallableOrString::FunctionalReplace(ref replace_value) => {
                     // i. Let replacerArgs be the list-concatenation of « matched », captures, and « 𝔽(position), S ».
-                    let mut replacer_args = vec![JsValue::new(matched)];
+                    let mut replacer_args = vec![RawValue::new(matched)];
                     replacer_args.extend(captures);
                     replacer_args.push(position.into());
                     replacer_args.push(s.clone().into());
@@ -1776,7 +1776,7 @@ impl RegExp {
 
                     // iii. Let replValue be ? Call(replaceValue, undefined, replacerArgs).
                     let repl_value =
-                        replace_value.call(&JsValue::undefined(), &replacer_args, context)?;
+                        replace_value.call(&RawValue::undefined(), &replacer_args, context)?;
 
                     // iv. Let replacement be ? ToString(replValue).
                     repl_value.to_string(context)?
@@ -1842,10 +1842,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-regexp.prototype-@@search
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/@@search
     pub(crate) fn search(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let rx be the this value.
         // 2. If Type(rx) is not Object, throw a TypeError exception.
         let rx = this.as_object().ok_or_else(|| {
@@ -1860,7 +1860,7 @@ impl RegExp {
         let previous_last_index = rx.get(js_string!("lastIndex"), context)?;
 
         // 5. If SameValue(previousLastIndex, +0𝔽) is false, then
-        if !JsValue::same_value(&previous_last_index, &JsValue::new(0)) {
+        if !RawValue::same_value(&previous_last_index, &RawValue::new(0)) {
             // a. Perform ? Set(rx, "lastIndex", +0𝔽, true).
             rx.set(js_string!("lastIndex"), 0, true, context)?;
         }
@@ -1872,7 +1872,7 @@ impl RegExp {
         let current_last_index = rx.get(js_string!("lastIndex"), context)?;
 
         // 8. If SameValue(currentLastIndex, previousLastIndex) is false, then
-        if !JsValue::same_value(&current_last_index, &previous_last_index) {
+        if !RawValue::same_value(&current_last_index, &previous_last_index) {
             // a. Perform ? Set(rx, "lastIndex", previousLastIndex, true).
             rx.set(js_string!("lastIndex"), previous_last_index, true, context)?;
         }
@@ -1880,7 +1880,7 @@ impl RegExp {
         // 9. If result is null, return -1𝔽.
         // 10. Return ? Get(result, "index").
         result.map_or_else(
-            || Ok(JsValue::new(-1)),
+            || Ok(RawValue::new(-1)),
             |result| result.get(js_string!("index"), context),
         )
     }
@@ -1896,10 +1896,10 @@ impl RegExp {
     /// [spec]: https://tc39.es/ecma262/#sec-regexp.prototype-@@split
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/@@split
     pub(crate) fn split(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let rx be the this value.
         // 2. If Type(rx) is not Object, throw a TypeError exception.
         let rx = this.as_object().ok_or_else(|| {
@@ -1989,7 +1989,7 @@ impl RegExp {
         // 19. Repeat, while q < size,
         while q < size {
             // a. Perform ? Set(splitter, "lastIndex", 𝔽(q), true).
-            splitter.set(js_string!("lastIndex"), JsValue::new(q), true, context)?;
+            splitter.set(js_string!("lastIndex"), RawValue::new(q), true, context)?;
 
             // b. Let z be ? RegExpExec(splitter, S).
             let result = Self::abstract_exec(&splitter, arg_str.clone(), context)?;
@@ -2075,9 +2075,9 @@ impl RegExp {
     /// and returns a fresh regexp the caller cannot observe, so `lastIndex` writes and a custom
     /// `@@species` stay on the spec loop. The only remaining user hook is replacing
     /// `%RegExp.prototype%.exec`.
-    fn can_use_split_fast_path(constructor: &JsObject, context: &mut Context) -> JsResult<bool> {
+    fn can_use_split_fast_path(constructor: &RawObject, context: &mut Context) -> RawResult<bool> {
         let regexp = context.intrinsics().constructors().regexp().constructor();
-        if !JsObject::equals(constructor, &regexp) {
+        if !RawObject::equals(constructor, &regexp) {
             return Ok(false);
         }
         Self::regexp_prototype_exec_is_intrinsic(context)
@@ -2086,7 +2086,7 @@ impl RegExp {
     /// `%RegExp.prototype%.exec` is still the intrinsic data property.
     ///
     /// `[[GetOwnProperty]]` on the intrinsic does not run a user getter.
-    fn regexp_prototype_exec_is_intrinsic(context: &mut Context) -> JsResult<bool> {
+    fn regexp_prototype_exec_is_intrinsic(context: &mut Context) -> RawResult<bool> {
         let key = PropertyKey::from(js_string!("exec"));
         let regexp_prototype = context.intrinsics().constructors().regexp().prototype();
         let intrinsic: JsFunction = context.intrinsics().objects().regexp_prototype_exec();
@@ -2095,7 +2095,7 @@ impl RegExp {
         Ok(match desc {
             Some(CompletePropertyDescriptor::Data { value, .. }) => value
                 .as_object()
-                .is_some_and(|value| JsObject::equals(&value, &intrinsic)),
+                .is_some_and(|value| RawObject::equals(&value, &intrinsic)),
             _ => false,
         })
     }
@@ -2137,12 +2137,12 @@ impl RegExp {
 
     /// Linear `@@split` when the spec loop cannot observe user code.
     fn split_fast_path(
-        splitter: &JsObject,
+        splitter: &RawObject,
         arg_str: JsString,
         lim: u32,
         unicode: bool,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let (matcher, full_unicode) = {
             let data = splitter
                 .downcast_ref::<RegExp>()
@@ -2214,7 +2214,7 @@ impl RegExp {
             p = e;
 
             for capture in &match_value.captures {
-                let next_capture = capture.as_ref().map_or_else(JsValue::undefined, |range| {
+                let next_capture = capture.as_ref().map_or_else(RawValue::undefined, |range| {
                     arg_str.get_expect(range.clone()).into()
                 });
                 a.create_data_property_or_throw(length_a, next_capture, context)?;
@@ -2236,7 +2236,7 @@ impl RegExp {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-regexp.prototype.compile
     #[cfg(feature = "annex-b")]
-    fn compile(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn compile(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[RegExpMatcher]]).
 

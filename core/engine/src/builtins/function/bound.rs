@@ -1,7 +1,7 @@
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    Context, JsExpect, JsObject, JsResult, JsValue,
+    Context, JsExpect, RawObject, RawResult, RawValue,
     object::{
         JsData,
         internal_methods::{
@@ -13,9 +13,9 @@ use crate::{
 /// Binds a `Function Object` when `bind` is called.
 #[derive(Debug, Trace, Finalize)]
 pub struct BoundFunction {
-    target_function: JsObject,
-    this: JsValue,
-    args: Vec<JsValue>,
+    target_function: RawObject,
+    this: RawValue,
+    args: Vec<RawValue>,
 }
 
 impl JsData for BoundFunction {
@@ -54,11 +54,11 @@ impl BoundFunction {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-boundfunctioncreate
     pub fn create(
-        target_function: JsObject,
-        this: JsValue,
-        args: Vec<JsValue>,
+        target_function: RawObject,
+        this: RawValue,
+        args: Vec<RawValue>,
         context: &mut Context,
-    ) -> JsResult<JsObject> {
+    ) -> RawResult<RawObject> {
         // 1. Let proto be ? targetFunction.[[GetPrototypeOf]]().
         let proto = target_function.__get_prototype_of__(context)?;
 
@@ -72,7 +72,7 @@ impl BoundFunction {
         // 8. Set obj.[[BoundThis]] to boundThis.
         // 9. Set obj.[[BoundArguments]] to boundArgs.
         // 10. Return obj.
-        Ok(JsObject::from_proto_and_data_with_shared_shape(
+        Ok(RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             proto,
             Self {
@@ -86,19 +86,19 @@ impl BoundFunction {
 
     /// Get a reference to the bound function's this.
     #[must_use]
-    pub const fn this(&self) -> &JsValue {
+    pub const fn this(&self) -> &RawValue {
         &self.this
     }
 
     /// Get a reference to the bound function's target function.
     #[must_use]
-    pub const fn target_function(&self) -> &JsObject {
+    pub const fn target_function(&self) -> &RawObject {
         &self.target_function
     }
 
     /// Get a reference to the bound function's args.
     #[must_use]
-    pub fn args(&self) -> &[JsValue] {
+    pub fn args(&self) -> &[RawValue] {
         self.args.as_slice()
     }
 }
@@ -111,10 +111,10 @@ impl BoundFunction {
 /// [spec]: https://tc39.es/ecma262/#sec-bound-function-exotic-objects-call-thisargument-argumentslist
 #[allow(clippy::unnecessary_wraps)]
 fn bound_function_exotic_call(
-    obj: &JsObject,
+    obj: &RawObject,
     argument_count: usize,
     context: &mut InternalMethodCallContext<'_>,
-) -> JsResult<CallValue> {
+) -> RawResult<CallValue> {
     let bound_function = obj.downcast_ref::<BoundFunction>().js_expect(
         "bound function exotic method should only be callable from bound function objects",
     )?;
@@ -154,10 +154,10 @@ fn bound_function_exotic_call(
 /// [spec]: https://tc39.es/ecma262/#sec-bound-function-exotic-objects-construct-argumentslist-newtarget
 #[allow(clippy::unnecessary_wraps)]
 fn bound_function_exotic_construct(
-    function_object: &JsObject,
+    function_object: &RawObject,
     argument_count: usize,
     context: &mut InternalMethodCallContext<'_>,
-) -> JsResult<CallValue> {
+) -> RawResult<CallValue> {
     let new_target = context.vm.stack.pop();
 
     debug_assert!(new_target.is_object(), "new.target should be an object");
@@ -181,8 +181,8 @@ fn bound_function_exotic_construct(
         .calling_convention_insert_arguments(argument_count, bound_args);
 
     // 5. If SameValue(F, newTarget) is true, set newTarget to target.
-    let function_object: JsValue = function_object.clone().into();
-    let new_target = if JsValue::same_value(&function_object, &new_target) {
+    let function_object: RawValue = function_object.clone().into();
+    let new_target = if RawValue::same_value(&function_object, &new_target) {
         target.clone().into()
     } else {
         new_target

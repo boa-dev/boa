@@ -1,4 +1,4 @@
-use crate::{JsValue, TestAction, run_test_actions};
+use crate::{RawValue, TestAction, run_test_actions};
 use boa_macros::js_str;
 use indoc::indoc;
 
@@ -29,7 +29,7 @@ fn symbol_access() {
             "#}),
         TestAction::assert_eq("x[sym1]", 10),
         TestAction::assert_eq("x[sym2]", 20),
-        TestAction::assert_eq("x['Symbol(Hello)']", JsValue::undefined()),
+        TestAction::assert_eq("x['Symbol(Hello)']", RawValue::undefined()),
     ]);
 }
 
@@ -47,7 +47,7 @@ fn symbol_for_and_key_for() {
         // Symbol.keyFor returns the key for a globally registered symbol
         TestAction::assert_eq("Symbol.keyFor(s1)", js_str!("shared")),
         // Symbol.keyFor returns undefined for a non-registered symbol
-        TestAction::assert_eq("Symbol.keyFor(Symbol('local'))", JsValue::undefined()),
+        TestAction::assert_eq("Symbol.keyFor(Symbol('local'))", RawValue::undefined()),
     ]);
 
     // Test that globally registered symbols are preserved across threads
@@ -82,7 +82,7 @@ fn symbol_for_and_key_for() {
 fn symbol_description_getter() {
     run_test_actions([
         TestAction::assert_eq("Symbol('desc').description", js_str!("desc")),
-        TestAction::assert_eq("Symbol().description", JsValue::undefined()),
+        TestAction::assert_eq("Symbol().description", RawValue::undefined()),
         TestAction::assert_eq("Symbol('').description", js_str!("")),
     ]);
 }

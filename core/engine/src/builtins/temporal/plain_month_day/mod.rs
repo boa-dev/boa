@@ -2,8 +2,8 @@
 use std::str::FromStr;
 
 use crate::{
-    Context, JsArgs, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
-    JsValue,
+    Context, JsArgs, JsData, JsNativeError, JsString, JsSymbol, RawError, RawObject, RawResult,
+    RawValue,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         options::{get_option, get_options_object},
@@ -104,7 +104,7 @@ impl IntrinsicObject for PlainMonthDay {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -118,10 +118,10 @@ impl BuiltInConstructor for PlainMonthDay {
         StandardConstructors::plain_month_day;
 
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, then
         if new_target.is_undefined() {
             // a. Throw a TypeError exception.
@@ -158,7 +158,7 @@ impl BuiltInConstructor for PlainMonthDay {
             .get_or_undefined(3)
             .map(|v| {
                 let finite = v.to_finitef64(context)?;
-                Ok::<i32, JsError>(finite.as_integer_with_truncation::<i32>())
+                Ok::<i32, RawError>(finite.as_integer_with_truncation::<i32>())
             })
             .transpose()?;
 
@@ -179,7 +179,7 @@ impl PlainMonthDay {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plainmonthday.from
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainMonthDay/from
-    fn from(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn from(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let item = args.get_or_undefined(0);
         let options = args.get_or_undefined(1);
         let inner = to_temporal_month_day(item, options, context)?;
@@ -191,7 +191,7 @@ impl PlainMonthDay {
 
 impl PlainMonthDay {
     // Helper for retrieving internal fields
-    fn get_internal_field(this: &JsValue, field: &DateTimeValues) -> JsResult<JsValue> {
+    fn get_internal_field(this: &RawValue, field: &DateTimeValues) -> RawResult<RawValue> {
         let month_day = this.require_internal_slot::<Self>()?;
         let month_day_data = month_day.borrow();
         let inner = &month_day_data.data().inner;
@@ -213,7 +213,7 @@ impl PlainMonthDay {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plainmonthday.calendarid
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainMonthDay/calendarId
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainMonthDay.html#method.calendar
-    fn get_calendar_id(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_calendar_id(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let month_day = this.require_internal_slot::<Self>()?;
         Ok(js_string!(month_day.borrow().data().inner.calendar().identifier()).into())
     }
@@ -229,7 +229,7 @@ impl PlainMonthDay {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plainmonthday.day
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainMonthDay/day
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainMonthDay.html#method.day
-    fn get_day(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_day(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Self::get_internal_field(this, &DateTimeValues::Day)
     }
 
@@ -244,7 +244,7 @@ impl PlainMonthDay {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plainmonthday.monthcode
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainMonthDay/monthCode
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainMonthDay.html#method.month_code
-    fn get_month_code(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_month_code(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Self::get_internal_field(this, &DateTimeValues::MonthCode)
     }
 }
@@ -263,7 +263,7 @@ impl PlainMonthDay {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plainmonthday.with
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainMonthDay/with
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainMonthDay.html#method.with
-    fn with(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn with(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let monthDay be the this value.
         // 2. Perform ? RequireInternalSlot(monthDay, [[InitializedTemporalMonthDay]]).
         let month_day = this.require_internal_slot::<Self>()?;
@@ -304,11 +304,11 @@ impl PlainMonthDay {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plainmonthday.equals
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainMonthDay/equals
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainMonthDay.html#impl-PartialEq-for-PlainMonthDay
-    fn equals(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn equals(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let month_day = this.require_internal_slot::<Self>()?;
 
         let other =
-            to_temporal_month_day(args.get_or_undefined(0), &JsValue::undefined(), context)?;
+            to_temporal_month_day(args.get_or_undefined(0), &RawValue::undefined(), context)?;
 
         Ok((month_day.borrow().data().inner == other).into())
     }
@@ -324,7 +324,7 @@ impl PlainMonthDay {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plainmonthday.tostring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainMonthDay/toString
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainMonthDay.html#method.to_ixdtf_string
-    fn to_string(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_string(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let monthDay be the this value.
         // 2. Perform ? RequireInternalSlot(monthDay, [[InitializedTemporalMonthDay]]).
         let month_day = this.require_internal_slot::<Self>()?;
@@ -355,10 +355,10 @@ impl PlainMonthDay {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plainmonthday.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainMonthDay/toLocaleString
     pub(crate) fn to_locale_string(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         _: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // TODO: Update for ECMA-402 compliance
         let month_day = this.require_internal_slot::<Self>()?;
 
@@ -374,7 +374,7 @@ impl PlainMonthDay {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plainmonthday.tojson
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainMonthDay/toJSON
-    pub(crate) fn to_json(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn to_json(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let month_day = this.require_internal_slot::<Self>()?;
 
         Ok(JsString::from(month_day.borrow().data().inner.to_string()).into())
@@ -389,7 +389,11 @@ impl PlainMonthDay {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plainmonthday.valueof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainMonthDay/valueOf
-    pub(crate) fn value_of(_this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn value_of(
+        _this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         Err(JsNativeError::typ()
             .with_message("`valueOf` not supported by Temporal built-ins. See 'compare', 'equals', or `toString`")
             .into())
@@ -406,7 +410,11 @@ impl PlainMonthDay {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plainmonthday.toplaindate
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainMonthDay/toPlainDate
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainMonthDay.html#method.to_plain_date
-    fn to_plain_date(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_plain_date(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let monthDay be the this value.
         // 2. Perform ? RequireInternalSlot(monthDay, [[InitializedTemporalMonthDay]]).
         let month_day = this.require_internal_slot::<Self>()?;
@@ -427,7 +435,7 @@ impl PlainMonthDay {
             .get(js_string!("year"), context)?
             .map(|v| {
                 let finite = v.to_finitef64(context)?;
-                Ok::<i32, JsError>(finite.as_integer_with_truncation::<i32>())
+                Ok::<i32, RawError>(finite.as_integer_with_truncation::<i32>())
             })
             .transpose()?;
 
@@ -449,9 +457,9 @@ impl PlainMonthDay {
 
 pub(crate) fn create_temporal_month_day(
     inner: InnerMonthDay,
-    new_target: Option<&JsValue>,
+    new_target: Option<&RawValue>,
     context: &mut Context,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     // 1. If IsValidISODate(referenceISOYear, isoMonth, isoDay) is false, throw a RangeError exception.
     // 2. If ISODateTimeWithinLimits(referenceISOYear, isoMonth, isoDay, 12, 0, 0, 0, 0, 0) is false, throw a RangeError exception.
 
@@ -479,17 +487,17 @@ pub(crate) fn create_temporal_month_day(
     // 6. Set object.[[ISODay]] to isoDay.
     // 7. Set object.[[Calendar]] to calendar.
     // 8. Set object.[[ISOYear]] to referenceISOYear.
-    let obj = JsObject::from_proto_and_data(proto, PlainMonthDay::new(inner));
+    let obj = RawObject::from_proto_and_data(proto, PlainMonthDay::new(inner));
 
     // 9. Return object.
     Ok(obj.into())
 }
 
 fn to_temporal_month_day(
-    item: &JsValue,
-    options: &JsValue,
+    item: &RawValue,
+    options: &RawValue,
     context: &mut Context,
-) -> JsResult<InnerMonthDay> {
+) -> RawResult<InnerMonthDay> {
     // NOTE: One should be guaranteed by caller
     // 1. If options is not present, set options to undefined.
     // 2. If item is a Object, then
@@ -514,7 +522,7 @@ fn to_temporal_month_day(
                 let finite = v.to_finitef64(context)?;
                 finite
                     .as_positive_integer_with_truncation::<u8>()
-                    .map_err(JsError::from)
+                    .map_err(RawError::from)
             })
             .transpose()?;
 
@@ -524,7 +532,7 @@ fn to_temporal_month_day(
                 let finite = v.to_finitef64(context)?;
                 finite
                     .as_positive_integer_with_truncation::<u8>()
-                    .map_err(JsError::from)
+                    .map_err(RawError::from)
             })
             .transpose()?;
 
@@ -537,7 +545,7 @@ fn to_temporal_month_day(
                         .with_message("The monthCode field value must be a string.")
                         .into());
                 };
-                MonthCode::from_str(&month_code.to_std_string_escaped()).map_err(JsError::from)
+                MonthCode::from_str(&month_code.to_std_string_escaped()).map_err(RawError::from)
             })
             .transpose()?;
 
@@ -545,7 +553,7 @@ fn to_temporal_month_day(
             .get(js_string!("year"), context)?
             .map(|v| {
                 let finite = v.to_finitef64(context)?;
-                Ok::<i32, JsError>(finite.as_integer_with_truncation::<i32>())
+                Ok::<i32, RawError>(finite.as_integer_with_truncation::<i32>())
             })
             .transpose()?;
 

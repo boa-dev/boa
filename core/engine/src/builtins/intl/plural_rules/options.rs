@@ -1,9 +1,9 @@
 use icu_plurals::PluralRuleType;
 
-use crate::{Context, JsNativeError, JsResult, JsValue, builtins::options::OptionType};
+use crate::{Context, JsNativeError, RawResult, RawValue, builtins::options::OptionType};
 
 impl OptionType for PluralRuleType {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
+    fn from_value(value: RawValue, context: &mut Context) -> RawResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_str() {
             "cardinal" => Ok(Self::Cardinal),
             "ordinal" => Ok(Self::Ordinal),

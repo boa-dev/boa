@@ -13,13 +13,13 @@
 use std::{mem, ops::ControlFlow};
 
 use crate::{
-    Context, JsData, JsResult, JsValue,
+    Context, JsData, RawResult, RawValue,
     builtins::{BuiltInBuilder, IntrinsicObject, iterable::create_iter_result_object},
     context::intrinsics::Intrinsics,
     error::PanicError,
     js_error, js_string,
     native_function::NativeCoroutine,
-    object::JsObject,
+    object::RawObject,
     property::Attribute,
     realm::Realm,
     symbol::JsSymbol,
@@ -99,7 +99,7 @@ impl IntrinsicObject for IteratorHelper {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().iterator_prototypes().iterator_helper()
     }
 }
@@ -112,10 +112,10 @@ impl IteratorHelper {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%25iteratorhelperprototype%25.next
     pub(crate) fn next(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Return ? GeneratorResume(this value, undefined, "Iterator Helper").
 
         // `GeneratorResume ( generator, value, generatorBrand )`
@@ -147,7 +147,7 @@ impl IteratorHelper {
             IteratorHelperState::Completed => {
                 helper.borrow_mut().data_mut().coroutine = IteratorHelperState::Completed;
                 return Ok(create_iter_result_object(
-                    JsValue::undefined(),
+                    RawValue::undefined(),
                     true,
                     context,
                 ));
@@ -173,7 +173,8 @@ impl IteratorHelper {
         // All these steps don't map directly to the spec, but we can consider
         // the code below as "suspending" the underlying generator or returning
         // if the result is available.
-        let result = match coroutine.call(CompletionRecord::Normal(JsValue::undefined()), context) {
+        let result = match coroutine.call(CompletionRecord::Normal(RawValue::undefined()), context)
+        {
             ControlFlow::Continue(value) => {
                 helper.borrow_mut().data_mut().coroutine =
                     IteratorHelperState::SuspendedYield(coroutine);
@@ -183,7 +184,7 @@ impl IteratorHelper {
             ControlFlow::Break(Ok(())) => {
                 helper.borrow_mut().data_mut().coroutine = IteratorHelperState::Completed;
                 Ok(create_iter_result_object(
-                    JsValue::undefined(),
+                    RawValue::undefined(),
                     true,
                     context,
                 ))
@@ -205,10 +206,10 @@ impl IteratorHelper {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%25iteratorhelperprototype%25.return
     pub(crate) fn r#return(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be this value.
         // 2. Perform ? RequireInternalSlot(O, [[UnderlyingIterators]]).
         // 3. Assert: O has a [[GeneratorState]] internal slot.
@@ -249,7 +250,7 @@ impl IteratorHelper {
             IteratorHelperState::Completed => {
                 helper.borrow_mut().data_mut().coroutine = IteratorHelperState::Completed;
                 return Ok(create_iter_result_object(
-                    JsValue::undefined(),
+                    RawValue::undefined(),
                     true,
                     context,
                 ));
@@ -287,7 +288,8 @@ impl IteratorHelper {
         //     running execution context.
         //
         // ... Delegate status tracking to each transformer.
-        let result = match coroutine.call(CompletionRecord::Return(JsValue::undefined()), context) {
+        let result = match coroutine.call(CompletionRecord::Return(RawValue::undefined()), context)
+        {
             // We technically would need to follow step 3.b here and return
             // the yielded value, but our transformers shouldn't keep executing
             // after calling `return`, so it's better to panic here to catch bugs.
@@ -299,7 +301,7 @@ impl IteratorHelper {
             ControlFlow::Break(Ok(())) => {
                 helper.borrow_mut().data_mut().coroutine = IteratorHelperState::Completed;
                 Ok(create_iter_result_object(
-                    JsValue::undefined(),
+                    RawValue::undefined(),
                     true,
                     context,
                 ))
@@ -322,7 +324,7 @@ impl IteratorHelper {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-generatorvalidate
     #[track_caller]
-    pub(crate) fn generator_validate(this: &JsValue) -> JsResult<JsObject<IteratorHelper>> {
+    pub(crate) fn generator_validate(this: &RawValue) -> RawResult<RawObject<IteratorHelper>> {
         // 1. Perform ? RequireInternalSlot(generator, [[GeneratorState]]).
         // 2. Perform ? RequireInternalSlot(generator, [[GeneratorBrand]]).
         // 3. If generator.[[GeneratorBrand]] is not generatorBrand, throw a TypeError exception.
@@ -333,7 +335,7 @@ impl IteratorHelper {
     }
 
     /// Creates a new `IteratorHelper` object.
-    pub(crate) fn create(op: NativeCoroutine, context: &mut Context) -> JsObject {
+    pub(crate) fn create(op: NativeCoroutine, context: &mut Context) -> RawObject {
         // All eager iterators follow the following steps:
         //
         // i. Let result be CreateIteratorFromClosure(
@@ -341,7 +343,7 @@ impl IteratorHelper {
         //         %IteratorHelperPrototype%, « [[UnderlyingIterators]] »
         //     ).
         // ii. Set result.[[UnderlyingIterators]] to « iterated ».
-        JsObject::from_proto_and_data_with_shared_shape(
+        RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context
                 .intrinsics()

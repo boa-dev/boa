@@ -8,7 +8,7 @@ use portable_atomic::{AtomicU8, AtomicUsize};
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    Context, JsArgs, JsData, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsArgs, JsData, JsNativeError, JsString, JsSymbol, RawObject, RawResult, RawValue,
     builtins::{
         Array, BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         array_buffer::{AlignedBox, AlignedVec},
@@ -150,7 +150,7 @@ impl IntrinsicObject for SharedArrayBuffer {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -174,10 +174,10 @@ impl BuiltInConstructor for SharedArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-sharedarraybuffer-constructor
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(JsNativeError::typ()
@@ -206,7 +206,7 @@ impl SharedArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-sharedarraybuffer-@@species
     #[allow(clippy::unnecessary_wraps)]
-    fn get_species(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_species(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Return the this value.
         Ok(this.clone())
     }
@@ -218,10 +218,10 @@ impl SharedArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-sharedarraybuffer.prototype.bytelength
     pub(crate) fn get_byte_length(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[ArrayBufferData]]).
         // 3. If IsSharedArrayBuffer(O) is true, throw a TypeError exception.
@@ -238,27 +238,27 @@ impl SharedArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-sharedarraybuffer.prototype.growable
     pub(crate) fn get_growable(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[ArrayBufferData]]).
         // 3. If IsSharedArrayBuffer(O) is false, throw a TypeError exception.
         let buf = this.require_internal_slot::<Self>()?;
 
         // 4. If IsFixedLengthArrayBuffer(O) is false, return true; otherwise return false.
-        Ok(JsValue::from(!buf.borrow().data().is_fixed_len()))
+        Ok(RawValue::from(!buf.borrow().data().is_fixed_len()))
     }
 
     /// [`get SharedArrayBuffer.prototype.maxByteLength`][spec].
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-sharedarraybuffer.prototype.maxbytelength
     pub(crate) fn get_max_byte_length(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[ArrayBufferData]]).
         // 3. If IsSharedArrayBuffer(O) is false, throw a TypeError exception.
@@ -276,10 +276,10 @@ impl SharedArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/sec-sharedarraybuffer.prototype.grow
     pub(crate) fn grow(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 3. If IsSharedArrayBuffer(O) is false, throw a TypeError exception.
         let buf = this.require_internal_slot::<Self>()?;
@@ -357,7 +357,7 @@ impl SharedArrayBuffer {
                     .with_message("SharedArrayBuffer.grow: failed to grow buffer to new length")
             })?;
 
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     /// `SharedArrayBuffer.prototype.slice ( start, end )`
@@ -366,7 +366,7 @@ impl SharedArrayBuffer {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-sharedarraybuffer.prototype.slice
-    fn slice(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn slice(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[ArrayBufferData]]).
         // 3. If IsSharedArrayBuffer(O) is false, throw a TypeError exception.
@@ -454,11 +454,11 @@ impl SharedArrayBuffer {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-allocatesharedarraybuffer
     pub(crate) fn allocate(
-        constructor: &JsValue,
+        constructor: &RawValue,
         byte_len: u64,
         max_byte_len: Option<u64>,
         context: &mut Context,
-    ) -> JsResult<JsObject<SharedArrayBuffer>> {
+    ) -> RawResult<RawObject<SharedArrayBuffer>> {
         // 1. Let slots be « [[ArrayBufferData]] ».
         // 2. If maxByteLength is present and maxByteLength is not empty, let allocatingGrowableBuffer
         //    be true; otherwise let allocatingGrowableBuffer be false.
@@ -502,7 +502,7 @@ impl SharedArrayBuffer {
 
         // 10. Else,
         //     a. Set obj.[[ArrayBufferByteLength]] to byteLength.
-        let obj = JsObject::new(
+        let obj = RawObject::new(
             context.root_shape(),
             prototype,
             Self {
@@ -528,7 +528,7 @@ impl SharedArrayBuffer {
 pub(crate) fn create_shared_byte_data_block(
     size: u64,
     context: &mut Context,
-) -> JsResult<AlignedBox<[AtomicU8]>> {
+) -> RawResult<AlignedBox<[AtomicU8]>> {
     if size > context.host_hooks().max_buffer_size(context) {
         return Err(JsNativeError::range()
             .with_message(

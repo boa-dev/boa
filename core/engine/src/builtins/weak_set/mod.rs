@@ -8,11 +8,11 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakSet
 
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString, RawResult, RawValue,
     builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     js_error, js_string,
-    object::{ErasedVTableObject, JsObject, internal_methods::get_prototype_from_constructor},
+    object::{ErasedVTableObject, RawObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
@@ -29,7 +29,7 @@ pub(crate) type NativeWeakSet = boa_gc::WeakMap<ErasedVTableObject, ()>;
 pub(crate) struct WeakSet(pub(crate) NativeWeakSet);
 
 impl IntrinsicObject for WeakSet {
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 
@@ -71,10 +71,10 @@ impl BuiltInConstructor for WeakSet {
     /// [spec]: https://tc39.es/ecma262/#sec-weakset-iterable
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakSet/WeakSet
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(js_error!(TypeError: "WeakSet: cannot call constructor without `new`"));
@@ -84,7 +84,7 @@ impl BuiltInConstructor for WeakSet {
         // 3. Set set.[[WeakSetData]] to a new empty List.
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::weak_set, context)?;
-        let weak_set = JsObject::from_proto_and_data_with_shared_shape(
+        let weak_set = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             WeakSet(NativeWeakSet::new()),
@@ -135,16 +135,16 @@ impl WeakSet {
     /// [spec]: https://tc39.es/ecma262/#sec-weakset.prototype.add
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakSet/add
     pub(crate) fn add(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         // 2. Perform ? RequireInternalSlot(S, [[WeakSetData]]).
         let object = this.as_object();
         let mut set = object
             .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+            .and_then(RawObject::downcast_mut::<Self>)
             .ok_or_else(|| {
                 js_error!(TypeError:
                     "WeakSet.prototype.add: expected 'this' to be a WeakSet object")
@@ -185,16 +185,16 @@ impl WeakSet {
     /// [spec]: https://tc39.es/ecma262/#sec-weakset.prototype.delete
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakSet/delete
     pub(crate) fn delete(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         // 2. Perform ? RequireInternalSlot(S, [[WeakSetData]]).
         let object = this.as_object();
         let mut set = object
             .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+            .and_then(RawObject::downcast_mut::<Self>)
             .ok_or_else(|| {
                 js_error!(TypeError:
                     "WeakSet.prototype.delete: expected 'this' to be a WeakSet object",
@@ -227,10 +227,10 @@ impl WeakSet {
     /// [spec]: https://tc39.es/ecma262/#sec-weakset.prototype.has
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakSet/has
     pub(crate) fn has(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         // 2. Perform ? RequireInternalSlot(S, [[WeakSetData]]).
         let set = this.require_internal_slot::<Self>()?;

@@ -6,14 +6,14 @@
 //! [spec]: https://tc39.es/ecma262/#sec-map-iterator-objects
 
 use crate::{
-    Context, JsData, JsResult,
+    Context, JsData, RawResult,
     builtins::{
-        Array, BuiltInBuilder, IntrinsicObject, JsValue, Map, iterable::create_iter_result_object,
+        Array, BuiltInBuilder, IntrinsicObject, Map, RawValue, iterable::create_iter_result_object,
     },
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     js_string,
-    object::JsObject,
+    object::RawObject,
     property::{Attribute, PropertyNameKind},
     realm::Realm,
     symbol::JsSymbol,
@@ -21,10 +21,10 @@ use crate::{
 use boa_gc::{Finalize, Trace};
 
 #[derive(Debug, Trace)]
-struct MapIteratorLock(JsObject<Map>);
+struct MapIteratorLock(RawObject<Map>);
 
 impl MapIteratorLock {
-    fn new(js_object: JsObject<Map>) -> Self {
+    fn new(js_object: RawObject<Map>) -> Self {
         js_object.borrow_mut().data_mut().0.lock();
         Self(js_object)
     }
@@ -63,7 +63,7 @@ impl IntrinsicObject for MapIterator {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().iterator_prototypes().map()
     }
 }
@@ -78,16 +78,16 @@ impl MapIterator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createmapiterator
     pub(crate) fn create_map_iterator(
-        map: JsObject<Map>,
+        map: RawObject<Map>,
         kind: PropertyNameKind,
         context: &mut Context,
-    ) -> JsValue {
+    ) -> RawValue {
         let iter = Self {
             iterated_map: Some(MapIteratorLock::new(map)),
             next_index: 0,
             iteration_kind: kind,
         };
-        let map_iterator = JsObject::from_proto_and_data_with_shared_shape(
+        let map_iterator = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().objects().iterator_prototypes().map(),
             iter,
@@ -103,11 +103,15 @@ impl MapIterator {
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%mapiteratorprototype%.next
-    pub(crate) fn next(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn next(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let object = this.as_object();
         let mut map_iterator = object
             .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+            .and_then(RawObject::downcast_mut::<Self>)
             .ok_or_else(|| JsNativeError::typ().with_message("`this` is not a MapIterator"))?;
 
         let item_kind = map_iterator.iteration_kind;
@@ -142,7 +146,7 @@ impl MapIterator {
         }
 
         Ok(create_iter_result_object(
-            JsValue::undefined(),
+            RawValue::undefined(),
             true,
             context,
         ))

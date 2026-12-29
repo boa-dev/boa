@@ -10,7 +10,7 @@ use thin_vec::ThinVec;
 
 use self::{internal_methods::ORDINARY_INTERNAL_METHODS, shape::Shape};
 use crate::{
-    Context, JsString, JsSymbol, JsValue,
+    Context, JsString, JsSymbol, RawValue,
     builtins::{OrdinaryObject, function::ConstructorKind},
     context::intrinsics::StandardConstructor,
     js_string,
@@ -55,12 +55,12 @@ pub const PROTOTYPE: JsString = js_string!("prototype");
 /// A type alias for an object prototype.
 ///
 /// A `None` values means that the prototype is the `null` value.
-pub type JsPrototype = Option<JsObject>;
+pub type JsPrototype = Option<RawObject>;
 
 /// The internal storage of an object's property values.
 ///
 /// The [`shape::Shape`] contains the property names and attributes.
-pub(crate) type ObjectStorage = Vec<JsValue>;
+pub(crate) type ObjectStorage = Vec<RawValue>;
 
 /// This trait allows Rust types to be passed around as objects.
 ///
@@ -211,18 +211,18 @@ impl PrivateName {
 #[derive(Clone, Debug, Trace, Finalize)]
 pub enum PrivateElement {
     /// A private field.
-    Field(JsValue),
+    Field(RawValue),
 
     /// A private method.
-    Method(JsObject),
+    Method(RawObject),
 
     /// A private element accessor.
     Accessor {
         /// A getter function.
-        getter: Option<JsObject>,
+        getter: Option<RawObject>,
 
         /// A setter function.
-        setter: Option<JsObject>,
+        setter: Option<RawObject>,
     },
 }
 
@@ -491,20 +491,20 @@ impl<'realm> FunctionObjectBuilder<'realm> {
 #[derive(Debug)]
 pub struct ObjectInitializer<'ctx> {
     context: &'ctx mut Context,
-    object: JsObject,
+    object: RawObject,
 }
 
 impl<'ctx> ObjectInitializer<'ctx> {
     /// Create a new `ObjectBuilder`.
     #[inline]
     pub fn new(context: &'ctx mut Context) -> Self {
-        let object = JsObject::with_object_proto(context.intrinsics());
+        let object = RawObject::with_object_proto(context.intrinsics());
         Self { context, object }
     }
 
     /// Create a new `ObjectBuilder` with custom [`NativeObject`] data.
     pub fn with_native_data<T: NativeObject>(data: T, context: &'ctx mut Context) -> Self {
-        let object = JsObject::from_proto_and_data_with_shared_shape(
+        let object = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().object().prototype(),
             data,
@@ -516,11 +516,11 @@ impl<'ctx> ObjectInitializer<'ctx> {
     /// Create a new `ObjectBuilder` with custom [`NativeObject`] data and custom prototype.
     pub fn with_native_data_and_proto<T: NativeObject>(
         data: T,
-        proto: JsObject,
+        proto: RawObject,
         context: &'ctx mut Context,
     ) -> Self {
         let object =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, data)
+            RawObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, data)
                 .upcast();
         Self { context, object }
     }
@@ -553,7 +553,7 @@ impl<'ctx> ObjectInitializer<'ctx> {
     pub fn property<K, V>(&mut self, key: K, value: V, attribute: Attribute) -> &mut Self
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         self.object.borrow_mut().insert(
             key,
@@ -597,7 +597,7 @@ impl<'ctx> ObjectInitializer<'ctx> {
 
     /// Build the object.
     #[inline]
-    pub fn build(&mut self) -> JsObject {
+    pub fn build(&mut self) -> RawObject {
         self.object.clone()
     }
 
@@ -710,7 +710,7 @@ impl<'ctx> ConstructorBuilder<'ctx> {
     pub fn property<K, V>(&mut self, key: K, value: V, attribute: Attribute) -> &mut Self
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         self.prototype.insert(
             key,
@@ -728,7 +728,7 @@ impl<'ctx> ConstructorBuilder<'ctx> {
     pub fn static_property<K, V>(&mut self, key: K, value: V, attribute: Attribute) -> &mut Self
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<RawValue>,
     {
         self.constructor_object.insert(
             key,
@@ -909,7 +909,7 @@ impl<'ctx> ConstructorBuilder<'ctx> {
                 );
             }
 
-            JsObject::from_object_and_vtable(self.prototype, &ORDINARY_INTERNAL_METHODS)
+            RawObject::from_object_and_vtable(self.prototype, &ORDINARY_INTERNAL_METHODS)
         };
 
         let constructor = {
@@ -954,7 +954,7 @@ impl<'ctx> ConstructorBuilder<'ctx> {
                 );
             }
 
-            JsObject::from_object_and_vtable(constructor, internal_methods)
+            RawObject::from_object_and_vtable(constructor, internal_methods)
         };
 
         {

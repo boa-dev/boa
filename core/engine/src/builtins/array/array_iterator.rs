@@ -6,15 +6,15 @@
 //! [spec]: https://tc39.es/ecma262/#sec-array-iterator-objects
 
 use crate::{
-    Context, JsData, JsResult,
+    Context, JsData, RawResult,
     builtins::{
-        Array, BuiltInBuilder, IntrinsicObject, JsValue, iterable::create_iter_result_object,
+        Array, BuiltInBuilder, IntrinsicObject, RawValue, iterable::create_iter_result_object,
         typed_array::TypedArray,
     },
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     js_string,
-    object::JsObject,
+    object::RawObject,
     property::{Attribute, PropertyNameKind},
     realm::Realm,
     symbol::JsSymbol,
@@ -29,7 +29,7 @@ use boa_gc::{Finalize, Trace};
 /// [spec]: https://tc39.es/ecma262/#sec-array-iterator-objects
 #[derive(Debug, Clone, Finalize, Trace, JsData)]
 pub(crate) struct ArrayIterator {
-    array: JsObject,
+    array: RawObject,
     next_index: u64,
     #[unsafe_ignore_trace]
     kind: PropertyNameKind,
@@ -49,13 +49,13 @@ impl IntrinsicObject for ArrayIterator {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().iterator_prototypes().array()
     }
 }
 
 impl ArrayIterator {
-    fn new(array: JsObject, kind: PropertyNameKind) -> Self {
+    fn new(array: RawObject, kind: PropertyNameKind) -> Self {
         Self {
             array,
             kind,
@@ -73,11 +73,11 @@ impl ArrayIterator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createarrayiterator
     pub(crate) fn create_array_iterator(
-        array: JsObject,
+        array: RawObject,
         kind: PropertyNameKind,
         context: &Context,
-    ) -> JsValue {
-        let array_iterator = JsObject::from_proto_and_data_with_shared_shape(
+    ) -> RawValue {
+        let array_iterator = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().objects().iterator_prototypes().array(),
             Self::new(array, kind),
@@ -93,16 +93,20 @@ impl ArrayIterator {
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next
-    pub(crate) fn next(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn next(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let object = this.as_object();
         let mut array_iterator = object
             .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+            .and_then(RawObject::downcast_mut::<Self>)
             .ok_or_else(|| JsNativeError::typ().with_message("`this` is not an ArrayIterator"))?;
         let index = array_iterator.next_index;
         if array_iterator.done {
             return Ok(create_iter_result_object(
-                JsValue::undefined(),
+                RawValue::undefined(),
                 true,
                 context,
             ));
@@ -127,7 +131,7 @@ impl ArrayIterator {
         if index >= len {
             array_iterator.done = true;
             return Ok(create_iter_result_object(
-                JsValue::undefined(),
+                RawValue::undefined(),
                 true,
                 context,
             ));

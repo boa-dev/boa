@@ -4,10 +4,10 @@ use icu_locale::{LanguageIdentifier, extensions::unicode};
 use num_traits::FromPrimitive;
 
 use crate::{
-    Context, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsNativeError, JsString, RawResult, RawValue,
     builtins::{OrdinaryObject, intl::ServicePreferences, options::ParsableOptionType},
     context::icu::IntlProvider,
-    object::JsObject,
+    object::RawObject,
 };
 
 /// `IntlOptions` aggregates the `locale_matcher` selector and any other object
@@ -83,12 +83,12 @@ impl ServicePreferences for EmptyPreferences {
 ///
 /// [spec]: https://tc39.es/ecma402/#sec-getnumberoption
 pub(super) fn get_number_option<T>(
-    options: &JsObject,
+    options: &RawObject,
     property: JsString,
     minimum: T,
     maximum: T,
     context: &mut Context,
-) -> JsResult<Option<T>>
+) -> RawResult<Option<T>>
 where
     T: Into<f64> + FromPrimitive,
 {
@@ -107,11 +107,11 @@ where
 ///
 /// [spec]: https://tc39.es/ecma402/#sec-defaultnumberoption
 pub(super) fn default_number_option<T>(
-    value: &JsValue,
+    value: &RawValue,
     minimum: T,
     maximum: T,
     context: &mut Context,
-) -> JsResult<Option<T>>
+) -> RawResult<Option<T>>
 where
     T: Into<f64> + FromPrimitive,
 {
@@ -146,13 +146,13 @@ where
 /// [`get_option`]: crate::builtins::options::get_option
 /// [`get_options_object`]: crate::builtins::options::get_options_object
 pub(super) fn coerce_options_to_object(
-    options: &JsValue,
+    options: &RawValue,
     context: &mut Context,
-) -> JsResult<JsObject> {
+) -> RawResult<RawObject> {
     // If options is undefined, then
     if options.is_undefined() {
         // a. Return OrdinaryObjectCreate(null).
-        return Ok(JsObject::from_proto_and_data_with_shared_shape(
+        return Ok(RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             None,
             OrdinaryObject,

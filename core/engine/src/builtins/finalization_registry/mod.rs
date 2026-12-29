@@ -8,7 +8,7 @@ use std::{
 use boa_gc::{Ephemeron, Finalize, Gc, Trace, WeakGc};
 
 use crate::{
-    Context, JsArgs, JsData, JsObject, JsResult, JsSymbol, JsValue, JsVariant,
+    Context, JsArgs, JsData, JsSymbol, JsVariant, RawObject, RawResult, RawValue,
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     job::{Job, JobCallback, NativeAsyncJob},
     js_error, js_string,
@@ -50,7 +50,7 @@ impl Finalize for CleanupSignaler {
 #[derive(Trace, Finalize)]
 pub(crate) struct RegistryCell {
     target: Ephemeron<ErasedVTableObject, CleanupSignaler>,
-    held_value: JsValue,
+    held_value: RawValue,
     unregister_token: Option<WeakGc<ErasedVTableObject>>,
 }
 
@@ -70,7 +70,7 @@ pub(crate) struct FinalizationRegistry {
 }
 
 impl IntrinsicObject for FinalizationRegistry {
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 
@@ -105,10 +105,10 @@ impl BuiltInConstructor for FinalizationRegistry {
     ///
     /// [cons]: https://tc39.es/ecma262/#sec-finalization-registry-cleanup-callback
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(js_error!(
@@ -148,7 +148,7 @@ impl BuiltInConstructor for FinalizationRegistry {
 
         let (sender, receiver) = async_channel::bounded(1);
 
-        let registry = JsObject::new_unique(
+        let registry = RawObject::new_unique(
             prototype,
             FinalizationRegistry {
                 realm,
@@ -165,13 +165,13 @@ impl BuiltInConstructor for FinalizationRegistry {
                 weak_registry: WeakGc<VTableObject<FinalizationRegistry>>,
                 receiver: async_channel::Receiver<()>,
                 context: &RefCell<&mut Context>,
-            ) -> JsResult<JsValue> {
+            ) -> RawResult<RawValue> {
                 let Ok(()) = receiver.recv().await else {
-                    return Ok(JsValue::undefined());
+                    return Ok(RawValue::undefined());
                 };
 
-                let Some(registry) = weak_registry.upgrade().map(JsObject::from_inner) else {
-                    return Ok(JsValue::undefined());
+                let Some(registry) = weak_registry.upgrade().map(RawObject::from_inner) else {
+                    return Ok(RawValue::undefined());
                 };
 
                 let result = FinalizationRegistry::cleanup(&registry, &mut context.borrow_mut());
@@ -182,7 +182,7 @@ impl BuiltInConstructor for FinalizationRegistry {
                         async move |context| inner_cleanup(weak_registry, receiver, context).await,
                     )));
 
-                result.map(|()| JsValue::undefined())
+                result.map(|()| RawValue::undefined())
             }
 
             context.enqueue_job(Job::FinalizationRegistryCleanupJob(NativeAsyncJob::new(
@@ -199,13 +199,13 @@ impl FinalizationRegistry {
     /// [`FinalizationRegistry.prototype.register ( target, heldValue [ , unregisterToken ] )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/sec-finalization-registry.prototype.register
-    fn register(this: &JsValue, args: &[JsValue], _context: &mut Context) -> JsResult<JsValue> {
+    fn register(this: &RawValue, args: &[RawValue], _context: &mut Context) -> RawResult<RawValue> {
         // 1. Let finalizationRegistry be the this value.
         // 2. Perform ? RequireInternalSlot(finalizationRegistry, [[Cells]]).
         let this = this.as_object();
         let mut registry = this
             .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+            .and_then(RawObject::downcast_mut::<Self>)
             .ok_or_else(|| {
                 js_error!(
                     TypeError: "FinalizationRegistry.prototype.register: \
@@ -279,19 +279,23 @@ impl FinalizationRegistry {
         registry.cells.push(cell);
 
         // 8. Return undefined.
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     /// [`FinalizationRegistry.prototype.unregister ( unregisterToken )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-finalization-registry.prototype.unregister
-    fn unregister(this: &JsValue, args: &[JsValue], _context: &mut Context) -> JsResult<JsValue> {
+    fn unregister(
+        this: &RawValue,
+        args: &[RawValue],
+        _context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let finalizationRegistry be the this value.
         // 2. Perform ? RequireInternalSlot(finalizationRegistry, [[Cells]]).
         let this = this.as_object();
         let mut registry = this
             .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+            .and_then(RawObject::downcast_mut::<Self>)
             .ok_or_else(|| {
                 js_error!(
                     TypeError: "FinalizationRegistry.prototype.register: \
@@ -309,15 +313,16 @@ impl FinalizationRegistry {
         //
         // TODO: support Symbols
         let unregister_token = args.get_or_undefined(0).as_object();
-        let unregister_token = unregister_token
-            .as_ref()
-            .map(JsObject::inner)
-            .ok_or_else(|| {
-                js_error!(
-                    TypeError: "FinalizationRegistry.prototype.unregister: \
-                                `unregisterToken` must be an Object or a Symbol.",
-                )
-            })?;
+        let unregister_token =
+            unregister_token
+                .as_ref()
+                .map(RawObject::inner)
+                .ok_or_else(|| {
+                    js_error!(
+                        TypeError: "FinalizationRegistry.prototype.unregister: \
+                                    `unregisterToken` must be an Object or a Symbol.",
+                    )
+                })?;
 
         // 4. Let removed be false.
         let mut removed = false;
@@ -360,9 +365,9 @@ impl FinalizationRegistry {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-cleanup-finalization-registry
     pub(crate) fn cleanup(
-        obj: &JsObject<FinalizationRegistry>,
+        obj: &RawObject<FinalizationRegistry>,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. Assert: finalizationRegistry has [[Cells]] and [[CleanupCallback]] internal slots.
         // let obj = obj.borrow_mut();
         // let registry = obj.data_mut();
@@ -388,7 +393,7 @@ impl FinalizationRegistry {
                 // c. Perform ? HostCallJobCallback(callback, undefined, « cell.[[HeldValue]] »).
                 let result = context.host_hooks().call_job_callback(
                     &callback,
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     slice::from_ref(&cell.held_value),
                     context,
                 );

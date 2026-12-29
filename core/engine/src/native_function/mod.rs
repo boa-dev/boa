@@ -12,7 +12,7 @@ use crate::job::NativeAsyncJob;
 use crate::object::internal_methods::InternalMethodCallContext;
 use crate::value::JsVariant;
 use crate::{
-    Context, JsNativeError, JsObject, JsResult, JsValue,
+    Context, JsNativeError, RawObject, RawResult, RawValue,
     builtins::{OrdinaryObject, function::ConstructorKind},
     context::intrinsics::StandardConstructors,
     environments::EnvironmentStack,
@@ -40,16 +40,21 @@ pub(crate) use continuation::{CoroutineBranch, CoroutineState, NativeCoroutine};
 /// - The second argument represents the list of all arguments passed to the function.
 ///
 /// - The last argument is the engine [`Context`].
-pub type NativeFunctionPointer = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
+pub type NativeFunctionPointer = fn(&RawValue, &[RawValue], &mut Context) -> RawResult<RawValue>;
 
 trait TraceableClosure: Trace {
-    fn call(&self, this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue>;
+    fn call(
+        &self,
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue>;
 }
 
 #[derive(Trace, Finalize)]
 struct Closure<F, T>
 where
-    F: Fn(&JsValue, &[JsValue], &T, &mut Context) -> JsResult<JsValue>,
+    F: Fn(&RawValue, &[RawValue], &T, &mut Context) -> RawResult<RawValue>,
     T: Trace,
 {
     // SAFETY: `NativeFunction`'s safe API ensures only `Copy` closures are stored; its unsafe API,
@@ -62,10 +67,15 @@ where
 
 impl<F, T> TraceableClosure for Closure<F, T>
 where
-    F: Fn(&JsValue, &[JsValue], &T, &mut Context) -> JsResult<JsValue>,
+    F: Fn(&RawValue, &[RawValue], &T, &mut Context) -> RawResult<RawValue>,
     T: Trace,
 {
-    fn call(&self, this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn call(
+        &self,
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         (self.f)(this, args, &self.captures, context)
     }
 }
@@ -204,7 +214,7 @@ impl NativeFunction {
     /// ```
     pub fn from_async_fn<F>(f: F) -> Self
     where
-        F: AsyncFn(&JsValue, &[JsValue], &RefCell<&mut Context>) -> JsResult<JsValue> + 'static,
+        F: AsyncFn(&RawValue, &[RawValue], &RefCell<&mut Context>) -> RawResult<RawValue> + 'static,
         F: Copy,
     {
         Self::from_copy_closure(move |this, args, context| {
@@ -218,10 +228,12 @@ impl NativeFunction {
 
                     let context = &mut context.borrow_mut();
                     match result {
-                        Ok(v) => resolvers.resolve.call(&JsValue::undefined(), &[v], context),
+                        Ok(v) => resolvers
+                            .resolve
+                            .call(&RawValue::undefined(), &[v], context),
                         Err(e) => {
                             let e = e.into_opaque(context)?;
-                            resolvers.reject.call(&JsValue::undefined(), &[e], context)
+                            resolvers.reject.call(&RawValue::undefined(), &[e], context)
                         }
                     }
                 })
@@ -235,7 +247,7 @@ impl NativeFunction {
     /// Creates a `NativeFunction` from a `Copy` closure.
     pub fn from_copy_closure<F>(closure: F) -> Self
     where
-        F: Fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue> + Copy + 'static,
+        F: Fn(&RawValue, &[RawValue], &mut Context) -> RawResult<RawValue> + Copy + 'static,
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
         unsafe { Self::from_closure(closure) }
@@ -244,7 +256,7 @@ impl NativeFunction {
     /// Creates a `NativeFunction` from a `Copy` closure and a list of traceable captures.
     pub fn from_copy_closure_with_captures<F, T>(closure: F, captures: T) -> Self
     where
-        F: Fn(&JsValue, &[JsValue], &T, &mut Context) -> JsResult<JsValue> + Copy + 'static,
+        F: Fn(&RawValue, &[RawValue], &T, &mut Context) -> RawResult<RawValue> + Copy + 'static,
         T: Trace + 'static,
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
@@ -261,7 +273,7 @@ impl NativeFunction {
     /// on why that is the case.
     pub unsafe fn from_closure<F>(closure: F) -> Self
     where
-        F: Fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue> + 'static,
+        F: Fn(&RawValue, &[RawValue], &mut Context) -> RawResult<RawValue> + 'static,
     {
         // SAFETY: The caller must ensure the invariants of the closure hold.
         unsafe {
@@ -282,7 +294,7 @@ impl NativeFunction {
     /// on why that is the case.
     pub unsafe fn from_closure_with_captures<F, T>(closure: F, captures: T) -> Self
     where
-        F: Fn(&JsValue, &[JsValue], &T, &mut Context) -> JsResult<JsValue> + 'static,
+        F: Fn(&RawValue, &[RawValue], &T, &mut Context) -> RawResult<RawValue> + 'static,
         T: Trace + 'static,
     {
         // Hopefully, this unsafe operation will be replaced by the `CoerceUnsized` API in the
@@ -304,10 +316,10 @@ impl NativeFunction {
     #[inline]
     pub fn call(
         &self,
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         match self.inner {
             Inner::PointerFn(f) => f(this, args, context),
             Inner::Closure(ref c) => c.call(this, args, context),
@@ -330,10 +342,10 @@ impl NativeFunction {
 /// Panics if the object is currently mutably borrowed.
 // <https://tc39.es/ecma262/#sec-built-in-function-objects-call-thisargument-argumentslist>
 pub(crate) fn native_function_call(
-    obj: &JsObject,
+    obj: &RawObject,
     argument_count: usize,
     context: &mut InternalMethodCallContext<'_>,
-) -> JsResult<CallValue> {
+) -> RawResult<CallValue> {
     let args = context
         .vm
         .stack
@@ -382,7 +394,7 @@ pub(crate) fn native_function_call(
         .replace(this_function_object);
 
     let result = if constructor.is_some() {
-        function.call(&JsValue::undefined(), &args, &mut scope)
+        function.call(&RawValue::undefined(), &args, &mut scope)
     } else {
         function.call(&this, &args, &mut scope)
     }
@@ -403,10 +415,10 @@ pub(crate) fn native_function_call(
 /// Panics if the object is currently mutably borrowed.
 // <https://tc39.es/ecma262/#sec-built-in-function-objects-construct-argumentslist-newtarget>
 fn native_function_construct(
-    obj: &JsObject,
+    obj: &RawObject,
     argument_count: usize,
     context: &mut InternalMethodCallContext<'_>,
-) -> JsResult<CallValue> {
+) -> RawResult<CallValue> {
     // We technically don't need this since native functions don't push any new frames to the
     // vm, but we'll eventually have to combine the native stack with the vm stack.
     context.check_runtime_limits()?;
@@ -466,7 +478,7 @@ fn native_function_construct(
                         StandardConstructors::object,
                         &mut scope,
                     )?;
-                    Ok(JsObject::from_proto_and_data_with_shared_shape(
+                    Ok(RawObject::from_proto_and_data_with_shared_shape(
                         scope.root_shape(),
                         prototype,
                         OrdinaryObject,

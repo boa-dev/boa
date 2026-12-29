@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect, RawResult,
     builtins::function::OrdinaryFunction,
     js_str, js_string,
     object::{PrivateElement, internal_methods::InternalMethodPropertyContext},
@@ -24,7 +24,7 @@ impl PushClassPrivateMethod {
             IndexOperand,
         ),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let object = context.vm.get_register(object.into()).clone();
         let prototype = context.vm.get_register(prototype.into()).clone();
         let value = context.vm.get_register(value.into()).clone();
@@ -90,7 +90,7 @@ impl PushClassPrivateGetter {
     pub(crate) fn operation(
         (object, value, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let object = context.vm.get_register(object.into());
         let value = context.vm.get_register(value.into());
         let name = context
@@ -136,7 +136,7 @@ impl PushClassPrivateSetter {
     pub(crate) fn operation(
         (object, value, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let object = context.vm.get_register(object.into());
         let value = context.vm.get_register(value.into());
         let name = context

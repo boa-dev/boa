@@ -4,17 +4,17 @@ use std::ops::Deref;
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    Context, JsResult, JsValue,
+    Context, RawResult, RawValue,
     builtins::weak_set::{NativeWeakSet, WeakSet},
     error::JsNativeError,
-    object::JsObject,
+    object::RawObject,
     value::TryFromJs,
 };
 
 /// `JsWeakSet` provides a wrapper for Boa's implementation of the ECMAScript `WeakSet` object.
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct JsWeakSet {
-    inner: JsObject,
+    inner: RawObject,
 }
 
 impl JsWeakSet {
@@ -27,7 +27,7 @@ impl JsWeakSet {
     #[inline]
     pub fn new(context: &mut Context) -> Self {
         Self {
-            inner: JsObject::from_proto_and_data_with_shared_shape(
+            inner: RawObject::from_proto_and_data_with_shared_shape(
                 context.root_shape(),
                 context.intrinsics().constructors().weak_set().prototype(),
                 WeakSet(NativeWeakSet::new()),
@@ -44,7 +44,7 @@ impl JsWeakSet {
     ///
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakSet/add
     #[inline]
-    pub fn add(&self, value: &JsObject, context: &mut Context) -> JsResult<Self> {
+    pub fn add(&self, value: &RawObject, context: &mut Context) -> RawResult<Self> {
         WeakSet::add(&self.inner.clone().into(), &[value.clone().into()], context)?;
         Ok(self.clone())
     }
@@ -57,7 +57,7 @@ impl JsWeakSet {
     ///
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakSet/delete
     #[inline]
-    pub fn delete(&self, value: &JsObject, context: &mut Context) -> JsResult<bool> {
+    pub fn delete(&self, value: &RawObject, context: &mut Context) -> RawResult<bool> {
         WeakSet::delete(&self.inner.clone().into(), &[value.clone().into()], context)
             .map(|v| v.as_boolean().unwrap_or(false))
     }
@@ -69,7 +69,7 @@ impl JsWeakSet {
     ///
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakSet/has
     #[inline]
-    pub fn has(&self, value: &JsObject, context: &mut Context) -> JsResult<bool> {
+    pub fn has(&self, value: &RawObject, context: &mut Context) -> RawResult<bool> {
         WeakSet::has(&self.inner.clone().into(), &[value.clone().into()], context)
             .map(|v| v.as_boolean().unwrap_or(false))
     }
@@ -77,7 +77,7 @@ impl JsWeakSet {
     /// Creates a `JsWeakSet` from a `JsObject`, or returns the original object as `Err`
     /// if it is not a `WeakSet`.
     #[inline]
-    pub fn from_object(object: JsObject) -> Result<Self, JsObject> {
+    pub fn from_object(object: RawObject) -> Result<Self, RawObject> {
         if object.downcast_ref::<NativeWeakSet>().is_some() {
             Ok(Self { inner: object })
         } else {
@@ -86,14 +86,14 @@ impl JsWeakSet {
     }
 }
 
-impl From<JsWeakSet> for JsObject {
+impl From<JsWeakSet> for RawObject {
     #[inline]
     fn from(o: JsWeakSet) -> Self {
         o.inner.clone()
     }
 }
 
-impl From<JsWeakSet> for JsValue {
+impl From<JsWeakSet> for RawValue {
     #[inline]
     fn from(o: JsWeakSet) -> Self {
         o.inner.clone().into()
@@ -101,7 +101,7 @@ impl From<JsWeakSet> for JsValue {
 }
 
 impl Deref for JsWeakSet {
-    type Target = JsObject;
+    type Target = RawObject;
     #[inline]
     fn deref(&self) -> &Self::Target {
         &self.inner
@@ -109,7 +109,7 @@ impl Deref for JsWeakSet {
 }
 
 impl TryFromJs for JsWeakSet {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object()
             && let Ok(weak_set) = Self::from_object(o.clone())
         {

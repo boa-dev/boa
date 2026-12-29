@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsResult,
+    Context, RawResult,
     vm::opcode::{Address, Operation, RegisterOperand},
 };
 use thin_vec::ThinVec;
@@ -128,7 +128,7 @@ impl JumpIfNotLessThan {
     pub(crate) fn operation(
         (address, lhs, rhs): (Address, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let lhs = context.vm.get_register(lhs.into());
         let rhs = context.vm.get_register(rhs.into());
         if let Some(result) = lhs.lt_fast(rhs) {
@@ -164,7 +164,7 @@ impl JumpIfNotLessThanOrEqual {
     pub(crate) fn operation(
         (address, lhs, rhs): (Address, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let lhs = context.vm.get_register(lhs.into());
         let rhs = context.vm.get_register(rhs.into());
         if let Some(result) = lhs.le_fast(rhs) {
@@ -200,7 +200,7 @@ impl JumpIfNotGreaterThan {
     pub(crate) fn operation(
         (address, lhs, rhs): (Address, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let lhs = context.vm.get_register(lhs.into());
         let rhs = context.vm.get_register(rhs.into());
         if let Some(result) = lhs.gt_fast(rhs) {
@@ -236,7 +236,7 @@ impl JumpIfNotGreaterThanOrEqual {
     pub(crate) fn operation(
         (address, lhs, rhs): (Address, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let lhs = context.vm.get_register(lhs.into());
         let rhs = context.vm.get_register(rhs.into());
         if let Some(result) = lhs.ge_fast(rhs) {

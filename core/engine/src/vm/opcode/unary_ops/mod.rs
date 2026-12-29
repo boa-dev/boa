@@ -1,5 +1,7 @@
 use super::RegisterOperand;
-use crate::{Context, JsBigInt, JsResult, builtins::Number, value::Numeric, vm::opcode::Operation};
+use crate::{
+    Context, JsBigInt, RawResult, builtins::Number, value::Numeric, vm::opcode::Operation,
+};
 use std::ops::Neg as StdNeg;
 
 pub(crate) mod decrement;
@@ -42,7 +44,7 @@ pub(crate) struct Pos;
 
 impl Pos {
     #[inline(always)]
-    pub(super) fn operation(value: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation(value: RegisterOperand, context: &mut Context) -> RawResult<()> {
         let v = context
             .vm
             .get_register(value.into())
@@ -69,7 +71,7 @@ pub(crate) struct Neg;
 
 impl Neg {
     #[inline(always)]
-    pub(super) fn operation(value: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation(value: RegisterOperand, context: &mut Context) -> RawResult<()> {
         match context
             .vm
             .get_register(value.into())
@@ -100,7 +102,7 @@ pub(crate) struct BitNot;
 
 impl BitNot {
     #[inline(always)]
-    pub(super) fn operation(value: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(super) fn operation(value: RegisterOperand, context: &mut Context) -> RawResult<()> {
         match context
             .vm
             .get_register(value.into())
@@ -136,7 +138,7 @@ impl ToInt32 {
     pub(super) fn operation(
         (dst, src): (RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let result = context
             .vm
             .get_register(src.into())

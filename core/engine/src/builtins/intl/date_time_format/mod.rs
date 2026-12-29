@@ -10,7 +10,7 @@
 use std::fmt;
 
 use crate::{
-    Context, JsArgs, JsData, JsExpect, JsResult, JsString, JsValue, NativeFunction,
+    Context, JsArgs, JsData, JsExpect, JsString, NativeFunction, RawResult, RawValue,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject, OrdinaryObject,
         date::utils::{
@@ -31,7 +31,7 @@ use crate::{
     error::JsNativeError,
     js_error, js_string,
     object::{
-        FunctionObjectBuilder, JsArray, JsFunction, JsObject, ObjectInitializer,
+        FunctionObjectBuilder, JsArray, JsFunction, ObjectInitializer, RawObject,
         internal_methods::get_prototype_from_constructor,
     },
     property::{Attribute, PropertyDescriptor},
@@ -99,7 +99,7 @@ pub(crate) struct DateTimeFormat {
     // TODO: feature request for ICU4X to expose the inner DateTimeFormatter
     range_formatter: DateRangeFormatter<CompositeFieldSet>,
     bound_format: Option<JsFunction>,
-    resolved_options: Option<JsObject>,
+    resolved_options: Option<RawObject>,
 }
 
 impl Service for DateTimeFormat {
@@ -138,7 +138,7 @@ impl IntrinsicObject for DateTimeFormat {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -163,10 +163,10 @@ impl BuiltInConstructor for DateTimeFormat {
     /// [spec]: https://tc39.es/ecma402/#datetimeformat-objects
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // NOTE (nekevss): separate calls to `CreateDateTimeFormat` to avoid clone.
         // 1. If NewTarget is undefined, let newTarget be the active function object, else let newTarget be NewTarget.
         let new_target_inner = &if new_target.is_undefined() {
@@ -199,7 +199,7 @@ impl BuiltInConstructor for DateTimeFormat {
             FormatDefaults::Date,
             context,
         )?;
-        let date_time_format = JsObject::from_proto_and_data(prototype, dtf);
+        let date_time_format = RawObject::from_proto_and_data(prototype, dtf);
 
         // 3. If the implementation supports the normative optional constructor mode of 4.3 Note 1, then
         //     a. Let this be the this value.
@@ -220,7 +220,7 @@ impl BuiltInConstructor for DateTimeFormat {
 
         // 1. If newTarget is undefined and ? OrdinaryHasInstance(%Intl.DateTimeFormat%, this) is true, then
         if new_target.is_undefined()
-            && JsValue::ordinary_has_instance(&constructor.into(), &this, context)?
+            && RawValue::ordinary_has_instance(&constructor.into(), &this, context)?
         {
             let fallback_symbol = context
                 .intrinsics()
@@ -252,7 +252,7 @@ impl BuiltInConstructor for DateTimeFormat {
 }
 
 impl DateTimeFormat {
-    fn get_format(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn get_format(this: &RawValue, _: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let dtf be the this value.
         // 2. If the implementation supports the normative optional constructor mode of 4.3 Note 1, then
         //     a. Set dtf to ? UnwrapDateTimeFormat(dtf).
@@ -307,10 +307,10 @@ impl DateTimeFormat {
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-Intl.DateTimeFormat.prototype.formatToParts
     fn format_to_parts(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let dtf be the this value.
         // 2. Perform ? RequireInternalSlot(dtf, [[InitializedDateTimeFormat]]).
         let dtf = this.require_internal_slot::<Self>()?;
@@ -326,7 +326,7 @@ impl DateTimeFormat {
             date.to_number(context)?
         };
         // 5. Return ? FormatDateTimeToParts(dtf, x).
-        format_date_time_to_parts(dtf.borrow().data(), x, context).map(JsValue::from)
+        format_date_time_to_parts(dtf.borrow().data(), x, context).map(RawValue::from)
     }
 
     // [`Intl.DateTimeFormat.prototype.formatRange ( startDate, endDate )`][spec]
@@ -339,7 +339,11 @@ impl DateTimeFormat {
     //
     // [spec]: https://tc39.es/ecma402/#sec-intl.datetimeformat.prototype.formatRange
     // [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat/formatRange
-    fn format_range(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn format_range(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let start_date = args.get_or_undefined(0);
         let end_date = args.get_or_undefined(1);
 
@@ -376,10 +380,10 @@ impl DateTimeFormat {
     /// [spec]: https://tc39.es/ecma402/#sec-intl.datetimeformat.supportedlocalesof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat/supportedLocalesOf
     fn supported_locales_of(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let locales = args.get_or_undefined(0);
         let options = args.get_or_undefined(1);
 
@@ -388,14 +392,18 @@ impl DateTimeFormat {
         let requested_locales = canonicalize_locale_list(locales, context)?;
 
         // 3. Return ? FilterLocales(availableLocales, requestedLocales, options).
-        filter_locales::<Self>(requested_locales, options, context).map(JsValue::from)
+        filter_locales::<Self>(requested_locales, options, context).map(RawValue::from)
     }
 
     /// [`Intl.DateTimeFormat.prototype.resolvedOptions ( )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma402/#sec-intl.datetimeformat.prototype.resolvedoptions
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat/resolvedOptions
-    fn resolved_options(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn resolved_options(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         //This function provides access to the locale and options computed during initialization of the object.
 
         // 1. Let dtf be the this value.
@@ -563,7 +571,7 @@ impl ToLocalTime {
         }
     }
 
-    pub(crate) fn to_formattable_datetime(&self) -> JsResult<DateTime<Iso>> {
+    pub(crate) fn to_formattable_datetime(&self) -> RawResult<DateTime<Iso>> {
         Ok(DateTime {
             date: Date::try_new_iso(self.year, self.month, self.day)
                 .ok()
@@ -581,12 +589,12 @@ impl ToLocalTime {
 /// `JsObject` with the correct prototype; Date.prototype.toLocaleString (and friends) use it
 /// directly with [`format_date_time`] without allocating a JS object.
 pub(crate) fn create_date_time_format(
-    locales: &JsValue,
-    options: &JsValue,
+    locales: &RawValue,
+    options: &RawValue,
     date_time_format_type: FormatType,
     defaults: FormatDefaults,
     context: &mut Context,
-) -> JsResult<DateTimeFormat> {
+) -> RawResult<DateTimeFormat> {
     // NOTE: The below step's code was moved out into constructor to prevent unnecessary JsObject allocation when we create dtf internally
     // (e.g. toLocaleString methods of Date and Temporal objects)
     // 1. Let dateTimeFormat be ? OrdinaryCreateFromConstructor(newTarget, "%Intl.DateTimeFormat.prototype%",
@@ -910,7 +918,7 @@ pub(crate) fn format_date_time(
     dtf: &DateTimeFormat,
     timestamp: f64,
     context: &mut Context,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     // 1. Let parts be ? PartitionDateTimePattern(dateTimeFormat, x).
     let parts = partition_date_time_pattern(dtf, timestamp, context)?;
 
@@ -925,7 +933,7 @@ pub(crate) fn format_date_time_to_parts(
     dtf: &DateTimeFormat,
     timestamp: f64,
     context: &mut Context,
-) -> JsResult<JsArray> {
+) -> RawResult<JsArray> {
     #[derive(Debug, Clone)]
     struct PartsCollector(Vec<(&'static str, String)>);
 
@@ -1002,7 +1010,7 @@ fn partition_date_time_pattern<'a>(
     dtf: &'a DateTimeFormat,
     timestamp: f64,
     context: &mut Context,
-) -> JsResult<FormattedDateTime<'a>> {
+) -> RawResult<FormattedDateTime<'a>> {
     // 1. Set x to TimeClip(x).
     let x = time_clip(timestamp);
 
@@ -1036,7 +1044,7 @@ fn format_date_time_range(
     x: f64,
     y: f64,
     context: &mut Context,
-) -> JsResult<JsValue> {
+) -> RawResult<RawValue> {
     // 1. Let parts be ? PartitionDateTimeRangePattern(dateTimeFormat, x, y).
     let parts = partition_date_time_range_pattern(dtf, x, y, context)?;
 
@@ -1052,7 +1060,7 @@ fn partition_date_time_range_pattern<'a>(
     x: f64,
     y: f64,
     context: &mut Context,
-) -> JsResult<FormattedDateRange<'a>> {
+) -> RawResult<FormattedDateRange<'a>> {
     // `PartitionDateTimeRangePattern ( dateTimeFormat, x, y )`
     // <https://tc39.es/ecma402/#sec-partitiondatetimerangepattern>
     // 1. Set x to TimeClip(x).
@@ -1089,7 +1097,7 @@ fn to_local_time(
     dtf: &DateTimeFormat,
     epoch_ns: i128,
     context: &mut Context,
-) -> JsResult<ZonedDateTime<Iso, TimeZoneInfo<AtTime>>> {
+) -> RawResult<ZonedDateTime<Iso, TimeZoneInfo<AtTime>>> {
     let time_zone_offset_seconds = match &dtf.time_zone {
         // 1. If IsTimeZoneOffsetString(timeZoneIdentifier) is true, then
         //    a. Let offsetNs be ParseTimeZoneOffsetString(timeZoneIdentifier).
@@ -1137,7 +1145,7 @@ enum FormatStyle {
 /// [`DateTimeStyleFormat ( dateStyle, timeStyle, styles )`][spec]
 ///
 /// [spec]: https://tc39.es/ecma402/#sec-date-time-style-format
-fn date_time_style_format(style: FormatStyle) -> JsResult<CompositeFieldSet> {
+fn date_time_style_format(style: FormatStyle) -> RawResult<CompositeFieldSet> {
     let mut builder = FieldSetBuilder::default();
 
     match style {
@@ -1160,7 +1168,7 @@ fn date_time_style_format(style: FormatStyle) -> JsResult<CompositeFieldSet> {
         .map_err(|e| JsNativeError::range().with_message(e.to_string()).into())
 }
 
-fn best_fit_date_time_format(format_options: &FormatOptions) -> JsResult<CompositeFieldSet> {
+fn best_fit_date_time_format(format_options: &FormatOptions) -> RawResult<CompositeFieldSet> {
     let mut builder = FieldSetBuilder::default();
     builder.length = format_options.to_length();
     builder.date_fields = format_options.to_date_fields();
@@ -1195,9 +1203,9 @@ pub(crate) enum FormatDefaults {
 ///
 /// [spec]: https://tc39.es/ecma402/#sec-unwrapdatetimeformat
 fn unwrap_date_time_format(
-    dtf: &JsValue,
+    dtf: &RawValue,
     context: &mut Context,
-) -> JsResult<JsObject<DateTimeFormat>> {
+) -> RawResult<RawObject<DateTimeFormat>> {
     // 1. If Type(dtf) is not Object, throw a TypeError exception.
     let dtf_o = dtf.as_object().ok_or_else(|| {
         JsNativeError::typ()
@@ -1216,7 +1224,7 @@ fn unwrap_date_time_format(
         .constructors()
         .date_time_format()
         .constructor();
-    if JsValue::ordinary_has_instance(&constructor.into(), dtf, context)? {
+    if RawValue::ordinary_has_instance(&constructor.into(), dtf, context)? {
         let fallback_symbol = context
             .intrinsics()
             .objects()

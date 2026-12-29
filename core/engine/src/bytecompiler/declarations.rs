@@ -1,6 +1,6 @@
 use super::{BindingAccessOpcode, ToJsString};
 use crate::{
-    Context, JsNativeError, JsResult, SpannedSourceText,
+    Context, JsNativeError, RawResult, SpannedSourceText,
     bytecompiler::{ByteCompiler, FunctionCompiler, FunctionSpec, NodeKind},
     vm::{CallFrame, GlobalFunctionBinding, opcode::BindingOpcode},
 };
@@ -40,7 +40,7 @@ pub(crate) fn global_declaration_instantiation_context(
     _script: &Script,
     _env: &Scope,
     _context: &mut Context,
-) -> JsResult<()> {
+) -> RawResult<()> {
     Ok(())
 }
 
@@ -59,7 +59,7 @@ pub(crate) fn global_declaration_instantiation_context(
     script: &Script,
     env: &Scope,
     context: &mut Context,
-) -> JsResult<()> {
+) -> RawResult<()> {
     // SKIP: 1. Let lexNames be the LexicallyDeclaredNames of script.
     // SKIP: 2. Let varNames be the VarDeclaredNames of script.
     // SKIP: 3. For each element name of lexNames, do
@@ -198,7 +198,7 @@ pub(crate) fn prepare_eval_declaration_instantiation(
     #[allow(unused)] var_env: &Scope,
     #[allow(unused)] lex_env: &Scope,
     context: &mut Context,
-) -> JsResult<()> {
+) -> RawResult<()> {
     // SKIP: 3. If strict is false, then
 
     // 4. Let privateIdentifiers be a new empty List.

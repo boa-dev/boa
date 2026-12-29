@@ -3,7 +3,7 @@ use std::cell::Cell;
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    JsValue,
+    RawValue,
     builtins::iterable::IteratorRecord,
     native_function::{CoroutineBranch, CoroutineState, NativeCoroutine},
     object::JsFunction,
@@ -58,7 +58,7 @@ impl Map {
                         // iii. Let mapped be Completion(Call(mapper, undefined, « value, 𝔽(counter) »)).
                         // iv. IfAbruptCloseIterator(mapped, iterated).
                         let value = if_abrupt_close_iterator!(
-                            mapper.call(&JsValue::undefined(), &[value, counter.into()], context,),
+                            mapper.call(&RawValue::undefined(), &[value, counter.into()], context,),
                             iterated,
                             context
                         );

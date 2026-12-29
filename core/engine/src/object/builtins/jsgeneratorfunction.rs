@@ -1,8 +1,8 @@
 //! A Rust API wrapper for Boa's `GeneratorFunction` Builtin ECMAScript Object
 use crate::{
-    Context, JsNativeError, JsResult, JsValue,
+    Context, JsNativeError, RawResult, RawValue,
     builtins::function::OrdinaryFunction,
-    object::{JsObject, builtins::JsGenerator},
+    object::{RawObject, builtins::JsGenerator},
     value::TryFromJs,
 };
 use boa_gc::{Finalize, Trace};
@@ -11,7 +11,7 @@ use std::ops::Deref;
 /// `JsGeneratorFunction` provides a wrapper for Boa's implementation of the ECMAScript `GeneratorFunction` builtin object.
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct JsGeneratorFunction {
-    inner: JsObject,
+    inner: RawObject,
 }
 
 impl JsGeneratorFunction {
@@ -22,7 +22,7 @@ impl JsGeneratorFunction {
     ///
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/GeneratorFunction
     #[inline]
-    pub fn from_object(object: JsObject) -> JsResult<Self> {
+    pub fn from_object(object: RawObject) -> RawResult<Self> {
         if object
             .downcast_ref::<OrdinaryFunction>()
             .is_some_and(|f| f.code.is_generator() && !f.code.is_async())
@@ -43,10 +43,10 @@ impl JsGeneratorFunction {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/GeneratorFunction
     pub fn call(
         &self,
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsGenerator> {
+    ) -> RawResult<JsGenerator> {
         let value = self.inner.call(this, args, context)?;
         let obj = value
             .as_object()
@@ -58,14 +58,14 @@ impl JsGeneratorFunction {
     }
 }
 
-impl From<JsGeneratorFunction> for JsObject {
+impl From<JsGeneratorFunction> for RawObject {
     #[inline]
     fn from(o: JsGeneratorFunction) -> Self {
         o.inner.clone()
     }
 }
 
-impl From<JsGeneratorFunction> for JsValue {
+impl From<JsGeneratorFunction> for RawValue {
     #[inline]
     fn from(o: JsGeneratorFunction) -> Self {
         o.inner.clone().into()
@@ -73,7 +73,7 @@ impl From<JsGeneratorFunction> for JsValue {
 }
 
 impl Deref for JsGeneratorFunction {
-    type Target = JsObject;
+    type Target = RawObject;
     #[inline]
     fn deref(&self) -> &Self::Target {
         &self.inner
@@ -81,7 +81,7 @@ impl Deref for JsGeneratorFunction {
 }
 
 impl TryFromJs for JsGeneratorFunction {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             Self::from_object(o.clone())
         } else {

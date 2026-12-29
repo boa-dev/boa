@@ -1,5 +1,5 @@
 use super::{IndexOperand, RegisterOperand};
-use crate::{Context, JsResult, JsValue, vm::opcode::Operation};
+use crate::{Context, RawResult, RawValue, vm::opcode::Operation};
 
 pub(crate) mod class;
 pub(crate) mod own_property;
@@ -26,7 +26,7 @@ impl DefVar {
             frame.environments.put_value_if_uninitialized(
                 binding_locator.scope(),
                 binding_locator.binding_index(),
-                JsValue::undefined(),
+                RawValue::undefined(),
                 global,
             );
         }
@@ -57,7 +57,7 @@ impl DefEvalVar {
             frame.environments.put_value_if_uninitialized(
                 binding_locator.scope(),
                 binding_locator.binding_index(),
-                JsValue::undefined(),
+                RawValue::undefined(),
                 global,
             );
         }
@@ -82,7 +82,7 @@ impl DefInitVar {
     pub(super) fn operation(
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let value = context.vm.get_register(value.into()).clone();
         let frame = context.vm.frame();
         let strict = frame.code_block.strict();

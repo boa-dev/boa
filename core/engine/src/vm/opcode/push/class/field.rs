@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect, RawResult,
     builtins::function::OrdinaryFunction,
     object::JsFunction,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
@@ -22,7 +22,7 @@ impl PushClassField {
             IndexOperand,
         ),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let class = context.vm.get_register(class.into()).clone();
         let name = context.vm.get_register(name.into()).clone();
         let function = context.vm.get_register(function.into()).clone();
@@ -75,7 +75,7 @@ impl PushClassFieldPrivate {
     pub(crate) fn operation(
         (class, function, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let class = context.vm.get_register(class.into());
         let function = context.vm.get_register(function.into());
         let name = context

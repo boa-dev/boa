@@ -10,17 +10,17 @@
 use std::sync::atomic::Ordering;
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString,
+    Context, JsArgs, JsData, JsString, RawResult,
     builtins::BuiltInObject,
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::RawValue,
 };
 use boa_gc::{Finalize, Trace};
 use bytemuck::{bytes_of, bytes_of_mut};
@@ -162,7 +162,7 @@ impl IntrinsicObject for DataView {
         builder.build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -191,10 +191,10 @@ impl BuiltInConstructor for DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview-buffer-byteoffset-bytelength
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/DataView
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(JsNativeError::typ()
@@ -294,7 +294,7 @@ impl BuiltInConstructor for DataView {
                 .into());
         }
 
-        let obj = JsObject::from_proto_and_data_with_shared_shape(
+        let obj = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             Self {
@@ -325,10 +325,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-get-dataview.prototype.buffer
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/buffer
     pub(crate) fn get_buffer(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[DataView]]).
         let view = this.require_internal_slot::<Self>()?;
@@ -351,10 +351,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-get-dataview.prototype.bytelength
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/byteLength
     pub(crate) fn get_byte_length(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[DataView]]).
         // 3. Assert: O has a [[ViewedArrayBuffer]] internal slot.
@@ -393,10 +393,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-get-dataview.prototype.byteoffset
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/byteOffset
     pub(crate) fn get_byte_offset(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. Perform ? RequireInternalSlot(O, [[DataView]]).
         let view = this.require_internal_slot::<Self>()?;
@@ -434,11 +434,11 @@ impl DataView {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-getviewvalue
     fn get_view_value<T: typed_array::Element>(
-        view: &JsValue,
-        request_index: &JsValue,
-        is_little_endian: &JsValue,
+        view: &RawValue,
+        request_index: &RawValue,
+        is_little_endian: &RawValue,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Perform ? RequireInternalSlot(view, [[DataView]]).
         // 2. Assert: view has a [[ViewedArrayBuffer]] internal slot.
         let view = view.require_internal_slot::<Self>()?;
@@ -521,10 +521,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.getbigint64
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/getBigInt64
     pub(crate) fn get_big_int64(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let is_little_endian = args.get_or_undefined(1);
         // 1. Let v be the this value.
@@ -544,10 +544,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.getbiguint64
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/getBigUint64
     pub(crate) fn get_big_uint64(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let is_little_endian = args.get_or_undefined(1);
         // 1. Let v be the this value.
@@ -568,10 +568,10 @@ impl DataView {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/getFloat16
     #[cfg(feature = "float16")]
     pub(crate) fn get_float16(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let is_little_endian = args.get_or_undefined(1);
         // 1. Let v be the this value.
@@ -591,10 +591,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.getfloat32
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/getFloat32
     pub(crate) fn get_float32(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let is_little_endian = args.get_or_undefined(1);
         // 1. Let v be the this value.
@@ -614,10 +614,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.getfloat64
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/getFloat64
     pub(crate) fn get_float64(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let is_little_endian = args.get_or_undefined(1);
         // 1. Let v be the this value.
@@ -637,10 +637,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.getint8
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/getInt8
     pub(crate) fn get_int8(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let is_little_endian = args.get_or_undefined(1);
         // 1. Let v be the this value.
@@ -660,10 +660,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.getint16
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/getInt16
     pub(crate) fn get_int16(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let is_little_endian = args.get_or_undefined(1);
         // 1. Let v be the this value.
@@ -683,10 +683,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.getint32
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/getInt32
     pub(crate) fn get_int32(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let is_little_endian = args.get_or_undefined(1);
         // 1. Let v be the this value.
@@ -706,10 +706,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.getuint8
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/getUint8
     pub(crate) fn get_uint8(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let is_little_endian = args.get_or_undefined(1);
         // 1. Let v be the this value.
@@ -729,10 +729,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.getuint16
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/getUint16
     pub(crate) fn get_uint16(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let is_little_endian = args.get_or_undefined(1);
         // 1. Let v be the this value.
@@ -752,10 +752,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.getuint32
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/getUint32
     pub(crate) fn get_uint32(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let is_little_endian = args.get_or_undefined(1);
         // 1. Let v be the this value.
@@ -774,12 +774,12 @@ impl DataView {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-setviewvalue
     fn set_view_value<T: typed_array::Element>(
-        view: &JsValue,
-        request_index: &JsValue,
-        is_little_endian: &JsValue,
-        value: &JsValue,
+        view: &RawValue,
+        request_index: &RawValue,
+        is_little_endian: &RawValue,
+        value: &RawValue,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Perform ? RequireInternalSlot(view, [[DataView]]).
         // 2. Assert: view has a [[ViewedArrayBuffer]] internal slot.
         let view = view.require_internal_slot::<Self>()?;
@@ -854,7 +854,7 @@ impl DataView {
         }
 
         // 16. Return undefined.
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     /// `DataView.prototype.setBigInt64 ( byteOffset, value [ , littleEndian ] )`
@@ -869,10 +869,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.setbigint64
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/setBigInt64
     pub(crate) fn set_big_int64(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let value = args.get_or_undefined(1);
         let is_little_endian = args.get_or_undefined(2);
@@ -893,10 +893,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.setbiguint64
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/setBigUint64
     pub(crate) fn set_big_uint64(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let value = args.get_or_undefined(1);
         let is_little_endian = args.get_or_undefined(2);
@@ -918,10 +918,10 @@ impl DataView {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/setFloat16
     #[cfg(feature = "float16")]
     pub(crate) fn set_float16(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let value = args.get_or_undefined(1);
         let is_little_endian = args.get_or_undefined(2);
@@ -948,10 +948,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.setfloat32
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/setFloat32
     pub(crate) fn set_float32(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let value = args.get_or_undefined(1);
         let is_little_endian = args.get_or_undefined(2);
@@ -972,10 +972,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.setfloat64
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/setFloat64
     pub(crate) fn set_float64(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let value = args.get_or_undefined(1);
         let is_little_endian = args.get_or_undefined(2);
@@ -996,10 +996,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.setint8
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/setInt8
     pub(crate) fn set_int8(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let value = args.get_or_undefined(1);
         let is_little_endian = args.get_or_undefined(2);
@@ -1020,10 +1020,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.setint16
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/setInt16
     pub(crate) fn set_int16(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let value = args.get_or_undefined(1);
         let is_little_endian = args.get_or_undefined(2);
@@ -1044,10 +1044,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.setint32
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/setInt32
     pub(crate) fn set_int32(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let value = args.get_or_undefined(1);
         let is_little_endian = args.get_or_undefined(2);
@@ -1068,10 +1068,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.setuint8
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/setUint8
     pub(crate) fn set_uint8(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let value = args.get_or_undefined(1);
         let is_little_endian = args.get_or_undefined(2);
@@ -1092,10 +1092,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.setuint16
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/setUint16
     pub(crate) fn set_uint16(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let value = args.get_or_undefined(1);
         let is_little_endian = args.get_or_undefined(2);
@@ -1116,10 +1116,10 @@ impl DataView {
     /// [spec]: https://tc39.es/ecma262/#sec-dataview.prototype.setuint32
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/DataView/setUint32
     pub(crate) fn set_uint32(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let byte_offset = args.get_or_undefined(0);
         let value = args.get_or_undefined(1);
         let is_little_endian = args.get_or_undefined(2);

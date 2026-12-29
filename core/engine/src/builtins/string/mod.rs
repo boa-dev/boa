@@ -10,12 +10,12 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsString, JsValue,
+    Context, JsArgs, JsExpect, JsString, RawResult, RawValue,
     builtins::{Array, BuiltInObject, Number, RegExp},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     property::{Attribute, PropertyDescriptor},
     realm::Realm,
     string::{CodePoint, StaticJsStrings},
@@ -169,7 +169,7 @@ impl IntrinsicObject for String {
         builder.build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -190,10 +190,10 @@ impl BuiltInConstructor for String {
     ///
     /// <https://tc39.es/ecma262/#sec-string-constructor-string-value>
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // This value is used by console.log and other routines to match Object type
         // to its Javascript Identifier (global constructor method name)
         let string = match args.first() {
@@ -240,7 +240,7 @@ impl String {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-stringcreate
-    fn string_create(value: JsString, prototype: JsObject, context: &mut Context) -> JsObject {
+    fn string_create(value: JsString, prototype: RawObject, context: &mut Context) -> RawObject {
         // 7. Let length be the number of code unit elements in value.
         let len = value.len();
 
@@ -250,9 +250,12 @@ impl String {
         // 4. Set S.[[GetOwnProperty]] as specified in 10.4.3.1.
         // 5. Set S.[[DefineOwnProperty]] as specified in 10.4.3.2.
         // 6. Set S.[[OwnPropertyKeys]] as specified in 10.4.3.3.
-        let s =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, value)
-                .upcast();
+        let s = RawObject::from_proto_and_data_with_shared_shape(
+            context.root_shape(),
+            prototype,
+            value,
+        )
+        .upcast();
 
         // 8. Perform ! DefinePropertyOrThrow(S, "length", PropertyDescriptor { [[Value]]: 𝔽(length),
         // [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]: false }).
@@ -277,7 +280,7 @@ impl String {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#thisstringvalue
-    fn this_string_value(this: &JsValue) -> JsResult<JsString> {
+    fn this_string_value(this: &RawValue) -> RawResult<JsString> {
         // 1. If Type(value) is String, return value.
         this.as_string()
             // 2. If Type(value) is Object and value has a [[StringData]] internal slot, then
@@ -307,10 +310,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.fromcodepoint
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/fromCodePoint
     pub(crate) fn from_code_point(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let result be the empty String.
         let mut result = Vec::with_capacity(args.len());
 
@@ -363,7 +366,11 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-string.raw
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/raw
-    pub(crate) fn raw(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn raw(
+        _: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let substitutions = args.get(1..).unwrap_or_default();
 
         // 1. Let numberOfSubstitutions be the number of elements in substitutions.
@@ -435,10 +442,10 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/multipage/text-processing.html#sec-string.fromcharcode
     pub(crate) fn from_char_code(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let result be the empty String.
         let mut result = Vec::with_capacity(args.len());
 
@@ -462,7 +469,11 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.tostring
     #[allow(clippy::wrong_self_convention)]
-    pub(crate) fn to_string(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn to_string(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Return ? thisStringValue(this value).
         Ok(Self::this_string_value(this)?.into())
     }
@@ -484,10 +495,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.charat
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/charAt
     pub(crate) fn char_at(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -520,7 +531,11 @@ impl String {
     ///
     /// [spec]: https://tc39.es/proposal-relative-indexing-method/#sec-string.prototype.at
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/at
-    pub(crate) fn at(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn at(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -540,7 +555,7 @@ impl String {
             // a. Let k be len + relativeIndex.
             IntegerOrInfinity::Integer(i) if i < 0 && (-i) <= len => (len + i) as usize,
             // 7. If k < 0 or k ≥ len, return undefined.
-            _ => return Ok(JsValue::undefined()),
+            _ => return Ok(RawValue::undefined()),
         };
 
         // 8. Return the substring of S from k to k + 1.
@@ -562,10 +577,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.codepointat
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/codePointAt
     pub(crate) fn code_point_at(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -586,7 +601,7 @@ impl String {
                     .into())
             }
             // 5. If position < 0 or position ≥ size, return undefined.
-            _ => Ok(JsValue::undefined()),
+            _ => Ok(RawValue::undefined()),
         }
     }
 
@@ -605,10 +620,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.charcodeat
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/charCodeAt
     pub(crate) fn char_code_at(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -626,7 +641,7 @@ impl String {
                 Ok(unsafe { string.code_unit_at(i as usize).unwrap_unchecked() }.into())
             }
             // 5. If position < 0 or position ≥ size, return NaN.
-            _ => Ok(JsValue::nan()),
+            _ => Ok(RawValue::nan()),
         }
     }
 
@@ -645,10 +660,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.concat
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/concat
     pub(crate) fn concat(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -664,7 +679,7 @@ impl String {
         }
 
         // 5. Return R.
-        Ok(JsValue::new(string))
+        Ok(RawValue::new(string))
     }
 
     /// `String.prototype.repeat( count )`
@@ -679,10 +694,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.repeat
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/repeat
     pub(crate) fn repeat(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -755,10 +770,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.slice
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/slice
     pub(crate) fn slice(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -821,10 +836,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.startswith
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/startsWith
     pub(crate) fn starts_with(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -862,7 +877,7 @@ impl String {
 
         // 10. If searchLength = 0, return true.
         if search_length == 0 {
-            return Ok(JsValue::new(true));
+            return Ok(RawValue::new(true));
         }
 
         // 11. Let end be start + searchLength.
@@ -870,13 +885,15 @@ impl String {
 
         // 12. If end > len, return false.
         if end > len as usize {
-            Ok(JsValue::new(false))
+            Ok(RawValue::new(false))
         } else {
             // 13. Let substring be the substring of S from start to end.
             // 14. Return ! SameValueNonNumeric(substring, searchStr).
             // `SameValueNonNumeric` forwards to `==`, so directly check
             // equality to avoid converting to `JsValue`
-            Ok(JsValue::new(search_string == string.get_expect(start..end)))
+            Ok(RawValue::new(
+                search_string == string.get_expect(start..end),
+            ))
         }
     }
 
@@ -891,10 +908,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.endswith
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/endsWith
     pub(crate) fn ends_with(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -939,7 +956,7 @@ impl String {
             // 14. Return ! SameValueNonNumeric(substring, searchStr).
             // `SameValueNonNumeric` forwards to `==`, so directly check
             // equality to avoid converting to `JsValue`
-            Ok(JsValue::new(search_str == string.get_expect(start..end)))
+            Ok(RawValue::new(search_str == string.get_expect(start..end)))
         } else {
             // 12. If start < 0, return false.
             Ok(false.into())
@@ -957,10 +974,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.includes
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/includes
     pub(crate) fn includes(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -1009,13 +1026,13 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.replace
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/replace
     pub(crate) fn replace(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // Helper enum.
         enum CallableOrString {
-            FunctionalReplace(JsObject),
+            FunctionalReplace(RawObject),
             ReplaceValue(JsString),
         }
 
@@ -1072,7 +1089,7 @@ impl String {
                 // a. Let replacement be ? ToString(? Call(replaceValue, undefined, « searchString, 𝔽(position), string »)).
                 replace_fn
                     .call(
-                        &JsValue::undefined(),
+                        &RawValue::undefined(),
                         &[search_string.into(), position.into(), string.clone().into()],
                         context,
                     )?
@@ -1090,7 +1107,7 @@ impl String {
                     &string,
                     position,
                     &captures,
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     &replace_value,
                     context,
                 )?
@@ -1123,10 +1140,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.replaceall
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/replace
     pub(crate) fn replace_all(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let o = this.require_object_coercible()?;
 
@@ -1218,7 +1235,7 @@ impl String {
                     // i. Let replacement be ? ToString(? Call(replaceValue, undefined, « searchString, 𝔽(p), string »)).
                     replace_fn
                         .call(
-                            &JsValue::undefined(),
+                            &RawValue::undefined(),
                             &[
                                 search_string.clone().into(),
                                 p.into(),
@@ -1236,7 +1253,7 @@ impl String {
                     &string,
                     p,
                     &[],
-                    &JsValue::undefined(),
+                    &RawValue::undefined(),
                     replace_str,
                     context,
                 )
@@ -1275,10 +1292,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.indexof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/indexOf
     pub(crate) fn index_of(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -1314,10 +1331,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.iswellformed
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/isWellFormed
     pub(crate) fn is_well_formed(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let o = this.require_object_coercible()?;
 
@@ -1347,10 +1364,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.lastindexof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/lastIndexOf
     pub(crate) fn last_index_of(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -1368,7 +1385,7 @@ impl String {
         let pos = if num_pos.is_nan() {
             IntegerOrInfinity::PositiveInfinity
         } else {
-            JsValue::new(num_pos)
+            RawValue::new(num_pos)
                 .to_integer_or_infinity(context)
                 .js_expect("Already called `to_number so this must not fail.")?
         };
@@ -1380,7 +1397,7 @@ impl String {
 
         // 9. If searchStr is the empty String, return 𝔽(start).
         if search_str.is_empty() {
-            return Ok(JsValue::new(start));
+            return Ok(RawValue::new(start));
         }
 
         // 10. Let searchLen be the length of searchStr.
@@ -1400,7 +1417,7 @@ impl String {
         }
 
         // 12. Return -1𝔽.
-        Ok(JsValue::new(-1))
+        Ok(RawValue::new(-1))
     }
 
     /// [`String.prototype.localeCompare ( that [ , locales [ , options ] ] )`][spec]
@@ -1414,10 +1431,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma402/#sup-String.prototype.localeCompare
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/localeCompare
     pub(crate) fn locale_compare(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let o = this.require_object_coercible()?;
 
@@ -1482,10 +1499,10 @@ impl String {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/match
     /// [regex]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_Expressions
     pub(crate) fn r#match(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let o = this.require_object_coercible()?;
 
@@ -1505,10 +1522,10 @@ impl String {
         let s = o.to_string(context)?;
 
         // 4. Let rx be ? RegExpCreate(regexp, undefined).
-        let rx = RegExp::create(regexp, &JsValue::undefined(), context)?;
+        let rx = RegExp::create(regexp, &RawValue::undefined(), context)?;
 
         // 5. Return ? Invoke(rx, @@match, « S »).
-        rx.invoke(JsSymbol::r#match(), &[JsValue::new(s)], context)
+        rx.invoke(JsSymbol::r#match(), &[RawValue::new(s)], context)
     }
 
     /// Abstract operation `StringPad ( O, maxLength, fillString, placement )`.
@@ -1520,12 +1537,12 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-stringpad
     pub(crate) fn string_pad(
-        object: &JsValue,
-        max_length: &JsValue,
-        fill_string: &JsValue,
+        object: &RawValue,
+        max_length: &RawValue,
+        fill_string: &RawValue,
         placement: Placement,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let S be ? ToString(O).
         let string = object.to_string(context)?;
 
@@ -1611,10 +1628,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.padend
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/padEnd
     pub(crate) fn pad_end(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -1638,10 +1655,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.padstart
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/padStart
     pub(crate) fn pad_start(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -1664,7 +1681,11 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.trim
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/trim
-    pub(crate) fn trim(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn trim(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         // 2. Return ? TrimString(S, start+end).
         let object = this.require_object_coercible()?;
@@ -1685,10 +1706,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.trimstart
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/trimStart
     pub(crate) fn trim_start(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         // 2. Return ? TrimString(S, start).
         let object = this.require_object_coercible()?;
@@ -1709,10 +1730,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.trimend
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/trimEnd
     pub(crate) fn trim_end(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         // 2. Return ? TrimString(S, end).
         let object = this.require_object_coercible()?;
@@ -1733,10 +1754,10 @@ impl String {
     /// [lower]: https://tc39.es/ecma262/#sec-string.prototype.toLowercase
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/toUpperCase
     pub(crate) fn to_case<const UPPER: bool>(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -1769,10 +1790,10 @@ impl String {
     /// [lower]: https://tc39.es/ecma402/#sup-string.prototype.tolocalelowercase
     /// [upper]: https://tc39.es/ecma402/#sup-string.prototype.tolocaleuppercase
     pub(crate) fn to_locale_case<const UPPER: bool>(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         #[cfg(feature = "intl")]
         {
             use super::intl::locale::{canonicalize_locale_list, default_locale};
@@ -1851,10 +1872,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.towellformed
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/toWellFormed
     pub(crate) fn to_well_formed(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let o = this.require_object_coercible()?;
 
@@ -1894,10 +1915,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.substring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/substring
     pub(crate) fn substring(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -1946,10 +1967,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.split
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/split
     pub(crate) fn split(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let this = this.require_object_coercible()?;
 
@@ -2031,7 +2052,7 @@ impl String {
             // c. If the number of elements of substrings is lim, return ! CreateArrayFromList(substrings).
             if substrings.len() == lim {
                 return Ok(Array::create_array_from_list(
-                    substrings.into_iter().map(JsValue::from),
+                    substrings.into_iter().map(RawValue::from),
                     context,
                 )
                 .into());
@@ -2049,7 +2070,7 @@ impl String {
 
         // 17. Return ! CreateArrayFromList(substrings).
         Ok(
-            Array::create_array_from_list(substrings.into_iter().map(JsValue::from), context)
+            Array::create_array_from_list(substrings.into_iter().map(RawValue::from), context)
                 .into(),
         )
     }
@@ -2065,12 +2086,12 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.value_of
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/valueOf
     pub(crate) fn value_of(
-        this: &JsValue,
-        _args: &[JsValue],
+        this: &RawValue,
+        _args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Return ? thisStringValue(this value).
-        Self::this_string_value(this).map(JsValue::from)
+        Self::this_string_value(this).map(RawValue::from)
     }
 
     /// `String.prototype.matchAll( regexp )`
@@ -2086,10 +2107,10 @@ impl String {
     /// [regex]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_Expressions
     /// [cg]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_Expressions/Groups_and_Ranges
     pub(crate) fn match_all(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let o = this.require_object_coercible()?;
 
@@ -2126,10 +2147,10 @@ impl String {
         let s = o.to_string(context)?;
 
         // 4. Let rx be ? RegExpCreate(regexp, "g").
-        let rx = RegExp::create(regexp, &JsValue::new(js_string!("g")), context)?;
+        let rx = RegExp::create(regexp, &RawValue::new(js_string!("g")), context)?;
 
         // 5. Return ? Invoke(rx, @@matchAll, « S »).
-        rx.invoke(JsSymbol::match_all(), &[JsValue::new(s)], context)
+        rx.invoke(JsSymbol::match_all(), &[RawValue::new(s)], context)
     }
 
     /// `String.prototype.normalize( [ form ] )`
@@ -2143,10 +2164,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.normalize
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/normalize
     pub(crate) fn normalize(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         /// Represents the type of normalization applied to a [`JsString`]
         #[derive(Clone, Copy)]
         pub(crate) enum Normalization {
@@ -2228,10 +2249,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.search
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/search
     pub(crate) fn search(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let o = this.require_object_coercible()?;
 
@@ -2251,17 +2272,17 @@ impl String {
         let string = o.to_string(context)?;
 
         // 4. Let rx be ? RegExpCreate(regexp, undefined).
-        let rx = RegExp::create(regexp, &JsValue::undefined(), context)?;
+        let rx = RegExp::create(regexp, &RawValue::undefined(), context)?;
 
         // 5. Return ? Invoke(rx, @@search, « string »).
-        rx.invoke(JsSymbol::search(), &[JsValue::new(string)], context)
+        rx.invoke(JsSymbol::search(), &[RawValue::new(string)], context)
     }
 
     pub(crate) fn iterator(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let o = this.require_object_coercible()?;
         // 2. Let s be ? ToString(O).
@@ -2285,10 +2306,10 @@ impl String {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/substr
     /// <https://tc39.es/ecma262/#sec-string.prototype.substr>
     pub(crate) fn substr(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be ? RequireObjectCoercible(this value).
         let o = this.require_object_coercible()?;
 
@@ -2348,11 +2369,11 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createhtml
     pub(crate) fn create_html(
-        string: &JsValue,
+        string: &RawValue,
         tag: JsStr<'_>,
-        attribute_and_value: Option<(JsStr<'_>, &JsValue)>,
+        attribute_and_value: Option<(JsStr<'_>, &RawValue)>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let str be ? RequireObjectCoercible(string).
         let str = string.require_object_coercible()?;
 
@@ -2415,10 +2436,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.anchor
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/anchor
     pub(crate) fn anchor(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let name = args.get_or_undefined(0);
 
         // 1. Let S be the this value.
@@ -2435,7 +2456,11 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.big
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/big
-    pub(crate) fn big(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn big(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         let s = this;
         // 2. Return ? CreateHTML(S, "big", "", "").
@@ -2450,7 +2475,11 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.blink
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/blink
-    pub(crate) fn blink(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn blink(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         let s = this;
         // 2. Return ? CreateHTML(S, "blink", "", "").
@@ -2465,7 +2494,11 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.bold
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/bold
-    pub(crate) fn bold(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn bold(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         let s = this;
         // 2. Return ? CreateHTML(S, "b", "", "").
@@ -2480,7 +2513,11 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.fixed
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/fixed
-    pub(crate) fn fixed(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn fixed(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         let s = this;
         // 2. Return ? CreateHTML(S, "big", "", "").
@@ -2496,10 +2533,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.fontcolor
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/fontcolor
     pub(crate) fn fontcolor(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let color = args.get_or_undefined(0);
 
         // 1. Let S be the this value.
@@ -2517,10 +2554,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.fontsize
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/fontsize
     pub(crate) fn fontsize(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let size = args.get_or_undefined(0);
 
         // 1. Let S be the this value.
@@ -2538,10 +2575,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.italics
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/italics
     pub(crate) fn italics(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         let s = this;
         // 2. Return ? CreateHTML(S, "i", "", "").
@@ -2557,10 +2594,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.link
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/link
     pub(crate) fn link(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let url = args.get_or_undefined(0);
 
         // 1. Let S be the this value.
@@ -2577,7 +2614,11 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.small
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/small
-    pub(crate) fn small(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn small(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         let s = this;
         // 2. Return ? CreateHTML(S, "small", "", "").
@@ -2593,10 +2634,10 @@ impl String {
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.strike
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/strike
     pub(crate) fn strike(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         let s = this;
         // 2. Return ? CreateHTML(S, "strike", "", "").
@@ -2611,7 +2652,11 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.sub
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/sub
-    pub(crate) fn sub(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn sub(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         let s = this;
         // 2. Return ? CreateHTML(S, "sub", "", "").
@@ -2626,7 +2671,11 @@ impl String {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.sup
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/sup
-    pub(crate) fn sup(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn sup(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let S be the this value.
         let s = this;
         // 2. Return ? CreateHTML(S, "sup", "", "").
@@ -2644,11 +2693,11 @@ pub(crate) fn get_substitution(
     matched: &JsString,
     str: &JsString,
     position: usize,
-    captures: &[JsValue],
-    named_captures: &JsValue,
+    captures: &[RawValue],
+    named_captures: &RawValue,
     replacement: &JsString,
     context: &mut Context,
-) -> JsResult<JsString> {
+) -> RawResult<JsString> {
     let mut buf = [0; 2];
     // 1. Assert: Type(matched) is String.
 

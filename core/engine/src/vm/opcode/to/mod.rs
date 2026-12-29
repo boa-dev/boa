@@ -1,5 +1,5 @@
 use super::RegisterOperand;
-use crate::{Context, JsResult, vm::opcode::Operation};
+use crate::{Context, RawResult, vm::opcode::Operation};
 
 /// `ToPropertyKey` implements the Opcode Operation for `Opcode::ToPropertyKey`
 ///
@@ -13,7 +13,7 @@ impl ToPropertyKey {
     pub(super) fn operation(
         (value, dst): (RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let value = context.vm.get_register(value.into()).clone();
         let key = value.to_property_key(context)?;
         context.vm.set_register(dst.into(), key.into());

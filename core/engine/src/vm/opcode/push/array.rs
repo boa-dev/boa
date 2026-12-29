@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
+    Context, JsExpect, RawResult, RawValue,
     builtins::Array,
     string::StaticJsStrings,
     vm::opcode::{Operation, RegisterOperand},
@@ -19,7 +19,7 @@ impl StoreNewArray {
             .intrinsics()
             .templates()
             .array()
-            .create(Array, Vec::from([JsValue::new(0)]));
+            .create(Array, Vec::from([RawValue::new(0)]));
         context.vm.set_register(array.into(), value.into());
     }
 }
@@ -42,7 +42,7 @@ impl PushValueToArray {
     pub(crate) fn operation(
         (value, array): (RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let value = context.vm.get_register(value.into()).clone();
         let o = context
             .vm
@@ -57,7 +57,7 @@ impl PushValueToArray {
             if let Some(len) = len
                 && o_mut.properties_mut().indexed_properties.push_dense(&value)
             {
-                o_mut.properties_mut().storage[0] = JsValue::new(len + 1);
+                o_mut.properties_mut().storage[0] = RawValue::new(len + 1);
                 return Ok(());
             }
         }
@@ -87,7 +87,7 @@ pub(crate) struct PushElisionToArray;
 
 impl PushElisionToArray {
     #[inline(always)]
-    pub(crate) fn operation(array: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation(array: RegisterOperand, context: &mut Context) -> RawResult<()> {
         let array = context.vm.get_register(array.into()).clone();
         let o = array.as_object().js_expect("should always be an object")?;
         let len = o
@@ -117,7 +117,7 @@ pub(crate) struct PushIteratorToArray;
 
 impl PushIteratorToArray {
     #[inline(always)]
-    pub(crate) fn operation(array: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation(array: RegisterOperand, context: &mut Context) -> RawResult<()> {
         let array = context.vm.get_register(array.into()).clone();
         let mut iterator = context
             .vm

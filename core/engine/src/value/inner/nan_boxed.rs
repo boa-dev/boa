@@ -109,7 +109,7 @@
 #[cfg(feature = "annex-b")]
 use crate::builtins::is_html_dda::IsHTMLDDA;
 use crate::{
-    JsBigInt, JsObject, JsSymbol, JsVariant, bigint::RawBigInt, object::ErasedVTableObject,
+    JsBigInt, JsSymbol, JsVariant, RawObject, bigint::RawBigInt, object::ErasedVTableObject,
     symbol::RawJsSymbol, value::Type,
 };
 use boa_gc::{Finalize, GcBox, Trace, custom_trace};
@@ -478,7 +478,7 @@ impl NanBoxedValue {
     /// Returns a `InnerValue` from a boxed [`JsObject`].
     #[must_use]
     #[inline(always)]
-    pub(crate) fn object(value: JsObject) -> Self {
+    pub(crate) fn object(value: RawObject) -> Self {
         let ptr = value.into_raw();
         let addr = bits::tag_pointer(ptr, bits::MASK_OBJECT);
         Self::from_object_like(ptr, addr)
@@ -665,7 +665,7 @@ impl NanBoxedValue {
     /// Returns the value as a boxed [`JsObject`].
     #[must_use]
     #[inline(always)]
-    pub(crate) fn as_object(&self) -> Option<JsObject> {
+    pub(crate) fn as_object(&self) -> Option<RawObject> {
         if self.is_object() {
             // SAFETY: the inner address must hold a valid, non-null JsObject.
             unsafe { Some((*self.as_object_unchecked()).clone()) }
@@ -681,11 +681,11 @@ impl NanBoxedValue {
     /// The inner value must be a valid `JsObject`.
     #[must_use]
     #[inline(always)]
-    unsafe fn as_object_unchecked(&self) -> ManuallyDrop<JsObject> {
+    unsafe fn as_object_unchecked(&self) -> ManuallyDrop<RawObject> {
         let addr = bits::untag_pointer(self.value());
         // SAFETY: This is guaranteed by the caller.
         unsafe {
-            ManuallyDrop::new(JsObject::from_raw(NonNull::new_unchecked(
+            ManuallyDrop::new(RawObject::from_raw(NonNull::new_unchecked(
                 self.ptr.with_addr(addr).cast::<GcBox<ErasedVTableObject>>(),
             )))
         }
@@ -1018,7 +1018,7 @@ fn bigint() {
 
 #[test]
 fn object() {
-    let object = JsObject::with_null_proto();
+    let object = RawObject::with_null_proto();
     let v = NanBoxedValue::object(object.clone());
     assert_type!(v is object(object));
 }

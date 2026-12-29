@@ -1,6 +1,6 @@
 //! A Rust API wrapper for Boa's `Map` Builtin ECMAScript Object
 use crate::{
-    Context, JsResult, JsValue,
+    Context, RawResult, RawValue,
     builtins::{
         Map,
         iterable::IteratorHint,
@@ -8,7 +8,7 @@ use crate::{
     },
     error::JsNativeError,
     js_string,
-    object::{JsFunction, JsMapIterator, JsObject},
+    object::{JsFunction, JsMapIterator, RawObject},
     value::TryFromJs,
 };
 
@@ -76,7 +76,7 @@ use std::ops::Deref;
 /// ```
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct JsMap {
-    inner: JsObject,
+    inner: RawObject,
 }
 
 impl JsMap {
@@ -123,7 +123,7 @@ impl JsMap {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn from_js_iterable(iterable: &JsValue, context: &mut Context) -> JsResult<Self> {
+    pub fn from_js_iterable(iterable: &RawValue, context: &mut Context) -> RawResult<Self> {
         // Create a new map object.
         let map = Self::create_map(context);
 
@@ -178,29 +178,29 @@ impl JsMap {
     /// # }
     /// ```
     #[inline]
-    pub fn from_object(object: JsObject) -> JsResult<Self> {
+    pub fn from_object(object: RawObject) -> RawResult<Self> {
         Ok(Self {
             inner: object.require_internal_slot::<Map>()?.upcast(),
         })
     }
 
     // Utility function to generate the default `Map` object.
-    fn create_map(context: &mut Context) -> JsObject {
+    fn create_map(context: &mut Context) -> RawObject {
         // Get default Map prototype
         let prototype = context.intrinsics().constructors().map().prototype();
 
         // Create a default map object with [[MapData]] as a new empty list
-        JsObject::from_proto_and_data_with_shared_shape(
+        RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
-            Map(<OrderedMap<JsValue>>::new()),
+            Map(<OrderedMap<RawValue>>::new()),
         )
         .upcast()
     }
 
     /// Returns a new [`JsMapIterator`] object that yields the `[key, value]` pairs within the [`JsMap`] in insertion order.
     #[inline]
-    pub fn entries(&self, context: &mut Context) -> JsResult<JsMapIterator> {
+    pub fn entries(&self, context: &mut Context) -> RawResult<JsMapIterator> {
         let iterator_record = Map::entries(&self.inner.clone().into(), &[], context)?
             .get_iterator(IteratorHint::Sync, context)?;
         let map_iterator_object = iterator_record.iterator();
@@ -209,7 +209,7 @@ impl JsMap {
 
     /// Returns a new [`JsMapIterator`] object that yields the `key` for each element within the [`JsMap`] in insertion order.
     #[inline]
-    pub fn keys(&self, context: &mut Context) -> JsResult<JsMapIterator> {
+    pub fn keys(&self, context: &mut Context) -> RawResult<JsMapIterator> {
         let iterator_record = Map::keys(&self.inner.clone().into(), &[], context)?
             .get_iterator(IteratorHint::Sync, context)?;
         let map_iterator_object = iterator_record.iterator();
@@ -240,10 +240,10 @@ impl JsMap {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn set<K, V>(&self, key: K, value: V, context: &mut Context) -> JsResult<JsValue>
+    pub fn set<K, V>(&self, key: K, value: V, context: &mut Context) -> RawResult<RawValue>
     where
-        K: Into<JsValue>,
-        V: Into<JsValue>,
+        K: Into<RawValue>,
+        V: Into<RawValue>,
     {
         Map::set(
             &self.inner.clone().into(),
@@ -274,7 +274,7 @@ impl JsMap {
     /// # }
     /// ```
     #[inline]
-    pub fn get_size(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn get_size(&self, context: &mut Context) -> RawResult<RawValue> {
         Map::get_size(&self.inner.clone().into(), &[], context)
     }
 
@@ -303,9 +303,9 @@ impl JsMap {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn delete<T>(&self, key: T, context: &mut Context) -> JsResult<JsValue>
+    pub fn delete<T>(&self, key: T, context: &mut Context) -> RawResult<RawValue>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         Map::delete(&self.inner.clone().into(), &[key.into()], context)
     }
@@ -330,9 +330,9 @@ impl JsMap {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn get<T>(&self, key: T, context: &mut Context) -> JsResult<JsValue>
+    pub fn get<T>(&self, key: T, context: &mut Context) -> RawResult<RawValue>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         Map::get(&self.inner.clone().into(), &[key.into()], context)
     }
@@ -359,7 +359,7 @@ impl JsMap {
     /// # }
     /// ```
     #[inline]
-    pub fn clear(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn clear(&self, context: &mut Context) -> RawResult<RawValue> {
         Map::clear(&self.inner.clone().into(), &[], context)
     }
 
@@ -383,9 +383,9 @@ impl JsMap {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn has<T>(&self, key: T, context: &mut Context) -> JsResult<JsValue>
+    pub fn has<T>(&self, key: T, context: &mut Context) -> RawResult<RawValue>
     where
-        T: Into<JsValue>,
+        T: Into<RawValue>,
     {
         Map::has(&self.inner.clone().into(), &[key.into()], context)
     }
@@ -395,9 +395,9 @@ impl JsMap {
     pub fn for_each(
         &self,
         callback: JsFunction,
-        this_arg: JsValue,
+        this_arg: RawValue,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         Map::for_each(
             &self.inner.clone().into(),
             &[callback.into(), this_arg],
@@ -407,9 +407,9 @@ impl JsMap {
 
     /// Executes the provided callback function for each key-value pair within the [`JsMap`].
     #[inline]
-    pub fn for_each_native<F>(&self, f: F) -> JsResult<()>
+    pub fn for_each_native<F>(&self, f: F) -> RawResult<()>
     where
-        F: FnMut(JsValue, JsValue) -> JsResult<()>,
+        F: FnMut(RawValue, RawValue) -> RawResult<()>,
     {
         let this = self.inner.clone().into();
         Map::for_each_native(&this, f)
@@ -417,7 +417,7 @@ impl JsMap {
 
     /// Returns a new [`JsMapIterator`] object that yields the `value` for each element within the [`JsMap`] in insertion order.
     #[inline]
-    pub fn values(&self, context: &mut Context) -> JsResult<JsMapIterator> {
+    pub fn values(&self, context: &mut Context) -> RawResult<JsMapIterator> {
         let iterator_record = Map::values(&self.inner.clone().into(), &[], context)?
             .get_iterator(IteratorHint::Sync, context)?;
         let map_iterator_object = iterator_record.iterator();
@@ -425,14 +425,14 @@ impl JsMap {
     }
 }
 
-impl From<JsMap> for JsObject {
+impl From<JsMap> for RawObject {
     #[inline]
     fn from(o: JsMap) -> Self {
         o.inner.clone()
     }
 }
 
-impl From<JsMap> for JsValue {
+impl From<JsMap> for RawValue {
     #[inline]
     fn from(o: JsMap) -> Self {
         o.inner.clone().into()
@@ -440,7 +440,7 @@ impl From<JsMap> for JsValue {
 }
 
 impl Deref for JsMap {
-    type Target = JsObject;
+    type Target = RawObject;
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -449,7 +449,7 @@ impl Deref for JsMap {
 }
 
 impl TryFromJs for JsMap {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             Self::from_object(o.clone())
         } else {

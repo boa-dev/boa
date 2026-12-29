@@ -1,4 +1,4 @@
-use crate::{JsNativeErrorKind, JsValue, TestAction, run_test_actions};
+use crate::{JsNativeErrorKind, RawValue, TestAction, run_test_actions};
 use boa_macros::js_str;
 use indoc::indoc;
 
@@ -38,7 +38,7 @@ fn symbol_iterator() {
             "#}),
         TestAction::assert("arrayEquals(item1.value, ['0', 'foo'])"),
         TestAction::assert("arrayEquals(item2.value, [1, 'bar'])"),
-        TestAction::assert_eq("item3.value", JsValue::undefined()),
+        TestAction::assert_eq("item3.value", RawValue::undefined()),
         TestAction::assert("item3.done"),
     ]);
 }
@@ -59,7 +59,7 @@ fn entries() {
             "#}),
         TestAction::assert("arrayEquals(item1.value, ['0', 'foo'])"),
         TestAction::assert("arrayEquals(item2.value, [1, 'bar'])"),
-        TestAction::assert_eq("item3.value", JsValue::undefined()),
+        TestAction::assert_eq("item3.value", RawValue::undefined()),
         TestAction::assert("item3.done"),
     ]);
 }
@@ -88,8 +88,8 @@ fn get() {
             "#}),
         TestAction::assert_eq("map.get('1')", js_str!("one")),
         TestAction::assert_eq("map.get('2')", js_str!("two")),
-        TestAction::assert_eq("map.get('3')", JsValue::undefined()),
-        TestAction::assert_eq("map.get()", JsValue::undefined()),
+        TestAction::assert_eq("map.get('3')", RawValue::undefined()),
+        TestAction::assert_eq("map.get()", RawValue::undefined()),
     ]);
 }
 
@@ -98,10 +98,10 @@ fn set() {
     run_test_actions([
         TestAction::run("let map = new Map();"),
         TestAction::assert("map.set(); map.has(undefined)"),
-        TestAction::assert_eq("map.get()", JsValue::undefined()),
+        TestAction::assert_eq("map.get()", RawValue::undefined()),
         TestAction::assert_eq("map.set('1', 'one'); map.get('1')", js_str!("one")),
         TestAction::assert("map.set('2'); map.has('2')"),
-        TestAction::assert_eq("map.get('2')", JsValue::undefined()),
+        TestAction::assert_eq("map.get('2')", RawValue::undefined()),
     ]);
 }
 
@@ -340,9 +340,9 @@ fn get_or_insert_canonicalizes_key() {
 fn get_or_insert_with_undefined_value() {
     run_test_actions([
         TestAction::run("let map = new Map();"),
-        TestAction::assert_eq("map.getOrInsert('z', undefined)", JsValue::undefined()),
+        TestAction::assert_eq("map.getOrInsert('z', undefined)", RawValue::undefined()),
         TestAction::assert("map.has('z')"),
-        TestAction::assert_eq("map.get('z')", JsValue::undefined()),
+        TestAction::assert_eq("map.get('z')", RawValue::undefined()),
     ]);
 }
 

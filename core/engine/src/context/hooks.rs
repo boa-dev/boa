@@ -1,9 +1,9 @@
 use crate::{
-    Context, JsResult, JsString, JsValue,
+    Context, JsString, RawResult, RawValue,
     builtins::{Promise, promise::OperationType},
     context::intrinsics::Intrinsics,
     job::JobCallback,
-    object::{JsFunction, JsObject},
+    object::{JsFunction, RawObject},
     realm::Realm,
 };
 use time::{OffsetDateTime, UtcOffset};
@@ -83,10 +83,10 @@ pub trait HostHooks {
     fn call_job_callback(
         &self,
         job: &JobCallback,
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // The default implementation of HostCallJobCallback performs the following steps when called:
 
         // 1. Assert: IsCallable(jobCallback.[[Callback]]) is true.
@@ -105,7 +105,7 @@ pub trait HostHooks {
     /// [spec]: https://tc39.es/ecma262/#sec-host-promise-rejection-tracker
     fn promise_rejection_tracker(
         &self,
-        _promise: &JsObject<Promise>,
+        _promise: &RawObject<Promise>,
         _operation: OperationType,
         _context: &mut Context,
     ) {
@@ -127,7 +127,7 @@ pub trait HostHooks {
         _body: &JsString,
         _direct: bool,
         _context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // The default implementation of HostEnsureCanCompileStrings is to return NormalCompletion(unused).
         Ok(())
     }
@@ -158,9 +158,9 @@ pub trait HostHooks {
     /// [spec]: https://tc39.es/ecma262/#sec-hostensurecanaddprivateelement
     fn ensure_can_add_private_element(
         &self,
-        _o: &JsObject,
+        _o: &RawObject,
         _context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         Ok(())
     }
 
@@ -169,8 +169,8 @@ pub trait HostHooks {
     /// Equivalent to the step 7 of [`InitializeHostDefinedRealm ( )`][ihdr].
     ///
     /// [ihdr]: https://tc39.es/ecma262/#sec-initializehostdefinedrealm
-    fn create_global_object(&self, intrinsics: &Intrinsics) -> JsObject {
-        JsObject::with_object_proto(intrinsics)
+    fn create_global_object(&self, intrinsics: &Intrinsics) -> RawObject {
+        RawObject::with_object_proto(intrinsics)
     }
 
     /// Creates the global `this` of a new [`Context`] from the initial intrinsics.
@@ -178,7 +178,7 @@ pub trait HostHooks {
     /// Equivalent to the step 8 of [`InitializeHostDefinedRealm ( )`][ihdr].
     ///
     /// [ihdr]: https://tc39.es/ecma262/#sec-initializehostdefinedrealm
-    fn create_global_this(&self, _intrinsics: &Intrinsics) -> Option<JsObject> {
+    fn create_global_this(&self, _intrinsics: &Intrinsics) -> Option<RawObject> {
         None
     }
 

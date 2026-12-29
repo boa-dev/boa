@@ -1,5 +1,5 @@
 use super::RegisterOperand;
-use crate::{Context, JsResult, JsString, vm::opcode::Operation};
+use crate::{Context, JsString, RawResult, vm::opcode::Operation};
 use thin_vec::ThinVec;
 
 /// `ConcatToString` implements the Opcode Operation for `Opcode::ConcatToString`
@@ -15,7 +15,7 @@ impl ConcatToString {
         (string, values): (RegisterOperand, ThinVec<RegisterOperand>),
 
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let mut strings = Vec::with_capacity(values.len());
         for value in values {
             let val = context.vm.get_register(value.into()).clone();

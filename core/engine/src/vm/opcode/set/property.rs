@@ -1,11 +1,11 @@
 use crate::JsExpect;
-use crate::JsValue;
+use crate::RawValue;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::JsVariant;
 use crate::vm::inline_cache::Layout;
 use crate::vm::opcode::{IndexOperand, RegisterOperand};
 use crate::{
-    Context, JsNativeError, JsObject, JsResult,
+    Context, JsNativeError, RawObject, RawResult,
     builtins::function::set_function_name,
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::{PropertyDescriptor, PropertyKey},
@@ -15,11 +15,11 @@ use boa_macros::js_str;
 
 fn set_by_name(
     value: RegisterOperand,
-    value_object: &JsValue,
-    receiver: &JsValue,
+    value_object: &RawValue,
+    receiver: &RawValue,
     index: IndexOperand,
     context: &mut Context,
-) -> JsResult<()> {
+) -> RawResult<()> {
     let value = context.vm.get_register(value.into()).clone();
 
     let object = value_object.to_object(context)?;
@@ -29,7 +29,7 @@ fn set_by_name(
     // is `object` (ECMAScript PutValue on a Super Reference).
     let receiver_is_object = receiver
         .as_object()
-        .is_some_and(|receiver| JsObject::equals(&receiver, &object));
+        .is_some_and(|receiver| RawObject::equals(&receiver, &object));
 
     let ic = &context.vm.frame().code_block().ic[usize::from(index)];
 
@@ -109,7 +109,7 @@ impl SetPropertyByName {
     pub(crate) fn operation(
         (value, object, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let object = context.vm.get_register(object.into()).clone();
         set_by_name(value, &object, &object, index, context)
     }
@@ -138,7 +138,7 @@ impl SetPropertyByNameWithThis {
             IndexOperand,
         ),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let value_object = context.vm.get_register(object.into()).clone();
         let receiver = context.vm.get_register(receiver.into()).clone();
         set_by_name(value, &value_object, &receiver, index, context)
@@ -168,7 +168,7 @@ impl SetPropertyByValue {
             RegisterOperand,
         ),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let value = context.vm.get_register(value.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
         let receiver = context.vm.get_register(receiver.into()).clone();
@@ -233,7 +233,7 @@ impl SetPropertyGetterByName {
     pub(crate) fn operation(
         (object, value, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let object = context.vm.get_register(object.into()).clone();
         let value = context.vm.get_register(value.into()).clone();
         let name = context
@@ -281,7 +281,7 @@ impl SetPropertyGetterByValue {
     pub(crate) fn operation(
         (value, key, object): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let value = context.vm.get_register(value.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
         let object = context.vm.get_register(object.into()).clone();
@@ -325,7 +325,7 @@ impl SetPropertySetterByName {
     pub(crate) fn operation(
         (object, value, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let object = context.vm.get_register(object.into()).clone();
         let value = context.vm.get_register(value.into()).clone();
         let name = context
@@ -374,7 +374,7 @@ impl SetPropertySetterByValue {
     pub(crate) fn operation(
         (value, key, object): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let value = context.vm.get_register(value.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
         let object = context.vm.get_register(object.into()).clone();
@@ -419,7 +419,7 @@ impl SetFunctionName {
     pub(crate) fn operation(
         (function, name, prefix): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let function = context.vm.get_register(function.into()).clone();
         let name = context.vm.get_register(name.into()).clone();
         let name = match name.variant() {

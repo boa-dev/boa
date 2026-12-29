@@ -1,5 +1,5 @@
 use boa_engine::value::TryFromJs;
-use boa_engine::{Context, JsNativeError, JsObject, JsResult, JsValue, NativeObject};
+use boa_engine::{Context, JsNativeError, NativeObject, RawObject, RawResult, RawValue};
 use boa_gc::{GcRef, GcRefMut};
 use std::ops::Deref;
 
@@ -13,21 +13,21 @@ pub trait TryFromJsArgument<'a>: Sized {
     /// # Errors
     /// Any parsing errors that may occur during the conversion.
     fn try_from_js_argument(
-        this: &'a JsValue,
-        rest: &'a [JsValue],
+        this: &'a RawValue,
+        rest: &'a [RawValue],
         context: &mut Context,
-    ) -> JsResult<(Self, &'a [JsValue])>;
+    ) -> RawResult<(Self, &'a [RawValue])>;
 }
 
 impl<'a, T: TryFromJs> TryFromJsArgument<'a> for T {
     fn try_from_js_argument(
-        _: &'a JsValue,
-        rest: &'a [JsValue],
+        _: &'a RawValue,
+        rest: &'a [RawValue],
         context: &mut Context,
-    ) -> JsResult<(Self, &'a [JsValue])> {
+    ) -> RawResult<(Self, &'a [RawValue])> {
         match rest.split_first() {
             Some((first, rest)) => Ok((first.try_js_into(context)?, rest)),
-            None => T::try_from_js(&JsValue::undefined(), context).map(|v| (v, rest)),
+            None => T::try_from_js(&RawValue::undefined(), context).map(|v| (v, rest)),
         }
     }
 }
@@ -39,10 +39,10 @@ pub struct Ignore;
 
 impl<'a> TryFromJsArgument<'a> for Ignore {
     fn try_from_js_argument(
-        _this: &'a JsValue,
-        rest: &'a [JsValue],
+        _this: &'a RawValue,
+        rest: &'a [RawValue],
         _: &mut Context,
-    ) -> JsResult<(Self, &'a [JsValue])> {
+    ) -> RawResult<(Self, &'a [RawValue])> {
         Ok((Ignore, &rest[1..]))
     }
 }
@@ -74,24 +74,24 @@ impl<'a> TryFromJsArgument<'a> for Ignore {
 /// assert_eq!(result, JsValue::new(6));
 /// ```
 #[derive(Debug, Clone)]
-pub struct JsRest<'a>(pub &'a [JsValue]);
+pub struct JsRest<'a>(pub &'a [RawValue]);
 
 #[allow(unused)]
 impl<'a> JsRest<'a> {
     /// Consumes the `JsRest` and returns the inner list of `JsValue`.
     #[must_use]
-    pub fn into_inner(self) -> &'a [JsValue] {
+    pub fn into_inner(self) -> &'a [RawValue] {
         self.0
     }
 
     /// Transforms the `JsRest` into a `Vec<JsValue>`.
     #[must_use]
-    pub fn to_vec(self) -> Vec<JsValue> {
+    pub fn to_vec(self) -> Vec<RawValue> {
         self.0.to_vec()
     }
 
     /// Returns an iterator over the inner list of `JsValue`.
-    pub fn iter(&self) -> impl Iterator<Item = &JsValue> {
+    pub fn iter(&self) -> impl Iterator<Item = &RawValue> {
         self.0.iter()
     }
 
@@ -108,15 +108,15 @@ impl<'a> JsRest<'a> {
     }
 }
 
-impl<'a> From<&'a [JsValue]> for JsRest<'a> {
-    fn from(values: &'a [JsValue]) -> Self {
+impl<'a> From<&'a [RawValue]> for JsRest<'a> {
+    fn from(values: &'a [RawValue]) -> Self {
         Self(values)
     }
 }
 
 impl<'a> IntoIterator for JsRest<'a> {
-    type Item = &'a JsValue;
-    type IntoIter = std::slice::Iter<'a, JsValue>;
+    type Item = &'a RawValue;
+    type IntoIter = std::slice::Iter<'a, RawValue>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.into_inner().iter()
@@ -187,10 +187,10 @@ impl<T: TryFromJs> JsAll<T> {
 
 impl<'a, T: TryFromJs> TryFromJsArgument<'a> for JsAll<T> {
     fn try_from_js_argument(
-        _this: &'a JsValue,
-        mut rest: &'a [JsValue],
+        _this: &'a RawValue,
+        mut rest: &'a [RawValue],
         context: &mut Context,
-    ) -> JsResult<(Self, &'a [JsValue])> {
+    ) -> RawResult<(Self, &'a [RawValue])> {
         let mut values = Vec::new();
 
         while !rest.is_empty() {
@@ -214,10 +214,10 @@ pub struct JsThis<T: TryFromJs>(pub T);
 
 impl<'a, T: TryFromJs> TryFromJsArgument<'a> for JsThis<T> {
     fn try_from_js_argument(
-        this: &'a JsValue,
-        rest: &'a [JsValue],
+        this: &'a RawValue,
+        rest: &'a [RawValue],
         context: &mut Context,
-    ) -> JsResult<(Self, &'a [JsValue])> {
+    ) -> RawResult<(Self, &'a [RawValue])> {
         Ok((JsThis(this.try_js_into(context)?), rest))
     }
 }
@@ -237,13 +237,13 @@ impl<T: TryFromJs> Deref for JsThis<T> {
 /// [`JsThis`] capture instead.
 #[derive(Debug, Clone)]
 pub struct JsClass<T: NativeObject> {
-    inner: JsObject<T>,
+    inner: RawObject<T>,
 }
 
 impl<T: NativeObject> JsClass<T> {
     /// Returns the inner object directly.
     #[must_use]
-    pub fn inner(&self) -> JsObject<T> {
+    pub fn inner(&self) -> RawObject<T> {
         self.inner.clone()
     }
 
@@ -285,10 +285,10 @@ impl<T: NativeObject + Clone> JsClass<T> {
 
 impl<'a, T: NativeObject + 'static> TryFromJsArgument<'a> for JsClass<T> {
     fn try_from_js_argument(
-        this: &'a JsValue,
-        rest: &'a [JsValue],
+        this: &'a RawValue,
+        rest: &'a [RawValue],
         _context: &mut Context,
-    ) -> JsResult<(Self, &'a [JsValue])> {
+    ) -> RawResult<(Self, &'a [RawValue])> {
         let inner = this.require_internal_slot::<T>()?;
 
         Ok((JsClass { inner }, rest))
@@ -328,10 +328,10 @@ pub struct ContextData<T: Clone>(pub T);
 
 impl<'a, T: NativeObject + Clone> TryFromJsArgument<'a> for ContextData<T> {
     fn try_from_js_argument(
-        _this: &'a JsValue,
-        rest: &'a [JsValue],
+        _this: &'a RawValue,
+        rest: &'a [RawValue],
         context: &mut Context,
-    ) -> JsResult<(Self, &'a [JsValue])> {
+    ) -> RawResult<(Self, &'a [RawValue])> {
         match context.get_data::<T>() {
             Some(value) => Ok((ContextData(value.clone()), rest)),
             None => Err(JsNativeError::typ()

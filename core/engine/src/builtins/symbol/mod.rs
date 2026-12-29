@@ -21,17 +21,17 @@ mod tests;
 use std::{hash::BuildHasherDefault, sync::LazyLock};
 
 use crate::{
-    Context, JsArgs, JsResult, JsString,
+    Context, JsArgs, JsString, RawResult,
     builtins::BuiltInObject,
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
-    object::JsObject,
+    object::RawObject,
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::RawValue,
 };
 use dashmap::DashMap;
 use rustc_hash::FxHasher;
@@ -62,7 +62,7 @@ impl GlobalSymbolRegistry {
         }
     }
 
-    fn get_or_create_symbol(&self, key: &JsString) -> JsResult<JsSymbol> {
+    fn get_or_create_symbol(&self, key: &JsString) -> RawResult<JsSymbol> {
         let slice = key.iter().collect::<Vec<_>>();
         if let Some(symbol) = self.keys.get(&slice[..]) {
             return Ok(symbol.clone());
@@ -176,7 +176,7 @@ impl IntrinsicObject for Symbol {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -205,10 +205,10 @@ impl BuiltInConstructor for Symbol {
     /// [spec]: https://tc39.es/ecma262/#sec-symbol-description
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/Symbol
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is not undefined, throw a TypeError exception.
         if !new_target.is_undefined() {
             return Err(JsNativeError::typ()
@@ -234,7 +234,7 @@ impl BuiltInConstructor for Symbol {
 }
 
 impl Symbol {
-    fn this_symbol_value(value: &JsValue) -> JsResult<JsSymbol> {
+    fn this_symbol_value(value: &RawValue) -> RawResult<JsSymbol> {
         value
             .as_symbol()
             .or_else(|| {
@@ -260,7 +260,11 @@ impl Symbol {
     /// [spec]: https://tc39.es/ecma262/#sec-symbol.prototype.tostring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/toString
     #[allow(clippy::wrong_self_convention)]
-    pub(crate) fn to_string(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn to_string(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let sym be ? thisSymbolValue(this value).
         let symbol = Self::this_symbol_value(this)?;
 
@@ -278,7 +282,11 @@ impl Symbol {
     ///
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/valueOf
     /// [spec]: https://tc39.es/ecma262/#sec-symbol.prototype.valueof
-    pub(crate) fn value_of(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn value_of(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Return ? thisSymbolValue(this value).
         let symbol = Self::this_symbol_value(this)?;
         Ok(symbol.into())
@@ -295,10 +303,10 @@ impl Symbol {
     /// [spec]: https://tc39.es/ecma262/#sec-symbol.prototype.description
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/description
     pub(crate) fn get_description(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         _: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let s be the this value.
         // 2. Let sym be ? thisSymbolValue(s).
         let sym = Self::this_symbol_value(this)?;
@@ -306,7 +314,7 @@ impl Symbol {
         // 3. Return sym.[[Description]].
         Ok(sym
             .description()
-            .map_or(JsValue::undefined(), JsValue::from))
+            .map_or(RawValue::undefined(), RawValue::from))
     }
 
     /// `Symbol.for( key )`
@@ -317,7 +325,11 @@ impl Symbol {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-symbol.prototype.for
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/for
-    pub(crate) fn for_(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn for_(
+        _: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let stringKey be ? ToString(key).
         let string_key = args
             .first()
@@ -332,7 +344,7 @@ impl Symbol {
         // 6. Return newSymbol.
         GLOBAL_SYMBOL_REGISTRY
             .get_or_create_symbol(&string_key)
-            .map(JsValue::from)
+            .map(RawValue::from)
     }
 
     /// `Symbol.keyFor( sym )`
@@ -344,7 +356,7 @@ impl Symbol {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-symbol.prototype.keyfor
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/keyFor
-    pub(crate) fn key_for(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn key_for(_: &RawValue, args: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. If Type(sym) is not Symbol, throw a TypeError exception.
         let sym = args.get_or_undefined(0).as_symbol().ok_or_else(|| {
             JsNativeError::typ().with_message("Symbol.keyFor: sym is not a symbol")
@@ -357,7 +369,7 @@ impl Symbol {
 
         Ok(GLOBAL_SYMBOL_REGISTRY
             .get_key(&sym)
-            .map_or_default(JsValue::from))
+            .map_or_default(RawValue::from))
     }
 
     /// `Symbol.prototype [ @@toPrimitive ]`
@@ -372,10 +384,10 @@ impl Symbol {
     /// [spec]: https://tc39.es/ecma262/multipage/#sec-symbol.prototype-@@toprimitive
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/@@toPrimitive
     pub(crate) fn to_primitive(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         _: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let sym = Self::this_symbol_value(this)?;
         // 1. Return ? thisSymbolValue(this value).
         Ok(sym.into())

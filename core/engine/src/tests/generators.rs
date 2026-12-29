@@ -1,4 +1,4 @@
-use crate::{JsValue, TestAction, run_test_actions};
+use crate::{RawValue, TestAction, run_test_actions};
 use boa_macros::js_str;
 use indoc::indoc;
 
@@ -25,7 +25,7 @@ fn basic_yield() {
         TestAction::assert_eq("r2.done", false),
         TestAction::assert_eq("r3.value", 3),
         TestAction::assert_eq("r3.done", false),
-        TestAction::assert_eq("r4.value", JsValue::undefined()),
+        TestAction::assert_eq("r4.value", RawValue::undefined()),
         TestAction::assert_eq("r4.done", true),
     ]);
 }
@@ -49,7 +49,7 @@ fn explicit_return() {
         TestAction::assert_eq("r1.done", false),
         TestAction::assert_eq("r2.value", 42),
         TestAction::assert_eq("r2.done", true),
-        TestAction::assert_eq("r3.value", JsValue::undefined()),
+        TestAction::assert_eq("r3.value", RawValue::undefined()),
         TestAction::assert_eq("r3.done", true),
     ]);
 }
@@ -99,7 +99,7 @@ fn return_method() {
         TestAction::assert_eq("r1.done", false),
         TestAction::assert_eq("r2.value", 99),
         TestAction::assert_eq("r2.done", true),
-        TestAction::assert_eq("r3.value", JsValue::undefined()),
+        TestAction::assert_eq("r3.value", RawValue::undefined()),
         TestAction::assert_eq("r3.done", true),
     ]);
 }
@@ -129,7 +129,7 @@ fn throw_method_uncaught() {
         TestAction::assert_eq("r1.done", false),
         TestAction::assert_eq("threw", true),
         TestAction::assert_eq("errMsg", js_str!("boom")),
-        TestAction::assert_eq("r2.value", JsValue::undefined()),
+        TestAction::assert_eq("r2.value", RawValue::undefined()),
         TestAction::assert_eq("r2.done", true),
     ]);
 }
@@ -180,11 +180,11 @@ fn exhausted_generator() {
             let r2 = g.next();
             let r3 = g.next();
         "#}),
-        TestAction::assert_eq("r1.value", JsValue::undefined()),
+        TestAction::assert_eq("r1.value", RawValue::undefined()),
         TestAction::assert_eq("r1.done", true),
-        TestAction::assert_eq("r2.value", JsValue::undefined()),
+        TestAction::assert_eq("r2.value", RawValue::undefined()),
         TestAction::assert_eq("r2.done", true),
-        TestAction::assert_eq("r3.value", JsValue::undefined()),
+        TestAction::assert_eq("r3.value", RawValue::undefined()),
         TestAction::assert_eq("r3.done", true),
     ]);
 }
@@ -207,7 +207,7 @@ fn return_before_start() {
         TestAction::assert_eq("bodyRan", false),
         TestAction::assert_eq("r1.value", 42),
         TestAction::assert_eq("r1.done", true),
-        TestAction::assert_eq("r2.value", JsValue::undefined()),
+        TestAction::assert_eq("r2.value", RawValue::undefined()),
         TestAction::assert_eq("r2.done", true),
     ]);
 }
@@ -236,7 +236,7 @@ fn throw_before_start() {
         TestAction::assert_eq("bodyRan", false),
         TestAction::assert_eq("threw", true),
         TestAction::assert_eq("errMsg", js_str!("early")),
-        TestAction::assert_eq("r1.value", JsValue::undefined()),
+        TestAction::assert_eq("r1.value", RawValue::undefined()),
         TestAction::assert_eq("r1.done", true),
     ]);
 }

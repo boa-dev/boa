@@ -3,7 +3,7 @@ use crate::vm::CallFrame;
 use crate::vm::call_frame::CallFrameLocation;
 use crate::vm::source_info::SourcePath;
 use crate::{
-    Context, JsNativeErrorKind, JsValue, NativeFunction, TestAction, js_string,
+    Context, JsNativeErrorKind, NativeFunction, RawValue, TestAction, js_string,
     property::Attribute, run_test_actions, run_test_actions_with,
 };
 use boa_ast::Position;
@@ -88,7 +88,7 @@ fn position() {
                         position: Some(Position::new(8, 11))
                     }
                 );
-                Ok(JsValue::undefined())
+                Ok(RawValue::undefined())
             }),
         )
         .expect("Could not register function");
@@ -140,7 +140,7 @@ fn multiple_catches() {
             } catch (y) {
             }
         "#},
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 
@@ -188,7 +188,7 @@ fn no_use_last_expr_finally_block() {
                 "Unused";
             }
         "#},
-        JsValue::undefined(),
+        RawValue::undefined(),
     )]);
 }
 
@@ -317,7 +317,7 @@ fn loop_runtime_limit() {
             indoc! {r#"
                 for (let i = 0; i < 20; ++i) { }
             "#},
-            JsValue::undefined(),
+            RawValue::undefined(),
         ),
         TestAction::inspect_context(|context| {
             context.runtime_limits_mut().set_loop_iteration_limit(10);
@@ -332,7 +332,7 @@ fn loop_runtime_limit() {
             indoc! {r#"
                 for (let i = 0; i < 10; ++i) { }
             "#},
-            JsValue::undefined(),
+            RawValue::undefined(),
         ),
         TestAction::assert_runtime_limit_error(
             indoc! {r#"
@@ -415,13 +415,13 @@ fn recursion_runtime_limit() {
                 return n * factorial(n - 1);
             }
         "#}),
-        TestAction::assert_eq("factorial(8)", JsValue::new(40_320)),
-        TestAction::assert_eq("factorial(11)", JsValue::new(39_916_800)),
+        TestAction::assert_eq("factorial(8)", RawValue::new(40_320)),
+        TestAction::assert_eq("factorial(11)", RawValue::new(39_916_800)),
         TestAction::inspect_context(|context| {
             context.runtime_limits_mut().set_recursion_limit(10);
         }),
         TestAction::assert_runtime_limit_error("factorial(11)", RuntimeLimitError::Recursion),
-        TestAction::assert_eq("factorial(8)", JsValue::new(40_320)),
+        TestAction::assert_eq("factorial(8)", RawValue::new(40_320)),
         TestAction::assert_runtime_limit_error(
             indoc! {r#"
                 function x() {
@@ -553,7 +553,7 @@ fn cross_context_function_call() {
 
     let result = context2.eval(Source::from_bytes("func()"));
 
-    assert_eq!(result, Ok(JsValue::new(100)));
+    assert_eq!(result, Ok(RawValue::new(100)));
 }
 
 // See: https://github.com/boa-dev/boa/issues/1848
@@ -826,7 +826,7 @@ fn assert_panic_unwinds_vm<R>(context: &mut Context, evaluate: impl FnOnce(&mut 
 
 fn push_caller_stand_in_values(context: &mut Context) {
     for _ in 0..8 {
-        context.vm.stack.push(JsValue::from(7));
+        context.vm.stack.push(RawValue::from(7));
     }
 }
 
@@ -890,7 +890,7 @@ fn native_panic_in_generator_restores_caller_stack() {
             .stack
             .stack
             .iter()
-            .all(|v| *v == JsValue::from(7)),
+            .all(|v| *v == RawValue::from(7)),
         "the caller's stack was replaced"
     );
 }
@@ -905,7 +905,7 @@ fn native_panic_in_generator_caught_by_native_keeps_caller_registers() {
             NativeFunction::from_fn_ptr(|_, args, context| {
                 let f = args[0].as_object().expect("a function");
                 let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    f.call(&JsValue::undefined(), &[], context)
+                    f.call(&RawValue::undefined(), &[], context)
                 }))
                 .is_err();
                 Ok(caught.into())
@@ -955,7 +955,7 @@ fn from_async_uncatchable_error_restores_caller_stack() {
             .stack
             .stack
             .iter()
-            .all(|v| *v == JsValue::from(7)),
+            .all(|v| *v == RawValue::from(7)),
         "the caller's stack was replaced"
     );
 }

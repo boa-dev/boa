@@ -3,7 +3,7 @@ use std::{cell::Cell, collections::VecDeque};
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    JsObject,
+    RawObject,
     builtins::iterable::IteratorRecord,
     js_error,
     native_function::{CoroutineBranch, CoroutineState, NativeCoroutine},
@@ -15,7 +15,7 @@ use super::super::get_iterator_direct;
 #[derive(Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
 pub(crate) struct IterableRecord {
-    pub(crate) iterable: JsObject,
+    pub(crate) iterable: RawObject,
     pub(crate) open_method: JsFunction,
 }
 

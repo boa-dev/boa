@@ -6,14 +6,14 @@
 //! [spec]: https://tc39.es/ecma262/#sec-set-iterator-objects
 
 use crate::{
-    Context, JsData, JsResult,
+    Context, JsData, RawResult,
     builtins::{
-        Array, BuiltInBuilder, IntrinsicObject, JsValue, Set, iterable::create_iter_result_object,
+        Array, BuiltInBuilder, IntrinsicObject, RawValue, Set, iterable::create_iter_result_object,
     },
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     js_string,
-    object::JsObject,
+    object::RawObject,
     property::{Attribute, PropertyNameKind},
     realm::Realm,
     symbol::JsSymbol,
@@ -21,10 +21,10 @@ use crate::{
 use boa_gc::{Finalize, Trace};
 
 #[derive(Debug, Trace)]
-struct SetIteratorLock(JsObject<Set>);
+struct SetIteratorLock(RawObject<Set>);
 
 impl SetIteratorLock {
-    fn new(js_object: JsObject<Set>) -> Self {
+    fn new(js_object: RawObject<Set>) -> Self {
         js_object.borrow_mut().data_mut().0.lock();
         Self(js_object)
     }
@@ -63,7 +63,7 @@ impl IntrinsicObject for SetIterator {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().iterator_prototypes().set()
     }
 }
@@ -78,11 +78,11 @@ impl SetIterator {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createsetiterator
     pub(crate) fn create_set_iterator(
-        set: JsObject<Set>,
+        set: RawObject<Set>,
         kind: PropertyNameKind,
         context: &Context,
-    ) -> JsValue {
-        let set_iterator = JsObject::from_proto_and_data_with_shared_shape(
+    ) -> RawValue {
+        let set_iterator = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().objects().iterator_prototypes().set(),
             Self {
@@ -102,11 +102,15 @@ impl SetIterator {
     ///  - [ECMA reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-%setiteratorprototype%.next
-    pub(crate) fn next(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn next(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let object = this.as_object();
         let mut set_iterator = object
             .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+            .and_then(RawObject::downcast_mut::<Self>)
             .ok_or_else(|| JsNativeError::typ().with_message("`this` is not an SetIterator"))?;
 
         let item_kind = set_iterator.iteration_kind;
@@ -139,7 +143,7 @@ impl SetIterator {
         }
 
         Ok(create_iter_result_object(
-            JsValue::undefined(),
+            RawValue::undefined(),
             true,
             context,
         ))

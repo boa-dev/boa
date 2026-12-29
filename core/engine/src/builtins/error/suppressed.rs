@@ -6,11 +6,11 @@
 //! [spec]: https://tc39.es/proposal-explicit-resource-management/#sec-suppressederror-objects
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsString, JsValue,
+    Context, JsArgs, JsExpect, JsString, RawResult, RawValue,
     builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     property::{Attribute, PropertyDescriptorBuilder},
     realm::Realm,
     string::StaticJsStrings,
@@ -32,7 +32,7 @@ impl IntrinsicObject for SuppressedError {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -55,10 +55,10 @@ impl BuiltInConstructor for SuppressedError {
     ///
     /// [spec]: https://tc39.es/proposal-explicit-resource-management/#sec-suppressederror-constructor
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, let newTarget be the active function object; else let newTarget be NewTarget.
         let new_target = &if new_target.is_undefined() {
             context
@@ -81,7 +81,7 @@ impl BuiltInConstructor for SuppressedError {
             StandardConstructors::suppressed_error,
             context,
         )?;
-        let o = JsObject::from_proto_and_data_with_shared_shape(
+        let o = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             Error::with_caller_position(ErrorKind::Suppressed, context),

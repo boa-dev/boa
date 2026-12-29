@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect, RawResult,
     builtins::function::OrdinaryFunction,
     environments::PrivateEnvironment,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
@@ -41,7 +41,7 @@ pub(crate) struct PushObjectEnvironment;
 
 impl PushObjectEnvironment {
     #[inline(always)]
-    pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation(value: RegisterOperand, context: &mut Context) -> RawResult<()> {
         let object = context.vm.get_register(value.into()).clone();
         let object = object.to_object(context)?;
         context.vm.frame_mut().environments.push_object(object);
@@ -67,7 +67,7 @@ impl PushPrivateEnvironment {
     pub(crate) fn operation(
         (class, name_indices): (RegisterOperand, ThinVec<u32>),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let class = context.vm.get_register(class.into());
         let class = class.as_object().js_expect("should be a object")?;
         let mut names = Vec::with_capacity(name_indices.len());

@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use crate::{JsObject, builtins::map::Map};
+use crate::{RawObject, builtins::map::Map};
 
 pub(super) fn log_map_to(
     f: &mut fmt::Formatter<'_>,
-    v: &JsObject,
+    v: &RawObject,
     print_internals: bool,
     print_children: bool,
 ) -> fmt::Result {
@@ -36,7 +36,7 @@ pub(super) fn log_map_to(
 
 pub(super) fn log_map_compact(
     f: &mut fmt::Formatter<'_>,
-    v: &JsObject,
+    v: &RawObject,
     depth: u32,
     print_internals: bool,
     encounters: &mut HashSet<usize>,

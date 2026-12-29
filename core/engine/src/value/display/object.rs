@@ -2,11 +2,11 @@ use std::collections::HashSet;
 use std::fmt::{self, Display, Write};
 
 use crate::property::CompletePropertyDescriptor;
-use crate::{JsObject, JsString, JsValue, js_string, property::PropertyKey};
+use crate::{JsString, RawObject, RawValue, js_string, property::PropertyKey};
 
 fn print_obj_value_internals(
     f: &mut fmt::Formatter<'_>,
-    obj: &JsObject,
+    obj: &RawObject,
     indent: usize,
     encounters: &mut HashSet<usize>,
 ) -> fmt::Result {
@@ -21,7 +21,7 @@ fn print_obj_value_internals(
             true,
         )?;
     } else {
-        write!(f, "{}", JsValue::null().display())?;
+        write!(f, "{}", RawValue::null().display())?;
     }
     f.write_char(',')?;
     f.write_char('\n')
@@ -29,7 +29,7 @@ fn print_obj_value_internals(
 
 fn print_obj_value_props(
     f: &mut fmt::Formatter<'_>,
-    obj: &JsObject,
+    obj: &RawObject,
     indent: usize,
     encounters: &mut HashSet<usize>,
     print_internals: bool,
@@ -84,7 +84,7 @@ fn print_obj_value_props(
 
 pub(super) fn log_object_to_internal(
     f: &mut fmt::Formatter<'_>,
-    data: &JsValue,
+    data: &RawValue,
     encounters: &mut HashSet<usize>,
     indent: usize,
     print_internals: bool,
@@ -137,7 +137,7 @@ pub(super) fn log_object_to_internal(
 /// The constructor can be retrieved as `Object.getPrototypeOf(obj).constructor`.
 ///
 /// Returns `None` if the constructor is `Object` as plain objects don't need a name.
-fn get_constructor_name_of(obj: &JsObject) -> Option<JsString> {
+fn get_constructor_name_of(obj: &RawObject) -> Option<JsString> {
     let prototype = obj.prototype()?;
 
     // To neglect out plain object
@@ -165,7 +165,7 @@ fn get_constructor_name_of(obj: &JsObject) -> Option<JsString> {
 
 pub(super) fn log_plain_object_compact(
     f: &mut fmt::Formatter<'_>,
-    obj: &JsObject,
+    obj: &RawObject,
     depth: u32,
     print_internals: bool,
     encounters: &mut HashSet<usize>,
@@ -228,11 +228,11 @@ pub(super) fn log_plain_object_compact(
     Ok(())
 }
 
-impl JsValue {
+impl RawValue {
     /// A helper function for specifically printing object values
     #[must_use]
     pub fn display_obj(&self, print_internals: bool) -> String {
-        struct DisplayObj<'a>(&'a JsValue, bool);
+        struct DisplayObj<'a>(&'a RawValue, bool);
         impl Display for DisplayObj<'_> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 log_object_to_internal(f, self.0, &mut HashSet::new(), 4, self.1)

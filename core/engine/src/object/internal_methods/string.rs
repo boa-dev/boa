@@ -1,6 +1,6 @@
 use crate::{
-    Context, JsExpect, JsResult, JsString,
-    object::{JsData, JsObject},
+    Context, JsExpect, JsString, RawResult,
+    object::{JsData, RawObject},
     property::{CompletePropertyDescriptor, PropertyDescriptor, PropertyKey},
 };
 
@@ -33,10 +33,10 @@ impl JsData for JsString {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-string-exotic-objects-getownproperty-p
 pub(crate) fn string_exotic_get_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<Option<CompletePropertyDescriptor>> {
+) -> RawResult<Option<CompletePropertyDescriptor>> {
     // 1. Assert: IsPropertyKey(P) is true.
     // 2. Let desc be OrdinaryGetOwnProperty(S, P).
     let desc = super::ordinary_get_own_property(obj, key, context)?;
@@ -57,11 +57,11 @@ pub(crate) fn string_exotic_get_own_property(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-string-exotic-objects-defineownproperty-p-desc
 pub(crate) fn string_exotic_define_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
     desc: PropertyDescriptor,
     context: &mut InternalMethodPropertyContext<'_>,
-) -> JsResult<bool> {
+) -> RawResult<bool> {
     // 1. Assert: IsPropertyKey(P) is true.
     // 2. Let stringDesc be ! StringGetOwnProperty(S, P).
     let string_desc = string_get_own_property(obj, key);
@@ -91,9 +91,9 @@ pub(crate) fn string_exotic_define_own_property(
 /// [spec]: https://tc39.es/ecma262/#sec-string-exotic-objects-ownpropertykeys
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn string_exotic_own_property_keys(
-    obj: &JsObject,
+    obj: &RawObject,
     _context: &mut Context,
-) -> JsResult<Vec<PropertyKey>> {
+) -> RawResult<Vec<PropertyKey>> {
     // 2. Let str be O.[[StringData]].
     // 3. Assert: Type(str) is String.
     let string = obj
@@ -142,7 +142,7 @@ pub(crate) fn string_exotic_own_property_keys(
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-stringgetownproperty
 fn string_get_own_property(
-    obj: &JsObject,
+    obj: &RawObject,
     key: &PropertyKey,
 ) -> Option<CompletePropertyDescriptor> {
     // 1. Assert: S is an Object that has a [[StringData]] internal slot.

@@ -3,7 +3,7 @@
 use std::str::FromStr;
 
 use super::extract_from_temporal_type;
-use crate::{Context, JsNativeError, JsObject, JsResult, JsValue, js_string};
+use crate::{Context, JsNativeError, RawObject, RawResult, RawValue, js_string};
 use temporal_rs::Calendar;
 
 // -- `Calendar` Abstract Operations --
@@ -11,9 +11,9 @@ use temporal_rs::Calendar;
 /// 12.2.9 `GetTemporalCalendarSlotValueWithISODefault ( item )`
 #[allow(unused)]
 pub(crate) fn get_temporal_calendar_slot_value_with_default(
-    item: &JsObject,
+    item: &RawObject,
     context: &mut Context,
-) -> JsResult<Calendar> {
+) -> RawResult<Calendar> {
     // 1. If item has an [[InitializedTemporalDate]], [[InitializedTemporalDateTime]], [[InitializedTemporalMonthDay]],
     // [[InitializedTemporalYearMonth]], or [[InitializedTemporalZonedDateTime]] internal slot, then
     if let Some(calendar) = extract_from_temporal_type(
@@ -40,7 +40,7 @@ pub(crate) fn get_temporal_calendar_slot_value_with_default(
 }
 
 /// `12.2.8 ToTemporalCalendarIdentifier ( temporalCalendarLike )`
-pub(crate) fn to_temporal_calendar_identifier(calendar_like: &JsValue) -> JsResult<Calendar> {
+pub(crate) fn to_temporal_calendar_identifier(calendar_like: &RawValue) -> RawResult<Calendar> {
     // 1. If temporalCalendarLike is an Object, then
     if let Some(calendar_like) = calendar_like.as_object() {
         // a. If temporalCalendarLike has an [[InitializedTemporalDate]], [[InitializedTemporalDateTime]],

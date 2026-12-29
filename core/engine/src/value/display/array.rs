@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use crate::{JsObject, JsValue, js_string, property::CompletePropertyDescriptor};
+use crate::{RawObject, RawValue, js_string, property::CompletePropertyDescriptor};
 
 pub(super) fn log_array_to(
     f: &mut fmt::Formatter<'_>,
-    x: &JsObject,
+    x: &RawObject,
     print_internals: bool,
     print_children: bool,
 ) -> fmt::Result {
@@ -15,7 +15,7 @@ pub(super) fn log_array_to(
         .get(&js_string!("length").into())
         .expect("array object must have 'length' property")
         .value()
-        .and_then(JsValue::as_number)
+        .and_then(RawValue::as_number)
         .map_or_default(|n| n.max(0.0) as u32);
 
     if print_children {
@@ -71,7 +71,7 @@ pub(super) fn log_array_to(
 
 pub(super) fn log_array_compact(
     f: &mut fmt::Formatter<'_>,
-    x: &JsObject,
+    x: &RawObject,
     depth: u32,
     print_internals: bool,
     encounters: &mut HashSet<usize>,
@@ -82,7 +82,7 @@ pub(super) fn log_array_compact(
         .get(&js_string!("length").into())
         .expect("array object must have 'length' property")
         .value()
-        .and_then(JsValue::as_number)
+        .and_then(RawValue::as_number)
         .map_or_default(|n| n.max(0.0) as u32);
 
     if len == 0 {

@@ -1,14 +1,14 @@
 use std::fmt;
 use std::sync::atomic::Ordering;
 
-use crate::{JsObject, JsValue, builtins::typed_array::TypedArray};
+use crate::{RawObject, RawValue, builtins::typed_array::TypedArray};
 
 /// Formats a `TypedArray` object for display, e.g. `Uint8Array(3) [ 1, 2, 3 ]`.
 ///
 /// If `show_elements` is `false`, only the type name and length are printed (e.g. `Uint8Array(3)`).
 pub(super) fn log_typed_array(
     f: &mut fmt::Formatter<'_>,
-    obj: &JsObject,
+    obj: &RawObject,
     show_elements: bool,
     print_internals: bool,
 ) -> fmt::Result {
@@ -61,7 +61,7 @@ pub(super) fn log_typed_array(
                 .subslice(byte_index..)
                 .get_value(kind, Ordering::Relaxed)
         };
-        let value: JsValue = element.into();
+        let value: RawValue = element.into();
         super::value::log_value_to(f, &value, print_internals, false)?;
     }
 

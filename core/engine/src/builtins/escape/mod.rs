@@ -11,7 +11,7 @@
 //! [spec]: https://tc39.es/ecma262/#sec-additional-properties-of-the-global-object
 
 use crate::{
-    Context, JsArgs, JsObject, JsResult, JsString, JsValue, context::intrinsics::Intrinsics,
+    Context, JsArgs, JsString, RawObject, RawResult, RawValue, context::intrinsics::Intrinsics,
     js_string, realm::Realm, string::StaticJsStrings,
 };
 
@@ -28,7 +28,7 @@ impl IntrinsicObject for Escape {
             .length(1)
             .build();
     }
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().escape().into()
     }
 }
@@ -38,7 +38,7 @@ impl BuiltInObject for Escape {
 }
 
 /// Builtin JavaScript `escape ( string )` function.
-fn escape(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+fn escape(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
     /// Returns `true` if the codepoint `cp` is part of the `unescapedSet`.
     fn is_unescaped(cp: u16) -> bool {
         let Ok(cp) = TryInto::<u8>::try_into(cp) else {
@@ -100,7 +100,7 @@ impl IntrinsicObject for Unescape {
             .length(1)
             .build();
     }
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().unescape().into()
     }
 }
@@ -110,7 +110,7 @@ impl BuiltInObject for Unescape {
 }
 
 /// Builtin JavaScript `unescape ( string )` function.
-fn unescape(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+fn unescape(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
     /// Converts a char `cp` to its corresponding hex digit value.
     fn to_hex_digit(cp: u16) -> Option<u16> {
         char::from_u32(u32::from(cp))

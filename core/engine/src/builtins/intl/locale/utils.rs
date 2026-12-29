@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsNativeError, JsResult, JsValue,
+    Context, JsNativeError, RawResult, RawValue,
     builtins::{
         Array,
         intl::{
@@ -10,7 +10,7 @@ use crate::{
     },
     context::icu::IntlProvider,
     js_string,
-    object::JsObject,
+    object::RawObject,
 };
 
 use icu_locale::extensions::unicode::value;
@@ -40,7 +40,7 @@ pub(crate) fn default_locale(canonicalizer: &LocaleCanonicalizer) -> Locale {
 }
 
 /// Gets the `Locale` struct from a `JsValue`.
-pub(crate) fn locale_from_value(tag: &JsValue, context: &mut Context) -> JsResult<Locale> {
+pub(crate) fn locale_from_value(tag: &RawValue, context: &mut Context) -> RawResult<Locale> {
     // ii. If Type(kValue) is not String or Object, throw a TypeError exception.
     if !(tag.is_object() || tag.is_string()) {
         return Err(JsNativeError::typ()
@@ -120,9 +120,9 @@ pub(crate) fn locale_from_value(tag: &JsValue, context: &mut Context) -> JsResul
 /// [bcp-47]: https://unicode.org/reports/tr35/#Unicode_locale_identifier
 /// [canon]: https://unicode.org/reports/tr35/#LocaleId_Canonicalization
 pub(crate) fn canonicalize_locale_list(
-    locales: &JsValue,
+    locales: &RawValue,
     context: &mut Context,
-) -> JsResult<Vec<Locale>> {
+) -> RawResult<Vec<Locale>> {
     // 1. If locales is undefined, then
     if locales.is_undefined() {
         // a. Return a new empty List.
@@ -335,7 +335,7 @@ pub(in crate::builtins::intl) fn resolve_locale<S>(
     requested_locales: impl IntoIterator<Item = Locale>,
     options: &mut IntlOptions<S::Preferences>,
     provider: &IntlProvider,
-) -> JsResult<Locale>
+) -> RawResult<Locale>
 where
     S: Service,
     IntlProvider: DryDataProvider<S::LangMarker>,
@@ -450,9 +450,9 @@ where
 /// [spec]: https://tc39.es/ecma402/#sec-supportedlocales
 pub(in crate::builtins::intl) fn filter_locales<S: Service>(
     requested_locales: Vec<Locale>,
-    options: &JsValue,
+    options: &RawValue,
     context: &mut Context,
-) -> JsResult<JsObject>
+) -> RawResult<RawObject>
 where
     IntlProvider: DryDataProvider<S::LangMarker>,
 {

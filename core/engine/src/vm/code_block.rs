@@ -3,12 +3,12 @@
 //! This module is for the `CodeBlock` which implements a function representation in the VM
 
 use crate::{
-    Context, JsBigInt, JsString, JsValue, SpannedSourceText,
+    Context, JsBigInt, JsString, RawValue, SpannedSourceText,
     builtins::{
         OrdinaryObject,
         function::{OrdinaryFunction, ThisMode},
     },
-    object::JsObject,
+    object::RawObject,
 };
 use bitflags::bitflags;
 use boa_ast::scope::{BindingLocator, Scope};
@@ -1110,11 +1110,11 @@ impl Display for CodeBlock {
 /// This is slower than direct object template construction that is done in [`create_function_object_fast`].
 pub(crate) fn create_function_object(
     code: Gc<CodeBlock>,
-    prototype: JsObject,
+    prototype: RawObject,
     context: &mut Context,
-) -> JsObject {
-    let name: JsValue = code.name().clone().into();
-    let length: JsValue = code.length.into();
+) -> RawObject {
+    let name: RawValue = code.name().clone().into();
+    let length: RawValue = code.length.into();
 
     let script_or_module = context.get_active_script_or_module();
 
@@ -1130,7 +1130,7 @@ pub(crate) fn create_function_object(
     let templates = context.intrinsics().templates();
 
     let (mut template, storage, constructor_prototype) = if is_generator {
-        let prototype = JsObject::from_proto_and_data_with_shared_shape(
+        let prototype = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             if is_async {
                 context.intrinsics().objects().async_generator()
@@ -1154,7 +1154,7 @@ pub(crate) fn create_function_object(
     } else {
         let constructor_prototype = templates
             .function_prototype()
-            .create(OrdinaryObject, vec![JsValue::undefined()]);
+            .create(OrdinaryObject, vec![RawValue::undefined()]);
 
         let template = templates.function_with_prototype_without_proto();
 
@@ -1180,9 +1180,9 @@ pub(crate) fn create_function_object(
 /// This is preferred over [`create_function_object`] if prototype is [`None`],
 /// because it constructs the function from a pre-initialized object template,
 /// with all the properties and prototype set.
-pub(crate) fn create_function_object_fast(code: Gc<CodeBlock>, context: &mut Context) -> JsObject {
-    let name: JsValue = code.name().clone().into();
-    let length: JsValue = code.length.into();
+pub(crate) fn create_function_object_fast(code: Gc<CodeBlock>, context: &mut Context) -> RawObject {
+    let name: RawValue = code.name().clone().into();
+    let length: RawValue = code.length.into();
 
     let script_or_module = context.get_active_script_or_module();
 
@@ -1197,7 +1197,7 @@ pub(crate) fn create_function_object_fast(code: Gc<CodeBlock>, context: &mut Con
     );
 
     if is_generator {
-        let prototype = JsObject::from_proto_and_data_with_shared_shape(
+        let prototype = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             if is_async {
                 context.intrinsics().objects().async_generator()
@@ -1230,7 +1230,7 @@ pub(crate) fn create_function_object_fast(code: Gc<CodeBlock>, context: &mut Con
             .intrinsics()
             .templates()
             .function_prototype()
-            .create(OrdinaryObject, vec![JsValue::undefined()]);
+            .create(OrdinaryObject, vec![RawValue::undefined()]);
 
         let constructor = context
             .intrinsics()

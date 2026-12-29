@@ -13,12 +13,12 @@
 use std::fmt::Write;
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsString, RawResult, RawValue,
     builtins::BuiltInObject,
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::{IgnoreEq, JsNativeError},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{RawObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
@@ -219,7 +219,7 @@ impl IntrinsicObject for Error {
         builder.build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -240,10 +240,10 @@ impl BuiltInConstructor for Error {
     ///
     /// Creates a new error object.
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, let newTarget be the active function object; else let newTarget be NewTarget.
         let new_target = &if new_target.is_undefined() {
             context
@@ -257,7 +257,7 @@ impl BuiltInConstructor for Error {
         // 2. Let O be ? OrdinaryCreateFromConstructor(newTarget, "%Error.prototype%", « [[ErrorData]] »).
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::error, context)?;
-        let o = JsObject::from_proto_and_data_with_shared_shape(
+        let o = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             Error::with_caller_position(ErrorKind::Error, context),
@@ -284,10 +284,10 @@ impl BuiltInConstructor for Error {
 
 impl Error {
     pub(crate) fn install_error_cause(
-        o: &JsObject,
-        options: &JsValue,
+        o: &RawObject,
+        options: &RawValue,
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         // 1. If Type(options) is Object and ? HasProperty(options, "cause") is true, then
         // 1.a. Let cause be ? Get(options, "cause").
         if let Some(options) = options.as_object()
@@ -311,17 +311,17 @@ impl Error {
     ///
     /// [spec]: https://tc39.es/proposal-error-stacks/
     #[allow(clippy::unnecessary_wraps)]
-    fn get_stack(this: &JsValue, _: &[JsValue], _context: &mut Context) -> JsResult<JsValue> {
+    fn get_stack(this: &RawValue, _: &[RawValue], _context: &mut Context) -> RawResult<RawValue> {
         // 1. Let E be the this value.
         // 2. If E is not an Object, return undefined.
         let Some(e) = this.as_object() else {
-            return Ok(JsValue::undefined());
+            return Ok(RawValue::undefined());
         };
 
         // 3. Let errorData be the value of the [[ErrorData]] internal slot of E.
         // 4. If errorData is undefined, return undefined.
         let Some(error_data) = e.downcast_ref::<Error>() else {
-            return Ok(JsValue::undefined());
+            return Ok(RawValue::undefined());
         };
 
         // 5. Let stackString be an implementation-defined String value representing the call stack.
@@ -338,7 +338,7 @@ impl Error {
         }
 
         // 7. If no stack trace is available, return undefined.
-        Ok(JsValue::undefined())
+        Ok(RawValue::undefined())
     }
 
     /// `set Error.prototype.stack`
@@ -349,7 +349,7 @@ impl Error {
     ///  - [Proposal][spec]
     ///
     /// [spec]: https://tc39.es/proposal-error-stacks/
-    fn set_stack(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn set_stack(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let E be the this value.
         // 2. If Type(E) is not Object, throw a TypeError exception.
         let e = this.as_object().ok_or_else(|| {
@@ -384,10 +384,10 @@ impl Error {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/toString
     #[allow(clippy::wrong_self_convention)]
     pub(crate) fn to_string(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let O be the this value.
         // 2. If Type(O) is not Object, throw a TypeError exception.
         let o = this
@@ -436,7 +436,7 @@ impl Error {
     /// [spec]: https://tc39.es/proposal-is-error/#sec-error.iserror
     #[cfg(feature = "experimental")]
     #[allow(clippy::unnecessary_wraps)]
-    fn is_error(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn is_error(_: &RawValue, args: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Return IsError(arg).
 
         // https://tc39.es/proposal-is-error/#sec-iserror
@@ -459,12 +459,12 @@ impl Error {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-nativeerror
     pub(super) fn native_error_constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
         error_kind: ErrorKind,
         constructor_fn: fn(&StandardConstructors) -> &StandardConstructor,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let new_target = &if new_target.is_undefined() {
             context
                 .active_function_object()
@@ -477,7 +477,7 @@ impl Error {
         };
 
         let prototype = get_prototype_from_constructor(new_target, constructor_fn, context)?;
-        let o = JsObject::from_proto_and_data_with_shared_shape(
+        let o = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             Error::with_caller_position(error_kind, context),

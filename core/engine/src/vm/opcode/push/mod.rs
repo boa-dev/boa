@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsValue,
+    Context, RawValue,
     vm::opcode::{Operation, RegisterOperand},
 };
 
@@ -43,22 +43,22 @@ macro_rules! implement_store_generics {
 
 implement_store_generics!(
     StoreUndefined,
-    JsValue::undefined(),
+    RawValue::undefined(),
     "Store `undefined` in dst."
 );
-implement_store_generics!(StoreNull, JsValue::null(), "Store `null` in dst.");
+implement_store_generics!(StoreNull, RawValue::null(), "Store `null` in dst.");
 implement_store_generics!(StoreTrue, true, "Store `true` in dst.");
 implement_store_generics!(StoreFalse, false, "Store `false` in dst.");
 implement_store_generics!(StoreZero, 0, "Store integer `0` in dst.");
 implement_store_generics!(StoreOne, 1, "Store integer `1` in dst.");
-implement_store_generics!(StoreNan, JsValue::nan(), "Store `NaN` in dst.");
+implement_store_generics!(StoreNan, RawValue::nan(), "Store `NaN` in dst.");
 implement_store_generics!(
     StorePositiveInfinity,
-    JsValue::positive_infinity(),
+    RawValue::positive_infinity(),
     "Store `Infinity` in dst."
 );
 implement_store_generics!(
     StoreNegativeInfinity,
-    JsValue::negative_infinity(),
+    RawValue::negative_infinity(),
     "Store `-Infinity` in dst."
 );

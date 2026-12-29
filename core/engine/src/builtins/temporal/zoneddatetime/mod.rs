@@ -3,8 +3,8 @@
 use std::str::FromStr;
 
 use crate::{
-    Context, JsArgs, JsBigInt, JsData, JsError, JsNativeError, JsObject, JsResult, JsString,
-    JsSymbol, JsValue, JsVariant,
+    Context, JsArgs, JsBigInt, JsData, JsNativeError, JsString, JsSymbol, JsVariant, RawError,
+    RawObject, RawResult, RawValue,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         options::{get_option, get_options_object},
@@ -387,7 +387,7 @@ impl IntrinsicObject for ZonedDateTime {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -401,10 +401,10 @@ impl BuiltInConstructor for ZonedDateTime {
         StandardConstructors::zoned_date_time;
 
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, then
         if new_target.is_undefined() {
             // a. Throw a TypeError exception.
@@ -477,7 +477,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.calendarid
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/calendarId
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.calendar
-    fn get_calendar_id(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_calendar_id(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(JsString::from(zdt.borrow().data().inner.calendar().identifier()).into())
@@ -494,7 +494,11 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.timezoneid
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/timeZoneId
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.timezone
-    fn get_timezone_id(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn get_timezone_id(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(JsString::from(
@@ -518,7 +522,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.era
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/era
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.era
-    fn get_era(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_era(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let era = zdt.borrow().data().inner.era();
@@ -538,7 +542,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.erayear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/eraYear
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.era_year
-    fn get_era_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_era_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.era_year().into_or_undefined())
@@ -555,7 +559,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.year
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/year
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.year
-    fn get_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.year().into())
@@ -572,7 +576,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.month
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/month
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.month
-    fn get_month(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_month(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.month().into())
@@ -589,7 +593,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.monthcode
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/monthCode
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.month_code
-    fn get_month_code(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_month_code(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(JsString::from(zdt.borrow().data().inner.month_code().as_str()).into())
@@ -606,7 +610,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.day
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/day
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.day
-    fn get_day(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_day(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.day().into())
@@ -623,7 +627,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.hour
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/hour
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.hour
-    fn get_hour(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_hour(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.hour().into())
@@ -640,7 +644,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.minute
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/minute
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.minute
-    fn get_minute(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_minute(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.minute().into())
@@ -657,7 +661,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.second
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/second
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.second
-    fn get_second(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_second(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.second().into())
@@ -674,7 +678,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.millisecond
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/millisecond
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.millisecond
-    fn get_millisecond(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_millisecond(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.millisecond().into())
@@ -691,7 +695,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.microsecond
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/microsecond
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.microsecond
-    fn get_microsecond(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_microsecond(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.microsecond().into())
@@ -708,7 +712,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.nanosecond
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/nanosecond
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.nanosecond
-    fn get_nanosecond(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_nanosecond(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.nanosecond().into())
@@ -725,7 +729,11 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.epochmilliseconds
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/epochMilliseconds
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.epoch_milliseconds
-    fn get_epoch_milliseconds(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_epoch_milliseconds(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.epoch_milliseconds().into())
@@ -742,7 +750,11 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.epochnanoseconds
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/epochNanoseconds
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.epoch_nanoseconds
-    fn get_epoch_nanoseconds(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_epoch_nanoseconds(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(JsBigInt::from(zdt.borrow().data().inner.epoch_nanoseconds().as_i128()).into())
@@ -759,7 +771,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.dayofweek
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/dayOfWeek
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.day_of_week
-    fn get_day_of_week(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_day_of_week(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.day_of_week().into())
@@ -776,7 +788,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.dayofyear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/dayOfYear
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.day_of_year
-    fn get_day_of_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_day_of_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.day_of_year().into())
@@ -793,7 +805,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.weekofyear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/weekOfYear
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.week_of_year
-    fn get_week_of_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_week_of_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.week_of_year().into_or_undefined())
@@ -810,7 +822,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.yearofweek
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/yearOfWeek
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.year_of_week
-    fn get_year_of_week(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_year_of_week(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.year_of_week().into_or_undefined())
@@ -827,7 +839,11 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.hoursinday
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/hoursInDay
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.hours_in_day
-    fn get_hours_in_day(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn get_hours_in_day(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt
@@ -849,7 +865,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.daysinweek
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/daysInWeek
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.days_in_week
-    fn get_days_in_week(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_days_in_week(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.days_in_week().into())
@@ -866,7 +882,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.daysinmonth
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/daysInMonth
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.days_in_month
-    fn get_days_in_month(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_days_in_month(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.days_in_month().into())
@@ -883,7 +899,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.daysinyear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/daysInYear
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.days_in_year
-    fn get_days_in_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_days_in_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.days_in_year().into())
@@ -900,7 +916,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.monthsinyear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/monthsInYear
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.months_in_year
-    fn get_months_in_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_months_in_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.months_in_year().into())
@@ -917,7 +933,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.inleapyear
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/inLeapYear
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.in_leap_year
-    fn get_in_leap_year(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_in_leap_year(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.in_leap_year().into())
@@ -934,7 +950,11 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.offsetnanoseconds
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/offsetNanoseconds
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.offset_nanoseconds
-    fn get_offset_nanoseconds(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_offset_nanoseconds(
+        this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(zdt.borrow().data().inner.offset_nanoseconds().into())
@@ -951,7 +971,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.offset
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/offset
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.offset
-    fn get_offset(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_offset(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         Ok(JsString::from(zdt.borrow().data().inner.offset()).into())
@@ -970,7 +990,7 @@ impl ZonedDateTime {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.from
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/from
-    fn from(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn from(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Return ? ToTemporalZonedDateTime(item, options).
         let item = args.get_or_undefined(0);
         let options = args.get(1);
@@ -989,7 +1009,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.compare
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/compare
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.compare_instant
-    fn compare(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn compare(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Return ? ToTemporalZonedDateTime(item, options).
         let one = to_temporal_zoneddatetime(args.get_or_undefined(0), None, context)?;
         let two = to_temporal_zoneddatetime(args.get_or_undefined(1), None, context)?;
@@ -1011,7 +1031,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.with
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/with
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.with
-    fn with(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn with(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let zonedDateTime be the this value.
         // 2. Perform ? RequireInternalSlot(zonedDateTime, [[InitializedTemporalZonedDateTime]]).
         let zdt = this.require_internal_slot::<Self>()?;
@@ -1076,10 +1096,10 @@ impl ZonedDateTime {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/withPlainTime
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.with_plain_time
     fn with_plain_time(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let time = args
@@ -1106,7 +1126,11 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.withtimezone
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/withTimeZone
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.with_timezone
-    fn with_timezone(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn with_timezone(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let timezone = to_temporal_timezone_identifier(args.get_or_undefined(0), context)?;
@@ -1130,7 +1154,11 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.withcalendar
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/withCalendar
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.with_calendar
-    fn with_calendar(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn with_calendar(
+        this: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let calendar = to_temporal_calendar_identifier(args.get_or_undefined(0))?;
@@ -1150,7 +1178,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.add
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/add
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.add
-    fn add(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn add(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let duration = to_temporal_duration(args.get_or_undefined(0), context)?;
@@ -1177,7 +1205,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.subtract
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/subtract
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.subtract
-    fn subtract(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn subtract(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let duration = to_temporal_duration(args.get_or_undefined(0), context)?;
@@ -1204,7 +1232,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.until
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/until
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.until
-    fn until(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn until(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let other = to_temporal_zoneddatetime(args.get_or_undefined(0), None, context)?;
@@ -1231,7 +1259,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.since
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/since
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.since
-    fn since(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn since(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let other = to_temporal_zoneddatetime(args.get_or_undefined(0), None, context)?;
@@ -1258,7 +1286,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.round
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/round
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.round
-    fn round(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn round(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let zonedDateTime be the this value.
         // 2. Perform ? RequireInternalSlot(zonedDateTime, [[InitializedTemporalZonedDateTime]]).
         let zdt = this.require_internal_slot::<Self>()?;
@@ -1276,7 +1304,7 @@ impl ZonedDateTime {
             // a. Let paramString be roundTo.
             let param_string = param_string.clone();
             // b. Set roundTo to OrdinaryObjectCreate(null).
-            let new_round_to = JsObject::with_null_proto();
+            let new_round_to = RawObject::with_null_proto();
             // c. Perform ! CreateDataPropertyOrThrow(roundTo, "smallestUnit", paramString).
             new_round_to.create_data_property_or_throw(
                 js_string!("smallestUnit"),
@@ -1331,7 +1359,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.equals
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/equals
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#impl-PartialEq-for-ZonedDateTime
-    fn equals(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn equals(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let other = to_temporal_zoneddatetime(args.get_or_undefined(0), None, context)?;
@@ -1354,7 +1382,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.tostring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/toString
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.to_ixdtf_string
-    fn to_string(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_string(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let options = get_options_object(args.get_or_undefined(0))?;
@@ -1398,7 +1426,11 @@ impl ZonedDateTime {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/toLocaleString
-    fn to_locale_string(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_locale_string(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // TODO: Update for ECMA-402 compliance
         let zdt = this.require_internal_slot::<Self>()?;
 
@@ -1422,7 +1454,7 @@ impl ZonedDateTime {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.tojson
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/toJSON
-    fn to_json(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_json(this: &RawValue, _: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let ixdtf = zdt.borrow().data().inner.to_ixdtf_string_with_provider(
@@ -1445,7 +1477,11 @@ impl ZonedDateTime {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.valueof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/valueOf
-    pub(crate) fn value_of(_this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn value_of(
+        _this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         Err(JsNativeError::typ()
             .with_message("`valueOf` not supported by Temporal built-ins. See 'compare', 'equals', or `toString`")
             .into())
@@ -1462,7 +1498,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.startofday
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/startOfDay
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.start_of_day
-    fn start_of_day(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn start_of_day(this: &RawValue, _: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let new = zdt
@@ -1485,10 +1521,10 @@ impl ZonedDateTime {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/getTimeZoneTransition
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.get_time_zone_transition_with_provider
     fn get_time_zone_transition(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let zonedDateTime be the this value.
         // 2. Perform ? RequireInternalSlot(zonedDateTime, [[InitializedTemporalZonedDateTime]]).
         // 3. Let timeZone be zonedDateTime.[[TimeZone]].
@@ -1505,11 +1541,11 @@ impl ZonedDateTime {
         let options_obj = if let Some(param_str) = direction_param.as_string() {
             // a. Let paramString be directionParam.
             // b. Set directionParam to OrdinaryObjectCreate(null).
-            let obj = JsObject::with_null_proto();
+            let obj = RawObject::with_null_proto();
             // c. Perform ! CreateDataPropertyOrThrow(directionParam, "direction", paramString).
             obj.create_data_property_or_throw(
                 js_string!("direction"),
-                JsValue::from(param_str.clone()),
+                RawValue::from(param_str.clone()),
                 context,
             )?;
             obj
@@ -1536,7 +1572,7 @@ impl ZonedDateTime {
 
         match result {
             Some(zdt) => create_temporal_zoneddatetime(zdt, None, context).map(Into::into),
-            None => Ok(JsValue::null()),
+            None => Ok(RawValue::null()),
         }
     }
 
@@ -1551,7 +1587,7 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.toinstant
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/toInstant
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.to_instant
-    fn to_instant(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_instant(this: &RawValue, _: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         create_temporal_instant(zdt.borrow().data().inner.to_instant(), None, context)
@@ -1568,7 +1604,11 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.toplaindate
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/toPlainDate
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.to_plain_date
-    fn to_plain_date(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_plain_date(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let inner = zdt.borrow().data().inner.to_plain_date();
@@ -1586,7 +1626,11 @@ impl ZonedDateTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.toplaintime
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/toPlainTime
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.to_plain_time
-    fn to_plain_time(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_plain_time(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let new = zdt.borrow().data().inner.to_plain_time();
@@ -1605,10 +1649,10 @@ impl ZonedDateTime {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/toPlainDateTime
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.ZonedDateTime.html#method.to_plain_datetime
     fn to_plain_date_time(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let zdt = this.require_internal_slot::<Self>()?;
 
         let new = zdt.borrow().data().inner.to_plain_date_time();
@@ -1621,9 +1665,9 @@ impl ZonedDateTime {
 /// 6.5.3 `CreateTemporalZonedDateTime ( epochNanoseconds, timeZone, calendar [ , newTarget ] )`
 pub(crate) fn create_temporal_zoneddatetime(
     inner: ZonedDateTimeInner,
-    new_target: Option<&JsValue>,
+    new_target: Option<&RawValue>,
     context: &mut Context,
-) -> JsResult<JsObject> {
+) -> RawResult<RawObject> {
     // 1. Assert: IsValidEpochNanoseconds(epochNanoseconds) is true.
     // 2. If newTarget is not present, set newTarget to %Temporal.ZonedDateTime%.
     let new_target = new_target.cloned().unwrap_or(
@@ -1644,7 +1688,7 @@ pub(crate) fn create_temporal_zoneddatetime(
     // 4. Set object.[[EpochNanoseconds]] to epochNanoseconds.
     // 5. Set object.[[TimeZone]] to timeZone.
     // 6. Set object.[[Calendar]] to calendar.
-    let obj = JsObject::from_proto_and_data(prototype, ZonedDateTime::new(inner));
+    let obj = RawObject::from_proto_and_data(prototype, ZonedDateTime::new(inner));
 
     // 7. Return object.
     Ok(obj)
@@ -1652,10 +1696,10 @@ pub(crate) fn create_temporal_zoneddatetime(
 
 /// 6.5.2 `ToTemporalZonedDateTime ( item [ , options ] )`
 pub(crate) fn to_temporal_zoneddatetime(
-    value: &JsValue,
-    options: Option<&JsValue>,
+    value: &RawValue,
+    options: Option<&RawValue>,
     context: &mut Context,
-) -> JsResult<ZonedDateTimeInner> {
+) -> RawResult<ZonedDateTimeInner> {
     // 1. If options is not present, set options to undefined.
     // 2. Let offsetBehaviour be option.
     // 3. Let matchBehaviour be match-exactly.
@@ -1669,7 +1713,7 @@ pub(crate) fn to_temporal_zoneddatetime(
                 // (GetTemporalDisambiguationOption reads "disambiguation", GetTemporalOffsetOption
                 // reads "offset", and GetTemporalOverflowOption reads "overflow").
                 // ii. Let resolvedOptions be ? GetOptionsObject(options).
-                let options = get_options_object(options.unwrap_or(&JsValue::undefined()))?;
+                let options = get_options_object(options.unwrap_or(&RawValue::undefined()))?;
                 // iii. Perform ? GetTemporalDisambiguationOption(resolvedOptions).
                 let _disambiguation =
                     get_option::<Disambiguation>(&options, js_string!("disambiguation"), context)?
@@ -1688,7 +1732,7 @@ pub(crate) fn to_temporal_zoneddatetime(
             // f. If offsetString is unset, the
             // i. Set offsetBehaviour to wall.
             // g. Let resolvedOptions be ? GetOptionsObject(options).
-            let options = get_options_object(options.unwrap_or(&JsValue::undefined()))?;
+            let options = get_options_object(options.unwrap_or(&RawValue::undefined()))?;
             // h. Let disambiguation be ? GetTemporalDisambiguationOption(resolvedOptions).
             let disambiguation =
                 get_option::<Disambiguation>(&options, js_string!("disambiguation"), context)?;
@@ -1727,7 +1771,7 @@ pub(crate) fn to_temporal_zoneddatetime(
             // k. Set calendar to ? CanonicalizeCalendar(calendar).
             // l. Set matchBehaviour to match-minutes.
             // m. Let resolvedOptions be ? GetOptionsObject(options).
-            let options = get_options_object(options.unwrap_or(&JsValue::undefined()))?;
+            let options = get_options_object(options.unwrap_or(&RawValue::undefined()))?;
             // n. Let disambiguation be ? GetTemporalDisambiguationOption(resolvedOptions).
             let disambiguation =
                 get_option::<Disambiguation>(&options, js_string!("disambiguation"), context)?
@@ -1761,9 +1805,9 @@ pub(crate) fn to_temporal_zoneddatetime(
 }
 
 pub(crate) fn to_temporal_timezone_identifier(
-    value: &JsValue,
+    value: &RawValue,
     context: &mut Context,
-) -> JsResult<TimeZone> {
+) -> RawResult<TimeZone> {
     // 1. If temporalTimeZoneLike is an Object, then
     //    a. If temporalTimeZoneLike has an [[InitializedTemporalZonedDateTime]] internal slot, then
     if let Some(obj) = value.as_object()
@@ -1795,7 +1839,7 @@ pub(crate) fn to_temporal_timezone_identifier(
     Ok(timezone)
 }
 
-fn to_offset_string(value: &JsValue, context: &mut Context) -> JsResult<UtcOffset> {
+fn to_offset_string(value: &RawValue, context: &mut Context) -> RawResult<UtcOffset> {
     // 1. Let offset be ? ToPrimitive(argument, string).
     let offset = value.to_primitive(context, PreferredType::String)?;
     // 2. If offset is not a String, throw a TypeError exception.
@@ -1811,9 +1855,9 @@ fn to_offset_string(value: &JsValue, context: &mut Context) -> JsResult<UtcOffse
 }
 
 pub(crate) fn to_partial_zoneddatetime(
-    partial_object: &JsObject,
+    partial_object: &RawObject,
     context: &mut Context,
-) -> JsResult<PartialZonedDateTime> {
+) -> RawResult<PartialZonedDateTime> {
     // NOTE (nekevss): Why do we have to list out all of the get operations? Well, order of operations Watson!
     // b. Let calendar be ? GetTemporalCalendarIdentifierWithISODefault(item).
     // c. Let fields be ? PrepareCalendarFields(calendar, item, « year, month, month-code, day », « hour, minute, second, millisecond, microsecond, nanosecond, offset, time-zone », « time-zone »).
@@ -1843,25 +1887,25 @@ pub enum ZdtFieldsType {
 }
 
 pub(crate) fn to_zoned_date_time_fields(
-    partial_object: &JsObject,
+    partial_object: &RawObject,
     calendar: &Calendar,
     zdt_fields_type: ZdtFieldsType,
     context: &mut Context,
-) -> JsResult<(ZonedDateTimeFields, Option<TimeZone>)> {
+) -> RawResult<(ZonedDateTimeFields, Option<TimeZone>)> {
     let day = partial_object
         .get(js_string!("day"), context)?
         .map(|v| {
             let finite = v.to_finitef64(context)?;
             finite
                 .as_positive_integer_with_truncation()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
     let hour = partial_object
         .get(js_string!("hour"), context)?
         .map(|v| {
             let finite = v.to_finitef64(context)?;
-            Ok::<u8, JsError>(finite.as_integer_with_truncation::<u8>())
+            Ok::<u8, RawError>(finite.as_integer_with_truncation::<u8>())
         })
         .transpose()?;
     // TODO: `temporal_rs` needs a `has_era` method
@@ -1876,21 +1920,21 @@ pub(crate) fn to_zoned_date_time_fields(
             .map(|v| {
                 let v = v.to_primitive(context, PreferredType::String)?;
                 let Some(era) = v.as_string() else {
-                    return Err(JsError::from(
+                    return Err(RawError::from(
                         JsNativeError::typ()
                             .with_message("The monthCode field value must be a string."),
                     ));
                 };
                 // TODO: double check if an invalid monthCode is a range or type error.
                 TinyAsciiStr::<19>::try_from_str(&era.to_std_string_escaped())
-                    .map_err(|e| JsError::from(JsNativeError::range().with_message(e.to_string())))
+                    .map_err(|e| RawError::from(JsNativeError::range().with_message(e.to_string())))
             })
             .transpose()?;
         let era_year = partial_object
             .get(js_string!("eraYear"), context)?
             .map(|v| {
                 let finite = v.to_finitef64(context)?;
-                Ok::<i32, JsError>(finite.as_integer_with_truncation::<i32>())
+                Ok::<i32, RawError>(finite.as_integer_with_truncation::<i32>())
             })
             .transpose()?;
         (era, era_year)
@@ -1899,7 +1943,7 @@ pub(crate) fn to_zoned_date_time_fields(
         .get(js_string!("microsecond"), context)?
         .map(|v| {
             let finite = v.to_finitef64(context)?;
-            Ok::<u16, JsError>(finite.as_integer_with_truncation::<u16>())
+            Ok::<u16, RawError>(finite.as_integer_with_truncation::<u16>())
         })
         .transpose()?;
 
@@ -1907,7 +1951,7 @@ pub(crate) fn to_zoned_date_time_fields(
         .get(js_string!("millisecond"), context)?
         .map(|v| {
             let finite = v.to_finitef64(context)?;
-            Ok::<u16, JsError>(finite.as_integer_with_truncation::<u16>())
+            Ok::<u16, RawError>(finite.as_integer_with_truncation::<u16>())
         })
         .transpose()?;
 
@@ -1915,7 +1959,7 @@ pub(crate) fn to_zoned_date_time_fields(
         .get(js_string!("minute"), context)?
         .map(|v| {
             let finite = v.to_finitef64(context)?;
-            Ok::<u8, JsError>(finite.as_integer_with_truncation::<u8>())
+            Ok::<u8, RawError>(finite.as_integer_with_truncation::<u8>())
         })
         .transpose()?;
 
@@ -1925,7 +1969,7 @@ pub(crate) fn to_zoned_date_time_fields(
             let finite = v.to_finitef64(context)?;
             finite
                 .as_positive_integer_with_truncation()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
 
@@ -1938,7 +1982,7 @@ pub(crate) fn to_zoned_date_time_fields(
                     .with_message("The monthCode field value must be a string.")
                     .into());
             };
-            MonthCode::from_str(&month_code.to_std_string_escaped()).map_err(JsError::from)
+            MonthCode::from_str(&month_code.to_std_string_escaped()).map_err(RawError::from)
         })
         .transpose()?;
 
@@ -1946,7 +1990,7 @@ pub(crate) fn to_zoned_date_time_fields(
         .get(js_string!("nanosecond"), context)?
         .map(|v| {
             let finite = v.to_finitef64(context)?;
-            Ok::<u16, JsError>(finite.as_integer_with_truncation::<u16>())
+            Ok::<u16, RawError>(finite.as_integer_with_truncation::<u16>())
         })
         .transpose()?;
 
@@ -1959,7 +2003,7 @@ pub(crate) fn to_zoned_date_time_fields(
         .get(js_string!("second"), context)?
         .map(|v| {
             let finite = v.to_finitef64(context)?;
-            Ok::<u8, JsError>(finite.as_integer_with_truncation::<u8>())
+            Ok::<u8, RawError>(finite.as_integer_with_truncation::<u8>())
         })
         .transpose()?;
 
@@ -1983,7 +2027,7 @@ pub(crate) fn to_zoned_date_time_fields(
         .get(js_string!("year"), context)?
         .map(|v| {
             let finite = v.to_finitef64(context)?;
-            Ok::<i32, JsError>(finite.as_integer_with_truncation::<i32>())
+            Ok::<i32, RawError>(finite.as_integer_with_truncation::<i32>())
         })
         .transpose()?;
 

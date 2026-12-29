@@ -4,17 +4,17 @@ use std::ops::Deref;
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    Context, JsResult, JsValue,
+    Context, RawResult, RawValue,
     builtins::weak_map::{NativeWeakMap, WeakMap},
     error::JsNativeError,
-    object::JsObject,
+    object::RawObject,
     value::TryFromJs,
 };
 
 /// `JsWeakMap` provides a wrapper for Boa's implementation of the ECMAScript `WeakMap` object.
 #[derive(Debug, Clone, Trace, Finalize)]
 pub struct JsWeakMap {
-    inner: JsObject,
+    inner: RawObject,
 }
 
 impl JsWeakMap {
@@ -27,7 +27,7 @@ impl JsWeakMap {
     #[inline]
     pub fn new(context: &mut Context) -> Self {
         Self {
-            inner: JsObject::from_proto_and_data_with_shared_shape(
+            inner: RawObject::from_proto_and_data_with_shared_shape(
                 context.root_shape(),
                 context.intrinsics().constructors().weak_map().prototype(),
                 WeakMap(NativeWeakMap::new()),
@@ -44,7 +44,7 @@ impl JsWeakMap {
     ///
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/get
     #[inline]
-    pub fn get(&self, key: &JsObject, context: &mut Context) -> JsResult<JsValue> {
+    pub fn get(&self, key: &RawObject, context: &mut Context) -> RawResult<RawValue> {
         WeakMap::get(&self.inner.clone().into(), &[key.clone().into()], context)
     }
 
@@ -55,7 +55,12 @@ impl JsWeakMap {
     ///
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/set
     #[inline]
-    pub fn set(&self, key: &JsObject, value: JsValue, context: &mut Context) -> JsResult<JsValue> {
+    pub fn set(
+        &self,
+        key: &RawObject,
+        value: RawValue,
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         WeakMap::set(
             &self.inner.clone().into(),
             &[key.clone().into(), value],
@@ -70,7 +75,7 @@ impl JsWeakMap {
     ///
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/has
     #[inline]
-    pub fn has(&self, key: &JsObject, context: &mut Context) -> JsResult<bool> {
+    pub fn has(&self, key: &RawObject, context: &mut Context) -> RawResult<bool> {
         WeakMap::has(&self.inner.clone().into(), &[key.clone().into()], context)
             .map(|v| v.as_boolean().unwrap_or(false))
     }
@@ -83,7 +88,7 @@ impl JsWeakMap {
     ///
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/delete
     #[inline]
-    pub fn delete(&self, key: &JsObject, context: &mut Context) -> JsResult<bool> {
+    pub fn delete(&self, key: &RawObject, context: &mut Context) -> RawResult<bool> {
         WeakMap::delete(&self.inner.clone().into(), &[key.clone().into()], context)
             .map(|v| v.as_boolean().unwrap_or(false))
     }
@@ -98,10 +103,10 @@ impl JsWeakMap {
     #[inline]
     pub fn get_or_insert(
         &self,
-        key: &JsObject,
-        default: JsValue,
+        key: &RawObject,
+        default: RawValue,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         WeakMap::get_or_insert(
             &self.inner.clone().into(),
             &[key.clone().into(), default],
@@ -119,10 +124,10 @@ impl JsWeakMap {
     #[inline]
     pub fn get_or_insert_computed(
         &self,
-        key: &JsObject,
-        callback: JsValue,
+        key: &RawObject,
+        callback: RawValue,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         WeakMap::get_or_insert_computed(
             &self.inner.clone().into(),
             &[key.clone().into(), callback],
@@ -133,7 +138,7 @@ impl JsWeakMap {
     /// Creates a `JsWeakMap` from a `JsObject`, or returns the original object as `Err`
     /// if it is not a `WeakMap`.
     #[inline]
-    pub fn from_object(object: JsObject) -> Result<Self, JsObject> {
+    pub fn from_object(object: RawObject) -> Result<Self, RawObject> {
         if object.downcast_ref::<WeakMap>().is_some() {
             Ok(Self { inner: object })
         } else {
@@ -142,14 +147,14 @@ impl JsWeakMap {
     }
 }
 
-impl From<JsWeakMap> for JsObject {
+impl From<JsWeakMap> for RawObject {
     #[inline]
     fn from(o: JsWeakMap) -> Self {
         o.inner.clone()
     }
 }
 
-impl From<JsWeakMap> for JsValue {
+impl From<JsWeakMap> for RawValue {
     #[inline]
     fn from(o: JsWeakMap) -> Self {
         o.inner.clone().into()
@@ -157,7 +162,7 @@ impl From<JsWeakMap> for JsValue {
 }
 
 impl Deref for JsWeakMap {
-    type Target = JsObject;
+    type Target = RawObject;
     #[inline]
     fn deref(&self) -> &Self::Target {
         &self.inner
@@ -165,7 +170,7 @@ impl Deref for JsWeakMap {
 }
 
 impl TryFromJs for JsWeakMap {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object()
             && let Ok(weak_map) = Self::from_object(o.clone())
         {

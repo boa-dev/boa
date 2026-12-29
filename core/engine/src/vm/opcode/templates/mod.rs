@@ -1,6 +1,6 @@
 use super::RegisterOperand;
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect, RawResult,
     builtins::array::Array,
     js_string,
     object::IntegrityLevel,
@@ -47,7 +47,7 @@ impl TemplateCreate {
     pub(super) fn operation(
         (site, dst, values): (u64, RegisterOperand, ThinVec<u32>),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let count = values.len() / 2;
         let template =
             Array::array_create(count as u64, None, context).js_expect("cannot fail per spec")?;

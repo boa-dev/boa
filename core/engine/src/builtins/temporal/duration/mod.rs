@@ -6,8 +6,8 @@ use super::{
 };
 use crate::value::JsVariant;
 use crate::{
-    Context, JsArgs, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
-    JsValue,
+    Context, JsArgs, JsData, JsNativeError, JsString, JsSymbol, RawError, RawObject, RawResult,
+    RawValue,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         options::{get_option, get_options_object},
@@ -202,7 +202,7 @@ impl IntrinsicObject for Duration {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -216,10 +216,10 @@ impl BuiltInConstructor for Duration {
         StandardConstructors::duration;
 
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, then
         if new_target.is_undefined() {
             // a. Throw a TypeError exception.
@@ -233,7 +233,7 @@ impl BuiltInConstructor for Duration {
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })?;
 
         // 3. If months is undefined, let mo be 0; else let mo be ? ToIntegerIfIntegral(months).
@@ -241,7 +241,7 @@ impl BuiltInConstructor for Duration {
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })?;
 
         // 4. If weeks is undefined, let w be 0; else let w be ? ToIntegerIfIntegral(weeks).
@@ -249,7 +249,7 @@ impl BuiltInConstructor for Duration {
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })?;
 
         // 5. If days is undefined, let d be 0; else let d be ? ToIntegerIfIntegral(days).
@@ -257,7 +257,7 @@ impl BuiltInConstructor for Duration {
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })?;
 
         // 6. If hours is undefined, let h be 0; else let h be ? ToIntegerIfIntegral(hours).
@@ -265,7 +265,7 @@ impl BuiltInConstructor for Duration {
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })?;
 
         // 7. If minutes is undefined, let m be 0; else let m be ? ToIntegerIfIntegral(minutes).
@@ -273,7 +273,7 @@ impl BuiltInConstructor for Duration {
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })?;
 
         // 8. If seconds is undefined, let s be 0; else let s be ? ToIntegerIfIntegral(seconds).
@@ -281,7 +281,7 @@ impl BuiltInConstructor for Duration {
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })?;
 
         // 9. If milliseconds is undefined, let ms be 0; else let ms be ? ToIntegerIfIntegral(milliseconds).
@@ -289,7 +289,7 @@ impl BuiltInConstructor for Duration {
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })?;
 
         // 10. If microseconds is undefined, let mis be 0; else let mis be ? ToIntegerIfIntegral(microseconds).
@@ -297,7 +297,7 @@ impl BuiltInConstructor for Duration {
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i128>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })?;
 
         // 11. If nanoseconds is undefined, let ns be 0; else let ns be ? ToIntegerIfIntegral(nanoseconds).
@@ -305,7 +305,7 @@ impl BuiltInConstructor for Duration {
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i128>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })?;
 
         let record = InnerDuration::new(
@@ -330,23 +330,23 @@ impl BuiltInConstructor for Duration {
 
 impl Duration {
     // Internal utility function for getting `Duration` field values.
-    fn get_internal_field(this: &JsValue, field: &DateTimeValues) -> JsResult<JsValue> {
+    fn get_internal_field(this: &RawValue, field: &DateTimeValues) -> RawResult<RawValue> {
         let duration = this.require_internal_slot::<Self>()?;
 
         let duration_data = duration.borrow();
         let inner = &duration_data.data().inner;
 
         match field {
-            DateTimeValues::Year => Ok(JsValue::new(inner.years())),
-            DateTimeValues::Month => Ok(JsValue::new(inner.months())),
-            DateTimeValues::Week => Ok(JsValue::new(inner.weeks())),
-            DateTimeValues::Day => Ok(JsValue::new(inner.days())),
-            DateTimeValues::Hour => Ok(JsValue::new(inner.hours())),
-            DateTimeValues::Minute => Ok(JsValue::new(inner.minutes())),
-            DateTimeValues::Second => Ok(JsValue::new(inner.seconds())),
-            DateTimeValues::Millisecond => Ok(JsValue::new(inner.milliseconds())),
-            DateTimeValues::Microsecond => Ok(JsValue::new(inner.microseconds() as f64)),
-            DateTimeValues::Nanosecond => Ok(JsValue::new(inner.nanoseconds() as f64)),
+            DateTimeValues::Year => Ok(RawValue::new(inner.years())),
+            DateTimeValues::Month => Ok(RawValue::new(inner.months())),
+            DateTimeValues::Week => Ok(RawValue::new(inner.weeks())),
+            DateTimeValues::Day => Ok(RawValue::new(inner.days())),
+            DateTimeValues::Hour => Ok(RawValue::new(inner.hours())),
+            DateTimeValues::Minute => Ok(RawValue::new(inner.minutes())),
+            DateTimeValues::Second => Ok(RawValue::new(inner.seconds())),
+            DateTimeValues::Millisecond => Ok(RawValue::new(inner.milliseconds())),
+            DateTimeValues::Microsecond => Ok(RawValue::new(inner.microseconds() as f64)),
+            DateTimeValues::Nanosecond => Ok(RawValue::new(inner.nanoseconds() as f64)),
             DateTimeValues::MonthCode => unreachable!(
                 "Any other DateTimeValue fields on Duration would be an implementation error."
             ),
@@ -364,7 +364,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.duration.prototype.years
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/years
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.years
-    fn get_years(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_years(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Self::get_internal_field(this, &DateTimeValues::Year)
     }
 
@@ -379,7 +379,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.duration.prototype.months
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/months
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.months
-    fn get_months(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_months(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Self::get_internal_field(this, &DateTimeValues::Month)
     }
 
@@ -394,7 +394,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.duration.prototype.weeks
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/weeks
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.weeks
-    fn get_weeks(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_weeks(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Self::get_internal_field(this, &DateTimeValues::Week)
     }
 
@@ -409,7 +409,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.duration.prototype.days
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/days
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.days
-    fn get_days(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_days(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Self::get_internal_field(this, &DateTimeValues::Day)
     }
 
@@ -424,7 +424,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.duration.prototype.hours
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/hours
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.hours
-    fn get_hours(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_hours(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Self::get_internal_field(this, &DateTimeValues::Hour)
     }
 
@@ -439,7 +439,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.duration.prototype.minutes
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/minutes
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.minutes
-    fn get_minutes(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_minutes(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Self::get_internal_field(this, &DateTimeValues::Minute)
     }
 
@@ -454,7 +454,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.duration.prototype.seconds
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/seconds
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.seconds
-    fn get_seconds(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_seconds(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Self::get_internal_field(this, &DateTimeValues::Second)
     }
 
@@ -469,7 +469,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.duration.prototype.milliseconds
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/milliseconds
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.milliseconds
-    fn get_milliseconds(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_milliseconds(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Self::get_internal_field(this, &DateTimeValues::Millisecond)
     }
 
@@ -484,7 +484,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.duration.prototype.microseconds
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/microseconds
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.microseconds
-    fn get_microseconds(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_microseconds(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Self::get_internal_field(this, &DateTimeValues::Microsecond)
     }
 
@@ -499,7 +499,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.duration.prototype.nanoseconds
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/nanoseconds
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.nanoseconds
-    fn get_nanoseconds(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_nanoseconds(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         Self::get_internal_field(this, &DateTimeValues::Nanosecond)
     }
 
@@ -514,7 +514,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.duration.prototype.sign
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/sign
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.sign
-    fn get_sign(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_sign(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let duration be the this value.
         // 2. Perform ? RequireInternalSlot(duration, [[InitializedTemporalDuration]]).
         let duration = this.require_internal_slot::<Self>()?;
@@ -536,7 +536,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.duration.prototype.blank
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/blank
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.blank
-    fn get_blank(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_blank(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let duration be the this value.
         // 2. Perform ? RequireInternalSlot(duration, [[InitializedTemporalDuration]]).
         let duration = this.require_internal_slot::<Self>()?;
@@ -562,11 +562,11 @@ impl Duration {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.duration.from
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/from
-    fn from(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn from(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let item = args.get_or_undefined(0);
         // 1. If item is an Object and item has an [[InitializedTemporalDuration]] internal slot, then
         let object = item.as_object();
-        if let Some(duration) = object.as_ref().and_then(JsObject::downcast_ref::<Self>) {
+        if let Some(duration) = object.as_ref().and_then(RawObject::downcast_ref::<Self>) {
             // a. Return ! CreateTemporalDuration(item.[[Years]], item.[[Months]], item.[[Weeks]],
             // item.[[Days]], item.[[Hours]], item.[[Minutes]], item.[[Seconds]], item.[[Milliseconds]],
             // item.[[Microseconds]], item.[[Nanoseconds]]).
@@ -589,7 +589,7 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.duration.compare
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/compare
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.compare
-    fn compare(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn compare(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Set one to ? ToTemporalDuration(one).
         let one = to_temporal_duration(args.get_or_undefined(0), context)?;
         // 2. Set two to ? ToTemporalDuration(two).
@@ -619,10 +619,10 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.duration.prototype.with
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/with
     pub(crate) fn with(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let duration be the this value.
         // 2. Perform ? RequireInternalSlot(duration, [[InitializedTemporalDuration]]).
         let duration = this.require_internal_slot::<Self>()?;
@@ -739,10 +739,10 @@ impl Duration {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/negated
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.negated
     pub(crate) fn negated(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let duration be the this value.
         // 2. Perform ? RequireInternalSlot(duration, [[InitializedTemporalDuration]]).
         // 3. Return ! CreateNegatedTemporalDuration(duration).
@@ -763,7 +763,11 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.duration.prototype.abs
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/abs
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.abs
-    pub(crate) fn abs(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn abs(
+        this: &RawValue,
+        _: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let duration be the this value.
         // 2. Perform ? RequireInternalSlot(duration, [[InitializedTemporalDuration]]).
         // 3. Return ! CreateTemporalDuration(abs(duration.[[Years]]), abs(duration.[[Months]]),
@@ -787,10 +791,10 @@ impl Duration {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/add
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.add
     pub(crate) fn add(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1.Let duration be the this value.
         // 2. Perform ? RequireInternalSlot(duration, [[InitializedTemporalDuration]]).
         let duration = this.require_internal_slot::<Self>()?;
@@ -814,10 +818,10 @@ impl Duration {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/subtract
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.subtract
     pub(crate) fn subtract(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1.Let duration be the this value.
         // 2. Perform ? RequireInternalSlot(duration, [[InitializedTemporalDuration]]).
         let duration = this.require_internal_slot::<Self>()?;
@@ -845,10 +849,10 @@ impl Duration {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/round
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.round
     pub(crate) fn round(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let duration be the this value.
         // 2. Perform ? RequireInternalSlot(duration, [[InitializedTemporalDuration]]).
         let duration = this.require_internal_slot::<Self>()?;
@@ -865,7 +869,7 @@ impl Duration {
             // a. Let paramString be roundTo.
             let param_string = param_string.clone();
             // b. Set roundTo to OrdinaryObjectCreate(null).
-            let new_round_to = JsObject::with_null_proto();
+            let new_round_to = RawObject::with_null_proto();
             // c. Perform ! CreateDataPropertyOrThrow(roundTo, "smallestUnit", paramString).
             new_round_to.create_data_property_or_throw(
                 js_string!("smallestUnit"),
@@ -939,10 +943,10 @@ impl Duration {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/total
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.total
     pub(crate) fn total(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let duration be the this value.
         // 2. Perform ? RequireInternalSlot(duration, [[InitializedTemporalDuration]]).
         let duration = this.require_internal_slot::<Self>()?;
@@ -960,7 +964,7 @@ impl Duration {
             JsVariant::String(param_string) => {
                 // a. Let paramString be totalOf.
                 // b. Set totalOf to OrdinaryObjectCreate(null).
-                let total_of = JsObject::with_null_proto();
+                let total_of = RawObject::with_null_proto();
                 // c. Perform ! CreateDataPropertyOrThrow(totalOf, "unit", paramString).
                 total_of.create_data_property_or_throw(
                     js_string!("unit"),
@@ -1013,10 +1017,10 @@ impl Duration {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/toString
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.Duration.html#method.as_temporal_string
     pub(crate) fn to_string(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         let duration = this.require_internal_slot::<Self>()?;
 
         let options = get_options_object(args.get_or_undefined(0))?;
@@ -1048,7 +1052,7 @@ impl Duration {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.duration.prototype.tojson
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/toJSON
-    pub(crate) fn to_json(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn to_json(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let duration = this.require_internal_slot::<Self>()?;
 
         let result = duration
@@ -1070,10 +1074,10 @@ impl Duration {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.duration.prototype.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/toLocaleString
     pub(crate) fn to_locale_string(
-        this: &JsValue,
-        _: &[JsValue],
+        this: &RawValue,
+        _: &[RawValue],
         _: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // TODO: Update for ECMA-402 compliance
         let duration = this.require_internal_slot::<Self>()?;
 
@@ -1095,7 +1099,11 @@ impl Duration {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.duration.prototype.valueof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Duration/valueOf
-    pub(crate) fn value_of(_this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn value_of(
+        _this: &RawValue,
+        _: &[RawValue],
+        _: &mut Context,
+    ) -> RawResult<RawValue> {
         Err(JsNativeError::typ()
             .with_message("`valueOf` not supported by Temporal built-ins. See 'compare', 'equals', or `toString`")
             .into())
@@ -1106,13 +1114,16 @@ impl Duration {
 
 /// 7.5.12 `ToTemporalDuration ( item )`
 pub(crate) fn to_temporal_duration(
-    item: &JsValue,
+    item: &RawValue,
     context: &mut Context,
-) -> JsResult<InnerDuration> {
+) -> RawResult<InnerDuration> {
     // 1a. If Type(item) is Object
     // 1b. and item has an [[InitializedTemporalDuration]] internal slot, then
     let object = item.as_object();
-    if let Some(duration) = object.as_ref().and_then(JsObject::downcast_ref::<Duration>) {
+    if let Some(duration) = object
+        .as_ref()
+        .and_then(RawObject::downcast_ref::<Duration>)
+    {
         return Ok(*duration.inner);
     }
 
@@ -1124,9 +1135,9 @@ pub(crate) fn to_temporal_duration(
 
 /// 7.5.13 `ToTemporalDurationRecord ( temporalDurationLike )`
 pub(crate) fn to_temporal_duration_record(
-    temporal_duration_like: &JsValue,
+    temporal_duration_like: &RawValue,
     context: &mut Context,
-) -> JsResult<InnerDuration> {
+) -> RawResult<InnerDuration> {
     // 1. If Type(temporalDurationLike) is not Object, then
     let Some(duration_obj) = temporal_duration_like.as_object() else {
         // a. If temporalDurationLike is not a String, throw a TypeError exception.
@@ -1173,9 +1184,9 @@ pub(crate) fn to_temporal_duration_record(
 /// 7.5.14 `CreateTemporalDuration ( years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds [ , newTarget ] )`
 pub(crate) fn create_temporal_duration(
     inner: InnerDuration,
-    new_target: Option<&JsValue>,
+    new_target: Option<&RawValue>,
     context: &mut Context,
-) -> JsResult<JsObject> {
+) -> RawResult<RawObject> {
     // 1. If ! IsValidDuration(years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds) is false, throw a RangeError exception.
 
     // 2. If newTarget is not present, set newTarget to %Temporal.Duration%.
@@ -1206,16 +1217,16 @@ pub(crate) fn create_temporal_duration(
     // 12. Set object.[[Microseconds]] to ℝ(𝔽(microseconds)).
     // 13. Set object.[[Nanoseconds]] to ℝ(𝔽(nanoseconds)).
 
-    let obj = JsObject::from_proto_and_data(prototype, Duration::new(inner));
+    let obj = RawObject::from_proto_and_data(prototype, Duration::new(inner));
     // 14. Return object.
     Ok(obj)
 }
 
 /// Equivalent to 7.5.13 `ToTemporalPartialDurationRecord ( temporalDurationLike )`
 pub(crate) fn to_temporal_partial_duration(
-    duration_like: &JsValue,
+    duration_like: &RawValue,
     context: &mut Context,
-) -> JsResult<PartialDuration> {
+) -> RawResult<PartialDuration> {
     // 1. If Type(temporalDurationLike) is not Object, then
     let Some(unknown_object) = duration_like.as_object() else {
         // a. Throw a TypeError exception.
@@ -1234,7 +1245,7 @@ pub(crate) fn to_temporal_partial_duration(
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
 
@@ -1246,7 +1257,7 @@ pub(crate) fn to_temporal_partial_duration(
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
 
@@ -1258,7 +1269,7 @@ pub(crate) fn to_temporal_partial_duration(
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i128>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
 
@@ -1270,7 +1281,7 @@ pub(crate) fn to_temporal_partial_duration(
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
 
@@ -1282,7 +1293,7 @@ pub(crate) fn to_temporal_partial_duration(
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
 
@@ -1294,7 +1305,7 @@ pub(crate) fn to_temporal_partial_duration(
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
 
@@ -1306,7 +1317,7 @@ pub(crate) fn to_temporal_partial_duration(
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i128>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
 
@@ -1318,7 +1329,7 @@ pub(crate) fn to_temporal_partial_duration(
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
 
@@ -1330,7 +1341,7 @@ pub(crate) fn to_temporal_partial_duration(
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
 
@@ -1342,7 +1353,7 @@ pub(crate) fn to_temporal_partial_duration(
             let finite = v.to_finitef64(context)?;
             finite
                 .as_integer_if_integral::<i64>()
-                .map_err(JsError::from)
+                .map_err(RawError::from)
         })
         .transpose()?;
 

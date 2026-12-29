@@ -1,7 +1,7 @@
 use crate::builtins::function::arguments::MappedArguments;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::display::value;
-use crate::{JsObject, JsValue, js_string};
+use crate::{RawObject, RawValue, js_string};
 use std::collections::HashSet;
 use std::fmt::{self, Write};
 
@@ -18,7 +18,7 @@ const MAX_ARGUMENTS_TO_LOG: u32 = 100;
 /// ```
 pub(super) fn log_arguments_to(
     f: &mut fmt::Formatter<'_>,
-    x: &JsObject,
+    x: &RawObject,
     print_internals: bool,
     print_children: bool,
 ) -> fmt::Result {
@@ -96,7 +96,7 @@ pub(super) fn log_arguments_to(
 }
 
 struct CompactValue<'a> {
-    value: &'a JsValue,
+    value: &'a RawValue,
     print_internals: bool,
 }
 

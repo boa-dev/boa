@@ -6,8 +6,8 @@ use super::{
     to_temporal_duration_record,
 };
 use crate::{
-    Context, JsArgs, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
-    JsValue,
+    Context, JsArgs, JsData, JsNativeError, JsString, JsSymbol, RawError, RawObject, RawResult,
+    RawValue,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         options::{get_option, get_options_object},
@@ -139,7 +139,7 @@ impl IntrinsicObject for PlainTime {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -153,10 +153,10 @@ impl BuiltInConstructor for PlainTime {
         StandardConstructors::plain_time;
 
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, then
         if new_target.is_undefined() {
             // a. Throw a TypeError exception.
@@ -166,43 +166,49 @@ impl BuiltInConstructor for PlainTime {
         }
 
         // 2. If hour is undefined, set hour to 0; else set hour to ? ToIntegerWithTruncation(hour).
-        let hour = args.get_or_undefined(0).map_or(Ok::<u8, JsError>(0), |v| {
-            let finite = v.to_finitef64(context)?;
-            let int = finite.as_integer_with_truncation::<i8>();
-            if int < 0 {
-                return Err(JsNativeError::range()
-                    .with_message("invalid time field")
-                    .into());
-            }
-            Ok(int as u8)
-        })?;
+        let hour = args
+            .get_or_undefined(0)
+            .map_or(Ok::<u8, RawError>(0), |v| {
+                let finite = v.to_finitef64(context)?;
+                let int = finite.as_integer_with_truncation::<i8>();
+                if int < 0 {
+                    return Err(JsNativeError::range()
+                        .with_message("invalid time field")
+                        .into());
+                }
+                Ok(int as u8)
+            })?;
         // 3. If minute is undefined, set minute to 0; else set minute to ? ToIntegerWithTruncation(minute).
-        let minute = args.get_or_undefined(1).map_or(Ok::<u8, JsError>(0), |v| {
-            let finite = v.to_finitef64(context)?;
-            let int = finite.as_integer_with_truncation::<i8>();
-            if int < 0 {
-                return Err(JsNativeError::range()
-                    .with_message("invalid time field")
-                    .into());
-            }
-            Ok(int as u8)
-        })?;
+        let minute = args
+            .get_or_undefined(1)
+            .map_or(Ok::<u8, RawError>(0), |v| {
+                let finite = v.to_finitef64(context)?;
+                let int = finite.as_integer_with_truncation::<i8>();
+                if int < 0 {
+                    return Err(JsNativeError::range()
+                        .with_message("invalid time field")
+                        .into());
+                }
+                Ok(int as u8)
+            })?;
         // 4. If second is undefined, set second to 0; else set second to ? ToIntegerWithTruncation(second).
-        let second = args.get_or_undefined(2).map_or(Ok::<u8, JsError>(0), |v| {
-            let finite = v.to_finitef64(context)?;
-            let int = finite.as_integer_with_truncation::<i8>();
-            if int < 0 {
-                return Err(JsNativeError::range()
-                    .with_message("invalid time field")
-                    .into());
-            }
-            Ok(int as u8)
-        })?;
+        let second = args
+            .get_or_undefined(2)
+            .map_or(Ok::<u8, RawError>(0), |v| {
+                let finite = v.to_finitef64(context)?;
+                let int = finite.as_integer_with_truncation::<i8>();
+                if int < 0 {
+                    return Err(JsNativeError::range()
+                        .with_message("invalid time field")
+                        .into());
+                }
+                Ok(int as u8)
+            })?;
 
         // 5. If millisecond is undefined, set millisecond to 0; else set millisecond to ? ToIntegerWithTruncation(millisecond).
         let millisecond = args
             .get_or_undefined(3)
-            .map_or(Ok::<u16, JsError>(0), |v| {
+            .map_or(Ok::<u16, RawError>(0), |v| {
                 let finite = v.to_finitef64(context)?;
                 let int = finite.as_integer_with_truncation::<i16>();
                 if int < 0 {
@@ -216,7 +222,7 @@ impl BuiltInConstructor for PlainTime {
         // 6. If microsecond is undefined, set microsecond to 0; else set microsecond to ? ToIntegerWithTruncation(microsecond).
         let microsecond = args
             .get_or_undefined(4)
-            .map_or(Ok::<u16, JsError>(0), |v| {
+            .map_or(Ok::<u16, RawError>(0), |v| {
                 let finite = v.to_finitef64(context)?;
                 let int = finite.as_integer_with_truncation::<i16>();
                 if int < 0 {
@@ -230,7 +236,7 @@ impl BuiltInConstructor for PlainTime {
         // 7. If nanosecond is undefined, set nanosecond to 0; else set nanosecond to ? ToIntegerWithTruncation(nanosecond).
         let nanosecond = args
             .get_or_undefined(5)
-            .map_or(Ok::<u16, JsError>(0), |v| {
+            .map_or(Ok::<u16, RawError>(0), |v| {
                 let finite = v.to_finitef64(context)?;
                 let int = finite.as_integer_with_truncation::<i16>();
                 if int < 0 {
@@ -263,7 +269,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaintime.prototype.hour
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/hour
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.hour
-    fn get_hour(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_hour(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalTime be the this value.
         // 2. Perform ? RequireInternalSlot(temporalTime, [[InitializedTemporalTime]]).
         let time = this.require_internal_slot::<Self>()?;
@@ -283,7 +289,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaintime.prototype.minute
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/minute
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.minute
-    fn get_minute(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_minute(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalTime be the this value.
         // 2. Perform ? RequireInternalSlot(temporalTime, [[InitializedTemporalTime]]).
         let time = this.require_internal_slot::<Self>()?;
@@ -303,7 +309,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaintime.prototype.second
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/second
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.second
-    fn get_second(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_second(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalTime be the this value.
         // 2. Perform ? RequireInternalSlot(temporalTime, [[InitializedTemporalTime]]).
         let time = this.require_internal_slot::<Self>()?;
@@ -323,7 +329,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaintime.prototype.millisecond
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/millisecond
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.millisecond
-    fn get_millisecond(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_millisecond(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalTime be the this value.
         // 2. Perform ? RequireInternalSlot(temporalTime, [[InitializedTemporalTime]]).
         let time = this.require_internal_slot::<Self>()?;
@@ -343,7 +349,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaintime.prototype.microsecond
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/microsecond
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.microsecond
-    fn get_microsecond(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_microsecond(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalTime be the this value.
         // 2. Perform ? RequireInternalSlot(temporalTime, [[InitializedTemporalTime]]).
         let time = this.require_internal_slot::<Self>()?;
@@ -363,7 +369,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-get-temporal.plaintime.prototype.nanosecond
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/nanosecond
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.nanosecond
-    fn get_nanosecond(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn get_nanosecond(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalTime be the this value.
         // 2. Perform ? RequireInternalSlot(temporalTime, [[InitializedTemporalTime]]).
         let time = this.require_internal_slot::<Self>()?;
@@ -385,7 +391,7 @@ impl PlainTime {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.from
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/from
-    fn from(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn from(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Return ? ToTemporalTime(item, options).
         let plain_time = to_temporal_time(args.get_or_undefined(0), args.get(1), context)?;
         create_temporal_time(plain_time, None, context).map(Into::into)
@@ -402,7 +408,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.compare
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/compare
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#impl-Ord-for-PlainTime
-    fn compare(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn compare(_: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Set one to ? ToTemporalTime(one).
         let one = to_temporal_time(args.get_or_undefined(0), None, context)?;
         // 2. Set two to ? ToTemporalTime(two).
@@ -429,7 +435,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.add
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/add
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.add
-    fn add(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn add(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalTime be the this value.
         // 2. Perform ? RequireInternalSlot(temporalTime, [[InitializedTemporalTime]]).
         let time = this.require_internal_slot::<Self>()?;
@@ -453,7 +459,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.subtract
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/subtract
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.subtract
-    fn subtract(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn subtract(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalTime be the this value.
         // 2. Perform ? RequireInternalSlot(temporalTime, [[InitializedTemporalTime]]).
         let time = this.require_internal_slot::<Self>()?;
@@ -481,7 +487,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.with
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/with
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.with
-    fn with(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn with(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1.Let temporalTime be the this value.
         // 2. Perform ? RequireInternalSlot(temporalTime, [[InitializedTemporalTime]]).
         let time = this.require_internal_slot::<Self>()?;
@@ -525,7 +531,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.until
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/until
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.until
-    fn until(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn until(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let time = this.require_internal_slot::<Self>()?;
 
         let other = to_temporal_time(args.get_or_undefined(0), None, context)?;
@@ -549,7 +555,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.since
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/since
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.since
-    fn since(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn since(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let time = this.require_internal_slot::<Self>()?;
 
         let other = to_temporal_time(args.get_or_undefined(0), None, context)?;
@@ -573,7 +579,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.round
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/round
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.round
-    fn round(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn round(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalTime be the this value.
         // 2. Perform ? RequireInternalSlot(temporalTime, [[InitializedTemporalTime]]).
         let time = this.require_internal_slot::<Self>()?;
@@ -590,7 +596,7 @@ impl PlainTime {
             // a. Let paramString be roundTo.
             let param_string = param_string.clone();
             // b. Set roundTo to OrdinaryObjectCreate(null).
-            let new_round_to = JsObject::with_null_proto();
+            let new_round_to = RawObject::with_null_proto();
             // c. Perform ! CreateDataPropertyOrThrow(roundTo, "smallestUnit", paramString).
             new_round_to.create_data_property_or_throw(
                 js_string!("smallestUnit"),
@@ -644,7 +650,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.equals
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/equals
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#impl-Eq-for-PlainTime
-    fn equals(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn equals(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         // 1. Let temporalTime be the this value.
         // 2. Perform ? RequireInternalSlot(temporalTime, [[InitializedTemporalTime]]).
         let time = this.require_internal_slot::<Self>()?;
@@ -672,7 +678,7 @@ impl PlainTime {
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.tostring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/toString
     /// [temporal_rs-docs]: https://docs.rs/temporal_rs/latest/temporal_rs/struct.PlainTime.html#method.to_ixdtf_string
-    fn to_string(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    fn to_string(this: &RawValue, args: &[RawValue], context: &mut Context) -> RawResult<RawValue> {
         let time = this.require_internal_slot::<Self>()?;
 
         let options = get_options_object(args.get_or_undefined(0))?;
@@ -702,7 +708,7 @@ impl PlainTime {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/toLocaleString
-    fn to_locale_string(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn to_locale_string(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // TODO: Update for ECMA-402 compliance
         let time = this.require_internal_slot::<Self>()?;
 
@@ -723,7 +729,7 @@ impl PlainTime {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.tojson
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/toJSON
-    fn to_json(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn to_json(this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         let time = this.require_internal_slot::<Self>()?;
 
         let ixdtf = time
@@ -743,7 +749,7 @@ impl PlainTime {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.valueof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/valueOf
-    fn value_of(_this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    fn value_of(_this: &RawValue, _: &[RawValue], _: &mut Context) -> RawResult<RawValue> {
         // 1. Throw a TypeError exception.
         Err(JsNativeError::typ()
             .with_message("`valueOf` not supported by Temporal built-ins. See 'compare', 'equals', or `toString`")
@@ -755,9 +761,9 @@ impl PlainTime {
 
 pub(crate) fn create_temporal_time(
     inner: PlainTimeInner,
-    new_target: Option<&JsValue>,
+    new_target: Option<&RawValue>,
     context: &mut Context,
-) -> JsResult<JsObject> {
+) -> RawResult<RawObject> {
     // Note: IsValidTime is enforced by Time.
     // 1. If IsValidTime(hour, minute, second, millisecond, microsecond, nanosecond) is false, throw a RangeError exception.
 
@@ -784,7 +790,7 @@ pub(crate) fn create_temporal_time(
     // 7. Set object.[[ISOMillisecond]] to millisecond.
     // 8. Set object.[[ISOMicrosecond]] to microsecond.
     // 9. Set object.[[ISONanosecond]] to nanosecond.
-    let obj = JsObject::from_proto_and_data(prototype, PlainTime { inner });
+    let obj = RawObject::from_proto_and_data(prototype, PlainTime { inner });
 
     // 10. Return object.
     Ok(obj)
@@ -792,12 +798,12 @@ pub(crate) fn create_temporal_time(
 
 /// 4.5.3 `ToTemporalTime ( item [ , overflow ] )`
 pub(crate) fn to_temporal_time(
-    value: &JsValue,
-    options: Option<&JsValue>,
+    value: &RawValue,
+    options: Option<&RawValue>,
     context: &mut Context,
-) -> JsResult<PlainTimeInner> {
+) -> RawResult<PlainTimeInner> {
     // 1.If overflow is not present, set overflow to "constrain".
-    let binding = JsValue::undefined();
+    let binding = RawValue::undefined();
     let options = options.unwrap_or(&binding);
     // 2. If item is an Object, then
     match value.variant() {
@@ -878,8 +884,8 @@ pub struct JsPartialTime {
 }
 
 impl JsPartialTime {
-    fn as_temporal_partial_time(&self, overflow: Option<Overflow>) -> JsResult<PartialTime> {
-        fn check(value: Option<FiniteF64>, typ: &'static str, max: u16) -> JsResult<()> {
+    fn as_temporal_partial_time(&self, overflow: Option<Overflow>) -> RawResult<PartialTime> {
+        fn check(value: Option<FiniteF64>, typ: &'static str, max: u16) -> RawResult<()> {
             if let Some(value) = value
                 && value.as_inner().is_sign_negative()
             {
@@ -920,9 +926,9 @@ impl JsPartialTime {
 }
 
 pub(crate) fn to_js_partial_time_record(
-    partial_object: &JsObject,
+    partial_object: &RawObject,
     context: &mut Context,
-) -> JsResult<JsPartialTime> {
+) -> RawResult<JsPartialTime> {
     let hour = partial_object
         .get(js_string!("hour"), context)?
         .map(|v| v.to_finitef64(context))

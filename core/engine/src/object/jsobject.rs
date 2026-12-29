@@ -8,7 +8,7 @@ use super::{
     shape::RootShape,
 };
 use crate::{
-    Context, JsData, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsData, JsString, JsSymbol, RawResult, RawValue,
     builtins::{
         array::ARRAY_EXOTIC_INTERNAL_METHODS,
         array_buffer::{ArrayBuffer, BufferObject, SharedArrayBuffer},
@@ -73,7 +73,7 @@ pub struct RawObject<T: NativeObject = ErasedObjectData> {
 /// The public name of [`RawObject`].
 pub type JsObject<T = ErasedObjectData> = RawObject<T>;
 
-impl<T: NativeObject> Clone for JsObject<T> {
+impl<T: NativeObject> Clone for RawObject<T> {
     fn clone(&self) -> Self {
         Self {
             inner: self.inner.clone(),
@@ -93,7 +93,7 @@ pub(crate) struct VTableObject<T: NativeObject + ?Sized> {
     object: GcRefCell<Object<T>>,
 }
 
-impl JsObject {
+impl RawObject {
     /// Converts the `JsObject` into a raw pointer to its inner `GcBox<ErasedVTableObject>`.
     #[cfg(not(feature = "jsvalue-enum"))]
     pub(crate) fn into_raw(self) -> NonNull<GcBox<ErasedVTableObject>> {
@@ -110,7 +110,7 @@ impl JsObject {
         // SAFETY: The caller guaranteed the value to be a valid pointer to a `GcBox<ErasedVTableObject>`.
         let inner = unsafe { Gc::from_raw(raw) };
 
-        JsObject { inner }
+        RawObject { inner }
     }
 
     /// Creates a new ordinary object with its prototype set to the `Object` prototype.
@@ -142,7 +142,7 @@ impl JsObject {
             vtable,
         });
 
-        JsObject { inner }.upcast()
+        RawObject { inner }.upcast()
     }
 
     /// Creates a new ordinary object with its prototype set to the `Object` prototype.
@@ -233,7 +233,7 @@ impl JsObject {
             vtable: internal_methods,
         });
 
-        JsObject { inner }.upcast()
+        RawObject { inner }.upcast()
     }
 
     /// Creates a new object with the provided prototype and object data.
@@ -247,7 +247,7 @@ impl JsObject {
         root_shape: &RootShape,
         prototype: O,
         data: T,
-    ) -> JsObject<T> {
+    ) -> RawObject<T> {
         let internal_methods = data.internal_methods();
         let inner = Gc::new(VTableObject {
             object: GcRefCell::new(Object {
@@ -262,7 +262,7 @@ impl JsObject {
             vtable: internal_methods,
         });
 
-        JsObject { inner }
+        RawObject { inner }
     }
 
     /// Downcasts the object's inner data if the object is of type `T`.
@@ -290,7 +290,7 @@ impl JsObject {
     /// let result = obj.downcast::<CustomStruct>();
     /// assert!(result.is_err());
     /// ```
-    pub fn downcast<T: NativeObject>(self) -> Result<JsObject<T>, Self> {
+    pub fn downcast<T: NativeObject>(self) -> Result<RawObject<T>, Self> {
         if self.is::<T>() {
             // SAFETY: We have verified that the object is of type `T`, so we can safely cast it.
             let object = unsafe { self.downcast_unchecked::<T>() };
@@ -307,19 +307,19 @@ impl JsObject {
     ///
     /// For this cast to be sound, `self` must contain an instance of `T` inside its inner data.
     #[must_use]
-    pub unsafe fn downcast_unchecked<T: NativeObject>(self) -> JsObject<T> {
+    pub unsafe fn downcast_unchecked<T: NativeObject>(self) -> RawObject<T> {
         // SAFETY: The caller guarantees `T` is the original inner data type of the underlying
         // object.
         // The pointer is guaranteed to be valid because we just created it.
         // `VTableObject<ErasedObjectData>` and `VTableObject<T>` have the same size and alignment.
         let inner = unsafe { Gc::cast_unchecked::<VTableObject<T>>(self.inner) };
 
-        JsObject { inner }
+        RawObject { inner }
     }
 
     /// Downcasts `self` to a `JsObject<T>`, returning a
     /// `TypeError` if the cast fails.
-    pub fn require_internal_slot<T: NativeObject>(self) -> JsResult<JsObject<T>> {
+    pub fn require_internal_slot<T: NativeObject>(self) -> RawResult<RawObject<T>> {
         self.downcast::<T>()
             .map_err(|_| js_error!(TypeError: "object does not contain required internal slot `{}`", T::type_name()))
     }
@@ -480,14 +480,14 @@ impl JsObject {
         rhs: &Self,
         encounters: &mut HashSet<usize>,
         context: &mut Context,
-    ) -> JsResult<bool> {
+    ) -> RawResult<bool> {
         // Loop through all the keys and if one is not equal, return false.
         fn key_loop(
-            lhs: &JsObject,
-            rhs: &JsObject,
+            lhs: &RawObject,
+            rhs: &RawObject,
             encounters: &mut HashSet<usize>,
             context: &mut Context,
-        ) -> JsResult<bool> {
+        ) -> RawResult<bool> {
             let l_keys = lhs.own_property_keys(context)?;
             let r_keys = rhs.own_property_keys(context)?;
 
@@ -563,7 +563,7 @@ impl JsObject {
     /// # }
     /// ```
     #[inline]
-    pub fn deep_strict_equals(lhs: &Self, rhs: &Self, context: &mut Context) -> JsResult<bool> {
+    pub fn deep_strict_equals(lhs: &Self, rhs: &Self, context: &mut Context) -> RawResult<bool> {
         Self::deep_strict_equals_inner(lhs, rhs, &mut HashSet::new(), context)
     }
 
@@ -575,7 +575,7 @@ impl JsObject {
         &self,
         context: &mut Context,
         preferred_type: PreferredType,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // a. Let exoticToPrim be ? GetMethod(input, @@toPrimitive).
         let Some(exotic_to_prim) = self.get_method(JsSymbol::to_primitive(), context)? else {
             // c. If preferredType is not present, let preferredType be number.
@@ -635,7 +635,7 @@ impl JsObject {
         &self,
         context: &mut Context,
         hint: PreferredType,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Assert: Type(O) is Object.
         //      Already is JsObject by type.
         // 2. Assert: Type(hint) is String and its value is either "string" or "number".
@@ -649,8 +649,8 @@ impl JsObject {
         if recursion_limiter.live {
             // we're in a recursive object, bail
             return Ok(match hint {
-                PreferredType::Number => JsValue::new(0),
-                PreferredType::String => JsValue::new(js_string!()),
+                PreferredType::Number => RawValue::new(0),
+                PreferredType::String => RawValue::new(js_string!()),
                 PreferredType::Default => unreachable!("checked type hint in step 2"),
             });
         }
@@ -694,7 +694,7 @@ impl JsObject {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-topropertydescriptor
-    pub fn to_property_descriptor(&self, context: &mut Context) -> JsResult<PropertyDescriptor> {
+    pub fn to_property_descriptor(&self, context: &mut Context) -> RawResult<PropertyDescriptor> {
         // 1 is implemented on the method `to_property_descriptor` of value
 
         // 2. Let desc be a new Property Descriptor that initially has no fields.
@@ -799,7 +799,7 @@ Cannot both specify accessors and a value or writable attribute",
 
     /// Casts to a `BufferObject` if the object is an `ArrayBuffer` or a `SharedArrayBuffer`.
     #[inline]
-    pub(crate) fn into_buffer_object(self) -> Result<BufferObject, JsObject> {
+    pub(crate) fn into_buffer_object(self) -> Result<BufferObject, RawObject> {
         match self.downcast::<ArrayBuffer>() {
             Ok(buffer) => Ok(BufferObject::Buffer(buffer)),
             Err(object) => object
@@ -809,7 +809,7 @@ Cannot both specify accessors and a value or writable attribute",
     }
 }
 
-impl<T: NativeObject> JsObject<T> {
+impl<T: NativeObject> RawObject<T> {
     /// Immutably borrows the `Object`.
     ///
     /// The borrow lasts until the returned `Ref` exits scope.
@@ -1070,7 +1070,7 @@ impl<T: NativeObject> JsObject<T> {
     }
 }
 
-impl<T: NativeObject> JsObject<T> {
+impl<T: NativeObject> RawObject<T> {
     /// Creates a new `JsObject` from its root shape, prototype, and data.
     ///
     /// Note that the returned object will not be erased to be convertible to a
@@ -1093,7 +1093,7 @@ impl<T: NativeObject> JsObject<T> {
     /// let obj = typed_obj.upcast();
     /// assert!(obj.is_ordinary());
     /// ```
-    pub fn new<O: Into<Option<JsObject>>>(root_shape: &RootShape, prototype: O, data: T) -> Self {
+    pub fn new<O: Into<Option<RawObject>>>(root_shape: &RootShape, prototype: O, data: T) -> Self {
         let internal_methods = data.internal_methods();
         let inner = Gc::new(VTableObject {
             object: GcRefCell::new(Object {
@@ -1128,7 +1128,7 @@ impl<T: NativeObject> JsObject<T> {
     /// assert!(obj.is_ordinary());
     /// assert!(obj.prototype().is_none());
     /// ```
-    pub fn new_unique<O: Into<Option<JsObject>>>(prototype: O, data: T) -> Self {
+    pub fn new_unique<O: Into<Option<RawObject>>>(prototype: O, data: T) -> Self {
         let internal_methods = data.internal_methods();
         let inner = Gc::new(VTableObject {
             object: GcRefCell::new(Object {
@@ -1159,38 +1159,38 @@ impl<T: NativeObject> JsObject<T> {
     /// assert!(obj.is_ordinary());
     /// ```
     #[must_use]
-    pub fn upcast(self) -> JsObject {
+    pub fn upcast(self) -> RawObject {
         // SAFETY: The pointer is guaranteed to be valid.
         // `VTableObject<ErasedObjectData>` and `VTableObject<T>` have the same size and alignment.
         let inner = unsafe { Gc::cast_unchecked::<ErasedVTableObject>(self.inner) };
 
-        JsObject { inner }
+        RawObject { inner }
     }
 }
 
-impl<T: NativeObject> AsRef<GcRefCell<Object<T>>> for JsObject<T> {
+impl<T: NativeObject> AsRef<GcRefCell<Object<T>>> for RawObject<T> {
     #[inline]
     fn as_ref(&self) -> &GcRefCell<Object<T>> {
         &self.inner.object
     }
 }
 
-impl<T: NativeObject> From<Gc<VTableObject<T>>> for JsObject<T> {
+impl<T: NativeObject> From<Gc<VTableObject<T>>> for RawObject<T> {
     #[inline]
     fn from(inner: Gc<VTableObject<T>>) -> Self {
         Self { inner }
     }
 }
 
-impl<T: NativeObject> PartialEq for JsObject<T> {
+impl<T: NativeObject> PartialEq for RawObject<T> {
     fn eq(&self, other: &Self) -> bool {
         Self::equals(self, other)
     }
 }
 
-impl<T: NativeObject> Eq for JsObject<T> {}
+impl<T: NativeObject> Eq for RawObject<T> {}
 
-impl<T: NativeObject> Hash for JsObject<T> {
+impl<T: NativeObject> Hash for RawObject<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         std::ptr::hash(self.as_ref(), state);
     }
@@ -1304,7 +1304,7 @@ impl RecursionLimiter {
     }
 }
 
-impl<T: NativeObject> Debug for JsObject<T> {
+impl<T: NativeObject> Debug for RawObject<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let limiter = RecursionLimiter::new(self.as_ref());
 
@@ -1327,7 +1327,7 @@ impl<T: NativeObject> Debug for JsObject<T> {
                     None => JsString::default(),
                     Some(prop) => prop
                         .value()
-                        .and_then(JsValue::as_string)
+                        .and_then(RawValue::as_string)
                         .unwrap_or_default(),
                 };
 

@@ -1,6 +1,8 @@
 //! Implements a set type that preserves insertion order.
 
-use crate::{JsData, JsValue, NativeObject, builtins::map::ordered_map::MapKey, object::JsObject};
+use crate::{
+    JsData, NativeObject, RawValue, builtins::map::ordered_map::MapKey, object::RawObject,
+};
 use boa_gc::{Finalize, Trace, custom_trace};
 use indexmap::IndexSet;
 use std::fmt::Debug;
@@ -79,7 +81,7 @@ impl OrderedSet {
     /// the new value at the end of the set.
     ///
     /// Computes in **O(1)** time (amortized average).
-    pub fn add(&mut self, value: JsValue) -> bool {
+    pub fn add(&mut self, value: RawValue) -> bool {
         self.inner.insert(MapKey::Key(value))
     }
 
@@ -88,7 +90,7 @@ impl OrderedSet {
     /// Return `false` if `value` is not in set.
     ///
     /// Computes in **O(n)** time (average).
-    pub fn delete(&mut self, value: &JsValue) -> bool {
+    pub fn delete(&mut self, value: &RawValue) -> bool {
         if self.lock == 0 {
             self.inner.shift_remove(value)
         } else if self.inner.contains(value) {
@@ -122,7 +124,7 @@ impl OrderedSet {
     ///
     /// Computes in **O(n)** time (average).
     #[must_use]
-    pub fn contains(&self, value: &JsValue) -> bool {
+    pub fn contains(&self, value: &RawValue) -> bool {
         self.inner.contains(value)
     }
 
@@ -130,7 +132,7 @@ impl OrderedSet {
     /// Valid indices are 0 <= `index` < `self.len()`
     /// Computes in O(1) time.
     #[must_use]
-    pub fn get_index(&self, index: usize) -> Option<&JsValue> {
+    pub fn get_index(&self, index: usize) -> Option<&RawValue> {
         if let MapKey::Key(value) = self.inner.get_index(index)? {
             Some(value)
         } else {
@@ -139,7 +141,7 @@ impl OrderedSet {
     }
 
     /// Return an iterator over the values of the set, in their order
-    pub fn iter(&self) -> impl Iterator<Item = &JsValue> {
+    pub fn iter(&self) -> impl Iterator<Item = &RawValue> {
         self.inner.iter().filter_map(|v| {
             if let MapKey::Key(v) = v {
                 Some(v)
@@ -166,10 +168,10 @@ impl OrderedSet {
     }
 }
 
-pub(crate) struct SetLock<'a, A: AsMut<OrderedSet> + NativeObject>(&'a JsObject<A>);
+pub(crate) struct SetLock<'a, A: AsMut<OrderedSet> + NativeObject>(&'a RawObject<A>);
 
 impl<'a, A: AsMut<OrderedSet> + NativeObject> SetLock<'a, A> {
-    pub(crate) fn new(js_object: &'a JsObject<A>) -> Self {
+    pub(crate) fn new(js_object: &'a RawObject<A>) -> Self {
         js_object.borrow_mut().data_mut().as_mut().lock();
         Self(js_object)
     }

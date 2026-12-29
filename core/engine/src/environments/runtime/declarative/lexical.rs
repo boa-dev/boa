@@ -1,10 +1,10 @@
 use boa_gc::{Finalize, GcRefCell, Trace};
 
-use crate::JsValue;
+use crate::RawValue;
 
 #[derive(Debug, Trace, Finalize)]
 pub(crate) struct LexicalEnvironment {
-    bindings: GcRefCell<Vec<Option<JsValue>>>,
+    bindings: GcRefCell<Vec<Option<RawValue>>>,
 }
 
 impl LexicalEnvironment {
@@ -21,7 +21,7 @@ impl LexicalEnvironment {
     ///
     /// Panics if the binding value is out of range or not initialized.
     #[track_caller]
-    pub(crate) fn get(&self, index: u32) -> Option<JsValue> {
+    pub(crate) fn get(&self, index: u32) -> Option<RawValue> {
         self.bindings.borrow()[index as usize].clone()
     }
 
@@ -31,13 +31,13 @@ impl LexicalEnvironment {
     ///
     /// Panics if the binding value is out of range.
     #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
+    pub(crate) fn set(&self, index: u32, value: RawValue) {
         self.bindings.borrow_mut()[index as usize] = Some(value);
     }
 
     /// Gets the bindings of this poisonable environment.
     #[expect(dead_code)]
-    pub(crate) const fn bindings(&self) -> &GcRefCell<Vec<Option<JsValue>>> {
+    pub(crate) const fn bindings(&self) -> &GcRefCell<Vec<Option<RawValue>>> {
         &self.bindings
     }
 }

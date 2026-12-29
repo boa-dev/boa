@@ -1,9 +1,9 @@
 //! A Rust API wrapper for Boa's `SharedArrayBuffer` Builtin ECMAScript Object
 use crate::{
-    Context, JsResult, JsValue,
+    Context, RawResult, RawValue,
     builtins::array_buffer::{SharedArrayBuffer, utils::SliceRef},
     error::JsNativeError,
-    object::JsObject,
+    object::RawObject,
     value::TryFromJs,
 };
 use boa_gc::{Finalize, Trace};
@@ -13,19 +13,19 @@ use std::{ops::Deref, sync::atomic::Ordering};
 #[derive(Debug, Clone, Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
 pub struct JsSharedArrayBuffer {
-    inner: JsObject<SharedArrayBuffer>,
+    inner: RawObject<SharedArrayBuffer>,
 }
 
-impl From<JsSharedArrayBuffer> for JsObject<SharedArrayBuffer> {
+impl From<JsSharedArrayBuffer> for RawObject<SharedArrayBuffer> {
     #[inline]
     fn from(value: JsSharedArrayBuffer) -> Self {
         value.inner
     }
 }
 
-impl From<JsObject<SharedArrayBuffer>> for JsSharedArrayBuffer {
+impl From<RawObject<SharedArrayBuffer>> for JsSharedArrayBuffer {
     #[inline]
-    fn from(value: JsObject<SharedArrayBuffer>) -> Self {
+    fn from(value: RawObject<SharedArrayBuffer>) -> Self {
         JsSharedArrayBuffer { inner: value }
     }
 }
@@ -33,7 +33,7 @@ impl From<JsObject<SharedArrayBuffer>> for JsSharedArrayBuffer {
 impl JsSharedArrayBuffer {
     /// Creates a new [`JsSharedArrayBuffer`] with `byte_length` bytes of allocated space.
     #[inline]
-    pub fn new(byte_length: usize, context: &mut Context) -> JsResult<Self> {
+    pub fn new(byte_length: usize, context: &mut Context) -> RawResult<Self> {
         let inner = SharedArrayBuffer::allocate(
             &context
                 .intrinsics()
@@ -58,7 +58,7 @@ impl JsSharedArrayBuffer {
             .shared_array_buffer()
             .prototype();
 
-        let inner = JsObject::new(context.root_shape(), proto, buffer);
+        let inner = RawObject::new(context.root_shape(), proto, buffer);
 
         Self { inner }
     }
@@ -69,7 +69,7 @@ impl JsSharedArrayBuffer {
     /// This does not clone the fields of the shared array buffer, it only does a shallow clone of
     /// the object.
     #[inline]
-    pub fn from_object(object: JsObject) -> JsResult<Self> {
+    pub fn from_object(object: RawObject) -> RawResult<Self> {
         Ok(Self {
             inner: object.require_internal_slot::<SharedArrayBuffer>()?,
         })
@@ -115,14 +115,14 @@ impl JsSharedArrayBuffer {
     }
 }
 
-impl From<JsSharedArrayBuffer> for JsObject {
+impl From<JsSharedArrayBuffer> for RawObject {
     #[inline]
     fn from(o: JsSharedArrayBuffer) -> Self {
         o.inner.upcast()
     }
 }
 
-impl From<JsSharedArrayBuffer> for JsValue {
+impl From<JsSharedArrayBuffer> for RawValue {
     #[inline]
     fn from(o: JsSharedArrayBuffer) -> Self {
         o.inner.upcast().into()
@@ -130,7 +130,7 @@ impl From<JsSharedArrayBuffer> for JsValue {
 }
 
 impl Deref for JsSharedArrayBuffer {
-    type Target = JsObject<SharedArrayBuffer>;
+    type Target = RawObject<SharedArrayBuffer>;
 
     #[inline]
     fn deref(&self) -> &Self::Target {
@@ -139,7 +139,7 @@ impl Deref for JsSharedArrayBuffer {
 }
 
 impl TryFromJs for JsSharedArrayBuffer {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
+    fn try_from_js(value: &RawValue, _context: &mut Context) -> RawResult<Self> {
         if let Some(o) = value.as_object() {
             Self::from_object(o.clone())
         } else {

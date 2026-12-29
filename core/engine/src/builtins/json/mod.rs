@@ -24,13 +24,13 @@ use itertools::Itertools;
 
 use crate::JsExpect;
 use crate::{
-    Context, JsArgs, JsBigInt, JsData, JsResult, JsString, JsValue, SpannedSourceText,
+    Context, JsArgs, JsBigInt, JsData, JsString, RawResult, RawValue, SpannedSourceText,
     builtins::BuiltInObject,
     bytecompiler::ByteCompiler,
     context::intrinsics::Intrinsics,
     error::JsNativeError,
     js_string,
-    object::{IntegrityLevel, JsObject, internal_methods::InternalMethodPropertyContext},
+    object::{IntegrityLevel, RawObject, internal_methods::InternalMethodPropertyContext},
     property::{Attribute, PropertyNameKind},
     realm::Realm,
     string::{CodePoint, StaticJsStrings},
@@ -213,7 +213,7 @@ impl IntrinsicObject for Json {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         intrinsics.objects().json()
     }
 }
@@ -235,7 +235,11 @@ impl Json {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-json.parse
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse
-    pub(crate) fn parse(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn parse(
+        _: &RawValue,
+        args: &[RawValue],
+        context: &mut Context,
+    ) -> RawResult<RawValue> {
         // 1. Let jsonString be ? ToString(text).
         let json_string = args
             .first()
@@ -325,8 +329,8 @@ impl Json {
             )
             .with_env_fp(env_fp)
             .with_flags(CallFrameFlags::EXIT_EARLY),
-            JsValue::undefined(),
-            JsValue::null(),
+            RawValue::undefined(),
+            RawValue::null(),
         );
 
         context.realm().resize_global_env();
@@ -338,7 +342,7 @@ impl Json {
         // 11. If IsCallable(reviver) is true, then
         if let Some(obj) = args.get_or_undefined(1).as_callable() {
             // a. Let root be ! OrdinaryObjectCreate(%Object.prototype%).
-            let root = JsObject::with_object_proto(context.intrinsics());
+            let root = RawObject::with_object_proto(context.intrinsics());
 
             // b. Let rootName be the empty String.
             // c. Perform ! CreateDataPropertyOrThrow(root, rootName, unfiltered).
@@ -367,12 +371,12 @@ impl Json {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-internalizejsonproperty
     fn internalize_json_property(
-        holder: &JsObject,
+        holder: &RawObject,
         name: JsString,
-        reviver: &JsObject,
+        reviver: &RawObject,
         source_node: Option<&JsonNode>,
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let val be ? Get(holder, name).
         let val = holder.get(name.clone(), context)?;
 
@@ -467,7 +471,7 @@ impl Json {
         // For objects/arrays or modified values: context = {} (no source property)
         // Per spec, source is only provided when the value is still the same
         // primitive that was produced by parsing the original JSON text.
-        let ctx_obj = JsObject::with_object_proto(context.intrinsics());
+        let ctx_obj = RawObject::with_object_proto(context.intrinsics());
         if let Some(JsonNode::Primitive(source_text)) = source_node {
             // Check if the current value matches what the source text produces.
             // If the reviver modified the value, it won't match and we skip source.
@@ -499,7 +503,7 @@ impl Json {
             if value_matches {
                 ctx_obj.create_data_property_or_throw(
                     js_string!("source"),
-                    JsValue::from(js_string!(source_text.as_str())),
+                    RawValue::from(js_string!(source_text.as_str())),
                     context,
                 )?;
             }
@@ -522,10 +526,10 @@ impl Json {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-json.rawjson
     pub(crate) fn raw_json(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let jsonString be ? ToString(text).
         let json_string = args.get_or_undefined(0).to_string(context)?;
 
@@ -571,7 +575,7 @@ impl Json {
 
         // 3. Let internalSlotsList be « [[IsRawJSON]] ».
         // 4. Let obj be OrdinaryObjectCreate(null, internalSlotsList).
-        let obj = JsObject::from_proto_and_data(None::<JsObject>, RawJson);
+        let obj = RawObject::from_proto_and_data(None::<RawObject>, RawJson);
 
         // 5. Perform ! CreateDataPropertyOrThrow(obj, "rawJSON", jsonString).
         obj.create_data_property_or_throw(js_string!("rawJSON"), json_string, context)
@@ -595,10 +599,10 @@ impl Json {
     /// [spec]: https://tc39.es/ecma262/#sec-json.israwjson
     #[allow(clippy::unnecessary_wraps)]
     pub(crate) fn is_raw_json(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If Type(O) is Object and O has an [[IsRawJSON]] internal slot, return true.
         // 2. Return false.
         let value = args.get_or_undefined(0);
@@ -623,10 +627,10 @@ impl Json {
     /// [spec]: https://tc39.es/ecma262/#sec-json.stringify
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/stringify
     pub(crate) fn stringify(
-        _: &JsValue,
-        args: &[JsValue],
+        _: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let indent be the empty String.
         let indent = js_string!();
 
@@ -738,7 +742,7 @@ impl Json {
         };
 
         // 9. Let wrapper be ! OrdinaryObjectCreate(%Object.prototype%).
-        let wrapper = JsObject::with_object_proto(context.intrinsics());
+        let wrapper = RawObject::with_object_proto(context.intrinsics());
 
         // 10. Perform ! CreateDataPropertyOrThrow(wrapper, the empty String, value).
         wrapper
@@ -770,9 +774,9 @@ impl Json {
     fn serialize_json_property(
         state: &mut StateRecord,
         key: JsString,
-        holder: &JsObject,
+        holder: &RawObject,
         context: &mut Context,
-    ) -> JsResult<Option<JsString>> {
+    ) -> RawResult<Option<JsString>> {
         // 1. Let value be ? Get(holder, key).
         let mut value = holder.get(key.clone(), context)?;
 
@@ -961,9 +965,9 @@ impl Json {
     /// [spec]: https://tc39.es/ecma262/#sec-serializejsonobject
     fn serialize_json_object(
         state: &mut StateRecord,
-        value: &JsObject,
+        value: &RawObject,
         context: &mut Context,
-    ) -> JsResult<JsString> {
+    ) -> RawResult<JsString> {
         // Serialization recurses natively; bound the nesting depth by the recursion limit
         // instead of overflowing the native stack.
         context.check_native_recursion(state.stack_set.len())?;
@@ -1124,9 +1128,9 @@ impl Json {
     /// [spec]: https://tc39.es/ecma262/#sec-serializejsonarray
     fn serialize_json_array(
         state: &mut StateRecord,
-        value: &JsObject,
+        value: &RawObject,
         context: &mut Context,
-    ) -> JsResult<JsString> {
+    ) -> RawResult<JsString> {
         // Serialization recurses natively; bound the nesting depth by the recursion limit
         // instead of overflowing the native stack.
         context.check_native_recursion(state.stack_set.len())?;
@@ -1249,8 +1253,8 @@ impl Json {
 }
 
 struct StateRecord {
-    replacer_function: Option<JsObject>,
-    stack_set: FxHashSet<JsObject>,
+    replacer_function: Option<RawObject>,
+    stack_set: FxHashSet<RawObject>,
     indent: JsString,
     gap: JsString,
     property_list: Option<Vec<JsString>>,

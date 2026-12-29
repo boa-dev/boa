@@ -16,7 +16,7 @@ use portable_atomic::{
 };
 
 use crate::{
-    Context, JsResult, JsValue,
+    Context, RawResult, RawValue,
     builtins::{
         array_buffer::utils::{SliceRef, SliceRefMut},
         typed_array::TypedArrayElement,
@@ -221,7 +221,7 @@ pub(crate) trait Element:
     type Atomic: Atomic;
 
     /// Converts a `JsValue` into the native element `Self`.
-    fn from_js_value(value: &JsValue, context: &mut Context) -> JsResult<Self>;
+    fn from_js_value(value: &RawValue, context: &mut Context) -> RawResult<Self>;
 
     /// Converts from the plain type of an atomic to `Self`.
     fn from_plain(bytes: <Self::Atomic as Atomic>::Plain) -> Self;
@@ -282,7 +282,7 @@ macro_rules! element {
         impl Element for $element {
             type Atomic = $atomic;
 
-            fn from_js_value(value: &JsValue, context: &mut Context) -> JsResult<Self> {
+            fn from_js_value(value: &RawValue, context: &mut Context) -> RawResult<Self> {
                 $from_js(value, context)
             }
 
@@ -339,19 +339,19 @@ macro_rules! element {
     };
 }
 
-element!(u8, AtomicU8, from_js: JsValue::to_uint8);
-element!(i8, AtomicI8, from_js: JsValue::to_int8);
-element!(u16, AtomicU16, from_js: JsValue::to_uint16);
-element!(i16, AtomicI16, from_js: JsValue::to_int16);
-element!(u32, AtomicU32, from_js: JsValue::to_u32);
-element!(i32, AtomicI32, from_js: JsValue::to_i32);
-element!(u64, AtomicU64, from_js: JsValue::to_big_uint64);
-element!(i64, AtomicI64, from_js: JsValue::to_big_int64);
+element!(u8, AtomicU8, from_js: RawValue::to_uint8);
+element!(i8, AtomicI8, from_js: RawValue::to_int8);
+element!(u16, AtomicU16, from_js: RawValue::to_uint16);
+element!(i16, AtomicI16, from_js: RawValue::to_int16);
+element!(u32, AtomicU32, from_js: RawValue::to_u32);
+element!(i32, AtomicI32, from_js: RawValue::to_i32);
+element!(u64, AtomicU64, from_js: RawValue::to_big_uint64);
+element!(i64, AtomicI64, from_js: RawValue::to_big_int64);
 
 element!(
     ClampedU8,
     AtomicU8,
-    from_js: |value: &JsValue, context| value.to_uint8_clamp(context).map(ClampedU8),
+    from_js: |value: &RawValue, context| value.to_uint8_clamp(context).map(ClampedU8),
     from_plain: ClampedU8,
     to_plain: |c: ClampedU8| c.0,
     to_be: |this: ClampedU8| this.to_be(),
@@ -362,7 +362,7 @@ element!(
 element!(
     Float16,
     AtomicU16,
-    from_js: |value: &JsValue, context| value.to_f16(context).map(Float16),
+    from_js: |value: &RawValue, context| value.to_f16(context).map(Float16),
     from_plain: |a: u16| Float16(float16::f16::from_bits(a)),
     to_plain: |f: Float16| f.0.to_bits(),
     to_be: |this: Float16| Float16(float16::f16::from_bits(this.0.to_bits().to_be())),
@@ -372,7 +372,7 @@ element!(
 element!(
     f32,
     AtomicU32,
-    from_js: |value: &JsValue, context| value.to_number(context).map(|f| f as f32),
+    from_js: |value: &RawValue, context| value.to_number(context).map(|f| f as f32),
     from_plain: f32::from_bits,
     to_plain: |f: f32| f.to_bits(),
     to_be: |this: f32| f32::from_bits(this.to_bits().to_be()),
@@ -382,7 +382,7 @@ element!(
 element!(
     f64,
     AtomicU64,
-    from_js: |value: &JsValue, context| value.to_number(context),
+    from_js: |value: &RawValue, context| value.to_number(context),
     from_plain: f64::from_bits,
     to_plain: |f: f64| f.to_bits(),
     to_be: |this: f64| f64::from_bits(this.to_bits().to_be()),

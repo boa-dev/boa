@@ -1,15 +1,15 @@
-use super::JsValue;
+use super::RawValue;
 use crate::JsVariant;
 use crate::builtins::Number;
 use std::hash::{Hash, Hasher};
 
-impl PartialEq for JsValue {
+impl PartialEq for RawValue {
     fn eq(&self, other: &Self) -> bool {
         Self::same_value_zero(self, other)
     }
 }
 
-impl Eq for JsValue {}
+impl Eq for RawValue {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct UndefinedHashable;
@@ -35,7 +35,7 @@ impl Hash for RationalHashable {
     }
 }
 
-impl Hash for JsValue {
+impl Hash for RawValue {
     fn hash<H: Hasher>(&self, state: &mut H) {
         match self.variant() {
             JsVariant::Undefined => UndefinedHashable.hash(state),

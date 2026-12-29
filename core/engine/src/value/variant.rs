@@ -1,6 +1,6 @@
 #[cfg(feature = "annex-b")]
 use crate::builtins::is_html_dda::IsHTMLDDA;
-use crate::{JsBigInt, JsObject, JsSymbol, JsValue};
+use crate::{JsBigInt, JsSymbol, RawObject, RawValue};
 use boa_engine::js_string;
 use boa_string::JsString;
 
@@ -26,23 +26,23 @@ pub enum JsVariant {
     /// `BigInt` - holds any arbitrary large signed integer.
     BigInt(JsBigInt),
     /// `Object` - An object, such as `Math`, represented by a binary tree of string keys to Javascript values.
-    Object(JsObject),
+    Object(RawObject),
     /// `Symbol` - A Symbol Primitive type.
     Symbol(JsSymbol),
 }
 
-impl From<JsVariant> for JsValue {
+impl From<JsVariant> for RawValue {
     fn from(value: JsVariant) -> Self {
         match value {
-            JsVariant::Null => JsValue::null(),
-            JsVariant::Undefined => JsValue::undefined(),
-            JsVariant::Boolean(b) => JsValue::new(b),
-            JsVariant::String(s) => JsValue::new(s),
-            JsVariant::Float64(f) => JsValue::new(f),
-            JsVariant::Integer32(i) => JsValue::new(i),
-            JsVariant::BigInt(b) => JsValue::new(b),
-            JsVariant::Object(o) => JsValue::new(o),
-            JsVariant::Symbol(s) => JsValue::new(s),
+            JsVariant::Null => RawValue::null(),
+            JsVariant::Undefined => RawValue::undefined(),
+            JsVariant::Boolean(b) => RawValue::new(b),
+            JsVariant::String(s) => RawValue::new(s),
+            JsVariant::Float64(f) => RawValue::new(f),
+            JsVariant::Integer32(i) => RawValue::new(i),
+            JsVariant::BigInt(b) => RawValue::new(b),
+            JsVariant::Object(o) => RawValue::new(o),
+            JsVariant::Symbol(s) => RawValue::new(s),
         }
     }
 }

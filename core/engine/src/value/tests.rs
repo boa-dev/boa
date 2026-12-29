@@ -11,14 +11,14 @@ use std::hash::{Hash, Hasher};
 #[test]
 fn string_to_value() {
     let s = String::from("Hello");
-    let v = JsValue::new(js_string!(s));
+    let v = RawValue::new(js_string!(s));
     assert!(v.is_string());
     assert!(!v.is_null());
 }
 
 #[test]
 fn undefined() {
-    let u = JsValue::undefined();
+    let u = RawValue::undefined();
     assert_eq!(u.get_type(), Type::Undefined);
     assert_eq!(u.display().to_string(), "undefined");
 }
@@ -26,29 +26,29 @@ fn undefined() {
 #[test]
 fn get_set_field() {
     run_test_actions([TestAction::assert_context(|ctx| {
-        let obj = &JsObject::with_object_proto(ctx.intrinsics());
+        let obj = &RawObject::with_object_proto(ctx.intrinsics());
         // Create string and convert it to a Value
-        let s = JsValue::new(js_str!("bar"));
+        let s = RawValue::new(js_str!("bar"));
         obj.set(js_str!("foo"), s, false, ctx).unwrap();
-        obj.get(js_str!("foo"), ctx).unwrap() == JsValue::new(js_str!("bar"))
+        obj.get(js_str!("foo"), ctx).unwrap() == RawValue::new(js_str!("bar"))
     })]);
 }
 
 #[test]
 fn integer_is_true() {
-    assert!(JsValue::new(1).to_boolean());
-    assert!(!JsValue::new(0).to_boolean());
-    assert!(JsValue::new(-1).to_boolean());
+    assert!(RawValue::new(1).to_boolean());
+    assert!(!RawValue::new(0).to_boolean());
+    assert!(RawValue::new(-1).to_boolean());
 }
 
 #[test]
 fn number_is_true() {
-    assert!(JsValue::new(1.0).to_boolean());
-    assert!(JsValue::new(0.1).to_boolean());
-    assert!(!JsValue::new(0.0).to_boolean());
-    assert!(!JsValue::new(-0.0).to_boolean());
-    assert!(JsValue::new(-1.0).to_boolean());
-    assert!(!JsValue::nan().to_boolean());
+    assert!(RawValue::new(1.0).to_boolean());
+    assert!(RawValue::new(0.1).to_boolean());
+    assert!(!RawValue::new(0.0).to_boolean());
+    assert!(!RawValue::new(-0.0).to_boolean());
+    assert!(RawValue::new(-1.0).to_boolean());
+    assert!(!RawValue::nan().to_boolean());
 }
 
 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Equality_comparisons_and_sameness
@@ -93,7 +93,7 @@ fn abstract_equality_comparison() {
 }
 
 /// Helper function to get the hash of a `Value`.
-fn hash_value(value: &JsValue) -> u64 {
+fn hash_value(value: &RawValue) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
@@ -102,11 +102,11 @@ fn hash_value(value: &JsValue) -> u64 {
 #[allow(clippy::redundant_clone)]
 #[test]
 fn hash_undefined() {
-    let value1 = JsValue::undefined();
+    let value1 = RawValue::undefined();
     let value_clone = value1.clone();
     assert_eq!(value1, value_clone);
 
-    let value2 = JsValue::undefined();
+    let value2 = RawValue::undefined();
     assert_eq!(value1, value2);
 
     assert_eq!(hash_value(&value1), hash_value(&value_clone));
@@ -115,24 +115,24 @@ fn hash_undefined() {
 
 #[test]
 fn hash_rational() {
-    let value1 = JsValue::new(1.0);
-    let value2 = JsValue::new(1.0);
+    let value1 = RawValue::new(1.0);
+    let value2 = RawValue::new(1.0);
     assert_eq!(value1, value2);
     assert_eq!(hash_value(&value1), hash_value(&value2));
 
-    let nan = JsValue::nan();
+    let nan = RawValue::nan();
     assert_eq!(nan, nan);
     assert_eq!(hash_value(&nan), hash_value(&nan));
-    assert_ne!(hash_value(&nan), hash_value(&JsValue::new(1.0)));
+    assert_ne!(hash_value(&nan), hash_value(&RawValue::new(1.0)));
 }
 
 #[test]
 fn hash_object() {
-    let object1 = JsValue::new(JsObject::with_null_proto());
+    let object1 = RawValue::new(RawObject::with_null_proto());
     assert_eq!(object1, object1);
     assert_eq!(object1, object1.clone());
 
-    let object2 = JsValue::new(JsObject::with_null_proto());
+    let object2 = RawValue::new(RawObject::with_null_proto());
     assert_ne!(object1, object2);
 
     assert_eq!(hash_value(&object1), hash_value(&object1.clone()));
@@ -164,7 +164,7 @@ fn get_types() {
 
 #[test]
 fn float_display() {
-    let f64_to_str = |f| JsValue::new(f).display().to_string();
+    let f64_to_str = |f| RawValue::new(f).display().to_string();
 
     assert_eq!(f64_to_str(f64::NAN), "NaN");
     assert_eq!(f64_to_str(0.0), "0");
@@ -202,7 +202,7 @@ fn float_display() {
 #[test]
 fn string_length_is_not_enumerable() {
     run_test_actions([TestAction::assert_context(|context| {
-        let object = JsValue::new(js_string!("foo")).to_object(context).unwrap();
+        let object = RawValue::new(js_string!("foo")).to_object(context).unwrap();
         let length_desc = object
             .__get_own_property__(
                 &PropertyKey::from(js_string!("length")),
@@ -218,7 +218,7 @@ fn string_length_is_not_enumerable() {
 fn string_length_is_in_utf16_codeunits() {
     run_test_actions([TestAction::assert_context(|context| {
         // 😀 is one Unicode code point, but 2 UTF-16 code units
-        let object = JsValue::new(js_string!("😀")).to_object(context).unwrap();
+        let object = RawValue::new(js_string!("😀")).to_object(context).unwrap();
 
         let length_desc = object
             .__get_own_property__(
@@ -311,8 +311,8 @@ fn rem_i32_min_by_neg_one() {
 
 #[test]
 fn rem_fast_i32_min_by_neg_one() {
-    let x = JsValue::from(i32::MIN);
-    let y = JsValue::from(-1_i32);
+    let x = RawValue::from(i32::MIN);
+    let y = RawValue::from(-1_i32);
     let result = x.rem_fast(&y).unwrap();
     assert!(
         result
@@ -384,7 +384,7 @@ fn assign_pow_number_and_string() {
 #[test]
 fn display_string() {
     let s = String::from("Hello");
-    let v = JsValue::new(js_string!(s));
+    let v = RawValue::new(js_string!(s));
     assert_eq!(v.display().to_string(), "\"Hello\"");
 }
 
@@ -474,49 +474,49 @@ fn display_object_indent() {
 fn to_integer_or_infinity() {
     run_test_actions([TestAction::inspect_context(|ctx| {
         assert_eq!(
-            JsValue::undefined().to_integer_or_infinity(ctx).unwrap(),
+            RawValue::undefined().to_integer_or_infinity(ctx).unwrap(),
             IntegerOrInfinity::Integer(0)
         );
         assert_eq!(
-            JsValue::nan().to_integer_or_infinity(ctx).unwrap(),
+            RawValue::nan().to_integer_or_infinity(ctx).unwrap(),
             IntegerOrInfinity::Integer(0)
         );
         assert_eq!(
-            JsValue::new(0.0).to_integer_or_infinity(ctx).unwrap(),
+            RawValue::new(0.0).to_integer_or_infinity(ctx).unwrap(),
             IntegerOrInfinity::Integer(0)
         );
         assert_eq!(
-            JsValue::new(-0.0).to_integer_or_infinity(ctx).unwrap(),
+            RawValue::new(-0.0).to_integer_or_infinity(ctx).unwrap(),
             IntegerOrInfinity::Integer(0)
         );
         assert_eq!(
-            JsValue::new(f64::INFINITY)
+            RawValue::new(f64::INFINITY)
                 .to_integer_or_infinity(ctx)
                 .unwrap(),
             IntegerOrInfinity::PositiveInfinity
         );
         assert_eq!(
-            JsValue::new(f64::NEG_INFINITY)
+            RawValue::new(f64::NEG_INFINITY)
                 .to_integer_or_infinity(ctx)
                 .unwrap(),
             IntegerOrInfinity::NegativeInfinity
         );
         assert_eq!(
-            JsValue::new(10).to_integer_or_infinity(ctx).unwrap(),
+            RawValue::new(10).to_integer_or_infinity(ctx).unwrap(),
             IntegerOrInfinity::Integer(10)
         );
         assert_eq!(
-            JsValue::new(11.0).to_integer_or_infinity(ctx).unwrap(),
+            RawValue::new(11.0).to_integer_or_infinity(ctx).unwrap(),
             IntegerOrInfinity::Integer(11)
         );
         assert_eq!(
-            JsValue::new(js_str!("12"))
+            RawValue::new(js_str!("12"))
                 .to_integer_or_infinity(ctx)
                 .unwrap(),
             IntegerOrInfinity::Integer(12)
         );
         assert_eq!(
-            JsValue::new(true).to_integer_or_infinity(ctx).unwrap(),
+            RawValue::new(true).to_integer_or_infinity(ctx).unwrap(),
             IntegerOrInfinity::Integer(1)
         );
     })]);
@@ -603,30 +603,30 @@ fn object_to_property_key() {
 #[test]
 fn to_index() {
     run_test_actions([TestAction::inspect_context(|ctx| {
-        assert_eq!(JsValue::undefined().to_index(ctx).unwrap(), 0);
-        assert!(JsValue::new(-1).to_index(ctx).is_err());
+        assert_eq!(RawValue::undefined().to_index(ctx).unwrap(), 0);
+        assert!(RawValue::new(-1).to_index(ctx).is_err());
     })]);
 }
 
 #[test]
 fn to_length() {
     run_test_actions([TestAction::inspect_context(|ctx| {
-        assert_eq!(JsValue::new(f64::NAN).to_length(ctx).unwrap(), 0);
-        assert_eq!(JsValue::new(f64::NEG_INFINITY).to_length(ctx).unwrap(), 0);
+        assert_eq!(RawValue::new(f64::NAN).to_length(ctx).unwrap(), 0);
+        assert_eq!(RawValue::new(f64::NEG_INFINITY).to_length(ctx).unwrap(), 0);
         assert_eq!(
-            JsValue::new(f64::INFINITY).to_length(ctx).unwrap(),
+            RawValue::new(f64::INFINITY).to_length(ctx).unwrap(),
             Number::MAX_SAFE_INTEGER as u64
         );
-        assert_eq!(JsValue::new(0.0).to_length(ctx).unwrap(), 0);
-        assert_eq!(JsValue::new(-0.0).to_length(ctx).unwrap(), 0);
-        assert_eq!(JsValue::new(20.9).to_length(ctx).unwrap(), 20);
-        assert_eq!(JsValue::new(-20.9).to_length(ctx).unwrap(), 0);
+        assert_eq!(RawValue::new(0.0).to_length(ctx).unwrap(), 0);
+        assert_eq!(RawValue::new(-0.0).to_length(ctx).unwrap(), 0);
+        assert_eq!(RawValue::new(20.9).to_length(ctx).unwrap(), 20);
+        assert_eq!(RawValue::new(-20.9).to_length(ctx).unwrap(), 0);
         assert_eq!(
-            JsValue::new(100_000_000_000.0).to_length(ctx).unwrap(),
+            RawValue::new(100_000_000_000.0).to_length(ctx).unwrap(),
             100_000_000_000
         );
         assert_eq!(
-            JsValue::new(4_010_101_101.0).to_length(ctx).unwrap(),
+            RawValue::new(4_010_101_101.0).to_length(ctx).unwrap(),
             4_010_101_101
         );
     })]);
@@ -637,7 +637,7 @@ fn to_int32() {
     run_test_actions([TestAction::inspect_context(|ctx| {
         macro_rules! check_to_int32 {
             ($from:expr => $to:expr) => {
-                assert_eq!(JsValue::new($from).to_i32(ctx).unwrap(), $to);
+                assert_eq!(RawValue::new($from).to_i32(ctx).unwrap(), $to);
             };
         }
 
@@ -748,7 +748,7 @@ fn to_int32() {
 #[test]
 fn to_small_ints_large_values() {
     run_test_actions([TestAction::inspect_context(|ctx| {
-        let f = JsValue::new;
+        let f = RawValue::new;
 
         // |x| >= 2^63 used to saturate before the fix; must all yield 0
         for x in [1e40, 2f64.powi(63), 1e20, -1e20] {
@@ -805,12 +805,12 @@ fn to_small_ints_large_values() {
 #[test]
 fn to_string() {
     run_test_actions([TestAction::inspect_context(|ctx| {
-        assert_eq!(&JsValue::null().to_string(ctx).unwrap(), "null");
-        assert_eq!(&JsValue::undefined().to_string(ctx).unwrap(), "undefined");
-        assert_eq!(&JsValue::new(55).to_string(ctx).unwrap(), "55");
-        assert_eq!(&JsValue::new(55.0).to_string(ctx).unwrap(), "55");
+        assert_eq!(&RawValue::null().to_string(ctx).unwrap(), "null");
+        assert_eq!(&RawValue::undefined().to_string(ctx).unwrap(), "undefined");
+        assert_eq!(&RawValue::new(55).to_string(ctx).unwrap(), "55");
+        assert_eq!(&RawValue::new(55.0).to_string(ctx).unwrap(), "55");
         assert_eq!(
-            JsValue::new(js_str!("hello")).to_string(ctx).unwrap(),
+            RawValue::new(js_str!("hello")).to_string(ctx).unwrap(),
             js_str!("hello")
         );
     })]);
@@ -819,11 +819,11 @@ fn to_string() {
 #[test]
 fn to_bigint() {
     run_test_actions([TestAction::inspect_context(|ctx| {
-        assert!(JsValue::null().to_bigint(ctx).is_err());
-        assert!(JsValue::undefined().to_bigint(ctx).is_err());
-        assert!(JsValue::new(55).to_bigint(ctx).is_err());
-        assert!(JsValue::new(10.0).to_bigint(ctx).is_err());
-        assert!(JsValue::new(js_str!("100")).to_bigint(ctx).is_ok());
+        assert!(RawValue::null().to_bigint(ctx).is_err());
+        assert!(RawValue::undefined().to_bigint(ctx).is_err());
+        assert!(RawValue::new(55).to_bigint(ctx).is_err());
+        assert!(RawValue::new(10.0).to_bigint(ctx).is_err());
+        assert!(RawValue::new(js_str!("100")).to_bigint(ctx).is_ok());
     })]);
 }
 
@@ -1594,8 +1594,8 @@ mod abstract_relational_comparison {
 
 mod js_value_macro {
     use crate::value::TryIntoJs;
-    use crate::{JsValue, TestAction, js_string, run_test_actions};
-    use boa_engine::{Context, JsResult, js_value};
+    use crate::{RawValue, TestAction, js_string, run_test_actions};
+    use boa_engine::{Context, RawResult, js_value};
     use boa_string::JsString;
     use std::ops::Neg;
 
@@ -1649,8 +1649,8 @@ mod js_value_macro {
         run_test_actions([TestAction::assert_with_op(
             r#"({ "hello": 1, "world": null })"#,
             |value, context| {
-                let hello = JsValue::from(1);
-                let world = JsValue::null();
+                let hello = RawValue::from(1);
+                let world = RawValue::null();
 
                 value
                     .deep_strict_equals(
@@ -1686,7 +1686,7 @@ mod js_value_macro {
         run_test_actions([TestAction::assert_with_op(
             r#"({ "hello": [{ "foo": [1, []] }], "world": { "bar": false } })"#,
             |value, ctx| {
-                let bar = JsValue::from(false);
+                let bar = RawValue::from(false);
                 let other = js_value!({
                     "hello": [{ "foo": [1, []] }],
                     // Allow comments
@@ -1708,7 +1708,7 @@ mod js_value_macro {
         }
 
         impl TryIntoJs for Test {
-            fn try_into_js(&self, context: &mut Context) -> JsResult<JsValue> {
+            fn try_into_js(&self, context: &mut Context) -> RawResult<RawValue> {
                 Ok(js_value!({
                     "fOne": self.field_1.clone(),
                     "field2": self.field_2

@@ -8,14 +8,14 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap
 
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString, RawResult, RawValue,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         map::add_entries_from_iterable,
     },
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     js_error, js_string,
-    object::{ErasedVTableObject, JsObject, internal_methods::get_prototype_from_constructor},
+    object::{ErasedVTableObject, RawObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     realm::Realm,
     string::StaticJsStrings,
@@ -24,7 +24,7 @@ use crate::{
 use boa_gc::{Finalize, Trace};
 use boa_macros::JsData;
 
-pub(crate) type NativeWeakMap = boa_gc::WeakMap<ErasedVTableObject, JsValue>;
+pub(crate) type NativeWeakMap = boa_gc::WeakMap<ErasedVTableObject, RawValue>;
 
 #[derive(Trace, Finalize, JsData)]
 pub(crate) struct WeakMap(pub(crate) NativeWeakMap);
@@ -33,7 +33,7 @@ pub(crate) struct WeakMap(pub(crate) NativeWeakMap);
 mod tests;
 
 impl IntrinsicObject for WeakMap {
-    fn get(intrinsics: &Intrinsics) -> JsObject {
+    fn get(intrinsics: &Intrinsics) -> RawObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 
@@ -82,10 +82,10 @@ impl BuiltInConstructor for WeakMap {
     /// [spec]: https://tc39.es/ecma262/#sec-weakmap-iterable
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/WeakMap
     fn constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
             return Err(js_error!(TypeError: "WeakMap: cannot call constructor without `new`"));
@@ -95,7 +95,7 @@ impl BuiltInConstructor for WeakMap {
         // 3. Set map.[[WeakMapData]] to a new empty List.
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::weak_map, context)?;
-        let map = JsObject::from_proto_and_data_with_shared_shape(
+        let map = RawObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             prototype,
             WeakMap(NativeWeakMap::new()),
@@ -130,16 +130,16 @@ impl WeakMap {
     /// [spec]: https://tc39.es/ecma262/#sec-weakmap.prototype.delete
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/delete
     pub(crate) fn delete(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
         let object = this.as_object();
         let mut map = object
             .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+            .and_then(RawObject::downcast_mut::<Self>)
             .ok_or_else(|| {
                 js_error!(TypeError:
                     "WeakMap.prototype.delete: expected 'this' to be a WeakMap object",
@@ -170,10 +170,10 @@ impl WeakMap {
     /// [spec]: https://tc39.es/ecma262/#sec-weakmap.prototype.get
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/get
     pub(crate) fn get(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
         let map = this.require_internal_slot::<Self>()?;
@@ -181,7 +181,7 @@ impl WeakMap {
         // 3. Let entries be M.[[WeakMapData]].
         // 4. If key is not an Object, return undefined.
         let Some(key) = args.get_or_undefined(0).as_object() else {
-            return Ok(JsValue::undefined());
+            return Ok(RawValue::undefined());
         };
 
         // 5. For each Record { [[Key]], [[Value]] } p of entries, do
@@ -192,7 +192,7 @@ impl WeakMap {
         {
             Ok(val.clone())
         } else {
-            Ok(JsValue::undefined())
+            Ok(RawValue::undefined())
         }
     }
 
@@ -205,10 +205,10 @@ impl WeakMap {
     /// [spec]: https://tc39.es/ecma262/#sec-weakmap.prototype.has
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/has
     pub(crate) fn has(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
         let map = this.require_internal_slot::<Self>()?;
@@ -234,16 +234,16 @@ impl WeakMap {
     /// [spec]: https://tc39.es/ecma262/#sec-weakmap.prototype.set
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/set
     pub(crate) fn set(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
         let object = this.as_object();
         let mut map = object
             .as_ref()
-            .and_then(JsObject::downcast_mut::<Self>)
+            .and_then(RawObject::downcast_mut::<Self>)
             .ok_or_else(|| {
                 js_error!(TypeError:
                     "WeakMap.prototype.set: expected 'this' to be a WeakMap object")
@@ -283,10 +283,10 @@ impl WeakMap {
     /// [spec]: https://tc39.es/proposal-upsert/#sec-weakmap.prototype.getOrInsert
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/getOrInsert
     pub(crate) fn get_or_insert(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         _context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
         let map = this.require_internal_slot::<Self>()?;
@@ -332,10 +332,10 @@ impl WeakMap {
     /// [spec]: https://tc39.es/proposal-upsert/#sec-weakmap.prototype.getOrInsertComputed
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/getOrInsertComputed
     pub(crate) fn get_or_insert_computed(
-        this: &JsValue,
-        args: &[JsValue],
+        this: &RawValue,
+        args: &[RawValue],
         context: &mut Context,
-    ) -> JsResult<JsValue> {
+    ) -> RawResult<RawValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
         let map = this.require_internal_slot::<Self>()?;
@@ -370,7 +370,7 @@ impl WeakMap {
         // 6. Let value be ? Call(callback, undefined, « key »).
         // 7. NOTE: The WeakMap may have been modified during execution of callback.
         let value = callback_fn.call(
-            &JsValue::undefined(),
+            &RawValue::undefined(),
             std::slice::from_ref(&key_value),
             context,
         )?;

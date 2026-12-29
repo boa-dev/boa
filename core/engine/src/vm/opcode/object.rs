@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
+    Context, JsExpect, RawResult, RawValue,
     object::internal_methods::InternalMethodPropertyContext,
     vm::opcode::{Operation, RegisterOperand},
 };
@@ -16,7 +16,7 @@ impl SetPrototype {
     pub(crate) fn operation(
         (object, value): (RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> RawResult<()> {
         let object = context.vm.get_register(object.into()).clone();
         let value = context.vm.get_register(value.into());
 
@@ -52,7 +52,7 @@ pub(crate) struct GetPrototype;
 
 impl GetPrototype {
     #[inline(always)]
-    pub(crate) fn operation(object: RegisterOperand, context: &mut Context) -> JsResult<()> {
+    pub(crate) fn operation(object: RegisterOperand, context: &mut Context) -> RawResult<()> {
         let object_val = context
             .vm
             .get_register(object.into())
@@ -61,7 +61,7 @@ impl GetPrototype {
 
         let proto_object = object_val
             .__get_prototype_of__(context)?
-            .map_or_else(JsValue::null, JsValue::from);
+            .map_or_else(RawValue::null, RawValue::from);
 
         context.vm.set_register(object.into(), proto_object);
         Ok(())
