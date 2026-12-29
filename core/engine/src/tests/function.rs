@@ -3,6 +3,20 @@ use boa_macros::js_str;
 use indoc::indoc;
 
 #[test]
+fn generator_function_constructors_inherit_from_function() {
+    run_test_actions([
+        TestAction::assert(indoc! {r#"
+            const GeneratorConstructor = Object.getPrototypeOf(function* () {}).constructor;
+            Object.getPrototypeOf(GeneratorConstructor) === Function
+        "#}),
+        TestAction::assert(indoc! {r#"
+            const AsyncGeneratorConstructor = Object.getPrototypeOf(async function* () {}).constructor;
+            Object.getPrototypeOf(AsyncGeneratorConstructor) === Function
+        "#}),
+    ]);
+}
+
+#[test]
 fn function_declaration_returns_undefined() {
     run_test_actions([TestAction::assert_eq(
         "function abc() {}",
@@ -435,5 +449,32 @@ fn var_shadowing_parameter_with_initializer_reads_parameter_env() {
             "#},
             js_str!("2,3"),
         ),
+    ]);
+}
+
+#[test]
+fn nested_arrow_functions_have_the_this_of_their_method() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            const object = {
+                method() {
+                    return [1].map(() => [2].map(() => this.value));
+                },
+                inBlock() {
+                    return (() => {
+                        {
+                            return () => () => this.value;
+                        }
+                    })()()();
+                },
+                inDefaultParameter() {
+                    return (() => (value = (() => this.value)()) => value)()();
+                },
+                value: 3,
+            };
+        "#}),
+        TestAction::assert_eq("object.method()[0][0]", 3),
+        TestAction::assert_eq("object.inBlock()", 3),
+        TestAction::assert_eq("object.inDefaultParameter()", 3),
     ]);
 }

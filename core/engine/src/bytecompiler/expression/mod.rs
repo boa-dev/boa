@@ -18,7 +18,7 @@ use std::ops::Deref;
 use super::{Access, CallResultDest, Callable, NodeKind, Register, ToJsString};
 use crate::{
     bytecompiler::{ByteCompiler, Literal, ReturnValueLocation},
-    vm::{CallFrame, GeneratorResumeKind},
+    vm::GeneratorResumeKind,
 };
 use boa_ast::{
     Expression,
@@ -135,22 +135,22 @@ impl ByteCompiler<'_> {
             Expression::This(_this) => self.access_get(Access::This, dst),
             Expression::Spread(spread) => self.compile_expr(spread.target(), dst),
             Expression::FunctionExpression(function) => {
-                self.function_with_binding(function.into(), NodeKind::Expression, dst);
+                self.function_with_binding(function.as_ref().into(), NodeKind::Expression, dst);
             }
             Expression::ArrowFunction(function) => {
-                self.function_with_binding(function.into(), NodeKind::Expression, dst);
+                self.function_with_binding(function.as_ref().into(), NodeKind::Expression, dst);
             }
             Expression::AsyncArrowFunction(function) => {
-                self.function_with_binding(function.into(), NodeKind::Expression, dst);
+                self.function_with_binding(function.as_ref().into(), NodeKind::Expression, dst);
             }
             Expression::GeneratorExpression(function) => {
-                self.function_with_binding(function.into(), NodeKind::Expression, dst);
+                self.function_with_binding(function.as_ref().into(), NodeKind::Expression, dst);
             }
             Expression::AsyncFunctionExpression(function) => {
-                self.function_with_binding(function.into(), NodeKind::Expression, dst);
+                self.function_with_binding(function.as_ref().into(), NodeKind::Expression, dst);
             }
             Expression::AsyncGeneratorExpression(function) => {
-                self.function_with_binding(function.into(), NodeKind::Expression, dst);
+                self.function_with_binding(function.as_ref().into(), NodeKind::Expression, dst);
             }
             Expression::Call(call) => {
                 self.call(Callable::Call(call), CallResultDest::Register(dst));
@@ -345,7 +345,7 @@ impl ByteCompiler<'_> {
                 self.bytecode.emit_get_function_object(value.variable());
                 self.bytecode.emit_get_prototype(value.variable());
 
-                self.push_from_register(&CallFrame::undefined_register());
+                self.push_from_register(&Register::undefined_register());
                 self.push_from_register(&value);
                 self.register_allocator.dealloc(value);
 
