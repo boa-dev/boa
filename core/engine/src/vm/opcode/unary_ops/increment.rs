@@ -17,7 +17,7 @@ impl Inc {
         (dst, src): (RegisterOperand, RegisterOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let value = context.vm.take_register(src.into());
+        let value = context.vm.get_register(src.into()).clone();
 
         let (numeric, value) = match value.variant() {
             JsVariant::Integer32(number) if number < i32::MAX => {
@@ -38,7 +38,6 @@ impl Inc {
 }
 
 impl Operation for Inc {
-    const NAME: &'static str = "Inc";
     const INSTRUCTION: &'static str = "INST - Inc";
     const COST: u8 = 3;
 }
