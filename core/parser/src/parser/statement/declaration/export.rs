@@ -40,6 +40,27 @@ use super::{
 #[derive(Debug, Clone, Copy)]
 pub(in crate::parser) struct ExportDeclaration;
 
+/// Parses the `AssignmentExpression ;` of `export default AssignmentExpression ;`.
+///
+/// An anonymous function definition is named "default" by its `NamedEvaluation`, so a
+/// class gets the name before its static elements are defined, and one of them can
+/// replace it.
+fn parse_default_assignment_expression<R>(
+    cursor: &mut Cursor<R>,
+    interner: &mut Interner,
+) -> ParseResult<AstExportDeclaration>
+where
+    R: ReadChar,
+{
+    let mut expr = AssignmentExpression::new(true, false, true).parse(cursor, interner)?;
+    let span = expr.span();
+    expr.set_anonymous_function_definition_name(&Identifier::new(Sym::DEFAULT, span));
+
+    cursor.expect_semicolon("default expression export", interner)?;
+
+    Ok(AstExportDeclaration::DefaultAssignmentExpression(expr))
+}
+
 impl<R> TokenParser<R> for ExportDeclaration
 where
     R: ReadChar,
@@ -215,14 +236,7 @@ where
                                     ),
                                 }
                             }
-                            _ => {
-                                let expr = AssignmentExpression::new(true, false, true)
-                                    .parse(cursor, interner)?;
-
-                                cursor.expect_semicolon("default expression export", interner)?;
-
-                                AstExportDeclaration::DefaultAssignmentExpression(expr)
-                            }
+                            _ => parse_default_assignment_expression(cursor, interner)?,
                         }
                     }
                     TokenKind::Keyword((Keyword::Class, false)) => {
@@ -232,23 +246,7 @@ where
                                 .into(),
                         )
                     }
-                    _ => {
-                        let mut expr =
-                            AssignmentExpression::new(true, false, true).parse(cursor, interner)?;
-
-                        // An anonymous function definition is named "default" by its
-                        // NamedEvaluation, so a class gets the name before its static
-                        // elements are defined, and one of them can replace it.
-                        let span = expr.span();
-                        expr.set_anonymous_function_definition_name(&Identifier::new(
-                            Sym::DEFAULT,
-                            span,
-                        ));
-
-                        cursor.expect_semicolon("default expression export", interner)?;
-
-                        AstExportDeclaration::DefaultAssignmentExpression(expr)
-                    }
+                    _ => parse_default_assignment_expression(cursor, interner)?,
                 }
             }
             _ => {

@@ -477,10 +477,13 @@ fn test_default_export_named_evaluation() {
     }
 
     let mut context = Context::default();
-    let sources: [&[u8]; 3] = [
+    let sources: [&[u8]; 6] = [
         b"export default (function () {});",
         b"export default (class {});",
         b"export default (() => {});",
+        b"export default async () => {};",
+        b"export default async x => x;",
+        b"export default (async () => {});",
     ];
     for src in sources {
         let value = default_export(src, &mut context);

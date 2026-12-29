@@ -1007,7 +1007,7 @@ fn export_default_async_arrow_parenthesized_param() {
         vec![ModuleItem::ExportDeclaration(Box::new(
             ExportDeclaration::DefaultAssignmentExpression(
                 AsyncArrowFunction::new(
-                    None,
+                    Some(Identifier::new(Sym::DEFAULT, Span::new((1, 16), (1, 30)))),
                     FormalParameterList::from(FormalParameter::new(
                         Variable::from_identifier(
                             Identifier::new(x, Span::new((1, 23), (1, 24))),
@@ -1048,7 +1048,7 @@ fn export_default_async_arrow_identifier_param() {
         vec![ModuleItem::ExportDeclaration(Box::new(
             ExportDeclaration::DefaultAssignmentExpression(
                 AsyncArrowFunction::new(
-                    None,
+                    Some(Identifier::new(Sym::DEFAULT, Span::new((1, 16), (1, 28)))),
                     FormalParameterList::from(FormalParameter::new(
                         Variable::from_identifier(
                             Identifier::new(x, Span::new((1, 22), (1, 23))),
@@ -1088,7 +1088,7 @@ fn export_default_async_arrow_no_params() {
         vec![ModuleItem::ExportDeclaration(Box::new(
             ExportDeclaration::DefaultAssignmentExpression(
                 AsyncArrowFunction::new(
-                    None,
+                    Some(Identifier::new(Sym::DEFAULT, Span::new((1, 16), (1, 29)))),
                     FormalParameterList::default(),
                     FunctionBody::new(
                         StatementList::new(
@@ -1124,7 +1124,7 @@ fn export_default_parenthesized_async_arrow() {
             ExportDeclaration::DefaultAssignmentExpression(
                 Parenthesized::new(
                     AsyncArrowFunction::new(
-                        None,
+                        Some(Identifier::new(Sym::DEFAULT, Span::new((1, 16), (1, 30)))),
                         FormalParameterList::from(FormalParameter::new(
                             Variable::from_identifier(
                                 Identifier::new(x, Span::new((1, 24), (1, 25))),
@@ -1268,7 +1268,7 @@ fn export_default_async_arrow_destructuring_params() {
         vec![ModuleItem::ExportDeclaration(Box::new(
             ExportDeclaration::DefaultAssignmentExpression(
                 AsyncArrowFunction::new(
-                    None,
+                    Some(Identifier::new(Sym::DEFAULT, Span::new((1, 16), (1, 30)))),
                     FormalParameterList::from(FormalParameter::new(
                         Variable::from_pattern(
                             Pattern::from(ObjectPattern::new(
@@ -1313,7 +1313,7 @@ fn export_default_async_arrow_destructuring_params() {
         vec![ModuleItem::ExportDeclaration(Box::new(
             ExportDeclaration::DefaultAssignmentExpression(
                 AsyncArrowFunction::new(
-                    None,
+                    Some(Identifier::new(Sym::DEFAULT, Span::new((1, 16), (1, 30)))),
                     FormalParameterList::from(FormalParameter::new(
                         Variable::from_pattern(
                             Pattern::from(ArrayPattern::new(
@@ -1361,7 +1361,7 @@ fn export_default_async_arrow_await_and_multi_param() {
         vec![ModuleItem::ExportDeclaration(Box::new(
             ExportDeclaration::DefaultAssignmentExpression(
                 AsyncArrowFunction::new(
-                    None,
+                    Some(Identifier::new(Sym::DEFAULT, Span::new((1, 16), (1, 37)))),
                     FormalParameterList::default(),
                     FunctionBody::new(
                         StatementList::new(
@@ -1405,7 +1405,7 @@ fn export_default_async_arrow_await_and_multi_param() {
         vec![ModuleItem::ExportDeclaration(Box::new(
             ExportDeclaration::DefaultAssignmentExpression(
                 AsyncArrowFunction::new(
-                    None,
+                    Some(Identifier::new(Sym::DEFAULT, Span::new((1, 16), (1, 32)))),
                     FormalParameterList::from(vec![
                         FormalParameter::new(
                             Variable::from_identifier(
