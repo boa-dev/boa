@@ -606,3 +606,28 @@ fn unicode_sets_replace_steps_by_code_point() {
         TestAction::assert_eq(r#""a💛".replaceAll(/(?:)/gv, "-")"#, js_str!("-a-💛-")),
     ]);
 }
+
+/// `RegExp(re)` reads the active function object after `IsRegExp` has run
+/// user code. A native call inside that code must not clear it: the spec
+/// result is `re` itself.
+#[test]
+fn regexp_call_active_function_after_nested_native_call() {
+    run_test_actions([TestAction::assert(
+        "const re = /a/;
+         Object.defineProperty(re, Symbol.match, {
+             get() { Math.abs(1); return true; }
+         });
+         RegExp(re) === re",
+    )]);
+}
+
+#[test]
+fn regexp_call_active_function_after_nested_native_construct() {
+    run_test_actions([TestAction::assert(
+        "const re = /a/;
+         Object.defineProperty(re, Symbol.match, {
+             get() { Reflect.construct(Object, []); return true; }
+         });
+         RegExp(re) === re",
+    )]);
+}
