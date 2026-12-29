@@ -412,6 +412,24 @@ fn generator_return_runs_catch_finally() {
 }
 
 #[test]
+fn for_of_in_finally_runs_after_catch_throw() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            let sum = 0;
+            function f() {
+                try { throw "x"; } catch (e) { throw e; } finally {
+                    for (const v of [1, 2]) { sum += v; }
+                }
+            }
+            let thrown;
+            try { f(); } catch (e) { thrown = e; }
+        "#}),
+        TestAction::assert_eq("sum", 3),
+        TestAction::assert_eq("thrown", js_str!("x")),
+    ]);
+}
+
+#[test]
 fn single_case_switch() {
     run_test_actions([TestAction::assert_eq(
         indoc! {r#"

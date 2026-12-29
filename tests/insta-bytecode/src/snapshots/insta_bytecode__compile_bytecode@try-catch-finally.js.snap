@@ -1,0 +1,83 @@
+---
+source: tests/insta-bytecode/src/lib.rs
+expression: output
+input_file: tests/insta-bytecode/scripts/try-catch-finally.js
+---
+-------------------------- Compiled Output: '<main>' ---------------------------
+Location     Handler      Opcode                            Operands
+  000000                    StoreZero                         dst:r02
+  000005                    StoreInt8                         value:3, dst:r03
+  00000b                    Jump                              address:000019
+  000010                    Inc                               src:r02, dst:r02
+  000019                    JumpIfNotLessThan                 lhs:r02, rhs:r03, address:00018f
+  000026                    IncrementLoopIteration            
+  000027                    StoreTrue                         dst:r04
+  00002c                    StoreZero                         dst:r05
+  000031    > 0: 000086     Move                              src:r02, dst:r07
+  00003a      0: 000086     StoreZero                         dst:r08
+  00003f      0: 000086     StrictEq                          lhs:r07, rhs:r08, dst:r06
+  00004c      0: 000086     JumpIfFalse                       value:r06, address:00006e
+  000055      0: 000086     SetAccumulator                    src:r00
+  00005a      0: 000086     StoreFalse                        dst:r04
+  00005f      0: 000086     StoreOne                          dst:r05
+  000064      0: 000086     Jump                              address:0000f8
+  000069      0: 000086     Jump                              address:00006e
+  00006e      0: 000086     Move                              src:r02, dst:r06
+  000077      0: 000086     Throw                             src:r06
+  00007c      0: 000086     StoreFalse                        dst:r04
+  000081    < 0: 000086     Jump                              address:0000f8
+  000086    > 1: 0000ea     Exception                         dst:r06
+  00008b      1: 0000ea     Move                              src:r06, dst:r07
+  000094      1: 0000ea     Move                              src:r02, dst:r09
+  00009d      1: 0000ea     StoreOne                          dst:r10
+  0000a2      1: 0000ea     StrictEq                          lhs:r09, rhs:r10, dst:r08
+  0000af      1: 0000ea     JumpIfFalse                       value:r08, address:0000d2
+  0000b8      1: 0000ea     SetAccumulator                    src:r00
+  0000bd      1: 0000ea     StoreFalse                        dst:r04
+  0000c2      1: 0000ea     StoreInt8                         value:2, dst:r05
+  0000c8      1: 0000ea     Jump                              address:0000f8
+  0000cd      1: 0000ea     Jump                              address:0000d2
+  0000d2      1: 0000ea     Move                              src:r07, dst:r08
+  0000db      1: 0000ea     Throw                             src:r08
+  0000e0      1: 0000ea     StoreFalse                        dst:r04
+  0000e5    < 1: 0000ea     Jump                              address:0000f8
+  0000ea                    MaybeException                    has_exception:r08, exception:r09
+  0000f3                    StoreTrue                         dst:r04
+  0000f8                    SetRegisterFromAccumulator        dst:r10
+  0000fd    > 2: 000110     StoreLiteral                      index:0, dst:r11
+  000106      2: 000110     Throw                             src:r11
+  00010b    < 2: 000110     Jump                              address:000115
+  000110                    Exception                         dst:r11
+  000115                    Move                              src:r02, dst:r12
+  00011e                    StoreInt8                         value:2, dst:r13
+  000124                    StrictEq                          lhs:r12, rhs:r13, dst:r11
+  000131                    JumpIfFalse                       value:r11, address:000149
+  00013a                    SetAccumulator                    src:r00
+  00013f                    Jump                              address:00018f
+  000144                    Jump                              address:000149
+  000149                    SetAccumulator                    src:r10
+  00014e                    JumpIfFalse                       value:r04, address:000166
+  000157                    JumpIfFalse                       value:r08, address:000165
+  000160                    Throw                             src:r09
+  000165                    ReThrow                           
+  000166                    JumpTable                         index:5, jump_table:(00018a, 000180, 000185)
+  00017b                    Jump                              address:00018a
+  000180                    Jump                              address:000010
+  000185                    Jump                              address:000010
+  00018a                    Jump                              address:000010
+  00018f                    CheckReturn                       
+  000190                    Return                            
+
+Register Count: 14, Flags: CodeBlockFlags(HAS_PROTOTYPE_PROPERTY)
+Constants:
+    0000: [STRING] "inner"
+Bindings: <empty>
+Handlers:
+    0000: Range: [000031, 000086): Handler: 000086, Environment: 00
+    0001: Range: [000086, 0000ea): Handler: 0000ea, Environment: 00
+    0002: Range: [0000fd, 000110): Handler: 000110, Environment: 00
+Source Map:
+    0000: 16..110: (4, 24)
+    0001: 110..210: (7, 11)
+    0002: 210..253: (10, 11)
+    0003: 253..267: (13, 13)
