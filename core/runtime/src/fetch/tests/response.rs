@@ -383,6 +383,27 @@ fn response_json_static_calls_to_json() {
 }
 
 #[test]
+fn response_json_static_converts_init_before_serialization() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(|ctx| register(&[], ctx)),
+        TestAction::run(
+            r#"
+                const init = { status: 201 };
+                const response = Response.json({
+                    toJSON() {
+                        init.status = 202;
+                        return {};
+                    }
+                }, init);
+                assertEq(init.status, 202);
+                assertEq(response.status, 201);
+            "#,
+        ),
+    ]);
+}
+
+#[test]
 fn response_json_static_uses_intrinsic_stringification() {
     run_test_actions([
         TestAction::harness(),
