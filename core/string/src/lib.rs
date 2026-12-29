@@ -22,7 +22,7 @@ mod r#type;
 mod vtable;
 
 #[cfg(test)]
-mod tests;
+mod miri_tests;
 
 use self::iter::Windows;
 use crate::display::{JsStrDisplayEscaped, JsStrDisplayLossy, JsStringDebugInfo};

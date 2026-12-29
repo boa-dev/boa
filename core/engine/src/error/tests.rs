@@ -1,7 +1,8 @@
 use std::path::Path;
 
+use super::{MAX_AGGREGATE_ERRORS, TryNativeError};
 use crate::{
-    Context, JsError, Source,
+    Context, JsError, JsNativeError, JsNativeErrorKind, Source,
     builtins::promise::PromiseState,
     module::Module,
     vm::{shadow_stack::ShadowEntry, source_info::SourcePath},
@@ -175,4 +176,78 @@ fn eval_error_has_backtrace() {
             );
         }
     }
+}
+
+/// Evaluates `js_code` and converts the resulting error into a native error.
+fn try_native_of(js_code: &str) -> Result<JsNativeError, TryNativeError> {
+    let context = &mut Context::default();
+    let error = context.eval(Source::from_bytes(js_code)).unwrap();
+    JsError::from_opaque(error).try_native(context)
+}
+
+/// Returns the inner errors of an aggregate error.
+fn aggregate_errors(error: &JsNativeError) -> &[JsError] {
+    match error.kind() {
+        JsNativeErrorKind::Aggregate(errors) => errors,
+        kind => panic!("expected an aggregate error, got {kind:?}"),
+    }
+}
+
+#[test]
+fn try_native_rejects_aggregate_with_huge_sparse_errors() {
+    let result = try_native_of(
+        "const e = new AggregateError([]);
+        e.errors = new Array(2 ** 32 - 1);
+        e",
+    );
+    assert!(matches!(
+        result,
+        Err(TryNativeError::TooManyErrors {
+            length: 4_294_967_295,
+            max: MAX_AGGREGATE_ERRORS,
+        })
+    ));
+}
+
+#[test]
+fn try_native_aggregate_length_limit_is_inclusive() {
+    let with_length = |length: u64| {
+        try_native_of(&format!(
+            "const e = new AggregateError([]);
+            e.errors = new Array({length});
+            e"
+        ))
+    };
+
+    let error = with_length(MAX_AGGREGATE_ERRORS).unwrap();
+    assert_eq!(aggregate_errors(&error).len() as u64, MAX_AGGREGATE_ERRORS);
+
+    assert!(matches!(
+        with_length(MAX_AGGREGATE_ERRORS + 1),
+        Err(TryNativeError::TooManyErrors { .. })
+    ));
+}
+
+#[test]
+fn try_native_aggregate_reads_holes_through_the_prototype() {
+    let error = try_native_of(
+        "const e = new AggregateError([]);
+        e.errors = new Array(2);
+        Object.setPrototypeOf(e.errors, new Proxy(Array.prototype, {
+            get(target, key, receiver) {
+                return key === '0' || key === '1'
+                    ? new Error('proxy ' + key)
+                    : Reflect.get(target, key, receiver);
+            },
+        }));
+        e",
+    )
+    .unwrap();
+
+    let context = &mut Context::default();
+    let messages: Vec<_> = aggregate_errors(&error)
+        .iter()
+        .map(|e| e.try_native(context).unwrap().message().to_string())
+        .collect();
+    assert_eq!(messages, ["proxy 0", "proxy 1"]);
 }

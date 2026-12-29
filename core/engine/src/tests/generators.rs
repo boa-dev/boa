@@ -240,3 +240,34 @@ fn throw_before_start() {
         TestAction::assert_eq("r1.done", true),
     ]);
 }
+
+#[test]
+fn generator_return_value_survives_iterator_close() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            function make(onGet) {
+                const it = { next() { return { done: false }; } };
+                return {
+                    [Symbol.iterator]() {
+                        return new Proxy(it, {
+                            get(t, k) { return k === "return" ? onGet() : t[k]; },
+                        });
+                    },
+                };
+            }
+            const method = () => function () { return {}; };
+            const missing = () => { (function () {})(); return undefined; };
+            function* destructure(i) { [{} = yield] = i; }
+            function* loop(i) { for (const x of i) yield x; }
+            function run(g, onGet) {
+                const gen = g(make(onGet));
+                gen.next();
+                return gen.return(777).value;
+            }
+        "#}),
+        TestAction::assert_eq("run(destructure, method)", 777),
+        TestAction::assert_eq("run(destructure, missing)", 777),
+        TestAction::assert_eq("run(loop, method)", 777),
+        TestAction::assert_eq("run(loop, missing)", 777),
+    ]);
+}

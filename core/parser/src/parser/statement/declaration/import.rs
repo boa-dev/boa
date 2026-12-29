@@ -232,7 +232,9 @@ where
                 }
                 TokenKind::StringLiteral(_)
                 | TokenKind::IdentifierName(_)
-                | TokenKind::Keyword(_) => {
+                | TokenKind::Keyword(_)
+                | TokenKind::BooleanLiteral(_)
+                | TokenKind::NullLiteral(_) => {
                     list.push(ImportSpecifier.parse(cursor, interner)?);
                 }
                 _ => {
@@ -318,70 +320,25 @@ where
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
         let tok = cursor.peek(0, interner).or_abrupt()?;
 
-        match tok.kind() {
-            TokenKind::StringLiteral((name, _)) => {
-                let name = *name;
-                if interner.resolve_expect(name).utf8().is_none() {
-                    return Err(Error::general(
-                        "import specifiers don't allow unpaired surrogates",
-                        tok.span().end(),
-                    ));
-                }
-
-                cursor.advance(interner);
-
-                cursor.expect(
-                    TokenKind::identifier(Sym::AS),
-                    "import declaration",
-                    interner,
-                )?;
-
-                let binding = ImportedBinding.parse(cursor, interner)?;
-
-                Ok(AstImportSpecifier::new(binding, name))
-            }
-            TokenKind::Keyword((kw, _)) => {
-                let export_name = kw.to_sym();
-
-                cursor.advance(interner);
-
-                cursor.expect(
-                    TokenKind::identifier(Sym::AS),
-                    "import declaration",
-                    interner,
-                )?;
-
-                let binding = ImportedBinding.parse(cursor, interner)?;
-
-                Ok(AstImportSpecifier::new(binding, export_name))
-            }
-            TokenKind::IdentifierName((name, _)) => {
-                let name = *name;
-
-                if let Some(token) = cursor.peek(1, interner)?
-                    && token.kind() == &TokenKind::identifier(Sym::AS)
-                {
-                    // export name
-                    cursor.advance(interner);
-
-                    // `as`
-                    cursor.advance(interner);
-
-                    let binding = ImportedBinding.parse(cursor, interner)?;
-                    return Ok(AstImportSpecifier::new(binding, name));
-                }
-
-                let name = ImportedBinding.parse(cursor, interner)?;
-
-                Ok(AstImportSpecifier::new(name, name.sym()))
-            }
-            _ => Err(Error::expected(
-                ["string literal".to_owned(), "identifier".to_owned()],
-                tok.to_string(interner),
-                tok.span(),
-                "import declaration",
-            )),
+        if matches!(tok.kind(), TokenKind::IdentifierName(_))
+            && !matches!(
+                cursor.peek(1, interner)?.map(crate::lexer::Token::kind),
+                Some(TokenKind::IdentifierName((Sym::AS, _)))
+            )
+        {
+            let name = ImportedBinding.parse(cursor, interner)?;
+            return Ok(AstImportSpecifier::new(name, name.sym()));
         }
+
+        let (export_name, _) = super::export::ModuleExportName.parse(cursor, interner)?;
+        cursor.expect(
+            TokenKind::identifier(Sym::AS),
+            "import declaration",
+            interner,
+        )?;
+        let binding = ImportedBinding.parse(cursor, interner)?;
+
+        Ok(AstImportSpecifier::new(binding, export_name))
     }
 }
 

@@ -3,7 +3,10 @@ use crate::{
     error::JsNativeError,
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::PropertyKey,
-    vm::opcode::{IndexOperand, Operation, RegisterOperand},
+    vm::{
+        inline_cache::Layout,
+        opcode::{IndexOperand, Operation, RegisterOperand},
+    },
 };
 
 /// `GetName` implements the Opcode Operation for `Opcode::GetName`
@@ -32,7 +35,6 @@ impl GetName {
 }
 
 impl Operation for GetName {
-    const NAME: &'static str = "GetName";
     const INSTRUCTION: &'static str = "INST - GetName";
     const COST: u8 = 4;
 }
@@ -80,6 +82,7 @@ impl GetNameGlobal {
                 return Ok(());
             }
 
+            let before = Layout::of(object_borrowed.shape());
             drop(object_borrowed);
 
             let key: PropertyKey = ic.name.clone().into();
@@ -98,7 +101,7 @@ impl GetNameGlobal {
                 let ic = &context.vm.frame().code_block.ic[usize::from(ic_index)];
                 let object_borrowed = object.borrow();
                 let shape = object_borrowed.shape();
-                ic.set(shape, slot);
+                ic.set(shape, slot, before);
             }
 
             context.vm.set_register(dst.into(), result);
@@ -116,7 +119,6 @@ impl GetNameGlobal {
 }
 
 impl Operation for GetNameGlobal {
-    const NAME: &'static str = "GetNameGlobal";
     const INSTRUCTION: &'static str = "INST - GetNameGlobal";
     const COST: u8 = 4;
 }
@@ -142,7 +144,6 @@ impl GetLocator {
 }
 
 impl Operation for GetLocator {
-    const NAME: &'static str = "GetLocator";
     const INSTRUCTION: &'static str = "INST - GetLocator";
     const COST: u8 = 4;
 }
@@ -176,7 +177,6 @@ impl GetNameAndLocator {
 }
 
 impl Operation for GetNameAndLocator {
-    const NAME: &'static str = "GetNameAndLocator";
     const INSTRUCTION: &'static str = "INST - GetNameAndLocator";
     const COST: u8 = 4;
 }
@@ -218,7 +218,6 @@ impl GetNameOrUndefined {
 }
 
 impl Operation for GetNameOrUndefined {
-    const NAME: &'static str = "GetNameOrUndefined";
     const INSTRUCTION: &'static str = "INST - GetNameOrUndefined";
     const COST: u8 = 4;
 }

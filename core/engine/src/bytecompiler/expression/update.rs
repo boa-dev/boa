@@ -49,7 +49,7 @@ impl ByteCompiler<'_> {
                         .lexical_scope
                         .set_mutable_binding(name.clone())
                         .is_ok()
-                    && let BindingKind::Local(Some(local_reg)) = &index
+                    && let Some(BindingKind::Local(local_reg)) = &index
                 {
                     let local_op = (*local_reg).into();
 
@@ -85,11 +85,15 @@ impl ByteCompiler<'_> {
                 }
 
                 if is_lexical {
-                    compiler.emit_binding_access(BindingAccessOpcode::GetName, &index, dst);
+                    compiler.emit_binding_access_opt(
+                        BindingAccessOpcode::GetName,
+                        index.as_ref(),
+                        dst,
+                    );
                 } else {
-                    compiler.emit_binding_access(
+                    compiler.emit_binding_access_opt(
                         BindingAccessOpcode::GetNameAndLocator,
-                        &index,
+                        index.as_ref(),
                         dst,
                     );
                 }
@@ -107,9 +111,9 @@ impl ByteCompiler<'_> {
                             // Resolve without initializing. `insert_binding` would allocate a
                             // register for an uninitialized local and leave the TDZ.
                             let index = compiler.get_binding(&binding);
-                            compiler.emit_binding_access(
+                            compiler.emit_binding_access_opt(
                                 BindingAccessOpcode::SetName,
-                                &index,
+                                index.as_ref(),
                                 &value,
                             );
                         }
@@ -120,9 +124,9 @@ impl ByteCompiler<'_> {
                         Err(BindingLocatorError::Silent) => {}
                     }
                 } else {
-                    compiler.emit_binding_access(
+                    compiler.emit_binding_access_opt(
                         BindingAccessOpcode::SetNameByLocator,
-                        &index,
+                        index.as_ref(),
                         &value,
                     );
                 }
@@ -298,6 +302,7 @@ impl ByteCompiler<'_> {
                     }
                 },
             },
+            Access::Call { call } => compiler.throw_call_assignment(call),
             Access::This => unreachable!(),
         }
     }
