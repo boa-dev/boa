@@ -98,11 +98,9 @@ tests = [
     "test/built-ins/AbstractModuleSource/throw-from-constructor.js",
     "test/language/module-code/source-phase-import/import-source.js",
     # Explicit Resource Management built-ins deferred to follow-up PRs.
-    # TODO(#4445): Remove as each stack / iterator disposal built-in lands.
+    # TODO(#4445): Remove as each stack built-in lands.
     "test/built-ins/DisposableStack",
     "test/built-ins/AsyncDisposableStack",
-    "test/built-ins/Iterator/prototype/Symbol.dispose",
-    "test/built-ins/AsyncIteratorPrototype/Symbol.asyncDispose",
     # Explicit Resource Management `await using` runtime disposal deferred to follow-up PR.
     # TODO(#4445): Remove once `await using` runtime semantics are implemented.
     "test/language/statements/await-using/Symbol.asyncDispose-getter.js",
