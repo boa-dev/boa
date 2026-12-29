@@ -61,6 +61,23 @@ impl fmt::Display for InlineCache {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Layout {
+    shape: usize,
+    prototype_shape: Option<usize>,
+}
+
+impl Layout {
+    pub(crate) fn of(shape: &Shape) -> Self {
+        Self {
+            shape: shape.to_addr_usize(),
+            prototype_shape: shape
+                .prototype()
+                .map(|prototype| prototype.borrow().shape().to_addr_usize()),
+        }
+    }
+}
+
 impl InlineCache {
     pub(crate) fn new(name: JsString) -> Self {
         Self {
@@ -70,8 +87,12 @@ impl InlineCache {
         }
     }
 
-    pub(crate) fn set(&self, shape: &Shape, slot: Slot) {
-        if self.megamorphic.get() {
+    pub(crate) fn set(&self, shape: &Shape, slot: Slot, before: Layout) {
+        if self.megamorphic.get() || Layout::of(shape) != before {
+            return;
+        }
+
+        if slot.attributes.contains(SlotAttributes::PROTOTYPE) && shape.is_unique() {
             return;
         }
 

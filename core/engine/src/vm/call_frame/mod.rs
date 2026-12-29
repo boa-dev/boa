@@ -2,11 +2,10 @@
 //!
 //! This module will provides everything needed to implement the `CallFrame`
 
-use super::ActiveRunnable;
+use super::{ActiveRunnable, frame_layout};
 use crate::{
     JsValue,
     builtins::iterable::IteratorRecord,
-    bytecompiler::Register,
     environments::EnvironmentStack,
     realm::Realm,
     vm::{CodeBlock, SourcePath},
@@ -69,6 +68,10 @@ pub struct CallFrame {
     #[unsafe_ignore_trace]
     pub(crate) binding_stack: ThinVec<BindingLocator>,
 
+    /// Stack of synchronous disposable resources `(value, dispose_method)` for this frame.
+    #[cfg(feature = "experimental")]
+    pub(crate) disposal_stack: ThinVec<(JsValue, JsValue)>,
+
     /// How many iterations a loop has done.
     pub(crate) loop_iteration_count: u64,
 
@@ -111,33 +114,6 @@ impl CallFrame {
 
 /// ---- `CallFrame` creation methods ----
 impl CallFrame {
-    pub(crate) const FUNCTION_PROLOGUE: u32 = 2;
-    pub(crate) const UNDEFINED_REGISTER_INDEX: usize = 0;
-    pub(crate) const PROMISE_CAPABILITY_PROMISE_REGISTER_INDEX: usize = 1;
-    pub(crate) const PROMISE_CAPABILITY_RESOLVE_REGISTER_INDEX: usize = 2;
-    pub(crate) const PROMISE_CAPABILITY_REJECT_REGISTER_INDEX: usize = 3;
-    pub(crate) const ASYNC_GENERATOR_OBJECT_REGISTER_INDEX: usize = 4;
-
-    pub(crate) fn undefined_register() -> Register {
-        Register::persistent(Self::UNDEFINED_REGISTER_INDEX as u32)
-    }
-
-    pub(crate) fn promise_capability_promise_register() -> Register {
-        Register::persistent(Self::PROMISE_CAPABILITY_PROMISE_REGISTER_INDEX as u32)
-    }
-
-    pub(crate) fn promise_capability_resolve_register() -> Register {
-        Register::persistent(Self::PROMISE_CAPABILITY_RESOLVE_REGISTER_INDEX as u32)
-    }
-
-    pub(crate) fn promise_capability_reject_register() -> Register {
-        Register::persistent(Self::PROMISE_CAPABILITY_REJECT_REGISTER_INDEX as u32)
-    }
-
-    pub(crate) fn async_generator_object_register() -> Register {
-        Register::persistent(Self::ASYNC_GENERATOR_OBJECT_REGISTER_INDEX as u32)
-    }
-
     /// Creates a new `CallFrame` with the provided `CodeBlock`.
     pub(crate) fn new(
         code_block: Gc<CodeBlock>,
@@ -153,6 +129,8 @@ impl CallFrame {
             rp: 0,
             iterators: ThinVec::new(),
             binding_stack: ThinVec::new(),
+            #[cfg(feature = "experimental")]
+            disposal_stack: ThinVec::new(),
             code_block,
             loop_iteration_count: 0,
             active_runnable,
@@ -192,7 +170,7 @@ impl CallFrame {
 
     /// Returns the range of the arguments in the stack.
     pub(crate) fn arguments_range(&self) -> std::ops::Range<usize> {
-        let start = self.fp as usize + Self::FUNCTION_PROLOGUE as usize;
+        let start = self.fp as usize + frame_layout::FUNCTION_PROLOGUE as usize;
         start..start + self.argument_count as usize
     }
 
