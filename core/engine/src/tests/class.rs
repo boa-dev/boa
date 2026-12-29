@@ -202,6 +202,7 @@ fn class_boolean_literal_getter_setter_names() {
     ]);
 }
 
+// https://github.com/boa-dev/boa/issues/5739
 #[test]
 fn computed_method_key_functions_resolve_bindings() {
     run_test_actions([
