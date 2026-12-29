@@ -78,6 +78,15 @@ impl Zip {
                         result_kind,
                     } => (iters, mode, padding, result_kind),
                 };
+                // `state` is `Completed` and traces nothing, so these locals are the only owners
+                // of the iterators while the steps call into JS. Every exit hands `iters` to
+                // `iterator_close_all` with `mem::take`, which empties it in place, so the
+                // registration stays valid.
+                // SAFETY: both stay pinned until their guards are dropped.
+                let iters_root =
+                    unsafe { crate::vm::root_local_until_drop(&mut context.vm, &iters) };
+                let padding_root =
+                    unsafe { crate::vm::root_local_until_drop(&mut context.vm, &padding) };
                 // 3.a. If iterCount = 0, return ReturnCompletion(undefined).
                 if iters.is_empty() {
                     return ControlFlow::Break(Ok(()));

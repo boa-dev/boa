@@ -1036,10 +1036,11 @@ pub(crate) fn function_call(
     #[cfg(feature = "native-backtrace")]
     {
         let native_source_info = context.native_source_info();
-        context
-            .vm
-            .shadow_stack
-            .patch_last_native(native_source_info);
+        let vm = &mut context.vm;
+        vm.native_frames.patch_last_native(
+            vm.frames.last().js_expect("frame must exist")?,
+            native_source_info,
+        );
     }
 
     context.vm.push_frame(frame);
@@ -1200,11 +1201,11 @@ fn function_construct(
 
     #[cfg(feature = "native-backtrace")]
     {
-        let native_source_info = context.native_source_info();
-        context
-            .vm
-            .shadow_stack
-            .patch_last_native(native_source_info);
+        let vm = &mut context.vm;
+        vm.native_frames.patch_last_native(
+            vm.frames.last().js_expect("frame must exist")?,
+            native_source_info,
+        );
     }
 
     context.vm.push_frame(frame);

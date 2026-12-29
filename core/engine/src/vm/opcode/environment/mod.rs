@@ -166,6 +166,7 @@ impl SuperCall {
 impl Operation for SuperCall {
     const INSTRUCTION: &'static str = "INST - SuperCall";
     const COST: u8 = 3;
+    const SAFEPOINT: bool = true;
 }
 
 /// `SuperCallSpread` implements the Opcode Operation for `Opcode::SuperCallSpread`
@@ -231,6 +232,7 @@ impl SuperCallSpread {
 impl Operation for SuperCallSpread {
     const INSTRUCTION: &'static str = "INST - SuperCallSpread";
     const COST: u8 = 3;
+    const SAFEPOINT: bool = true;
 }
 
 /// `SuperCallDerived` implements the Opcode Operation for `Opcode::SuperCallDerived`
@@ -285,6 +287,7 @@ impl SuperCallDerived {
 impl Operation for SuperCallDerived {
     const INSTRUCTION: &'static str = "INST - SuperCallDerived";
     const COST: u8 = 3;
+    const SAFEPOINT: bool = true;
 }
 
 /// `BindThisValue` implements the Opcode Operation for `Opcode::BindThisValue`

@@ -206,6 +206,10 @@ impl CallFrame {
     pub(crate) fn has_this_value_cached(&self) -> bool {
         self.flags.contains(CallFrameFlags::THIS_VALUE_CACHED)
     }
+
+    pub(crate) fn is_native_frame(&self) -> bool {
+        self.flags.contains(CallFrameFlags::NATIVE_FRAME)
+    }
 }
 
 /// Indicates how a generator function that has been called/resumed should return.

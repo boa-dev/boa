@@ -1970,9 +1970,7 @@ impl Array {
                         None,
                         &JsValue::undefined(),
                         context,
-                    );
-                    context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
-                    target_index = result?;
+                    )?;
 
                 // vi. Else
                 } else {

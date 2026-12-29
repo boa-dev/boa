@@ -267,6 +267,12 @@ impl IteratorConstructor {
 
         // 8. Let iters be a new empty List.
         let mut iters: Vec<super::IteratorRecord> = Vec::new();
+        // `iters` accumulates iterator records while the loop below keeps
+        // calling into JS. Nothing traced owns them yet, so without this the
+        // underlying iterators are collected mid-build.
+        // SAFETY: `iters` is pinned until the guard is dropped before it is
+        // moved into the helper.
+        let iters_root = unsafe { crate::vm::root_local_until_drop(&mut context.vm, &iters) };
 
         // 9. Let padding be a new empty List.
         // (padding list built later in build_padding)
@@ -325,6 +331,12 @@ impl IteratorConstructor {
 
         // 8. Let iters be a new empty List.
         let mut iters: Vec<super::IteratorRecord> = Vec::new();
+        // `iters` accumulates iterator records while the loop below keeps
+        // calling into JS. Nothing traced owns them yet, so without this the
+        // underlying iterators are collected mid-build.
+        // SAFETY: `iters` is pinned until the guard is dropped before it is
+        // moved into the helper.
+        let iters_root = unsafe { crate::vm::root_local_until_drop(&mut context.vm, &iters) };
 
         // 9. Let padding be a new empty List.
         // (padding list built later in build_padding)

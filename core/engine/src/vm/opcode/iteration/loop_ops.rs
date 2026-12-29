@@ -27,4 +27,6 @@ impl IncrementLoopIteration {
 impl Operation for IncrementLoopIteration {
     const INSTRUCTION: &'static str = "INST - IncrementLoopIteration";
     const COST: u8 = 3;
+    // Every loop iteration passes this instruction.
+    const SAFEPOINT: bool = true;
 }

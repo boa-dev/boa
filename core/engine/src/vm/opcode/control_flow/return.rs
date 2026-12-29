@@ -25,6 +25,10 @@ impl Return {
 impl Operation for Return {
     const INSTRUCTION: &'static str = "INST - Return";
     const COST: u8 = 4;
+    // Polls once the callee's frame is popped and its result pushed on the
+    // caller's stack, before the caller's next instruction. Not when the
+    // frame exits early: that ends this dispatch loop instead.
+    const SAFEPOINT: bool = true;
 }
 
 /// `CheckReturn` implements the Opcode Operation for `Opcode::CheckReturn`

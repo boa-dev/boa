@@ -1,5 +1,7 @@
 use boa_ast::scope::Scope;
-use boa_gc::{Finalize, Gc, GcRefCell, Trace};
+use std::rc::Rc;
+
+use boa_gc::{Finalize, Gc, GcRefCell, Root, RootHandle, Trace, custom_trace, field, unsize};
 use rustc_hash::FxHashSet;
 
 use super::{BindingName, ResolveExportError, ResolvedBinding};

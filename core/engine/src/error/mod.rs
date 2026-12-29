@@ -15,7 +15,7 @@ use crate::{
     realm::Realm,
     vm::{
         NativeSourceInfo,
-        shadow_stack::{Backtrace, ErrorStack, ShadowEntry},
+        native_frames::{Backtrace, ErrorStack, ShadowEntry},
     },
 };
 use boa_gc::{Finalize, Trace, custom_trace};
@@ -894,8 +894,8 @@ impl fmt::Display for JsError {
             Repr::Opaque(v) => v.display().fmt(f)?,
         }
 
-        if let Some(shadow_stack) = &self.backtrace {
-            for entry in shadow_stack.iter().rev() {
+        if let Some(native_frames) = &self.backtrace {
+            for entry in native_frames.iter().rev() {
                 write!(f, "\n    at {}", entry.display(true))?;
             }
         }

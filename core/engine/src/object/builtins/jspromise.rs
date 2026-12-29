@@ -1229,10 +1229,16 @@ impl JsPromise {
         };
         use std::cell::Cell;
 
-        // Clone the stack since we split it.
-        let stack = context.vm.stack.clone();
-        let gen_ctx = GeneratorContext::from_current(context, None);
-        context.vm.stack = stack;
+        // The execution context of the awaiting native function is its native
+        // frame: the continuation resumes on a copy of it, which needs its
+        // native frame entry for the frame stack to stay balanced.
+        let entry = context
+            .vm
+            .native_frames
+            .last()
+            .expect("only a native function awaits natively")
+            .clone();
+        let realm = context.internal_realm().clone();
 
         // 3. Let fulfilledClosure be a new Abstract Closure with parameters (value) that captures asyncContext and performs the following steps when called:
         // 4. Let onFulfilled be CreateBuiltinFunction(fulfilledClosure, 1, "", « »).
@@ -1343,54 +1349,26 @@ impl JsPromise {
 
 #[cfg(feature = "experimental")]
 fn resume_native(
-    r#gen: &mut crate::builtins::generator::GeneratorContext,
-    continuation: &crate::native_function::NativeCoroutine,
+    (continuation, entry, realm): &(
+        crate::native_function::NativeCoroutine,
+        crate::vm::native_frames::NativeEntry,
+        crate::realm::Realm,
+    ),
     completion: crate::vm::CompletionRecord,
     context: &mut Context,
 ) -> JsResult<()> {
     use std::ops::ControlFlow;
 
-    let frame = r#gen
-        .call_frame
-        .take()
-        .js_expect("should have a call frame")?;
-    let context = &mut resume_frame_until_drop(r#gen, frame, context);
-    match continuation.call(completion, context) {
+    let mut scope = crate::vm::restore_frame_depth_on_drop(context);
+    scope.vm.push_native_frame(entry.clone(), realm.clone());
+    match continuation.call(completion, &mut scope) {
         ControlFlow::Continue(value) => {
             JsPromise::resolve(value, context)?.await_native(continuation.clone(), context);
         }
         ControlFlow::Break(Err(err)) => return Err(err),
         ControlFlow::Break(Ok(())) => {}
     }
-    Ok(())
-}
-
-#[cfg(feature = "experimental")]
-fn resume_frame_until_drop<'a>(
-    r#gen: &'a mut crate::builtins::generator::GeneratorContext,
-    frame: crate::vm::CallFrame,
-    context: &'a mut Context,
-) -> std::mem::DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
-    std::mem::swap(&mut context.vm.stack, &mut r#gen.stack);
-    let frames = context.vm.frames.len();
-    let shadow_stack = context.vm.shadow_stack.len();
-    let fp = frame.fp;
-    let rp = frame.rp;
-    context.vm.push_frame(frame);
-    context.vm.frame_mut().fp = fp;
-    context.vm.frame_mut().rp = rp;
-    std::mem::DropGuard::new(context, move |context| {
-        let vm = &mut context.vm;
-        std::mem::swap(&mut vm.stack, &mut r#gen.stack);
-        vm.frames.truncate(frames + 1);
-        vm.shadow_stack.truncate(shadow_stack + 1);
-        r#gen.call_frame = if vm.frames.len() > frames {
-            vm.pop_frame()
-        } else {
-            vm.shadow_stack.truncate(shadow_stack);
-            None
-        };
-    })
+    Ok(JsValue::undefined())
 }
 
 impl From<JsObject<Promise>> for JsPromise {

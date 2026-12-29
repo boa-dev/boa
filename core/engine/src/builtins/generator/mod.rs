@@ -151,12 +151,15 @@ fn swap_stack_until_drop<'a>(
     context: &'a mut Context,
 ) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
     std::mem::swap(&mut context.vm.stack, stack);
+    let mut stack = NonNull::from(stack);
+    context.vm.suspended_stacks.push(stack);
     let frames = context.vm.frames.len();
-    let shadow_stack = context.vm.shadow_stack.len();
     DropGuard::new(context, move |context| {
-        std::mem::swap(&mut context.vm.stack, stack);
+        context.vm.suspended_stacks.pop();
+        // SAFETY: the stack is borrowed for the guard's lifetime, and tracing,
+        // the only other reader, is done with it.
+        std::mem::swap(&mut context.vm.stack, unsafe { stack.as_mut() });
         context.vm.frames.truncate(frames);
-        context.vm.shadow_stack.truncate(shadow_stack);
     })
 }
 
@@ -313,6 +316,14 @@ impl Generator {
             };
 
         drop(r#gen);
+
+        // The generator object is needed again after the nested `run()`, but
+        // during it the only reference may be this Rust local -- which the
+        // collector cannot see. Root it for the duration.
+        // SAFETY: the guard is dropped before `context` goes out of scope.
+        let _guard = unsafe {
+            crate::vm::root_object_until_drop(&mut context.vm, generator_obj.clone().upcast())
+        };
 
         let record = generator_context.resume(
             (!first_execution).then_some(value),

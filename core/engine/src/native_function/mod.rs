@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 
-use boa_gc::{Finalize, Gc, Trace, custom_trace};
+use boa_gc::{Finalize, Gc, Root, RootHandle, Trace, custom_trace, unsize};
 use boa_string::JsString;
 
 use crate::job::NativeAsyncJob;
@@ -24,7 +24,7 @@ use crate::{
         },
     },
     realm::Realm,
-    vm::{CallFrame, CallFrameFlags, restore_frame_depth_on_drop},
+    vm::{native_frames::NativeEntry, restore_frame_depth_on_drop},
 };
 
 mod continuation;
@@ -165,6 +165,31 @@ impl std::fmt::Debug for NativeFunction {
 }
 
 impl NativeFunction {
+pub(crate) trait RootedClosure {
+    fn handle(&self) -> &RootHandle;
+
+    /// The closure as a `NativeFunction`. Valid until the next collection,
+    /// which may move the closure.
+    fn function(&self) -> NativeFunction;
+}
+
+impl<F, T> RootedClosure for Root<'static, Closure<F, T>>
+where
+    F: Fn(&JsValue, &[JsValue], &T, &mut Context) -> JsResult<JsValue> + 'static,
+    T: Trace + 'static,
+{
+    fn handle(&self) -> &RootHandle {
+        self.as_handle()
+    }
+
+    fn function(&self) -> NativeFunction {
+        let closure = unsize!(self.get_detached() => dyn TraceableClosure);
+        NativeFunction {
+            inner: Inner::Closure(closure),
+        }
+    }
+}
+
     /// Creates a `NativeFunction` from a function pointer.
     #[inline]
     pub fn from_fn_ptr(function: NativeFunctionPointer) -> Self {
@@ -370,36 +395,24 @@ pub(crate) fn native_function_call(
     let pc = context.vm.frame().pc;
     let native_source_info = context.native_source_info();
     let mut scope = restore_frame_depth_on_drop(context);
-    scope
-        .vm
-        .shadow_stack
-        .push_native(pc, name, native_source_info);
-
-    let realm = realm.unwrap_or_else(|| scope.realm().clone());
-
-    // Push a lightweight frame for the native call so the frame stack
-    // correctly represents the spec's execution context stack (§10.3).
-    let native_frame = CallFrame::new(
-        scope.vm.empty_code_block.clone(),
-        None,
-        EnvironmentStack::new(),
+    scope.vm.push_native_frame(
+        NativeEntry::new(this_function_object, name, native_source_info),
         realm,
-    )
-    .with_flags(CallFrameFlags::REGISTERS_ALREADY_PUSHED | CallFrameFlags::NATIVE_FRAME);
-    scope.vm.frames.push(native_frame);
-    let caller_active_function = scope
-        .vm
-        .native_active_function
-        .replace(this_function_object);
+    );
 
+    // `this` and `args` now live only in these locals; root them so a
+    // builtin that calls back into JS cannot have its receiver collected.
+    // SAFETY: the guard is dropped before `scope` goes out of scope.
+    let roots =
+        unsafe { crate::vm::root_native_call_values_until_drop(&mut scope.vm, &this, &args) };
     let result = if constructor.is_some() {
-        function.call(&JsValue::undefined(), &args, &mut scope)
+        function.internal_call(&JsValue::undefined(), &args, &mut scope)
     } else {
-        function.call(&this, &args, &mut scope)
+        function.internal_call(&this, &args, &mut scope)
     }
-    .map_err(|err| err.inject_realm(scope.realm().clone()));
+    .map_err(|err| err.inject_realm(scope.internal_realm().clone()));
 
-    scope.vm.native_active_function = caller_active_function;
+    drop(roots);
     drop(scope);
 
     context.vm.stack.push(result?);
@@ -444,27 +457,14 @@ fn native_function_construct(
     let pc = context.vm.frame().pc;
     let native_source_info = context.native_source_info();
     let mut scope = restore_frame_depth_on_drop(context);
-    scope
-        .vm
-        .shadow_stack
-        .push_native(pc, name, native_source_info);
-
-    let realm = realm.unwrap_or_else(|| scope.realm().clone());
-
-    // Push a lightweight frame for the native construct call.
-    let native_frame = CallFrame::new(
-        scope.vm.empty_code_block.clone(),
-        None,
-        EnvironmentStack::new(),
+    scope.vm.push_native_frame(
+        NativeEntry::new(this_function_object, name, native_source_info),
         realm,
-    )
-    .with_flags(CallFrameFlags::REGISTERS_ALREADY_PUSHED | CallFrameFlags::NATIVE_FRAME);
-    scope.vm.frames.push(native_frame);
-    let caller_active_function = scope
-        .vm
-        .native_active_function
-        .replace(this_function_object);
+    );
 
+    // SAFETY: the guard is dropped before `scope` goes out of scope.
+    let roots =
+        unsafe { crate::vm::root_native_call_values_until_drop(&mut scope.vm, &new_target, &args) };
     let result = function
         .call(&new_target, &args, &mut scope)
         .map_err(|err| err.inject_realm(scope.realm().clone()))
@@ -492,7 +492,7 @@ fn native_function_construct(
             }
         });
 
-    scope.vm.native_active_function = caller_active_function;
+    drop(roots);
     drop(scope);
 
     context.vm.stack.push(result?);

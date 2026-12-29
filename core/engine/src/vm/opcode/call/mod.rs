@@ -91,6 +91,7 @@ impl CallEval {
 impl Operation for CallEval {
     const INSTRUCTION: &'static str = "INST - CallEval";
     const COST: u8 = 5;
+    const SAFEPOINT: bool = true;
 }
 
 /// `CallEvalSpread` implements the Opcode Operation for `Opcode::CallEvalSpread`
@@ -171,6 +172,7 @@ impl CallEvalSpread {
 impl Operation for CallEvalSpread {
     const INSTRUCTION: &'static str = "INST - CallEvalSpread";
     const COST: u8 = 5;
+    const SAFEPOINT: bool = true;
 }
 
 /// `Call` implements the Opcode Operation for `Opcode::Call`
@@ -209,6 +211,10 @@ impl Call {
 impl Operation for Call {
     const INSTRUCTION: &'static str = "INST - Call";
     const COST: u8 = 3;
+    // Polls once the call is set up: an ordinary callee's frame is pushed
+    // before its first instruction; a native callee has returned and its
+    // result is on the stack.
+    const SAFEPOINT: bool = true;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -253,6 +259,7 @@ impl CallSpread {
 impl Operation for CallSpread {
     const INSTRUCTION: &'static str = "INST - CallSpread";
     const COST: u8 = 3;
+    const SAFEPOINT: bool = true;
 }
 
 /// Parses the import attributes from the options object.

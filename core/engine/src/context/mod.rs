@@ -893,8 +893,9 @@ impl Context {
     ///
     /// [spec]: https://tc39.es/ecma262/#active-function-object
     pub(crate) fn active_function_object(&self) -> Option<JsObject> {
-        if self.vm.native_active_function.is_some() {
-            return self.vm.native_active_function.clone();
+        let frame = self.vm.frame();
+        if frame.is_native_frame() {
+            return self.vm.native_frames.active_function().cloned();
         }
 
         self.vm.stack.get_function(self.vm.frame())

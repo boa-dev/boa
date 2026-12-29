@@ -4,7 +4,11 @@ use boa_gc::{Finalize, Trace};
 use boa_string::JsString;
 use thin_vec::ThinVec;
 
-use super::source_info::{NativeSourceInfo, SourceInfo};
+use super::{
+    CallFrame,
+    source_info::{NativeSourceInfo, SourceInfo},
+};
+use crate::object::JsObject;
 
 #[derive(Debug, Default, Clone, Trace, Finalize)]
 pub(crate) struct Backtrace {
@@ -134,111 +138,130 @@ impl Display for DisplayShadowEntry<'_> {
     }
 }
 
-#[derive(Debug, Default, Clone)]
-pub(crate) struct ShadowStack {
-    stack: ThinVec<ShadowEntry>,
+/// Holds one entry per [`NATIVE_FRAME`](super::CallFrameFlags::NATIVE_FRAME) frame on
+/// [`Vm::frames`](super::Vm::frames), in the same order.
+#[derive(Debug, Default, Clone, Trace, Finalize)]
+pub(crate) struct NativeFrames {
+    natives: Vec<NativeEntry>,
 }
 
-impl ShadowStack {
-    pub(crate) fn push_native(
-        &mut self,
-        last_pc: u32,
+#[derive(Debug, Clone, Trace, Finalize)]
+pub(crate) struct NativeEntry {
+    function: JsObject,
+    function_name: JsString,
+    // SAFETY: a Rust source location holds no GC pointers.
+    #[unsafe_ignore_trace]
+    source_info: NativeSourceInfo,
+}
+
+impl NativeEntry {
+    pub(crate) fn new(
+        function: JsObject,
         function_name: JsString,
-        native_source_info: NativeSourceInfo,
+        source_info: NativeSourceInfo,
+    ) -> Self {
+        Self {
+            function,
+            function_name,
+            source_info,
+        }
+    }
+}
+
+impl NativeFrames {
+    pub(super) fn push(&mut self, caller: &CallFrame, entry: NativeEntry) {
+        self.patch_last_native(caller, entry.source_info);
+        self.natives.push(entry);
+    }
+
+    pub(super) fn truncate(&mut self, len: usize) {
+        self.natives.truncate(len);
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.natives.is_empty()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.natives.len()
+    }
+
+    pub(crate) fn active_function(&self) -> Option<&JsObject> {
+        self.natives.last().map(|native| &native.function)
+    }
+
+    #[cfg(feature = "experimental")]
+    pub(crate) fn last(&self) -> Option<&NativeEntry> {
+        self.natives.last()
+    }
+
+    pub(crate) fn take(&self, frames: &[CallFrame], n: usize) -> Backtrace {
+        Backtrace {
+            stack: self.entries(frames, 0, n),
+        }
+    }
+
+    pub(crate) fn take_and_push(
+        &self,
+        frames: &[CallFrame],
+        n: usize,
+        value: ShadowEntry,
+    ) -> Backtrace {
+        let mut stack = self.entries(frames, 0, n);
+        stack.push(value);
+        Backtrace { stack }
+    }
+
+    pub(crate) fn caller_position(&self, frames: &[CallFrame], n: usize) -> Backtrace {
+        Backtrace {
+            stack: self.entries(frames, 1, n),
+        }
+    }
+
+    pub(crate) fn patch_last_native(
+        &mut self,
+        caller: &CallFrame,
+        new_source_info: NativeSourceInfo,
     ) {
-        // NOTE: pc points to the next opcode, so we offset by -1 to put it within range.
-        let last_pc = last_pc.saturating_sub(1);
-
-        match self.stack.last_mut() {
-            Some(ShadowEntry::Bytecode { pc, .. }) => *pc = last_pc,
-            Some(ShadowEntry::Native { source_info, .. }) => *source_info = native_source_info,
-            _ => {}
+        if caller.is_native_frame()
+            && let Some(native) = self.natives.last_mut()
+        {
+            native.source_info = new_source_info;
         }
-        self.stack.push(ShadowEntry::Native {
-            function_name: Some(function_name),
-            source_info: native_source_info,
-        });
     }
 
-    pub(crate) fn push_bytecode(&mut self, last_pc: u32, source_info: SourceInfo) {
-        // NOTE: pc points to the next opcode, so we offset by -1 to put it within range.
-        let last_pc = last_pc.saturating_sub(1);
-
-        if let Some(ShadowEntry::Bytecode { pc, .. }) = self.stack.last_mut() {
-            *pc = last_pc;
+    fn entries(&self, frames: &[CallFrame], mut skip: usize, n: usize) -> ThinVec<ShadowEntry> {
+        let frames = frames.get(1..).unwrap_or_default();
+        let mut natives = self.natives.iter().rev();
+        let mut stack = ThinVec::with_capacity(n.min(frames.len()));
+        for frame in frames.iter().rev() {
+            if stack.len() == n {
+                break;
+            }
+            let native = if frame.is_native_frame() {
+                let native = natives.next();
+                debug_assert!(native.is_some(), "a native frame without a shadow entry");
+                native
+            } else {
+                None
+            };
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
+            stack.push(match native {
+                Some(native) => ShadowEntry::Native {
+                    function_name: Some(native.function_name.clone()),
+                    source_info: native.source_info,
+                },
+                None => ShadowEntry::Bytecode {
+                    // NOTE: pc points to the next opcode, so we offset by -1 to put it within range.
+                    pc: frame.pc.saturating_sub(1),
+                    source_info: frame.code_block().source_info.clone(),
+                },
+            });
         }
-        self.stack
-            .push(ShadowEntry::Bytecode { pc: 0, source_info });
-    }
-
-    pub(crate) fn pop(&mut self) -> Option<ShadowEntry> {
-        self.stack.pop()
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.stack.len()
-    }
-
-    pub(crate) fn truncate(&mut self, len: usize) {
-        self.stack.truncate(len);
-    }
-
-    pub(crate) fn take(&self, n: usize, last_pc: u32) -> Backtrace {
-        let mut stack = self
-            .stack
-            .iter()
-            .rev()
-            .take(n)
-            .rev()
-            .cloned()
-            .collect::<ThinVec<_>>();
-
-        if let Some(ShadowEntry::Bytecode { pc, .. }) = stack.last_mut() {
-            // NOTE: pc points to the next opcode, so we offset by -1 to put it within range.
-            *pc = last_pc.saturating_sub(1);
-        }
-        Backtrace { stack }
-    }
-
-    pub(crate) fn take_and_push(&self, n: usize, last_pc: u32, value: ShadowEntry) -> Backtrace {
-        let mut stack = self
-            .stack
-            .iter()
-            .rev()
-            .take(n)
-            .rev()
-            .cloned()
-            .chain(std::iter::once(value))
-            .collect::<ThinVec<_>>();
-
-        let last = stack.len() - 2;
-        if let Some(ShadowEntry::Bytecode { pc, .. }) = stack.get_mut(last) {
-            // NOTE: pc points to the next opcode, so we offset by -1 to put it within range.
-            *pc = last_pc.saturating_sub(1);
-        }
-        Backtrace { stack }
-    }
-
-    pub(crate) fn caller_position(&self, n: usize) -> Backtrace {
-        // NOTE: We push the function that is currently executing, so skip the last one.
-        let stack = self
-            .stack
-            .iter()
-            .rev()
-            .skip(1)
-            .take(n)
-            .rev()
-            .cloned()
-            .collect::<ThinVec<_>>();
-
-        Backtrace { stack }
-    }
-
-    #[cfg(feature = "native-backtrace")]
-    pub(crate) fn patch_last_native(&mut self, new_source_info: NativeSourceInfo) {
-        let Some(ShadowEntry::Native { source_info, .. }) = self.stack.last_mut() else {
-            return;
-        };
-        *source_info = new_source_info;
+        stack.reverse();
+        stack
     }
 }

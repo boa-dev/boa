@@ -34,6 +34,7 @@ impl New {
 impl Operation for New {
     const INSTRUCTION: &'static str = "INST - New";
     const COST: u8 = 3;
+    const SAFEPOINT: bool = true;
 }
 
 /// `NewSpread` implements the Opcode Operation for `Opcode::NewSpread`
@@ -83,4 +84,5 @@ impl NewSpread {
 impl Operation for NewSpread {
     const INSTRUCTION: &'static str = "INST - NewSpread";
     const COST: u8 = 3;
+    const SAFEPOINT: bool = true;
 }
