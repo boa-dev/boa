@@ -201,3 +201,24 @@ fn class_boolean_literal_getter_setter_names() {
         TestAction::assert_eq("c.false", 84),
     ]);
 }
+
+#[test]
+fn super_in_class_fields_and_private_accessors() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            class A { m() { return "proto"; } static m() { return "static"; } }
+            A.prototype.x = "proto";
+            A.x = "static";
+            class C extends A {
+                a = super.x;
+                #b = super.x;
+                get #g() { return super.m(); }
+                set #s(v) { this.r = super.m(); }
+                static get #sg() { return super.m(); }
+                m() { return "own"; }
+                t() { this.#s = 1; return [this.a, this.#b, this.#g, this.r, C.#sg].join(); }
+            }
+        "#}),
+        TestAction::assert_eq("new C().t()", js_str!("proto,proto,proto,proto,static")),
+    ]);
+}
