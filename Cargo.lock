@@ -582,7 +582,10 @@ dependencies = [
  "either",
  "hashbrown 0.17.2",
  "icu_locale_core",
+ "oscars",
  "thin-vec",
+ "trybuild",
+ "typeid",
 ]
 
 [[package]]
@@ -634,7 +637,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.12",
- "synstructure",
+ "synstructure 0.14.0",
  "test-case",
 ]
 
@@ -693,6 +696,7 @@ version = "0.23.0"
 dependencies = [
  "fast-float2",
  "itoa",
+ "oscars",
  "pastey",
  "rustc-hash 2.1.5",
  "ryu-js",
@@ -1260,7 +1264,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.12",
- "synstructure",
+ "synstructure 0.14.0",
 ]
 
 [[package]]
@@ -1811,6 +1815,17 @@ name = "hashbrown"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
+
+[[package]]
+name = "hashbrown"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
+dependencies = [
+ "allocator-api2",
+ "equivalent",
+ "foldhash",
+]
 
 [[package]]
 name = "hashbrown"
@@ -2975,6 +2990,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "oscars"
+version = "0.1.0"
+source = "git+https://github.com/boa-dev/oscars.git?rev=8f1683a1761ab976ccac62ccbc53103b286fa5f9#8f1683a1761ab976ccac62ccbc53103b286fa5f9"
+dependencies = [
+ "arrayvec",
+ "either",
+ "hashbrown 0.16.1",
+ "icu_locale_core",
+ "oscars_derive",
+ "rustc-hash 2.1.5",
+ "thin-vec",
+ "typeid",
+]
+
+[[package]]
+name = "oscars_derive"
+version = "0.1.0"
+source = "git+https://github.com/boa-dev/oscars.git?rev=8f1683a1761ab976ccac62ccbc53103b286fa5f9#8f1683a1761ab976ccac62ccbc53103b286fa5f9"
+dependencies = [
+ "cfg-if",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "synstructure 0.13.2",
+]
+
+[[package]]
 name = "owo-colors"
 version = "4.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3986,6 +4028,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb"
 dependencies = [
  "futures-core",
+]
+
+[[package]]
+name = "synstructure"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "728a70f3dbaf5bab7f0c4b1ac8d7ae5ea60a4b5549c8a5914361c99147a709d2"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -5068,7 +5121,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.12",
- "synstructure",
+ "synstructure 0.14.0",
 ]
 
 [[package]]
@@ -5109,7 +5162,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.12",
- "synstructure",
+ "synstructure 0.14.0",
 ]
 
 [[package]]

@@ -1041,3 +1041,25 @@ impl_js_string_slice_index!(
     std::ops::RangeFrom<usize>,
     std::ops::RangeFull,
 );
+
+// Implemented on `oscars::collectors::traced::Trace`, which every oscars
+// collector shares, so the impl applies to whichever collector `boa_gc` selects.
+#[cfg(feature = "oscars_backend")]
+// SAFETY: `JsString` does not contain any GC pointers, so an empty trace is safe.
+unsafe impl oscars::collectors::traced::Trace for JsString {
+    #[inline]
+    fn trace(&self, _tracer: &mut oscars::collectors::traced::Tracer<'_>) {}
+
+    #[inline]
+    fn needs_finalize() -> bool {
+        false
+    }
+}
+
+#[cfg(feature = "oscars_backend")]
+impl oscars::collectors::traced::Finalize for JsString {
+    #[inline]
+    fn custom() -> bool {
+        false
+    }
+}
