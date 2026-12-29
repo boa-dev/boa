@@ -4,7 +4,7 @@ on:
   pull_request:
     branches:
       - main
-      - dev/windowed-gc
+      - dev/**
       - releases/**
 
 permissions:

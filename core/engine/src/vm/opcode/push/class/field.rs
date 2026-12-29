@@ -36,11 +36,6 @@ impl PushClassField {
             .as_object()
             .js_expect("class must be function object")?;
 
-        function
-            .downcast_mut::<OrdinaryFunction>()
-            .js_expect("field value must be function object")?
-            .set_home_object(class.clone());
-
         class
             .downcast_mut::<OrdinaryFunction>()
             .js_expect("class must be function object")?
@@ -58,7 +53,6 @@ impl PushClassField {
 }
 
 impl Operation for PushClassField {
-    const NAME: &'static str = "PushClassField";
     const INSTRUCTION: &'static str = "INST - PushClassField";
     const COST: u8 = 6;
 }
@@ -91,11 +85,6 @@ impl PushClassFieldPrivate {
             .as_object()
             .js_expect("class must be function object")?;
 
-        function
-            .downcast_mut::<OrdinaryFunction>()
-            .js_expect("field value must be function object")?
-            .set_home_object(class.clone());
-
         class
             .downcast_mut::<OrdinaryFunction>()
             .js_expect("class must be function object")?
@@ -108,7 +97,6 @@ impl PushClassFieldPrivate {
 }
 
 impl Operation for PushClassFieldPrivate {
-    const NAME: &'static str = "PushClassFieldPrivate";
     const INSTRUCTION: &'static str = "INST - PushClassFieldPrivate";
     const COST: u8 = 3;
 }
