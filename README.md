@@ -157,7 +157,7 @@ Arguments:
 Options:
       --strict                        Run in strict mode
   -a, --dump-ast [<FORMAT>]           Dump the AST to stdout with the given format [possible values: debug, json, json-pretty]
-  -t, --trace                         Dump the AST to stdout with the given format
+  -t, --trace                         Print the bytecode and the executed instructions
       --vi                            Use vi mode in the REPL
   -O, --optimize
       --optimizer-statistics
