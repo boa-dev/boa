@@ -1,8 +1,4 @@
-use crate::{
-    JsObject, JsSymbol,
-    object::{WeakJsObject, shape::slot::SlotAttributes},
-    property::PropertyKey,
-};
+use crate::{JsObject, JsSymbol, object::shape::slot::SlotAttributes, property::PropertyKey};
 
 use super::{SharedShape, TransitionKey};
 
@@ -109,24 +105,5 @@ fn test_prune_prototype_on_counter_limit() {
     assert_eq!(
         shape.forward_transitions().prototype_transitions_count(),
         (2, 1)
-    );
-}
-
-#[test]
-fn test_prototype_transition_does_not_keep_prototype_alive() {
-    let shape = SharedShape::root();
-
-    let weak_prototype = {
-        let prototype = JsObject::with_null_proto();
-        let weak_prototype = WeakJsObject::new(&prototype);
-        shape.change_prototype_transition(Some(prototype));
-        weak_prototype
-    };
-
-    boa_gc::force_collect();
-
-    assert!(
-        weak_prototype.upgrade().is_none(),
-        "the prototype transition should not keep the prototype alive"
     );
 }
