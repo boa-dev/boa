@@ -350,57 +350,58 @@ where
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
         if let Some(t) = cursor.peek(0, interner)? {
-            let declaration = match *t.kind() {
-                TokenKind::Punctuator(Punctuator::OpenBlock) => {
-                    let bindings = ObjectBindingPattern::new(self.allow_yield, self.allow_await)
-                        .parse(cursor, interner)?;
-                    let init = if *cursor.peek(0, interner).or_abrupt()?.kind()
-                        == TokenKind::Punctuator(Punctuator::Assign)
-                    {
-                        Some(
-                            Initializer::new(true, self.allow_yield, self.allow_await)
-                                .parse(cursor, interner)?,
-                        )
-                    } else {
-                        None
-                    };
+            let declaration =
+                match *t.kind() {
+                    TokenKind::Punctuator(Punctuator::OpenBlock) => {
+                        let bindings =
+                            ObjectBindingPattern::new(self.allow_yield, self.allow_await)
+                                .parse(cursor, interner)?;
+                        let init = if cursor.peek(0, interner)?.is_some_and(|tok| {
+                            tok.kind() == &TokenKind::Punctuator(Punctuator::Assign)
+                        }) {
+                            Some(
+                                Initializer::new(true, self.allow_yield, self.allow_await)
+                                    .parse(cursor, interner)?,
+                            )
+                        } else {
+                            None
+                        };
 
-                    Variable::from_pattern(bindings.into(), init)
-                }
-                TokenKind::Punctuator(Punctuator::OpenBracket) => {
-                    let bindings = ArrayBindingPattern::new(self.allow_yield, self.allow_await)
-                        .parse(cursor, interner)?;
-                    let init = if *cursor.peek(0, interner).or_abrupt()?.kind()
-                        == TokenKind::Punctuator(Punctuator::Assign)
-                    {
-                        Some(
-                            Initializer::new(true, self.allow_yield, self.allow_await)
-                                .parse(cursor, interner)?,
-                        )
-                    } else {
-                        None
-                    };
+                        Variable::from_pattern(bindings.into(), init)
+                    }
+                    TokenKind::Punctuator(Punctuator::OpenBracket) => {
+                        let bindings = ArrayBindingPattern::new(self.allow_yield, self.allow_await)
+                            .parse(cursor, interner)?;
+                        let init = if cursor.peek(0, interner)?.is_some_and(|tok| {
+                            tok.kind() == &TokenKind::Punctuator(Punctuator::Assign)
+                        }) {
+                            Some(
+                                Initializer::new(true, self.allow_yield, self.allow_await)
+                                    .parse(cursor, interner)?,
+                            )
+                        } else {
+                            None
+                        };
 
-                    Variable::from_pattern(bindings.into(), init)
-                }
-                _ => {
-                    let ident = BindingIdentifier::new(self.allow_yield, self.allow_await)
-                        .parse(cursor, interner)?;
-                    let init = if cursor
-                        .peek(0, interner)?
-                        .is_some_and(|tok| tok.kind() == &TokenKind::Punctuator(Punctuator::Assign))
-                    {
-                        Some(
-                            Initializer::new(true, self.allow_yield, self.allow_await)
-                                .parse(cursor, interner)?,
-                        )
-                    } else {
-                        None
-                    };
+                        Variable::from_pattern(bindings.into(), init)
+                    }
+                    _ => {
+                        let ident = BindingIdentifier::new(self.allow_yield, self.allow_await)
+                            .parse(cursor, interner)?;
+                        let init = if cursor.peek(0, interner)?.is_some_and(|tok| {
+                            tok.kind() == &TokenKind::Punctuator(Punctuator::Assign)
+                        }) {
+                            Some(
+                                Initializer::new(true, self.allow_yield, self.allow_await)
+                                    .parse(cursor, interner)?,
+                            )
+                        } else {
+                            None
+                        };
 
-                    Variable::from_identifier(ident, init)
-                }
-            };
+                        Variable::from_identifier(ident, init)
+                    }
+                };
             Ok(Self::Output::new(declaration, false))
         } else {
             Ok(Self::Output::new(
