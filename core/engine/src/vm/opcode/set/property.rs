@@ -24,9 +24,9 @@ fn set_by_name(
 
     let object = value_object.to_object(context)?;
 
-    // A data store writes to the receiver. `super.x = v` looks `x` up from
-    // another object than the receiver, so the slot it finds is only the
-    // store's target when the receiver is that object.
+    // `super.x = v` looks `x` up on `object` but stores to `receiver`, so a
+    // data slot the lookup found is the store's target only when `receiver`
+    // is `object` (ECMAScript PutValue on a Super Reference).
     let receiver_is_object = receiver
         .as_object()
         .is_some_and(|receiver| JsObject::equals(&receiver, &object));

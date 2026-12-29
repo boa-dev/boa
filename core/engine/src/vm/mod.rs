@@ -17,7 +17,7 @@ use crate::{
 };
 use boa_gc::{Finalize, Gc, Trace, custom_trace};
 use shadow_stack::ShadowStack;
-use std::{future::Future, ops::ControlFlow, path::Path, pin::Pin, task};
+use std::{future::Future, mem::DropGuard, ops::ControlFlow, path::Path, pin::Pin, task};
 
 #[cfg(feature = "trace")]
 use crate::sys::time::Instant;
@@ -96,8 +96,6 @@ pub struct Vm {
 
     pub(crate) shadow_stack: ShadowStack,
 
-    /// Shared empty `CodeBlock` used by every native call frame, so native
-    /// calls don't allocate one per call.
     pub(crate) native_code_block: Gc<CodeBlock>,
 
     #[cfg(feature = "trace")]
@@ -406,53 +404,21 @@ impl ActiveRunnable {
     }
 }
 
-/// Holds the frame stack, the shadow stack, the value stack and the host call
-/// depth at their state on entry. Dropping it truncates them back, also when a
-/// panic unwinds or a future is dropped part-way, so no frame outlives the call
-/// that pushed it.
-pub(crate) struct FrameDepthScope<'a> {
+pub(crate) fn restore_frame_depth_on_drop<'a>(
     context: &'a mut Context,
-    frames: usize,
-    shadow_stack: usize,
-    stack: usize,
-    host_call_depth: usize,
-}
-
-impl<'a> FrameDepthScope<'a> {
-    pub(crate) fn enter(context: &'a mut Context) -> Self {
-        let vm = &context.vm;
-        Self {
-            frames: vm.frames.len(),
-            shadow_stack: vm.shadow_stack.len(),
-            stack: vm.stack.stack.len(),
-            host_call_depth: vm.host_call_depth,
-            context,
-        }
-    }
-}
-
-impl std::ops::Deref for FrameDepthScope<'_> {
-    type Target = Context;
-
-    fn deref(&self) -> &Context {
-        self.context
-    }
-}
-
-impl std::ops::DerefMut for FrameDepthScope<'_> {
-    fn deref_mut(&mut self) -> &mut Context {
-        self.context
-    }
-}
-
-impl Drop for FrameDepthScope<'_> {
-    fn drop(&mut self) {
-        let vm = &mut self.context.vm;
-        vm.frames.truncate(self.frames);
-        vm.shadow_stack.truncate(self.shadow_stack);
-        vm.stack.stack.truncate(self.stack);
-        vm.host_call_depth = self.host_call_depth;
-    }
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    let vm = &context.vm;
+    let frames = vm.frames.len();
+    let shadow_stack = vm.shadow_stack.len();
+    let stack = vm.stack.stack.len();
+    let host_call_depth = vm.host_call_depth;
+    DropGuard::new(context, move |context| {
+        let vm = &mut context.vm;
+        vm.frames.truncate(frames);
+        vm.shadow_stack.truncate(shadow_stack);
+        vm.stack.stack.truncate(stack);
+        vm.host_call_depth = host_call_depth;
+    })
 }
 
 impl Vm {
@@ -882,8 +848,6 @@ impl Context {
                 }
             }
             self.vm.frame_mut().environments.truncate(env_fp);
-            // The error ends the exit-early frame too, so its slots go with
-            // those of the frames popped above it.
             let frame = self.vm.frames.last().expect("frame must exist");
             self.vm.stack.truncate_to_frame(frame);
             return ControlFlow::Break(CompletionRecord::Throw(err));
@@ -982,8 +946,6 @@ impl Context {
             }
 
             if exit_early {
-                // The throw ends this frame as well: drop its slots and those
-                // of the frames unwound above it.
                 let frame = self.vm.frames.last().expect("frame must exist");
                 self.vm.stack.truncate_to_frame(frame);
                 return ControlFlow::Break(CompletionRecord::Throw(

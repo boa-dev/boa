@@ -25,6 +25,7 @@ use crate::{
     vm::{CallFrame, CallFrameFlags, CompletionRecord, GeneratorResumeKind, Stack},
 };
 use boa_gc::{Finalize, Trace, custom_trace};
+use std::mem::DropGuard;
 
 use super::{BuiltInBuilder, IntrinsicObject};
 
@@ -101,11 +102,10 @@ impl GeneratorContext {
         resume_kind: GeneratorResumeKind,
         context: &mut Context,
     ) -> CompletionRecord {
-        // Taken before the stacks swap, so this early return changes nothing.
         let Some(frame) = self.call_frame.take() else {
             return CompletionRecord::Throw(PanicError::new("should have a call frame").into());
         };
-        let context = &mut SwappedStack::enter(&mut self.stack, context);
+        let context = &mut swap_stack_until_drop(&mut self.stack, context);
         let fp = frame.fp;
         let rp = frame.rp;
         context.vm.push_frame(frame);
@@ -146,51 +146,18 @@ impl GeneratorContext {
     }
 }
 
-/// The generator's stack installed as the VM's, with the caller's stack held
-/// in the generator's slot.
-///
-/// Dropping it swaps the stacks back and truncates the frames to their depth
-/// on entry, also when a panic unwinds out of the generator's body, so the
-/// caller's frames keep running on the caller's stack.
-struct SwappedStack<'a> {
+fn swap_stack_until_drop<'a>(
     stack: &'a mut Stack,
     context: &'a mut Context,
-    frames: usize,
-    shadow_stack: usize,
-}
-
-impl<'a> SwappedStack<'a> {
-    fn enter(stack: &'a mut Stack, context: &'a mut Context) -> Self {
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    std::mem::swap(&mut context.vm.stack, stack);
+    let frames = context.vm.frames.len();
+    let shadow_stack = context.vm.shadow_stack.len();
+    DropGuard::new(context, move |context| {
         std::mem::swap(&mut context.vm.stack, stack);
-        Self {
-            frames: context.vm.frames.len(),
-            shadow_stack: context.vm.shadow_stack.len(),
-            stack,
-            context,
-        }
-    }
-}
-
-impl std::ops::Deref for SwappedStack<'_> {
-    type Target = Context;
-
-    fn deref(&self) -> &Context {
-        self.context
-    }
-}
-
-impl std::ops::DerefMut for SwappedStack<'_> {
-    fn deref_mut(&mut self) -> &mut Context {
-        self.context
-    }
-}
-
-impl Drop for SwappedStack<'_> {
-    fn drop(&mut self) {
-        std::mem::swap(&mut self.context.vm.stack, self.stack);
-        self.context.vm.frames.truncate(self.frames);
-        self.context.vm.shadow_stack.truncate(self.shadow_stack);
-    }
+        context.vm.frames.truncate(frames);
+        context.vm.shadow_stack.truncate(shadow_stack);
+    })
 }
 
 /// The internal representation of a `Generator` object.

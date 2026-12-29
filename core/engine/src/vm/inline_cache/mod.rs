@@ -61,8 +61,6 @@ impl fmt::Display for InlineCache {
     }
 }
 
-/// The identities of an object's shape and of its prototype's shape: the
-/// layout a slot found by a lookup on the object depends on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Layout {
     shape: usize,
@@ -89,13 +87,6 @@ impl InlineCache {
         }
     }
 
-    /// Caches `slot`, found by a lookup that started when the object had the
-    /// layout `before`.
-    ///
-    /// Nothing is cached if a getter or setter run by the lookup changed that
-    /// layout, since the slot may have moved, or if the slot lives on the
-    /// prototype of an object with a unique shape: such an object gains
-    /// properties in place, so one it gains could shadow the cached slot.
     pub(crate) fn set(&self, shape: &Shape, slot: Slot, before: Layout) {
         if self.megamorphic.get() || Layout::of(shape) != before {
             return;

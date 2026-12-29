@@ -760,16 +760,11 @@ fn local_postfix_update_preserves_binding_on_conversion_error(op: &str) {
     }
 }
 
-/// Asserts that every frame was popped and the VM stack was truncated back to
-/// empty once evaluation returned.
 fn assert_vm_unwound(context: &mut Context) {
     assert_eq!(context.vm.frames.len(), 1, "only the dummy frame remains");
     assert_eq!(context.vm.stack.stack.len(), 0, "the VM stack is empty");
 }
 
-/// Under the default 10 240-slot stack limit: if an uncaught throw left the
-/// slots of the frames it unwound on the VM stack, a few of them would make
-/// every later call fail with a stack size error.
 #[test]
 fn uncaught_throws_truncate_the_stack() {
     run_test_actions([
@@ -786,7 +781,6 @@ fn uncaught_throws_truncate_the_stack() {
         TestAction::assert_native_error("thrower(400)", JsNativeErrorKind::Range, "bottom"),
         TestAction::assert_native_error("thrower(400)", JsNativeErrorKind::Range, "bottom"),
         TestAction::assert_native_error("thrower(400)", JsNativeErrorKind::Range, "bottom"),
-        // The throw also ends the exit-early frame of a native callback.
         TestAction::assert_native_error(
             "[1].map(() => thrower(300))",
             JsNativeErrorKind::Range,
@@ -797,7 +791,6 @@ fn uncaught_throws_truncate_the_stack() {
     ]);
 }
 
-/// A context with a global `boom` native that panics.
 fn panicking_native_context() -> Context {
     let mut context = Context::default();
     context
@@ -810,8 +803,6 @@ fn panicking_native_context() -> Context {
     context
 }
 
-/// Runs `evaluate`, which must panic, and asserts that the unwind popped
-/// every frame, value and backtrace entry it pushed.
 fn assert_panic_unwinds_vm<R>(context: &mut Context, evaluate: impl FnOnce(&mut Context) -> R) {
     let stack = context.vm.stack.stack.len();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| evaluate(context)));
@@ -833,7 +824,12 @@ fn assert_panic_unwinds_vm<R>(context: &mut Context, evaluate: impl FnOnce(&mut 
     );
 }
 
-/// A native function that panics under a native callback.
+fn push_caller_stand_in_values(context: &mut Context) {
+    for _ in 0..8 {
+        context.vm.stack.push(JsValue::from(7));
+    }
+}
+
 #[test]
 fn native_panic_leaves_vm_balanced() {
     let context = &mut panicking_native_context();
@@ -842,7 +838,6 @@ fn native_panic_leaves_vm_balanced() {
     });
 }
 
-/// The same out of a module's top-level code.
 #[test]
 fn native_panic_in_module_leaves_vm_balanced() {
     let context = &mut panicking_native_context();
@@ -853,8 +848,6 @@ fn native_panic_in_module_leaves_vm_balanced() {
     assert_panic_unwinds_vm(context, |context| module.evaluate(context));
 }
 
-/// An `evaluate_async_with_budget` future dropped part-way, as on an
-/// embedder's timeout, leaves no frame behind.
 #[test]
 fn dropped_async_script_future_leaves_vm_balanced() {
     use std::{future::Future, pin::pin, task};
@@ -882,14 +875,10 @@ fn dropped_async_script_future_leaves_vm_balanced() {
     );
 }
 
-/// A panic unwinding out of a generator's body leaves the caller's VM stack
-/// in place. Values pushed below the run stand in for a caller's frame.
 #[test]
 fn native_panic_in_generator_restores_caller_stack() {
     let context = &mut panicking_native_context();
-    for _ in 0..8 {
-        context.vm.stack.push(JsValue::from(7));
-    }
+    push_caller_stand_in_values(context);
     assert_panic_unwinds_vm(context, |context| {
         context.eval(Source::from_bytes(
             "function* g() { yield 1; boom(); } const it = g(); it.next(); it.next();",
@@ -906,8 +895,6 @@ fn native_panic_in_generator_restores_caller_stack() {
     );
 }
 
-/// The same, caught by a native function inside JS: the JS caller keeps
-/// running on its own stack.
 #[test]
 fn native_panic_in_generator_caught_by_native_keeps_caller_registers() {
     let context = &mut panicking_native_context();
@@ -942,10 +929,6 @@ fn native_panic_in_generator_caught_by_native_keeps_caller_registers() {
     );
 }
 
-/// An uncatchable error thrown by the mapping function of `Array.fromAsync`
-/// after an `await` surfaces from the job queue: resuming the native
-/// continuation must swap the caller's stack back and drop its frame. Values
-/// pushed before the jobs run stand in for a caller's frame.
 #[cfg(feature = "experimental")]
 #[test]
 fn from_async_uncatchable_error_restores_caller_stack() {
@@ -957,9 +940,7 @@ fn from_async_uncatchable_error_restores_caller_stack() {
             Array.fromAsync(items(), (x) => { while (true) {} });
         "#}))
         .expect("the call itself returns a promise");
-    for _ in 0..8 {
-        context.vm.stack.push(JsValue::from(7));
-    }
+    push_caller_stand_in_values(context);
     let err = context.run_jobs().expect_err("the loop limit surfaces");
     assert_eq!(
         err.as_engine(),

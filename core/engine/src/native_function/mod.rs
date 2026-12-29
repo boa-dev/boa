@@ -24,7 +24,7 @@ use crate::{
         },
     },
     realm::Realm,
-    vm::{CallFrame, CallFrameFlags, FrameDepthScope},
+    vm::{CallFrame, CallFrameFlags, restore_frame_depth_on_drop},
 };
 
 mod continuation;
@@ -358,8 +358,7 @@ pub(crate) fn native_function_call(
 
     let pc = context.vm.frame().pc;
     let native_source_info = context.native_source_info();
-    // Pops the shadow stack entry and the frame pushed below, also on unwind.
-    let mut scope = FrameDepthScope::enter(context);
+    let mut scope = restore_frame_depth_on_drop(context);
     scope
         .vm
         .shadow_stack
@@ -377,8 +376,6 @@ pub(crate) fn native_function_call(
     )
     .with_flags(CallFrameFlags::REGISTERS_ALREADY_PUSHED | CallFrameFlags::NATIVE_FRAME);
     scope.vm.frames.push(native_frame);
-    // Save the caller's active function: this call may be nested inside another
-    // native call that reads it after we return.
     let caller_active_function = scope
         .vm
         .native_active_function
@@ -435,8 +432,7 @@ fn native_function_construct(
 
     let pc = context.vm.frame().pc;
     let native_source_info = context.native_source_info();
-    // Pops the shadow stack entry and the frame pushed below, also on unwind.
-    let mut scope = FrameDepthScope::enter(context);
+    let mut scope = restore_frame_depth_on_drop(context);
     scope
         .vm
         .shadow_stack

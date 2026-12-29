@@ -204,7 +204,6 @@ fn class_boolean_literal_getter_setter_names() {
 
 #[test]
 fn derived_constructor_primitive_return_after_this_access() {
-    // Reading `this` caches it in the frame; a primitive return must still throw.
     const NOT_OBJECT: &str = "derived constructor can only return an Object or undefined";
     run_test_actions([
         TestAction::run(indoc! {r#"

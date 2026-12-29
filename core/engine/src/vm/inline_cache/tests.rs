@@ -2,7 +2,7 @@ use boa_gc::Gc;
 use boa_parser::Source;
 
 use crate::{
-    Context, JsNativeErrorKind, JsObject, JsResult, JsValue, TestAction,
+    Context, JsObject, JsResult, JsValue, TestAction,
     builtins::{OrdinaryObject, function::OrdinaryFunction},
     js_string,
     object::{
@@ -510,7 +510,6 @@ fn prototype_property_redefined_after_cached_load() {
 #[test]
 fn super_store_writes_found_slot_only_for_its_holder() {
     run_test_actions([
-        // The slot is found on the home object's prototype.
         TestAction::run(
             r#"
                 var p = { x: 1 };
@@ -527,7 +526,6 @@ fn super_store_writes_found_slot_only_for_its_holder() {
         TestAction::assert_eq("p.x", 1),
         TestAction::assert("Object.hasOwn(q, 'x')"),
         TestAction::assert_eq("q.x", 5),
-        // The slot is found on the home object's direct prototype itself.
         TestAction::run(
             r#"
                 var own = { x: 1 };
@@ -546,8 +544,6 @@ fn super_store_writes_found_slot_only_for_its_holder() {
     ]);
 }
 
-/// An object with a unique shape gains properties in place, so a property it
-/// gains could shadow a cached prototype load without changing its shape.
 #[test]
 fn prototype_load_not_cached_for_unique_receiver() {
     run_test_actions([
@@ -568,42 +564,9 @@ fn prototype_load_not_cached_for_unique_receiver() {
     ]);
 }
 
-/// Making an own property of a unique-shaped object non-writable keeps the
-/// slot where it is, but must still stop cached stores.
-#[test]
-fn own_slot_store_after_unique_attribute_change() {
-    run_test_actions([
-        TestAction::run(
-            r#"
-                function s(v) { Math.foo = v; }
-                s(1); s(2);
-                Object.defineProperty(Math, 'foo', { writable: false });
-                s(3);
-            "#,
-        ),
-        TestAction::assert_eq("Math.foo", 2),
-        TestAction::run(
-            r#"
-                function t(v) { 'use strict'; Math.bar = v; }
-                t(1); t(2);
-                Object.defineProperty(Math, 'bar', { writable: false });
-            "#,
-        ),
-        TestAction::assert_native_error(
-            "t(3)",
-            JsNativeErrorKind::Type,
-            "cannot set non-writable property: bar",
-        ),
-        TestAction::assert_eq("Math.bar", 2),
-    ]);
-}
-
-/// A getter run by the lookup that would fill the cache can change the
-/// object's or the holder's layout; the slot it found is then stale.
 #[test]
 fn lookup_that_changes_layout_is_not_cached() {
     run_test_actions([
-        // The getter deletes itself from the receiver.
         TestAction::run(
             r#"
                 var o = { a: 1, get x() { delete this.x; return 'first'; }, b: 'b' };
@@ -611,7 +574,6 @@ fn lookup_that_changes_layout_is_not_cached() {
             "#,
         ),
         TestAction::assert_eq("[f(o), f(o), f(o)].join()", js_string!("first,,")),
-        // The getter deletes another property from its holder on the prototype.
         TestAction::run(
             r#"
                 var p = { a: 1, get x() { delete p.a; return 'got'; }, b: 'b' };

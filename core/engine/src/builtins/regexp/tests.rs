@@ -621,7 +621,6 @@ fn regexp_call_active_function_after_nested_native_call() {
     )]);
 }
 
-/// The same, with the nested native call on the construct path.
 #[test]
 fn regexp_call_active_function_after_nested_native_construct() {
     run_test_actions([TestAction::assert(

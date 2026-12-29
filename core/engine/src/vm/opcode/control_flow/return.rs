@@ -49,7 +49,8 @@ impl CheckReturn {
         let result = if result.is_object() {
             result
         } else if !derived {
-            // A base constructor got its `this` at entry.
+            // A base constructor binds `this` on entry, so a non-object
+            // result returns `this` (ECMAScript `[[Construct]]`).
             this.clone()
         } else if !result.is_undefined() {
             context.vm.pending_exception = Some(

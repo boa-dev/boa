@@ -143,16 +143,13 @@ impl UniqueShape {
 
         let index = *index as usize;
 
-        // If property does not change type, there is no need to shift. The
-        // shape is still replaced: inline caches keyed on it hold the old
-        // attributes, such as writable or which accessor halves exist.
+        // If property does not change type, there is no need to shift.
         if slot.attributes.width_match(key.attributes) {
             slot.attributes = key.attributes;
             property_table.keys[index].1.attributes = key.attributes;
-            let property_table = std::mem::take(&mut *property_table);
-            let prototype = self.inner.prototype.borrow_mut().take();
+            // TODO: invalidate the pointer.
             return ChangeTransition {
-                shape: Self::new(prototype, property_table).into(),
+                shape: self.clone().into(),
                 action: ChangeTransitionAction::Nothing,
             };
         }

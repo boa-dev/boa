@@ -1335,9 +1335,6 @@ impl JsPromise {
     }
 }
 
-/// Resumes `continuation` on the frame and stack of `r#gen`, and puts them back
-/// in `r#gen` once it suspends again or finishes, also when it fails or a panic
-/// unwinds out of it.
 #[cfg(feature = "experimental")]
 fn resume_native(
     r#gen: &mut crate::builtins::generator::GeneratorContext,
@@ -1351,7 +1348,7 @@ fn resume_native(
         .call_frame
         .take()
         .js_expect("should have a call frame")?;
-    let context = &mut ResumedFrame::enter(r#gen, frame, context);
+    let context = &mut resume_frame_until_drop(r#gen, frame, context);
     match continuation.call(completion, context) {
         ControlFlow::Continue(value) => {
             JsPromise::resolve(value, context)?.await_native(continuation.clone(), context);
@@ -1362,71 +1359,32 @@ fn resume_native(
     Ok(())
 }
 
-/// A suspended native continuation's frame pushed and its stack installed as
-/// the VM's. Dropping it swaps the stacks back and moves the frame back into
-/// the generator context, dropping any frame left above it.
 #[cfg(feature = "experimental")]
-struct ResumedFrame<'a> {
+fn resume_frame_until_drop<'a>(
     r#gen: &'a mut crate::builtins::generator::GeneratorContext,
+    frame: crate::vm::CallFrame,
     context: &'a mut Context,
-    frames: usize,
-    shadow_stack: usize,
-}
-
-#[cfg(feature = "experimental")]
-impl<'a> ResumedFrame<'a> {
-    fn enter(
-        r#gen: &'a mut crate::builtins::generator::GeneratorContext,
-        frame: crate::vm::CallFrame,
-        context: &'a mut Context,
-    ) -> Self {
-        std::mem::swap(&mut context.vm.stack, &mut r#gen.stack);
-        let frames = context.vm.frames.len();
-        let shadow_stack = context.vm.shadow_stack.len();
-        let fp = frame.fp;
-        let rp = frame.rp;
-        context.vm.push_frame(frame);
-        context.vm.frame_mut().fp = fp;
-        context.vm.frame_mut().rp = rp;
-        Self {
-            r#gen,
-            context,
-            frames,
-            shadow_stack,
-        }
-    }
-}
-
-#[cfg(feature = "experimental")]
-impl std::ops::Deref for ResumedFrame<'_> {
-    type Target = Context;
-
-    fn deref(&self) -> &Context {
-        self.context
-    }
-}
-
-#[cfg(feature = "experimental")]
-impl std::ops::DerefMut for ResumedFrame<'_> {
-    fn deref_mut(&mut self) -> &mut Context {
-        self.context
-    }
-}
-
-#[cfg(feature = "experimental")]
-impl Drop for ResumedFrame<'_> {
-    fn drop(&mut self) {
-        let vm = &mut self.context.vm;
-        std::mem::swap(&mut vm.stack, &mut self.r#gen.stack);
-        vm.frames.truncate(self.frames + 1);
-        vm.shadow_stack.truncate(self.shadow_stack + 1);
-        self.r#gen.call_frame = if vm.frames.len() > self.frames {
+) -> std::mem::DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    std::mem::swap(&mut context.vm.stack, &mut r#gen.stack);
+    let frames = context.vm.frames.len();
+    let shadow_stack = context.vm.shadow_stack.len();
+    let fp = frame.fp;
+    let rp = frame.rp;
+    context.vm.push_frame(frame);
+    context.vm.frame_mut().fp = fp;
+    context.vm.frame_mut().rp = rp;
+    std::mem::DropGuard::new(context, move |context| {
+        let vm = &mut context.vm;
+        std::mem::swap(&mut vm.stack, &mut r#gen.stack);
+        vm.frames.truncate(frames + 1);
+        vm.shadow_stack.truncate(shadow_stack + 1);
+        r#gen.call_frame = if vm.frames.len() > frames {
             vm.pop_frame()
         } else {
-            vm.shadow_stack.truncate(self.shadow_stack);
+            vm.shadow_stack.truncate(shadow_stack);
             None
         };
-    }
+    })
 }
 
 impl From<JsObject<Promise>> for JsPromise {
