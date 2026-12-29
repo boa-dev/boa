@@ -1,5 +1,5 @@
 use boa_ast::scope::Scope;
-use boa_gc::{Finalize, GcRefCell, Trace, custom_trace};
+use boa_gc::{Finalize, GcRefCell, Trace, Write, custom_trace, field};
 use std::cell::RefCell;
 
 use crate::{JsNativeError, JsObject, JsResult, JsValue, builtins::function::OrdinaryFunction};
@@ -56,13 +56,13 @@ impl FunctionEnvironment {
     ///
     /// Panics if the binding value is out of range.
     #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
-        self.bindings.borrow_mut()[index as usize] = Some(value);
+    pub(super) fn set(env: &Write<Self>, index: u32, value: JsValue) {
+        field!(env, FunctionEnvironment, bindings).borrow_mut()[index as usize] = Some(value);
     }
 
-    pub(crate) fn extend_from_compile(&self) {
+    pub(super) fn extend_from_compile(env: &Write<Self>) {
         let compile_bindings_len = self.scope.num_bindings() as usize;
-        let mut bindings = self.bindings.borrow_mut();
+        let mut bindings = field!(env, FunctionEnvironment, bindings).borrow_mut();
         let bindings_len = bindings.len();
 
         if compile_bindings_len <= bindings_len {
@@ -97,7 +97,7 @@ impl FunctionEnvironment {
     }
 
     #[track_caller]
-    pub(crate) fn delete_binding(&self, index: u32) -> bool {
+    pub(super) fn delete_binding(env: &Write<Self>, index: u32) -> bool {
         let index = index as usize;
 
         if self
@@ -120,7 +120,7 @@ impl FunctionEnvironment {
             return false;
         }
 
-        self.bindings.borrow_mut()[index] = None;
+        field!(env, FunctionEnvironment, bindings).borrow_mut()[index] = None;
         self.deleted_bindings.borrow_mut()[index] = true;
         true
     }
@@ -134,8 +134,9 @@ impl FunctionEnvironment {
     ///  - [ECMAScript specification][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-bindthisvalue
-    pub(crate) fn bind_this_value(&self, value: JsObject) -> JsResult<()> {
-        let mut this = self.slots.this.borrow_mut();
+    pub(super) fn bind_this_value(env: &Write<Self>, value: JsObject) -> JsResult<()> {
+        let slots = field!(env, FunctionEnvironment, slots).unbox();
+        let mut this = field!(slots, FunctionSlots, this).borrow_mut();
         match &*this {
             ThisBindingStatus::Lexical => {
                 unreachable!("1. Assert: envRec.[[ThisBindingStatus]] is not lexical.")
@@ -237,7 +238,7 @@ pub(crate) enum ThisBindingStatus {
 }
 
 unsafe impl Trace for ThisBindingStatus {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark, needs_finalize: <JsValue as Trace>::needs_finalize(), {
         match this {
             Self::Initialized(obj) => mark(obj),
             Self::Lexical | Self::Uninitialized => {}

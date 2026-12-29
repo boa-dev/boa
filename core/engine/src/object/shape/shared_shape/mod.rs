@@ -7,7 +7,7 @@ mod tests;
 use std::{collections::hash_map::RandomState, hash::Hash};
 
 use bitflags::bitflags;
-use boa_gc::{Finalize, Gc, Trace, WeakGc, empty_trace};
+use boa_gc::{Finalize, Gc, Trace, WeakGc, Write, empty_trace, field};
 use indexmap::IndexMap;
 
 use crate::{JsObject, object::JsPrototype, property::PropertyKey};
@@ -110,7 +110,7 @@ struct Inner {
 /// Represents a shared object shape.
 #[derive(Debug, Trace, Finalize, Clone)]
 pub struct SharedShape {
-    inner: Gc<Inner>,
+    inner: Gc<'static, Inner>,
 }
 
 impl SharedShape {
@@ -157,6 +157,11 @@ impl SharedShape {
     fn forward_transitions(&self) -> &ForwardTransition {
         &self.inner.forward_transitions
     }
+
+    fn write_forward_transitions(&self) -> &Write<ForwardTransition> {
+        field!(self.inner.write(), Inner, forward_transitions)
+    }
+
     /// Check if the shape has the given prototype.
     #[must_use]
     pub fn has_prototype(&self, prototype: &JsObject) -> bool {
@@ -164,35 +169,42 @@ impl SharedShape {
     }
 
     /// Create a new [`SharedShape`].
-    fn new(inner: Inner) -> Self {
+    fn new(mc: &boa_gc::MutationContext<'static>, inner: Inner) -> Self {
         Self {
-            inner: Gc::new(inner),
+            inner: mc.alloc(inner),
         }
     }
 
     /// Create a root [`SharedShape`].
     #[must_use]
-    pub(crate) fn root() -> Self {
-        Self::new(Inner {
-            forward_transitions: ForwardTransition::default(),
-            prototype: None,
-            property_count: 0,
-            // Most of the time the root shape initiates with between 1-4 properties.
-            property_table: PropertyTable::with_capacity(4),
-            previous: None,
-            flags: ShapeFlags::default(),
-            transition_count: 0,
-        })
+    pub(crate) fn root(mc: &boa_gc::MutationContext<'static>) -> Self {
+        Self::new(
+            mc,
+            Inner {
+                forward_transitions: ForwardTransition::default(),
+                prototype: None,
+                property_count: 0,
+                // Most of the time the root shape initiates with between 1-4 properties.
+                property_table: PropertyTable::with_capacity(4),
+                previous: None,
+                flags: ShapeFlags::default(),
+                transition_count: 0,
+            },
+        )
     }
 
     /// Create a [`SharedShape`] change prototype transition.
-    pub(crate) fn change_prototype_transition(&self, prototype: JsPrototype) -> Self {
+    pub(crate) fn change_prototype_transition(
+        &self,
+        mc: &boa_gc::MutationContext<'static>,
+        prototype: JsPrototype,
+    ) -> Self {
         if let Some(shape) = self.forward_transitions().get_prototype(&prototype) {
-            if let Some(inner) = shape.upgrade() {
+            if let Some(inner) = shape.upgrade(mc) {
                 return Self { inner };
             }
 
-            self.forward_transitions().prune_prototype_transitions();
+            ForwardTransition::prune_prototype_transitions(self.write_forward_transitions(), mc);
         }
         let new_inner_shape = Inner {
             forward_transitions: ForwardTransition::default(),
@@ -203,23 +215,31 @@ impl SharedShape {
             transition_count: self.transition_count() + 1,
             flags: ShapeFlags::prototype_transition_from(self.flags()),
         };
-        let new_shape = Self::new(new_inner_shape);
+        let new_shape = Self::new(mc, new_inner_shape);
 
-        self.forward_transitions()
-            .insert_prototype(&new_shape.prototype(), &new_shape.inner);
+        ForwardTransition::insert_prototype(
+            self.write_forward_transitions(),
+            mc,
+            &new_shape.inner.prototype,
+            &new_shape.inner,
+        );
 
         new_shape
     }
 
     /// Create a [`SharedShape`] insert property transition.
-    pub(crate) fn insert_property_transition(&self, key: TransitionKey) -> Self {
+    pub(crate) fn insert_property_transition(
+        &self,
+        mc: &boa_gc::MutationContext<'static>,
+        key: TransitionKey,
+    ) -> Self {
         // Check if we have already created such a transition, if so use it!
         if let Some(shape) = self.forward_transitions().get_property(&key) {
-            if let Some(inner) = shape.upgrade() {
+            if let Some(inner) = shape.upgrade(mc) {
                 return Self { inner };
             }
 
-            self.forward_transitions().prune_property_transitions();
+            ForwardTransition::prune_property_transitions(self.write_forward_transitions(), mc);
         }
 
         let property_table = self.property_table().add_property_deep_clone_if_needed(
@@ -236,10 +256,14 @@ impl SharedShape {
             transition_count: self.transition_count() + 1,
             flags: ShapeFlags::insert_property_transition_from(self.flags()),
         };
-        let new_shape = Self::new(new_inner_shape);
+        let new_shape = Self::new(mc, new_inner_shape);
 
-        self.forward_transitions()
-            .insert_property(key, &new_shape.inner);
+        ForwardTransition::insert_property(
+            self.write_forward_transitions(),
+            mc,
+            key,
+            &new_shape.inner,
+        );
 
         new_shape
     }
@@ -247,13 +271,14 @@ impl SharedShape {
     /// Create a [`SharedShape`] change prototype transition, returning [`ChangeTransition`].
     pub(crate) fn change_attributes_transition(
         &self,
+        mc: &boa_gc::MutationContext<'static>,
         key: TransitionKey,
     ) -> ChangeTransition<Self> {
         let slot = self.property_table().get_expect(&key.property_key);
 
         // Check if we have already created such a transition, if so use it!
         if let Some(shape) = self.forward_transitions().get_property(&key) {
-            if let Some(inner) = shape.upgrade() {
+            if let Some(inner) = shape.upgrade(mc) {
                 let action = if slot.attributes.width_match(key.attributes) {
                     ChangeTransitionAction::Nothing
                 } else if slot.attributes.is_accessor_descriptor() {
@@ -270,7 +295,7 @@ impl SharedShape {
                 };
             }
 
-            self.forward_transitions().prune_property_transitions();
+            ForwardTransition::prune_property_transitions(self.write_forward_transitions(), mc);
         }
 
         // The attribute change transitions, didn't change from accessor to data property or vice-versa.
@@ -286,10 +311,14 @@ impl SharedShape {
                 transition_count: self.transition_count() + 1,
                 flags: ShapeFlags::configure_property_transition_from(self.flags()),
             };
-            let shape = Self::new(inner_shape);
+            let shape = Self::new(mc, inner_shape);
 
-            self.forward_transitions()
-                .insert_property(key, &shape.inner);
+            ForwardTransition::insert_property(
+                self.write_forward_transitions(),
+                mc,
+                key,
+                &shape.inner,
+            );
 
             return ChangeTransition {
                 shape,
@@ -302,11 +331,11 @@ impl SharedShape {
 
         // Apply prototype transition, if it was found.
         if let Some(prototype) = prototype {
-            base = base.change_prototype_transition(prototype);
+            base = base.change_prototype_transition(mc, prototype);
         }
 
         // Apply this property.
-        base = base.insert_property_transition(key);
+        base = base.insert_property_transition(mc, key);
 
         // Apply previous properties.
         for (property_key, attributes) in transitions.into_iter().rev() {
@@ -314,7 +343,7 @@ impl SharedShape {
                 property_key,
                 attributes,
             };
-            base = base.insert_property_transition(transition);
+            base = base.insert_property_transition(mc, transition);
         }
 
         // Determine action to be performed on the storage.
@@ -413,12 +442,16 @@ impl SharedShape {
     }
 
     /// Remove a property from [`SharedShape`], returning the new [`SharedShape`].
-    pub(crate) fn remove_property_transition(&self, key: &PropertyKey) -> Self {
+    pub(crate) fn remove_property_transition(
+        &self,
+        mc: &boa_gc::MutationContext<'static>,
+        key: &PropertyKey,
+    ) -> Self {
         let (mut base, prototype, transitions) = self.rollback_before(key);
 
         // Apply prototype transition, if it was found.
         if let Some(prototype) = prototype {
-            base = base.change_prototype_transition(prototype);
+            base = base.change_prototype_transition(mc, prototype);
         }
 
         for (property_key, attributes) in transitions.into_iter().rev() {
@@ -426,7 +459,7 @@ impl SharedShape {
                 property_key,
                 attributes,
             };
-            base = base.insert_property_transition(transition);
+            base = base.insert_property_transition(mc, transition);
         }
 
         base
@@ -456,8 +489,9 @@ impl SharedShape {
     }
 
     /// Returns a new [`UniqueShape`] with the properties of the [`SharedShape`].
-    pub(crate) fn to_unique(&self) -> UniqueShape {
+    pub(crate) fn to_unique(&self, mc: &boa_gc::MutationContext<'static>) -> UniqueShape {
         UniqueShape::new(
+            mc,
             self.prototype(),
             self.property_table()
                 .inner()
@@ -476,7 +510,7 @@ impl SharedShape {
 /// Represents a weak reference to [`SharedShape`].
 #[derive(Debug, Trace, Finalize, Clone, PartialEq)]
 pub(crate) struct WeakSharedShape {
-    inner: WeakGc<Inner>,
+    inner: WeakGc<'static, Inner>,
 }
 
 impl WeakSharedShape {
@@ -484,17 +518,23 @@ impl WeakSharedShape {
     /// or [`None`] if the value was already garbage collected.
     #[inline]
     #[must_use]
-    pub(crate) fn upgrade(&self) -> Option<SharedShape> {
+    pub(crate) fn upgrade(&self, mc: &boa_gc::MutationContext<'static>) -> Option<SharedShape> {
         Some(SharedShape {
-            inner: self.inner.upgrade()?,
+            inner: self.inner.upgrade(mc)?,
         })
     }
 }
 
-impl From<&SharedShape> for WeakSharedShape {
-    fn from(value: &SharedShape) -> Self {
+    /// Upgrade returns a [`SharedShape`] pointer for the internal value if the pointer is still live,
+    /// or [`None`] if the value was already garbage collected.
+    #[allow(dead_code)]
+    pub(crate) fn is_upgradable(&self, mc: &boa_gc::MutationContext<'static>) -> bool {
+        self.inner.is_upgradable(mc)
+    }
+
+    pub(crate) fn new(mc: &boa_gc::MutationContext<'static>, value: &SharedShape) -> Self {
         WeakSharedShape {
-            inner: WeakGc::new(&value.inner),
+            inner: mc.downgrade(value.inner),
         }
     }
 }

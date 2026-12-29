@@ -425,7 +425,7 @@ mod tests {
         let mut context = Context::default();
         let symbol1 = JsSymbol::new(None).unwrap();
         let symbol2 = JsSymbol::new(None).unwrap();
-        let test_obj = JsObject::from_proto_and_data(None, ());
+        let test_obj = JsObject::from_proto_and_data(context.mc(), None, ());
         test_obj
             .set(symbol1, js_str!("Can't see me"), false, &mut context)
             .unwrap();
@@ -449,7 +449,7 @@ mod tests {
     fn hidden_in_stringify() {
         let mut context = Context::default();
         let symbol = JsSymbol::new(None).unwrap();
-        let test_obj = JsObject::with_object_proto(context.intrinsics());
+        let test_obj = JsObject::with_object_proto(context.mc(), context.internal_intrinsics());
         test_obj
             .set(symbol, js_str!("This won't show up"), false, &mut context)
             .unwrap();

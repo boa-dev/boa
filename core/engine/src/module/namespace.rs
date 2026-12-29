@@ -106,14 +106,19 @@ impl ModuleNamespace {
         // Ignored because this is done by `Module::namespace`
 
         // 10. Return M.
-        context.intrinsics().templates().namespace().create(
-            Self {
-                module,
-                exports,
-                resolved_bindings,
-            },
-            vec![js_string!("Module").into()],
-        )
+        context
+            .internal_intrinsics()
+            .templates()
+            .namespace()
+            .create(
+                context.mc(),
+                Self {
+                    module,
+                    exports,
+                    resolved_bindings,
+                },
+                [js_string!("Module").into()].into(),
+            )
     }
 
     /// Gets the export names of the Module Namespace object.

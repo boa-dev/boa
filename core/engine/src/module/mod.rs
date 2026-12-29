@@ -171,7 +171,7 @@ impl ModuleRequest {
 /// [spec]: https://tc39.es/ecma262/#sec-abstract-module-records
 #[derive(Clone, Trace, Finalize)]
 pub struct Module {
-    inner: Gc<ModuleRepr>,
+    inner: Gc<'static, ModuleRepr>,
 }
 
 impl std::fmt::Debug for Module {
@@ -215,7 +215,9 @@ impl ModuleKind {
 /// Return value of the [`Module::resolve_export`] operation.
 ///
 /// Indicates how to access a specific export in a module.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Trace, Finalize)]
+// SAFETY: This does not implement drop, so this is safe.
+#[boa_gc(unsafe_no_drop)]
 pub(crate) struct ResolvedBinding {
     module: Module,
     binding_name: BindingName,
@@ -225,7 +227,9 @@ pub(crate) struct ResolvedBinding {
 ///
 /// Note that a resolved binding can resolve to a single binding inside a module (`export var a = 1"`)
 /// or to a whole module namespace (`export * as ns from "mod.js"`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Trace, Finalize)]
+// SAFETY: This does not implement drop, so this is safe.
+#[boa_gc(unsafe_no_drop)]
 pub(crate) enum BindingName {
     /// A local binding.
     Name(JsString),
@@ -250,12 +254,14 @@ impl ResolvedBinding {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Trace, Finalize)]
 struct GraphLoadingState {
     capability: PromiseCapability,
-    loading: Cell<bool>,
-    pending_modules: Cell<usize>,
-    visited: RefCell<HashSet<Module>>,
+    loading: GcCell<bool>,
+    pending_modules: GcCell<usize>,
+    /// Hash-set keys cannot be rewritten in place, so the set's `Trace`
+    /// pins the modules.
+    visited: GcRefCell<HashSet<Module>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -287,7 +293,7 @@ impl Module {
         let src = SourceTextModule::new(module, context.interner(), source_text, path.clone());
 
         Ok(Self {
-            inner: Gc::new(ModuleRepr {
+            inner: context.mc().alloc(ModuleRepr {
                 realm,
                 namespace: GcRefCell::default(),
                 kind: ModuleKind::SourceText(Box::new(src)),
@@ -316,7 +322,7 @@ impl Module {
         let synth = SyntheticModule::new(names, evaluation_steps);
 
         Self {
-            inner: Gc::new(ModuleRepr {
+            inner: context.mc().alloc(ModuleRepr {
                 realm,
                 namespace: GcRefCell::default(),
                 kind: ModuleKind::Synthetic(Box::new(synth)),
@@ -331,7 +337,8 @@ impl Module {
     pub fn from_value_as_default(value: JsValue, context: &mut Context) -> Self {
         Module::synthetic(
             &[js_string!("default")],
-            SyntheticModuleInitializer::from_copy_closure_with_captures(
+            SyntheticModuleInitializer::internal_from_copy_closure_with_captures(
+                context.mc(),
                 move |m, value, _ctx| {
                     m.set_export(&js_string!("default"), value.clone())?;
                     Ok(())
@@ -382,8 +389,24 @@ impl Module {
         &self.inner.kind
     }
 
+    pub(crate) fn write_source_text(&self) -> Option<&Write<SourceTextModule>> {
+        variant!(
+            field!(self.inner.write(), ModuleRepr, kind),
+            ModuleKind::SourceText
+        )
+        .map(Write::unbox)
+    }
+
+    pub(crate) fn write_synthetic(&self) -> Option<&Write<SyntheticModule>> {
+        variant!(
+            field!(self.inner.write(), ModuleRepr, kind),
+            ModuleKind::Synthetic
+        )
+        .map(Write::unbox)
+    }
+
     /// Gets the declarative environment of this `Module`.
-    pub(crate) fn environment(&self) -> Option<Gc<DeclarativeEnvironment>> {
+    pub(crate) fn environment(&self) -> Option<Gc<'static, DeclarativeEnvironment>> {
         match self.kind() {
             ModuleKind::SourceText(src) => src.environment(),
             ModuleKind::Synthetic(syn) => syn.environment(),
@@ -441,7 +464,7 @@ impl Module {
     /// Abstract operation [`InnerModuleLoading`][spec].
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-InnerModuleLoading
-    fn inner_load(&self, state: &Rc<GraphLoadingState>, context: &mut Context) {
+    fn inner_load(&self, state: Gc<'static, GraphLoadingState>, context: &mut Context) {
         // 1. Assert: state.[[IsLoading]] is true.
         assert!(state.loading.get());
 
@@ -457,12 +480,13 @@ impl Module {
         assert!(state.pending_modules.get() >= 1);
 
         // 4. Set state.[[PendingModulesCount]] to state.[[PendingModulesCount]] - 1.
-        state.pending_modules.set(state.pending_modules.get() - 1);
+        let pending = state.pending_modules.get() - 1;
+        field!(state.write(), GraphLoadingState, pending_modules).set(pending);
         // 5. If state.[[PendingModulesCount]] = 0, then
 
         if state.pending_modules.get() == 0 {
             // a. Set state.[[IsLoading]] to false.
-            state.loading.set(false);
+            field!(state.write(), GraphLoadingState, loading).set(false);
             // b. For each Cyclic Module Record loaded of state.[[Visited]], do
             //    i. If loaded.[[Status]] is new, set loaded.[[Status]] to unlinked.
             // By default, all modules start on `unlinked`.
@@ -653,7 +677,8 @@ impl Module {
         self.load(context)
             .then(
                 Some(
-                    NativeFunction::from_copy_closure_with_captures(
+                    NativeFunction::internal_from_copy_closure_with_captures(
+                        context.mc(),
                         |_, _, module, context| {
                             module.link(context)?;
                             Ok(JsValue::undefined())
@@ -668,7 +693,8 @@ impl Module {
             .expect("`then` cannot fail for a native `JsPromise`")
             .then(
                 Some(
-                    NativeFunction::from_copy_closure_with_captures(
+                    NativeFunction::internal_from_copy_closure_with_captures(
+                        context.mc(),
                         |_, _, module, context| Ok(module.evaluate(context)?.into()),
                         self.clone(),
                     )
@@ -691,8 +717,7 @@ impl Module {
         // 2. Let namespace be module.[[Namespace]].
         // 3. If namespace is empty, then
         // 4. Return namespace.
-        self.inner
-            .namespace
+        field!(self.inner.write(), ModuleRepr, namespace)
             .borrow_mut()
             .get_or_insert_with(|| {
                 // a. Let exportedNames be module.GetExportedNames().
@@ -751,6 +776,14 @@ impl Module {
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
         self.inner.path.as_deref()
+    pub(crate) const fn from_gc(inner: Gc<'static, ModuleRepr>) -> Self {
+        Self { inner }
+    }
+
+    pub(crate) fn gc(&self) -> Gc<'static, ModuleRepr> {
+        self.inner
+    }
+
     }
 }
 
@@ -810,7 +843,8 @@ fn into_js_module() {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    type ResultType = Gc<GcRefCell<JsValue>>;
+    #[derive(Clone, Default, Trace, Finalize, JsData)]
+    struct ResultSink(#[unsafe_ignore_trace] Rc<RefCell<Option<u32>>>);
 
     let loader = Rc::new(MapModuleLoader::default());
     let mut context = Context::builder()

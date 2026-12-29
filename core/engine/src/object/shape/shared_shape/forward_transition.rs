@@ -46,7 +46,7 @@ impl PrototypeTransitionKey {
 /// Maps transition key type to a [`SharedShapeInner`] transition.
 #[derive(Debug, Trace, Finalize)]
 struct TransitionMap<T: Debug + Trace + Finalize> {
-    map: FxHashMap<T, WeakGc<SharedShapeInner>>,
+    map: FxHashMap<T, WeakGc<'static, SharedShapeInner>>,
 
     /// This counts the number of insertions after a prune operation.
     insertion_count_since_prune: u8,
@@ -73,6 +73,11 @@ impl<T: Debug + Trace + Finalize> TransitionMap<T> {
     }
 }
 
+// SAFETY: an identity holds no GC pointer.
+unsafe impl Trace for PrototypeKey {
+    boa_gc::empty_trace!();
+}
+
 /// The internal representation of [`ForwardTransition`].
 #[derive(Default, Debug, Trace, Finalize)]
 struct Inner {
@@ -90,40 +95,58 @@ pub(super) struct ForwardTransition {
 
 impl ForwardTransition {
     /// Insert a property transition.
-    pub(super) fn insert_property(&self, key: TransitionKey, value: &Gc<SharedShapeInner>) {
-        let mut this = self.inner.borrow_mut();
+    pub(super) fn insert_property(
+        this: &Write<Self>,
+        mc: &boa_gc::MutationContext<'static>,
+        key: TransitionKey,
+        value: &Gc<'static, SharedShapeInner>,
+    ) {
+        let mut this = field!(this, ForwardTransition, inner).borrow_mut();
         let properties = this.properties.get_or_insert_with(Box::default);
 
         if properties.get_and_increment_count() == u8::MAX {
-            properties.map.retain(|_, v| v.is_upgradable());
+            properties.map.retain(|_, v| v.is_upgradable(mc));
         }
 
-        properties.map.insert(key, WeakGc::new(value));
+        properties.map.insert(key, mc.downgrade(*value));
     }
 
     /// Insert a prototype transition.
-    pub(super) fn insert_prototype(&self, key: &JsPrototype, value: &Gc<SharedShapeInner>) {
-        let mut this = self.inner.borrow_mut();
+    pub(super) fn insert_prototype(
+        this: &Write<Self>,
+        mc: &boa_gc::MutationContext<'static>,
+        prototype: &JsPrototype,
+        value: &Gc<'static, SharedShapeInner>,
+    ) {
+        let mut this = field!(this, ForwardTransition, inner).borrow_mut();
         let prototypes = this.prototypes.get_or_insert_with(Box::default);
 
         if prototypes.get_and_increment_count() == u8::MAX {
-            prototypes.map.retain(|_, v| v.is_upgradable());
+            prototypes.map.retain(|_, v| v.is_upgradable(mc));
         }
 
         prototypes
             .map
-            .insert(PrototypeTransitionKey::new(key), WeakGc::new(value));
+            .insert(PrototypeKey::of(prototype), mc.downgrade(*value));
     }
 
     /// Get a property transition, return [`None`] otherwise.
-    pub(super) fn get_property(&self, key: &TransitionKey) -> Option<WeakGc<SharedShapeInner>> {
+    #[allow(clippy::cloned_instead_of_copied)]
+    pub(super) fn get_property(
+        &self,
+        key: &TransitionKey,
+    ) -> Option<WeakGc<'static, SharedShapeInner>> {
         let this = self.inner.borrow();
         let transitions = this.properties.as_ref()?;
         transitions.map.get(key).cloned()
     }
 
     /// Get a prototype transition, return [`None`] otherwise.
-    pub(super) fn get_prototype(&self, key: &JsPrototype) -> Option<WeakGc<SharedShapeInner>> {
+    #[allow(clippy::cloned_instead_of_copied)]
+    pub(super) fn get_prototype(
+        &self,
+        prototype: &JsPrototype,
+    ) -> Option<WeakGc<'static, SharedShapeInner>> {
         let this = self.inner.borrow();
         let transitions = this.prototypes.as_ref()?;
         transitions
@@ -133,14 +156,17 @@ impl ForwardTransition {
     }
 
     /// Prunes the [`WeakGc`]s that have been garbage collected.
-    pub(super) fn prune_property_transitions(&self) {
-        let mut this = self.inner.borrow_mut();
+    pub(super) fn prune_property_transitions(
+        this: &Write<Self>,
+        mc: &boa_gc::MutationContext<'static>,
+    ) {
+        let mut this = field!(this, ForwardTransition, inner).borrow_mut();
         let Some(transitions) = this.properties.as_deref_mut() else {
             return;
         };
 
         transitions.insertion_count_since_prune = 0;
-        transitions.map.retain(|_, v| v.is_upgradable());
+        transitions.map.retain(|_, v| v.is_upgradable(mc));
     }
 
     /// Prunes the [`WeakGc`]s that have been garbage collected.
@@ -148,13 +174,16 @@ impl ForwardTransition {
     /// The insertion counter is intentionally left untouched, so that this
     /// opportunistic cleanup doesn't delay the periodic prune that would have
     /// happened anyway.
-    pub(super) fn prune_prototype_transitions(&self) {
-        let mut this = self.inner.borrow_mut();
+    pub(super) fn prune_prototype_transitions(
+        this: &Write<Self>,
+        mc: &boa_gc::MutationContext<'static>,
+    ) {
+        let mut this = field!(this, ForwardTransition, inner).borrow_mut();
         let Some(transitions) = this.prototypes.as_deref_mut() else {
             return;
         };
 
-        transitions.map.retain(|_, v| v.is_upgradable());
+        transitions.map.retain(|_, v| v.is_upgradable(mc));
     }
 
     #[cfg(test)]

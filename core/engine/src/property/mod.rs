@@ -55,7 +55,17 @@ pub use {attribute::Attribute, nonmaxu32::NonMaxU32};
 pub struct PropertyDescriptor {
     enumerable: Option<bool>,
     configurable: Option<bool>,
-    pub(crate) kind: DescriptorKind,
+    pub(crate) kind: DescriptorKind<V>,
+}
+
+impl<V: fmt::Debug> fmt::Debug for PropertyDescriptor<V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PropertyDescriptor")
+            .field("enumerable", &self.enumerable)
+            .field("configurable", &self.configurable)
+            .field("kind", &self.kind)
+            .finish()
+    }
 }
 
 /// `DescriptorKind` represents the different kinds of property descriptors.
@@ -442,12 +452,11 @@ impl PropertyDescriptor {
             _ => panic!("Tried to fill a descriptor with an incompatible descriptor"),
         }
 
-        if let Some(enumerable) = desc.enumerable {
-            self.enumerable = Some(enumerable);
-        }
-        if let Some(configurable) = desc.configurable {
-            self.configurable = Some(configurable);
-        }
+impl<V: fmt::Debug> fmt::Debug for PropertyDescriptorBuilder<V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PropertyDescriptorBuilder")
+            .field("inner", &self.inner)
+            .finish()
     }
 }
 

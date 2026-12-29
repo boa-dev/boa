@@ -1,5 +1,5 @@
 use crate::JsValue;
-use boa_gc::{Finalize, GcRefCell, Trace};
+use boa_gc::{Finalize, GcRefCell, Trace, Write, field};
 
 #[derive(Debug, Trace, Finalize)]
 pub(crate) struct GlobalEnvironment {
@@ -30,12 +30,14 @@ impl GlobalEnvironment {
     ///
     /// Panics if the binding value is out of range.
     #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
-        self.bindings.borrow_mut()[index as usize] = Some(value);
+    pub(super) fn set(this: &Write<Self>, index: u32, value: JsValue) {
+        field!(this, GlobalEnvironment, bindings).borrow_mut()[index as usize] = Some(value);
     }
 
-    /// Gets the bindings of this poisonable environment.
-    pub(crate) const fn bindings(&self) -> &GcRefCell<Vec<Option<JsValue>>> {
-        &self.bindings
+    pub(super) fn grow(this: &Write<Self>, len: usize) {
+        let mut bindings = field!(this, GlobalEnvironment, bindings).borrow_mut();
+        if bindings.len() < len {
+            bindings.resize(len, None);
+        }
     }
 }

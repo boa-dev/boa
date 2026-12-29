@@ -74,34 +74,17 @@ impl SyntheticModuleInitializer {
     }
 
     /// Creates a `SyntheticModuleInitializer` from a [`Copy`] closure and a list of traceable captures.
-    pub fn from_copy_closure_with_captures<F, T>(closure: F, captures: T) -> Self
+    pub(crate) fn internal_from_copy_closure_with_captures<F, T>(
+        mc: &boa_gc::MutationContext<'static>,
+        closure: F,
+        captures: T,
+    ) -> Self
     where
         F: Fn(&SyntheticModule, &T, &mut Context) -> JsResult<()> + Copy + 'static,
         T: Trace + 'static,
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
-        unsafe { Self::from_closure_with_captures(closure, captures) }
-    }
-
-    /// Creates a new `SyntheticModuleInitializer` from a closure.
-    ///
-    /// # Safety
-    ///
-    /// Passing a closure that contains a captured variable that needs to be traced by the garbage
-    /// collector could cause an use after free, memory corruption or other kinds of **Undefined
-    /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
-    /// on why that is the case.
-    pub unsafe fn from_closure<F>(closure: F) -> Self
-    where
-        F: Fn(&SyntheticModule, &mut Context) -> JsResult<()> + 'static,
-    {
-        // SAFETY: The caller must ensure the invariants of the closure hold.
-        unsafe {
-            Self::from_closure_with_captures(
-                move |module, (), context| closure(module, context),
-                (),
-            )
-        }
+        unsafe { Self::internal_from_closure_with_captures(mc, closure, captures) }
     }
 
     /// Create a new `SyntheticModuleInitializer` from a closure and a list of traceable captures.
@@ -112,17 +95,23 @@ impl SyntheticModuleInitializer {
     /// collector could cause an use after free, memory corruption or other kinds of **Undefined
     /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
     /// on why that is the case.
-    pub unsafe fn from_closure_with_captures<F, T>(closure: F, captures: T) -> Self
+    pub(crate) unsafe fn internal_from_closure_with_captures<F, T>(
+        mc: &boa_gc::MutationContext<'static>,
+        closure: F,
+        captures: T,
+    ) -> Self
     where
         F: Fn(&SyntheticModule, &T, &mut Context) -> JsResult<()> + 'static,
         T: Trace + 'static,
     {
-        // Hopefully, this unsafe operation will be replaced by the `CoerceUnsized` API in the
-        // future: https://github.com/rust-lang/rust/issues/18598
-        let ptr = Gc::into_raw(Gc::new(Callback {
+        let callback = mc.alloc(Callback {
             f: closure,
             captures,
-        }));
+        });
+        Self {
+            inner: Inner::Heap(unsize!(callback => dyn TraceableCallback)),
+        }
+    }
 
         // SAFETY: The pointer returned by `into_raw` is only used to coerce to a trait object,
         // meaning this is safe.
@@ -147,11 +136,11 @@ enum ModuleStatus {
     #[default]
     Unlinked,
     Linked {
-        environment: Gc<DeclarativeEnvironment>,
-        eval_context: (EnvironmentStack, Gc<CodeBlock>),
+        environment: Gc<'static, DeclarativeEnvironment>,
+        eval_context: (EnvironmentStack, Gc<'static, CodeBlock>),
     },
     Evaluated {
-        environment: Gc<DeclarativeEnvironment>,
+        environment: Gc<'static, DeclarativeEnvironment>,
         promise: JsPromise,
     },
 }
@@ -235,6 +224,7 @@ impl SyntheticModule {
         export_name: &JsString,
         context: &mut Context,
     ) -> JsResult<()> {
+        let _window = *context.mc();
         let mut class_builder = ClassBuilder::new::<C>(context);
         C::init(&mut class_builder)?;
 
@@ -308,6 +298,7 @@ impl SyntheticModule {
 
         // TODO: A bit of a hack to be able to pass the currently active runnable without an
         // available codeblock to execute.
+        let window = *context.mc();
         let compiler = ByteCompiler::new(
             js_string!("<synthetic>"),
             true,
@@ -335,10 +326,11 @@ impl SyntheticModule {
 
         module_scope.escape_all_bindings();
 
-        let cb = Gc::new(compiler.finish());
+        let finished = compiler.finish();
+        let cb = window.alloc(finished);
 
         let mut envs = EnvironmentStack::new();
-        envs.push_module(module_scope);
+        envs.push_module(module_scope, context.mc());
 
         for locator in exports {
             //     b. Perform ! env.InitializeBinding(exportName, undefined).
@@ -355,7 +347,10 @@ impl SyntheticModule {
             .cloned()
             .expect("should have the module environment");
 
-        self.state
+        let this = module_self
+            .write_synthetic()
+            .unwrap_or_else(|| unreachable!("`module_self` is this synthetic module"));
+        field!(this, SyntheticModule, state)
             .borrow_mut()
             .transition(|_| ModuleStatus::Linked {
                 environment: env,
@@ -438,19 +433,24 @@ impl SyntheticModule {
         }
         .js_expect("default resolving functions cannot throw")?;
 
-        self.state.borrow_mut().transition(|state| match state {
-            ModuleStatus::Linked { environment, .. } => ModuleStatus::Evaluated {
-                environment,
-                promise: promise.clone(),
-            },
-            _ => unreachable!("checks above ensure the module is linked"),
-        });
+        let this = module_self
+            .write_synthetic()
+            .js_expect("`module_self` is this synthetic module")?;
+        field!(this, SyntheticModule, state)
+            .borrow_mut()
+            .transition(|state| match state {
+                ModuleStatus::Linked { environment, .. } => ModuleStatus::Evaluated {
+                    environment,
+                    promise: promise.clone(),
+                },
+                _ => unreachable!("checks above ensure the module is linked"),
+            });
 
         // 16. Return pc.[[Promise]].
         Ok(promise)
     }
 
-    pub(crate) fn environment(&self) -> Option<Gc<DeclarativeEnvironment>> {
+    pub(crate) fn environment(&self) -> Option<Gc<'static, DeclarativeEnvironment>> {
         match &*self.state.borrow() {
             ModuleStatus::Unlinked => None,
             ModuleStatus::Linked { environment, .. }

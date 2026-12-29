@@ -6,7 +6,7 @@ use std::rc::Rc;
 use dynify::dynify;
 use rustc_hash::FxHashMap;
 
-use boa_gc::GcRefCell;
+use boa_gc::{Finalize, Trace};
 use boa_parser::Source;
 
 use crate::script::Script;
@@ -109,7 +109,7 @@ pub fn resolve_module_specifier(
 }
 
 /// The referrer from which a load request of a module originates.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Trace, Finalize)]
 pub enum Referrer {
     /// A [**Source Text Module Record**](https://tc39.es/ecma262/#sec-source-text-module-records).
     Module(Module),
@@ -287,7 +287,7 @@ impl ModuleLoader for MapModuleLoader {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, boa_gc::Trace, boa_gc::Finalize)]
 struct ModuleCacheKey {
     path: PathBuf,
     attributes: Box<[ImportAttribute]>,

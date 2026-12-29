@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use boa_ast::scope::Scope;
-use boa_gc::{Finalize, GcRefCell, Trace};
+use boa_gc::{Finalize, GcRefCell, Trace, Write, field};
 
 use crate::{JsString, JsValue, module::Module};
 
@@ -99,8 +99,8 @@ impl ModuleEnvironment {
     ///
     /// Panics if the binding value is out of range.
     #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
-        let mut bindings = self.bindings.borrow_mut();
+    pub(super) fn set(this: &Write<Self>, index: u32, value: JsValue) {
+        let mut bindings = field!(this, ModuleEnvironment, bindings).borrow_mut();
 
         match &mut bindings[index as usize] {
             BindingType::Direct(v) => *v = Some(value),
@@ -116,8 +116,13 @@ impl ModuleEnvironment {
     ///
     /// Panics if the binding value is out of range.
     #[track_caller]
-    pub(crate) fn set_indirect(&self, index: u32, target_module: Module, target_binding: JsString) {
-        let mut bindings = self.bindings.borrow_mut();
+    pub(super) fn set_indirect(
+        this: &Write<Self>,
+        index: u32,
+        target_module: Module,
+        target_binding: JsString,
+    ) {
+        let mut bindings = field!(this, ModuleEnvironment, bindings).borrow_mut();
 
         bindings[index as usize] = BindingType::Indirect(IndirectBinding {
             module: target_module,

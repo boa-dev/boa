@@ -70,8 +70,9 @@ pub struct Shape {
 
 impl Default for Shape {
     #[inline]
-    fn default() -> Self {
-        UniqueShape::default().into()
+    #[must_use]
+    pub(crate) fn empty_in(mc: &boa_gc::MutationContext<'static>) -> Self {
+        UniqueShape::empty_in(mc).into()
     }
 }
 
@@ -106,12 +107,16 @@ impl Shape {
     /// Create an insert property transitions returning the new transitioned [`Shape`].
     ///
     /// NOTE: This assumes that there is no property with the given key!
-    pub(crate) fn insert_property_transition(&self, key: TransitionKey) -> Self {
+    pub(crate) fn insert_property_transition(
+        &self,
+        mc: &boa_gc::MutationContext<'static>,
+        key: TransitionKey,
+    ) -> Self {
         match &self.inner {
             Inner::Shared(shape) => {
-                let shape = shape.insert_property_transition(key);
+                let shape = shape.insert_property_transition(mc, key);
                 if shape.transition_count() >= Self::TRANSITION_COUNT_MAX {
-                    return shape.to_unique().into();
+                    return shape.to_unique(mc).into();
                 }
                 shape.into()
             }
@@ -125,14 +130,15 @@ impl Shape {
     /// NOTE: This assumes that there already is a property with the given key!
     pub(crate) fn change_attributes_transition(
         &self,
+        mc: &boa_gc::MutationContext<'static>,
         key: TransitionKey,
     ) -> ChangeTransition<Self> {
         match &self.inner {
             Inner::Shared(shape) => {
-                let change_transition = shape.change_attributes_transition(key);
+                let change_transition = shape.change_attributes_transition(mc, key);
                 let shape =
                     if change_transition.shape.transition_count() >= Self::TRANSITION_COUNT_MAX {
-                        change_transition.shape.to_unique().into()
+                        change_transition.shape.to_unique(mc).into()
                     } else {
                         change_transition.shape.into()
                     };
@@ -141,37 +147,45 @@ impl Shape {
                     action: change_transition.action,
                 }
             }
-            Inner::Unique(shape) => shape.change_attributes_transition(&key),
+            Inner::Unique(shape) => shape.change_attributes_transition(mc, &key),
         }
     }
 
     /// Remove a property property from the [`Shape`] returning the new transitioned [`Shape`].
     ///
     /// NOTE: This assumes that there already is a property with the given key!
-    pub(crate) fn remove_property_transition(&self, key: &PropertyKey) -> Self {
+    pub(crate) fn remove_property_transition(
+        &self,
+        mc: &boa_gc::MutationContext<'static>,
+        key: &PropertyKey,
+    ) -> Self {
         match &self.inner {
             Inner::Shared(shape) => {
-                let shape = shape.remove_property_transition(key);
+                let shape = shape.remove_property_transition(mc, key);
                 if shape.transition_count() >= Self::TRANSITION_COUNT_MAX {
-                    return shape.to_unique().into();
+                    return shape.to_unique(mc).into();
                 }
                 shape.into()
             }
-            Inner::Unique(shape) => shape.remove_property_transition(key).into(),
+            Inner::Unique(shape) => shape.remove_property_transition(mc, key).into(),
         }
     }
 
     /// Create a prototype transitions returning the new transitioned [`Shape`].
-    pub(crate) fn change_prototype_transition(&self, prototype: JsPrototype) -> Self {
+    pub(crate) fn change_prototype_transition(
+        &self,
+        mc: &boa_gc::MutationContext<'static>,
+        prototype: JsPrototype,
+    ) -> Self {
         match &self.inner {
             Inner::Shared(shape) => {
-                let shape = shape.change_prototype_transition(prototype);
+                let shape = shape.change_prototype_transition(mc, prototype);
                 if shape.transition_count() >= Self::TRANSITION_COUNT_MAX {
-                    return shape.to_unique().into();
+                    return shape.to_unique(mc).into();
                 }
                 shape.into()
             }
-            Inner::Unique(shape) => shape.change_prototype_transition(prototype).into(),
+            Inner::Unique(shape) => shape.change_prototype_transition(mc, prototype).into(),
         }
     }
 
@@ -252,19 +266,19 @@ impl WeakShape {
     /// Returns `0` if the shape has been freed.
     #[inline]
     #[must_use]
-    pub(crate) fn upgrade(&self) -> Option<Shape> {
+    pub(crate) fn upgrade(&self, mc: &boa_gc::MutationContext<'static>) -> Option<Shape> {
         match self {
-            WeakShape::Shared(shape) => Some(shape.upgrade()?.into()),
-            WeakShape::Unique(shape) => Some(shape.upgrade()?.into()),
+            WeakShape::Shared(shape) => Some(shape.upgrade(mc)?.into()),
+            WeakShape::Unique(shape) => Some(shape.upgrade(mc)?.into()),
         }
     }
 }
 
-impl From<&Shape> for WeakShape {
-    fn from(value: &Shape) -> Self {
+impl WeakShape {
+    pub(crate) fn new(mc: &boa_gc::MutationContext<'static>, value: &Shape) -> Self {
         match &value.inner {
-            Inner::Shared(shape) => WeakShape::Shared(shape.into()),
-            Inner::Unique(shape) => WeakShape::Unique(shape.into()),
+            Inner::Shared(shape) => WeakShape::Shared(WeakSharedShape::new(mc, shape)),
+            Inner::Unique(shape) => WeakShape::Unique(WeakUniqueShape::new(mc, shape)),
         }
     }
 }

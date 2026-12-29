@@ -12,9 +12,10 @@ pub struct RootShape {
 
 impl Default for RootShape {
     #[inline]
-    fn default() -> Self {
+    #[must_use]
+    pub(crate) fn new(mc: &boa_gc::MutationContext<'static>) -> Self {
         Self {
-            shape: SharedShape::root(),
+            shape: SharedShape::root(mc),
         }
     }
 }

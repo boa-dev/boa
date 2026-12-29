@@ -18,7 +18,7 @@ use boa_ast::{
     },
     scope::BindingLocator,
 };
-use boa_gc::{Finalize, Gc, GcRefCell, Trace};
+use boa_gc::{Finalize, Gc, GcRefCell, Trace, field};
 use boa_interner::Interner;
 use boa_macros::js_str;
 use dynify::Dynify;
@@ -68,17 +68,17 @@ enum ModuleStatus {
         ancestor_index: usize,
     },
     PreLinked {
-        environment: Gc<DeclarativeEnvironment>,
+        environment: Gc<'static, DeclarativeEnvironment>,
         context: SourceTextContext,
         ancestor_index: usize,
     },
     Linked {
-        environment: Gc<DeclarativeEnvironment>,
+        environment: Gc<'static, DeclarativeEnvironment>,
         context: SourceTextContext,
         ancestor_index: usize,
     },
     Evaluating {
-        environment: Gc<DeclarativeEnvironment>,
+        environment: Gc<'static, DeclarativeEnvironment>,
         context: SourceTextContext,
         top_level_capability: Option<PromiseCapability>,
         cycle_root: Module,
@@ -86,7 +86,7 @@ enum ModuleStatus {
         async_evaluation_order: Option<usize>,
     },
     EvaluatingAsync {
-        environment: Gc<DeclarativeEnvironment>,
+        environment: Gc<'static, DeclarativeEnvironment>,
         context: SourceTextContext,
         top_level_capability: Option<PromiseCapability>,
         cycle_root: Module,
@@ -94,7 +94,7 @@ enum ModuleStatus {
         pending_async_dependencies: usize,
     },
     Evaluated {
-        environment: Gc<DeclarativeEnvironment>,
+        environment: Gc<'static, DeclarativeEnvironment>,
         top_level_capability: Option<PromiseCapability>,
         cycle_root: Module,
         error: Option<JsError>,
@@ -196,7 +196,7 @@ impl ModuleStatus {
     }
 
     /// Gets the declarative environment from the module status.
-    fn environment(&self) -> Option<Gc<DeclarativeEnvironment>> {
+    fn environment(&self) -> Option<Gc<'static, DeclarativeEnvironment>> {
         match self {
             ModuleStatus::Unlinked { .. } | ModuleStatus::Linking { .. } => None,
             ModuleStatus::PreLinked { environment, .. }
@@ -231,7 +231,7 @@ impl ModuleStatus {
 #[derive(Clone, Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
 struct SourceTextContext {
-    codeblock: Gc<CodeBlock>,
+    codeblock: Gc<'static, CodeBlock>,
     environments: EnvironmentStack,
     realm: Realm,
 }
@@ -493,9 +493,11 @@ impl SourceTextModule {
     pub(super) fn inner_load(
         &self,
         module_self: &Module,
-        state: &Rc<GraphLoadingState>,
+        state: Gc<'static, GraphLoadingState>,
         context: &mut Context,
     ) {
+        type LoadCaptures = (super::ModuleRequest, Module, Gc<'static, GraphLoadingState>);
+
         /// Loads the module of an import.
         ///
         /// This combines the operations:
@@ -533,7 +535,7 @@ impl SourceTextModule {
                 // a. If referrer.[[LoadedModules]] contains a Record whose [[Specifier]] is specifier, then
                 // b. Else,
                 //    i. Append the Record { [[Specifier]]: specifier, [[Module]]: result.[[Value]] } to referrer.[[LoadedModules]].
-                let mut loaded_modules = src.loaded_modules.borrow_mut();
+                let mut loaded_modules = field!(src, SourceTextModule, loaded_modules).borrow_mut();
                 let entry = loaded_modules
                     .entry(request)
                     .or_insert_with(|| loaded.clone());
@@ -563,7 +565,7 @@ impl SourceTextModule {
                 // 3. Else,
                 Err(err) => {
                     // a. Set state.[[IsLoading]] to false.
-                    state.loading.set(false);
+                    field!(state.write(), GraphLoadingState, loading).set(false);
 
                     let err = err.into_opaque(&mut context.borrow_mut())?;
 
@@ -584,14 +586,15 @@ impl SourceTextModule {
         //    module, then
         // a. Append module to state.[[Visited]].
         if matches!(&*self.status.borrow(), ModuleStatus::Unlinked { .. })
-            && state.visited.borrow_mut().insert(module_self.clone())
+            && field!(state.write(), GraphLoadingState, visited)
+                .borrow_mut()
+                .insert(module_self.clone())
         {
             // b. Let requestedModulesCount be the number of elements in module.[[RequestedModules]].
             let requested = &self.code.requested_modules;
             // c. Set state.[[PendingModulesCount]] to state.[[PendingModulesCount]] + requestedModulesCount.
-            state
-                .pending_modules
-                .set(state.pending_modules.get() + requested.len());
+            let pending = state.pending_modules.get() + requested.len();
+            field!(state.write(), GraphLoadingState, pending_modules).set(pending);
             // d. For each String required of module.[[RequestedModules]], do
             for required in requested {
                 // i. If module.[[LoadedModules]] contains a Record whose [[Specifier]] is required, then
@@ -841,14 +844,17 @@ impl SourceTextModule {
             for m in stack.iter().filter_map(|cmr| cmr.kind().as_source_text()) {
                 // i. Assert: m.[[Status]] is linking.
                 // ii. Set m.[[Status]] to unlinked.
-                m.status.borrow_mut().transition(|status| match status {
-                    ModuleStatus::Linking {
-                        source,
-                        source_text,
-                        ..
-                    } => ModuleStatus::Unlinked {
-                        source,
-                        source_text,
+                field!(m, SourceTextModule, status).borrow_mut().transition(
+                    |status| match status {
+                        ModuleStatus::Linking {
+                            source,
+                            source_text,
+                            ..
+                        } => ModuleStatus::Unlinked {
+                            source,
+                            source_text,
+                        },
+                        _ => unreachable!("i. Assert: m.[[Status]] is linking."),
                     },
                     _ => unreachable!("i. Assert: m.[[Status]] is linking."),
                 });
@@ -902,17 +908,19 @@ impl SourceTextModule {
         // 4. Set module.[[Status]] to linking.
         // 5. Let moduleIndex be index.
         // 6. Set module.[[DFSAncestorIndex]] to index.
-        self.status.borrow_mut().transition(|status| match status {
-            ModuleStatus::Unlinked {
-                source,
-                source_text,
-            } => ModuleStatus::Linking {
-                source,
-                source_text,
-                ancestor_index: index,
-            },
-            _ => unreachable!("3. Assert: module.[[Status]] is unlinked."),
-        });
+        field!(this, SourceTextModule, status)
+            .borrow_mut()
+            .transition(|status| match status {
+                ModuleStatus::Unlinked {
+                    source,
+                    source_text,
+                } => ModuleStatus::Linking {
+                    source,
+                    source_text,
+                    ancestor_index: index,
+                },
+                _ => unreachable!("3. Assert: module.[[Status]] is unlinked."),
+            });
 
         let module_index = index;
 
@@ -954,7 +962,7 @@ impl SourceTextModule {
                 if let Some(required_index) = required_index {
                     // 1. Set module.[[DFSAncestorIndex]] to
                     //    min(module.[[DFSAncestorIndex]], requiredModule.[[DFSAncestorIndex]]).
-                    let mut status = self.status.borrow_mut();
+                    let mut status = field!(this, SourceTextModule, status).borrow_mut();
 
                     let ancestor_index = status
                         .ancestor_index_mut()
@@ -995,8 +1003,7 @@ impl SourceTextModule {
                 };
 
                 //    iv. Set requiredModule.[[Status]] to linked.
-                last_src
-                    .status
+                field!(last_src, SourceTextModule, status)
                     .borrow_mut()
                     .transition(|current| match current {
                         ModuleStatus::PreLinked {
@@ -1124,8 +1131,11 @@ impl SourceTextModule {
             // 9. If result is an abrupt completion, then
             Err(err) => {
                 // a. For each Cyclic Module Record m of stack, do
-                for m in stack.iter().filter_map(|cmr| cmr.kind().as_source_text()) {
-                    m.status.borrow_mut().transition(|current| match current {
+                for cmr in &stack {
+                    let Some(m) = cmr.write_source_text() else {
+                        continue;
+                    };
+                    field!(m, SourceTextModule, status).borrow_mut().transition(|current| match current {
                         // i. Assert: m.[[Status]] is evaluating.
                         ModuleStatus::Evaluating {
                             environment,
@@ -1230,7 +1240,15 @@ impl SourceTextModule {
         // 6. Set moduleIndex to index.
         // 7. Set module.[[DFSAncestorIndex]] to index.
         // 8. Set module.[[PendingAsyncDependencies]] to 0.
-        self.status.borrow_mut().transition(|status| match status {
+        field!(
+            module_self
+                .write_source_text()
+                .js_expect("`module_self` is this source text module")?,
+            SourceTextModule,
+            status
+        )
+        .borrow_mut()
+        .transition(|status| match status {
             ModuleStatus::Linked {
                 environment,
                 context,
@@ -1322,7 +1340,10 @@ impl SourceTextModule {
                 };
 
                 if let Some(req_ancestor) = req_ancestor {
-                    let mut status = self.status.borrow_mut();
+                    let this = module_self
+                        .write_source_text()
+                        .js_expect("`module_self` is this source text module")?;
+                    let mut status = field!(this, SourceTextModule, status).borrow_mut();
                     let ancestor_index = status
                         .ancestor_index_mut()
                         .js_expect("self should still be in the evaluating state")?;
@@ -1336,10 +1357,15 @@ impl SourceTextModule {
                     // 1. Set module.[[PendingAsyncDependencies]] to module.[[PendingAsyncDependencies]] + 1.
                     pending_async_dependencies += 1;
                     // 2. Append module to requiredModule.[[AsyncParentModules]].
-                    required_module
-                        .async_parent_modules
-                        .borrow_mut()
-                        .push(module_self.clone());
+                    field!(
+                        required_module
+                            .write_source_text()
+                            .js_expect("an evaluating cycle root is a source text module")?,
+                        SourceTextModule,
+                        async_parent_modules
+                    )
+                    .borrow_mut()
+                    .push(module_self.clone());
                 }
             }
         }
@@ -1350,7 +1376,7 @@ impl SourceTextModule {
                 let ModuleStatus::Evaluating {
                     async_evaluation_order,
                     ..
-                } = &mut *self.status.borrow_mut()
+                } = &mut *field!(this, SourceTextModule, status).borrow_mut()
                 else {
                     unreachable!("self should still be in the evaluating state")
                 };
@@ -1393,10 +1419,7 @@ impl SourceTextModule {
                     .js_expect("should at least have `self` in the stack")?;
                 let is_self = module_self == &required_module;
 
-                let ModuleKind::SourceText(required_module_src) = required_module.kind() else {
-                    unreachable!("iii. Assert: requiredModule is a Cyclic Module Record.");
-                };
-                required_module_src.status.borrow_mut().transition(|current| match current {
+                field!(required_src, SourceTextModule, status).borrow_mut().transition(|current| match current {
                 ModuleStatus::Evaluating {
                             environment,
                             top_level_capability,
@@ -1475,9 +1498,11 @@ impl SourceTextModule {
 
         // 4. Let fulfilledClosure be a new Abstract Closure with no parameters that captures module and performs the following steps when called:
         // 5. Let onFulfilled be CreateBuiltinFunction(fulfilledClosure, 0, "", « »).
-        let on_fulfilled = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure_with_captures(
+        let on_fulfilled = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure_with_captures(
+                context.mc(),
                 |_, _, module, context| {
                     //     a. Perform AsyncModuleExecutionFulfilled(module).
                     async_module_execution_fulfilled(module, context)?;
@@ -1491,9 +1516,11 @@ impl SourceTextModule {
 
         // 6. Let rejectedClosure be a new Abstract Closure with parameters (error) that captures module and performs the following steps when called:
         // 7. Let onRejected be CreateBuiltinFunction(rejectedClosure, 0, "", « »).
-        let on_rejected = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure_with_captures(
+        let on_rejected = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure_with_captures(
+                context.mc(),
                 |_, args, module, context| {
                     let error = JsError::from_opaque(args.get_or_undefined(0).clone());
                     // a. Perform AsyncModuleExecutionRejected(module, error).
@@ -1527,7 +1554,11 @@ impl SourceTextModule {
     #[allow(clippy::mutable_key_type)]
     fn gather_available_ancestors(&self, exec_list: &mut FxHashSet<Module>) {
         // 1. For each Cyclic Module Record m of module.[[AsyncParentModules]], do
-        let parents = std::mem::take(&mut *self.async_parent_modules.borrow_mut());
+        let this = module_self
+            .write_source_text()
+            .unwrap_or_else(|| unreachable!("`module_self` is this source text module"));
+        let parents =
+            std::mem::take(&mut *field!(this, SourceTextModule, async_parent_modules).borrow_mut());
         for m in parents {
             let ModuleKind::SourceText(m_src) = m.kind() else {
                 continue;
@@ -1560,7 +1591,7 @@ impl SourceTextModule {
                 let ModuleStatus::EvaluatingAsync {
                     pending_async_dependencies,
                     ..
-                } = &mut *m_src.status.borrow_mut()
+                } = &mut *field!(m_src, SourceTextModule, status).borrow_mut()
                 else {
                     unreachable!("i. Assert: m.[[Status]] is evaluating-async.");
                 };
@@ -1645,6 +1676,7 @@ impl SourceTextModule {
         let env = source.scope().clone();
 
         let spanned_source_text = SpannedSourceText::new_source_only(source_text.clone());
+        let mc = *context.mc();
         let mut compiler = ByteCompiler::new(
             js_string!("<main>"),
             true,
@@ -1654,6 +1686,7 @@ impl SourceTextModule {
             self.code.has_tla,
             false,
             context.interner_mut(),
+            &mc,
             false,
             spanned_source_text,
             self.code.path.clone().into(),
@@ -1823,12 +1856,18 @@ impl SourceTextModule {
 
             compiler.compile_module_item_list(source.items());
 
-            (Gc::new(compiler.finish()), functions)
+            (
+                {
+                    let finished = compiler.finish();
+                    context.mc().alloc(finished)
+                },
+                functions,
+            )
         };
 
         // 8. Let moduleContext be a new ECMAScript code execution context.
         let mut envs = EnvironmentStack::new();
-        envs.push_module(source.scope().clone());
+        envs.push_module(source.scope().clone(), context.mc());
         drop(status);
 
         // 9. Set the Function of moduleContext to null.
@@ -1932,7 +1971,15 @@ impl SourceTextModule {
             .js_expect("frame must have a declarative environment")?;
 
         // 16. Set module.[[Context]] to moduleContext.
-        self.status.borrow_mut().transition(|state| match state {
+        field!(
+            module_self
+                .write_source_text()
+                .js_expect("`module_self` is this source text module")?,
+            SourceTextModule,
+            status
+        )
+        .borrow_mut()
+        .transition(|state| match state {
             ModuleStatus::Linking { ancestor_index, .. } => ModuleStatus::PreLinked {
                 environment: env,
                 ancestor_index,
@@ -2031,7 +2078,7 @@ impl SourceTextModule {
     }
 
     /// Gets the declarative environment of this module.
-    pub(crate) fn environment(&self) -> Option<Gc<DeclarativeEnvironment>> {
+    pub(crate) fn environment(&self) -> Option<Gc<'static, DeclarativeEnvironment>> {
         self.status.borrow().environment()
     }
 }
@@ -2058,23 +2105,28 @@ fn async_module_execution_fulfilled(module: &Module, context: &mut Context) -> J
     // 4. Assert: module.[[EvaluationError]] is empty.
     // 5. Set module.[[AsyncEvaluationOrder]] to done.
     // 6. Set module.[[Status]] to evaluated.
-    module_src
-        .status
-        .borrow_mut()
-        .transition(|status| match status {
-            ModuleStatus::EvaluatingAsync {
-                environment,
-                top_level_capability,
-                cycle_root,
-                ..
-            } => ModuleStatus::Evaluated {
-                environment,
-                top_level_capability,
-                cycle_root,
-                error: None,
-            },
-            _ => unreachable!(),
-        });
+    field!(
+        module
+            .write_source_text()
+            .js_expect("an async executed module is a source text module")?,
+        SourceTextModule,
+        status
+    )
+    .borrow_mut()
+    .transition(|status| match status {
+        ModuleStatus::EvaluatingAsync {
+            environment,
+            top_level_capability,
+            cycle_root,
+            ..
+        } => ModuleStatus::Evaluated {
+            environment,
+            top_level_capability,
+            cycle_root,
+            error: None,
+        },
+        _ => unreachable!(),
+    });
 
     // 7. If module.[[TopLevelCapability]] is not empty, then
     if let Some(cap) = module_src.status.borrow().top_level_capability() {
@@ -2156,7 +2208,14 @@ fn async_module_execution_fulfilled(module: &Module, context: &mut Context) -> J
         // iii. Else,
         // iii.1. Set m.[[AsyncEvaluationOrder]] to done.
         // iii.2. Set m.[[Status]] to evaluated.
-        m_src.status.borrow_mut().transition(|status| match status {
+        field!(
+            m.write_source_text()
+                .js_expect("an async executed module is a source text module")?,
+            SourceTextModule,
+            status
+        )
+        .borrow_mut()
+        .transition(|status| match status {
             ModuleStatus::EvaluatingAsync {
                 environment,
                 top_level_capability,
@@ -2213,23 +2272,28 @@ fn async_module_execution_rejected(
     // 5. Set module.[[EvaluationError]] to ThrowCompletion(error).
     // 6. Set module.[[Status]] to evaluated.
     // 7. Set module.[[AsyncEvaluationOrder]] to done.
-    module_src
-        .status
-        .borrow_mut()
-        .transition(|status| match status {
-            ModuleStatus::EvaluatingAsync {
-                environment,
-                top_level_capability,
-                cycle_root,
-                ..
-            } => ModuleStatus::Evaluated {
-                environment,
-                top_level_capability,
-                cycle_root,
-                error: Some(error.clone()),
-            },
-            _ => unreachable!(),
-        });
+    field!(
+        module
+            .write_source_text()
+            .js_expect("an async executed module is a source text module")?,
+        SourceTextModule,
+        status
+    )
+    .borrow_mut()
+    .transition(|status| match status {
+        ModuleStatus::EvaluatingAsync {
+            environment,
+            top_level_capability,
+            cycle_root,
+            ..
+        } => ModuleStatus::Evaluated {
+            environment,
+            top_level_capability,
+            cycle_root,
+            error: Some(error.clone()),
+        },
+        _ => unreachable!(),
+    });
 
     // 8. NOTE: module.[[AsyncEvaluationOrder]] is set to done for symmetry with
     //    AsyncModuleExecutionFulfilled. In InnerModuleEvaluation, the value of a
@@ -2256,7 +2320,18 @@ fn async_module_execution_rejected(
     }
 
     // 10. For each Cyclic Module Record m of module.[[AsyncParentModules]], do
-    for m in std::mem::take(&mut *module_src.async_parent_modules.borrow_mut()) {
+    // Each rejection runs JS, so no borrow of `module` is held across it.
+    let parents = std::mem::take(
+        &mut *field!(
+            module
+                .write_source_text()
+                .js_expect("an async executed module is a source text module")?,
+            SourceTextModule,
+            async_parent_modules
+        )
+        .borrow_mut(),
+    );
+    for m in &parents {
         // a. Perform AsyncModuleExecutionRejected(m, error).
         async_module_execution_rejected(&m, error, context)?;
     }

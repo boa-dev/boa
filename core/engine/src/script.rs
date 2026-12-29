@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
 
-use boa_gc::{Finalize, Gc, GcRefCell, Trace};
+use boa_gc::{Finalize, Gc, GcRefCell, Trace, Write, field};
 use boa_parser::{Parser, Source, source::ReadChar};
 
 use crate::{
@@ -30,7 +30,7 @@ use crate::{
 /// [spec]: https://tc39.es/ecma262/#sec-script-records
 #[derive(Clone, Trace, Finalize)]
 pub struct Script {
-    inner: Gc<Inner>,
+    inner: Gc<'static, Inner>,
 }
 
 impl std::fmt::Debug for Script {
@@ -48,7 +48,7 @@ impl std::fmt::Debug for Script {
 #[derive(Trace, Debug, Finalize)]
 enum ScriptPhase {
     Ast(#[unsafe_ignore_trace] boa_ast::Script),
-    Codeblock(Gc<CodeBlock>),
+    Codeblock(Gc<'static, CodeBlock>),
 }
 
 #[derive(Trace, Finalize)]
@@ -68,17 +68,8 @@ impl Script {
         &self.inner.realm
     }
 
-    /// Returns the [`ECMAScript specification`][spec] defined [`\[\[HostDefined\]\]`][`HostDefined`] field of the [`Module`].
-    ///
-    /// [spec]: https://tc39.es/ecma262/#script-record
-    #[must_use]
-    pub fn host_defined(&self) -> &HostDefined {
-        &self.inner.host_defined
-    }
-
-    /// Gets the loaded modules of this script.
-    pub(crate) fn loaded_modules(&self) -> &GcRefCell<FxHashMap<JsString, Module>> {
-        &self.inner.loaded_modules
+    pub(crate) fn write_loaded_modules(&self) -> &Write<GcRefCell<FxHashMap<JsString, Module>>> {
+        field!(self.inner.write(), Inner, loaded_modules)
     }
 
     /// Abstract operation [`ParseScript ( sourceText, realm, hostDefined )`][spec].
@@ -106,7 +97,7 @@ impl Script {
         let source_text = SourceText::new(source);
 
         Ok(Self {
-            inner: Gc::new(Inner {
+            inner: context.mc().alloc(Inner {
                 realm: realm.unwrap_or_else(|| context.realm().clone()),
                 phase: GcRefCell::new(ScriptPhase::Ast(code)),
                 source_text,
@@ -120,7 +111,7 @@ impl Script {
     /// Compiles the codeblock of this script.
     ///
     /// This is a no-op if this has been called previously.
-    pub fn codeblock(&self, context: &mut Context) -> JsResult<Gc<CodeBlock>> {
+    pub(crate) fn codeblock(&self, context: &mut Context) -> JsResult<Gc<'static, CodeBlock>> {
         let cb = {
             let phase = self.inner.phase.borrow();
             let source = match &*phase {
@@ -139,6 +130,7 @@ impl Script {
 
             let spanned_source_text = SpannedSourceText::new_source_only(self.get_source());
 
+            let mc = *context.mc();
             let mut compiler = ByteCompiler::new(
                 js_string!("<main>"),
                 source.strict(),
@@ -148,6 +140,7 @@ impl Script {
                 false,
                 false,
                 context.interner_mut(),
+                &mc,
                 false,
                 spanned_source_text,
                 self.path().map(Path::to_owned).into(),
@@ -161,10 +154,11 @@ impl Script {
             compiler.global_declaration_instantiation(source);
             compiler.compile_statement_list(source.statements(), true, false);
 
-            Gc::new(compiler.finish())
+            let finished = compiler.finish();
+            context.mc().alloc(finished)
         };
 
-        *self.inner.phase.borrow_mut() = ScriptPhase::Codeblock(cb.clone());
+        *field!(self.inner.write(), Inner, phase).borrow_mut() = ScriptPhase::Codeblock(cb.clone());
 
         Ok(cb)
     }
@@ -239,4 +233,12 @@ impl Script {
     pub(super) fn get_source(&self) -> SourceText {
         self.inner.source_text.clone()
     }
+    pub(crate) const fn from_gc(inner: Gc<'static, Inner>) -> Self {
+        Self { inner }
+    }
+
+    pub(crate) fn gc(&self) -> Gc<'static, Inner> {
+        self.inner
+    }
+
 }
