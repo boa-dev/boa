@@ -105,10 +105,11 @@ jobs:
           os: ubuntu-latest
           target: x86_64-unknown-linux-gnu
           binary_extension: ""
-        - build: macos-arm64
-          os: macos-latest
-          target: aarch64-apple-darwin
-          binary_extension: ""
+        # TODO: Github runners are having availability issues
+        # - build: macos-arm64
+        #   os: macos-latest
+        #   target: aarch64-apple-darwin
+        #   binary_extension: ""
         - build: win-msvc
           os: windows-latest
           target: x86_64-pc-windows-msvc

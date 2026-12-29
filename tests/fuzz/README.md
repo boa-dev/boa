@@ -2,7 +2,7 @@
 
 This directory contains fuzzers which can be used to automatically identify faults present in Boa. All the fuzzers in
 this directory are [grammar-aware](https://www.fuzzingbook.org/html/Grammars.html) (based on
-[Arbitrary](https://docs.rs/arbitrary/latest/arbitrary/)) and coverage-guided. See [common.rs](fuzz/fuzz_targets/common.rs)
+[Arbitrary](https://docs.rs/arbitrary/latest/arbitrary/)) and coverage-guided. See [common.rs](./fuzz_targets/common.rs)
 for implementation specifics.
 
 You can run any fuzzer you wish with the following command (replacing `your-fuzzer` with a fuzzer available in
