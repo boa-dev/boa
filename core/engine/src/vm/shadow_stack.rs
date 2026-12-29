@@ -175,6 +175,14 @@ impl ShadowStack {
         self.stack.pop()
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.stack.len()
+    }
+
+    pub(crate) fn truncate(&mut self, len: usize) {
+        self.stack.truncate(len);
+    }
+
     pub(crate) fn take(&self, n: usize, last_pc: u32) -> Backtrace {
         let mut stack = self
             .stack

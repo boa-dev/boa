@@ -400,6 +400,7 @@ where
             self.directive_prologues,
             self.strict,
         )
+        .disallow_using()
         .parse(cursor, interner)?;
 
         if !self.direct_eval {

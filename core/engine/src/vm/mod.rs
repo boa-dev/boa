@@ -17,13 +17,12 @@ use crate::{
 };
 use boa_gc::{Finalize, Gc, Trace, custom_trace};
 use shadow_stack::ShadowStack;
-use std::{future::Future, ops::ControlFlow, path::Path, pin::Pin, task};
+use std::{future::Future, mem::DropGuard, ops::ControlFlow, path::Path, pin::Pin, task};
 
 #[cfg(feature = "trace")]
 use crate::sys::time::Instant;
 
-#[allow(unused_imports)]
-pub(crate) use opcode::{Instruction, InstructionIterator, Opcode};
+pub(crate) use bytecode::Opcode;
 
 pub(crate) use {
     call_frame::CallFrameFlags,
@@ -43,9 +42,11 @@ pub use {
 
 pub(crate) use code_block::GlobalFunctionBinding;
 
+pub(crate) mod bytecode;
 mod call_frame;
 mod code_block;
 mod completion_record;
+pub(crate) mod frame_layout;
 mod inline_cache;
 mod runtime_limits;
 
@@ -95,6 +96,8 @@ pub struct Vm {
     pub(crate) host_call_depth: usize,
 
     pub(crate) shadow_stack: ShadowStack,
+
+    pub(crate) empty_code_block: Gc<CodeBlock>,
 
     #[cfg(feature = "trace")]
     pub(crate) trace: bool,
@@ -191,7 +194,7 @@ impl Stack {
         if argument_count < param_count {
             return None;
         }
-        let args_start = frame.fp as usize + CallFrame::FUNCTION_PROLOGUE as usize;
+        let args_start = frame.fp as usize + frame_layout::FUNCTION_PROLOGUE as usize;
         let args_end = args_start + argument_count;
         let rest_count = argument_count - param_count + 1;
 
@@ -402,12 +405,30 @@ impl ActiveRunnable {
     }
 }
 
+pub(crate) fn restore_frame_depth_on_drop<'a>(
+    context: &'a mut Context,
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    let vm = &context.vm;
+    let frames = vm.frames.len();
+    let shadow_stack = vm.shadow_stack.len();
+    let stack = vm.stack.stack.len();
+    let host_call_depth = vm.host_call_depth;
+    DropGuard::new(context, move |context| {
+        let vm = &mut context.vm;
+        vm.frames.truncate(frames);
+        vm.shadow_stack.truncate(shadow_stack);
+        vm.stack.stack.truncate(stack);
+        vm.host_call_depth = host_call_depth;
+    })
+}
+
 impl Vm {
     /// Creates a new virtual machine.
     pub(crate) fn new(realm: Realm) -> Self {
+        let empty_code_block = Gc::new(CodeBlock::new(JsString::default(), 0, true));
         let mut frames = Vec::with_capacity(16);
         frames.push(CallFrame::new(
-            Gc::new(CodeBlock::new(JsString::default(), 0, true)),
+            empty_code_block.clone(),
             None,
             EnvironmentStack::new(),
             realm,
@@ -421,6 +442,7 @@ impl Vm {
             native_active_function: None,
             host_call_depth: 0,
             shadow_stack: ShadowStack::default(),
+            empty_code_block,
             #[cfg(feature = "trace")]
             trace: false,
             #[cfg(feature = "trace")]
@@ -497,11 +519,11 @@ impl Vm {
         }
 
         let rp = self.frame().rp as usize;
-        self.stack.stack[rp + CallFrame::PROMISE_CAPABILITY_PROMISE_REGISTER_INDEX] =
+        self.stack.stack[rp + frame_layout::PROMISE_CAPABILITY_PROMISE_REGISTER_INDEX] =
             promise_capability.promise.into();
-        self.stack.stack[rp + CallFrame::PROMISE_CAPABILITY_RESOLVE_REGISTER_INDEX] =
+        self.stack.stack[rp + frame_layout::PROMISE_CAPABILITY_RESOLVE_REGISTER_INDEX] =
             promise_capability.functions.resolve.into();
-        self.stack.stack[rp + CallFrame::PROMISE_CAPABILITY_REJECT_REGISTER_INDEX] =
+        self.stack.stack[rp + frame_layout::PROMISE_CAPABILITY_REJECT_REGISTER_INDEX] =
             promise_capability.functions.reject.into();
 
         Ok(())
@@ -522,20 +544,20 @@ impl Vm {
         let promise = self
             .stack
             .stack
-            .get(rp + CallFrame::PROMISE_CAPABILITY_PROMISE_REGISTER_INDEX)
+            .get(rp + frame_layout::PROMISE_CAPABILITY_PROMISE_REGISTER_INDEX)
             .and_then(JsValue::as_object)
             .js_expect("registers must have a promise capability")?;
         let resolve = self
             .stack
             .stack
-            .get(rp + CallFrame::PROMISE_CAPABILITY_RESOLVE_REGISTER_INDEX)
+            .get(rp + frame_layout::PROMISE_CAPABILITY_RESOLVE_REGISTER_INDEX)
             .and_then(JsValue::as_object)
             .and_then(JsFunction::from_object)
             .js_expect("registers must have a resolve function")?;
         let reject = self
             .stack
             .stack
-            .get(rp + CallFrame::PROMISE_CAPABILITY_REJECT_REGISTER_INDEX)
+            .get(rp + frame_layout::PROMISE_CAPABILITY_REJECT_REGISTER_INDEX)
             .and_then(JsValue::as_object)
             .and_then(JsFunction::from_object)
             .js_expect("registers must have a reject function")?;
@@ -556,7 +578,7 @@ impl Vm {
         let rp = self.frame().rp as usize;
         self.stack
             .stack
-            .get(rp + CallFrame::ASYNC_GENERATOR_OBJECT_REGISTER_INDEX)
+            .get(rp + frame_layout::ASYNC_GENERATOR_OBJECT_REGISTER_INDEX)
             .expect("registers must have an async generator object")
             .as_object()
     }
@@ -594,7 +616,8 @@ impl Vm {
         //       frame with pre-built stack and registers (fp and rp already set).
         if !frame.registers_already_pushed() {
             let current_stack_length = self.stack.stack.len() as u32;
-            frame.fp = current_stack_length - frame.argument_count - CallFrame::FUNCTION_PROLOGUE;
+            frame.fp =
+                current_stack_length - frame.argument_count - frame_layout::FUNCTION_PROLOGUE;
 
             let register_count = frame.code_block.register_count as usize;
             frame.rp = self.stack.stack.len() as u32;
@@ -737,7 +760,7 @@ impl Context {
         let (instruction, _) = frame
             .code_block
             .bytecode
-            .next_instruction(frame.pc as usize);
+            .decode_instruction(frame.pc as usize, opcode);
         let operands = self
             .vm
             .frame()
@@ -815,7 +838,6 @@ impl Context {
         // If we hit the execution step limit, bubble up the error to the
         // (Rust) caller instead of trying to handle as an exception.
         if !err.is_catchable() {
-            let mut frame = None;
             let mut env_fp = self.vm.frame().environments.len();
             loop {
                 if self.vm.frame().exit_early() {
@@ -824,15 +846,13 @@ impl Context {
 
                 env_fp = self.vm.frame().env_fp as usize;
 
-                let Some(f) = self.vm.pop_frame() else {
+                if self.vm.pop_frame().is_none() {
                     break;
-                };
-                frame = Some(f);
+                }
             }
             self.vm.frame_mut().environments.truncate(env_fp);
-            if let Some(frame) = frame {
-                self.vm.stack.truncate_to_frame(&frame);
-            }
+            let frame = self.vm.frames.last().expect("frame must exist");
+            self.vm.stack.truncate_to_frame(frame);
             return ControlFlow::Break(CompletionRecord::Throw(err));
         }
 
@@ -929,6 +949,8 @@ impl Context {
             }
 
             if exit_early {
+                let frame = self.vm.frames.last().expect("frame must exist");
+                self.vm.stack.truncate_to_frame(frame);
                 return ControlFlow::Break(CompletionRecord::Throw(
                     self.vm
                         .pending_exception
@@ -1011,6 +1033,22 @@ impl Context {
         }
 
         CompletionRecord::Throw(JsError::from_native(JsNativeError::error()))
+    }
+
+    /// Checks that `extra_depth` levels of native recursion (for example, nested objects visited
+    /// by `JSON.stringify`) on top of the current call depth stay within the recursion limit.
+    ///
+    /// Native builtins that recurse over user-controlled data without re-entering the VM
+    /// don't go through [`Context::check_runtime_limits`], so a deeply nested input would
+    /// otherwise overflow the native stack and abort the process.
+    pub(crate) fn check_native_recursion(&self, extra_depth: usize) -> JsResult<()> {
+        let recursion_depth = (self.vm.frames.len() - 1)
+            .saturating_add(self.vm.host_call_depth)
+            .saturating_add(extra_depth);
+        if self.vm.runtime_limits.recursion_limit() <= recursion_depth {
+            return Err(RuntimeLimitError::Recursion.into());
+        }
+        Ok(())
     }
 
     /// Checks if we haven't exceeded the defined runtime limits.

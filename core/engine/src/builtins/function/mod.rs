@@ -1111,7 +1111,7 @@ pub(crate) fn function_call(
     }
 
     if has_function_scope {
-        let scope = context.vm.frame().code_block().constant_scope(last_env);
+        let scope = context.vm.frame().code_block().function_scope(last_env);
         let frame = context.vm.frame_mut();
         let global = frame.realm.environment();
         frame.environments.push_function(
@@ -1219,7 +1219,7 @@ fn function_construct(
     }
 
     if has_function_scope {
-        let scope = context.vm.frame().code_block().constant_scope(last_env);
+        let scope = context.vm.frame().code_block().function_scope(last_env);
         let frame = context.vm.frame_mut();
         let global = frame.realm.environment();
         frame.environments.push_function(
