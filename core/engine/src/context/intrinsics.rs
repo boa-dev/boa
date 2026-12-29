@@ -39,13 +39,16 @@ impl Intrinsics {
     /// To initialize all the intrinsics with their spec properties, see [`Realm::initialize`].
     ///
     /// [`Realm::initialize`]: crate::realm::Realm::initialize
-    pub(crate) fn uninit(root_shape: &RootShape) -> Option<Self> {
-        let constructors = StandardConstructors::default();
-        let templates = ObjectTemplates::new(root_shape, &constructors);
+    pub(crate) fn uninit(
+        root_shape: &RootShape,
+        mc: &boa_gc::MutationContext<'static>,
+    ) -> Option<Self> {
+        let constructors = StandardConstructors::uninit(mc)?;
+        let templates = ObjectTemplates::new(mc, root_shape, &constructors);
 
         Some(Self {
             constructors,
-            objects: IntrinsicObjects::uninit()?,
+            objects: IntrinsicObjects::uninit(mc)?,
             templates,
         })
     }
@@ -76,11 +79,11 @@ pub struct StandardConstructor {
     prototype: JsObject,
 }
 
-impl Default for StandardConstructor {
-    fn default() -> Self {
+impl StandardConstructor {
+    pub(crate) fn uninit(mc: &boa_gc::MutationContext<'static>) -> Self {
         Self {
-            constructor: JsFunction::empty_intrinsic_function(true),
-            prototype: JsObject::with_null_proto(),
+            constructor: JsFunction::empty_intrinsic_function_in(mc, true),
+            prototype: JsObject::with_null_proto(mc),
         }
     }
 }
@@ -95,9 +98,9 @@ impl StandardConstructor {
     }
 
     /// Build a constructor with a defined prototype.
-    fn with_prototype(prototype: JsObject) -> Self {
+    fn with_prototype(mc: &boa_gc::MutationContext<'static>, prototype: JsObject) -> Self {
         Self {
-            constructor: JsFunction::empty_intrinsic_function(true),
+            constructor: JsFunction::empty_intrinsic_function_in(mc, true),
             prototype,
         }
     }
@@ -207,128 +210,586 @@ pub struct StandardConstructors {
     calendar: StandardConstructor,
 }
 
-impl Default for StandardConstructors {
-    fn default() -> Self {
-        Self {
-            object: StandardConstructor::with_prototype(JsObject::from_object_and_vtable(
-                Object::<OrdinaryObject>::default(),
-                &IMMUTABLE_PROTOTYPE_EXOTIC_INTERNAL_METHODS,
-            )),
-            async_generator_function: StandardConstructor::default(),
-            proxy: StandardConstructor::default(),
-            date: StandardConstructor::default(),
-            function: StandardConstructor {
-                constructor: JsFunction::empty_intrinsic_function(true),
-                prototype: JsFunction::empty_intrinsic_function(false).into(),
+intrinsics_table! {
+    mc;
+
+    /// Cached core standard constructors.
+    struct StandardConstructors {
+        /// Returns the `AsyncGeneratorFunction` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-asyncgeneratorfunction-constructor
+        async_generator_function: constructor,
+        /// Returns the `Object` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-object-constructor
+        object: constructor = StandardConstructor::with_prototype(
+                mc,
+                JsObject::from_object_and_vtable(
+                    mc, Object::<OrdinaryObject>::empty_in(mc),
+                    &IMMUTABLE_PROTOTYPE_EXOTIC_INTERNAL_METHODS,
+                ),
+            ),
+        /// Returns the `Proxy` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-proxy-constructor
+        proxy: constructor,
+        /// Returns the `Date` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-date-constructor
+        date: constructor,
+        /// Returns the `Function` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-function-constructor
+        function: constructor = StandardConstructor {
+                constructor: JsFunction::empty_intrinsic_function_in(mc, true),
+                prototype: JsFunction::empty_intrinsic_function_in(mc, false).into(),
             },
-            async_function: StandardConstructor::default(),
-            generator_function: StandardConstructor::default(),
-            array: StandardConstructor::with_prototype(JsObject::from_proto_and_data(None, Array)),
-            bigint: StandardConstructor::default(),
-            number: StandardConstructor::with_prototype(JsObject::from_proto_and_data(None, 0.0)),
-            boolean: StandardConstructor::with_prototype(JsObject::from_proto_and_data(
-                None, false,
-            )),
-            string: StandardConstructor::with_prototype(JsObject::from_proto_and_data(
-                None,
-                js_string!(),
-            )),
-            regexp: StandardConstructor::default(),
-            symbol: StandardConstructor::default(),
-            error: StandardConstructor::default(),
-            type_error: StandardConstructor::default(),
-            reference_error: StandardConstructor::default(),
-            range_error: StandardConstructor::default(),
-            syntax_error: StandardConstructor::default(),
-            eval_error: StandardConstructor::default(),
-            uri_error: StandardConstructor::default(),
-            aggregate_error: StandardConstructor::default(),
-            suppressed_error: StandardConstructor::default(),
-            map: StandardConstructor::default(),
-            set: StandardConstructor::default(),
-            typed_array: StandardConstructor::default(),
-            typed_int8_array: StandardConstructor::default(),
-            typed_uint8_array: StandardConstructor::default(),
-            typed_uint8clamped_array: StandardConstructor::default(),
-            typed_int16_array: StandardConstructor::default(),
-            typed_uint16_array: StandardConstructor::default(),
-            typed_int32_array: StandardConstructor::default(),
-            typed_uint32_array: StandardConstructor::default(),
-            typed_bigint64_array: StandardConstructor::default(),
-            typed_biguint64_array: StandardConstructor::default(),
-            #[cfg(feature = "float16")]
-            typed_float16_array: StandardConstructor::default(),
-            typed_float32_array: StandardConstructor::default(),
-            typed_float64_array: StandardConstructor::default(),
-            array_buffer: StandardConstructor::default(),
-            shared_array_buffer: StandardConstructor::default(),
-            data_view: StandardConstructor::default(),
-            date_time_format: StandardConstructor::default(),
-            promise: StandardConstructor::default(),
-            weak_ref: StandardConstructor::default(),
-            weak_map: StandardConstructor::default(),
-            weak_set: StandardConstructor::default(),
-            iterator: StandardConstructor::default(),
-            finalization_registry: StandardConstructor::default(),
-            #[cfg(feature = "intl")]
-            collator: StandardConstructor::default(),
-            #[cfg(feature = "intl")]
-            list_format: StandardConstructor::default(),
-            #[cfg(feature = "intl")]
-            locale: StandardConstructor::default(),
-            #[cfg(feature = "intl")]
-            segmenter: StandardConstructor::default(),
-            #[cfg(feature = "intl")]
-            plural_rules: StandardConstructor::default(),
-            #[cfg(feature = "intl")]
-            number_format: StandardConstructor::default(),
-            #[cfg(feature = "temporal")]
-            instant: StandardConstructor::default(),
-            #[cfg(feature = "temporal")]
-            plain_date_time: StandardConstructor::default(),
-            #[cfg(feature = "temporal")]
-            plain_date: StandardConstructor::default(),
-            #[cfg(feature = "temporal")]
-            plain_time: StandardConstructor::default(),
-            #[cfg(feature = "temporal")]
-            plain_year_month: StandardConstructor::default(),
-            #[cfg(feature = "temporal")]
-            plain_month_day: StandardConstructor::default(),
-            #[cfg(feature = "temporal")]
-            time_zone: StandardConstructor::default(),
-            #[cfg(feature = "temporal")]
-            duration: StandardConstructor::default(),
-            #[cfg(feature = "temporal")]
-            zoned_date_time: StandardConstructor::default(),
-            #[cfg(feature = "temporal")]
-            calendar: StandardConstructor::default(),
-        }
+        /// Returns the `AsyncFunction` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-async-function-constructor
+        async_function: constructor,
+        /// Returns the `GeneratorFunction` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-generatorfunction-constructor
+        generator_function: constructor,
+        /// Returns the `Array` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-array-constructor
+        array: constructor = StandardConstructor::with_prototype(mc, JsObject::from_proto_and_data(mc, None, Array)),
+        /// Returns the `BigInt` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-bigint-constructor
+        bigint: constructor,
+        /// Returns the `Number` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-number-constructor
+        number: constructor = StandardConstructor::with_prototype(mc, JsObject::from_proto_and_data(mc, None, 0.0)),
+        /// Returns the `Boolean` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-boolean-constructor
+        boolean: constructor = StandardConstructor::with_prototype(mc, JsObject::from_proto_and_data(mc, None, false)),
+        /// Returns the `String` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-string-constructor
+        string: constructor = StandardConstructor::with_prototype(
+                mc,
+                JsObject::from_proto_and_data(mc, None, js_string!()),
+            ),
+        /// Returns the `RegExp` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-regexp-constructor
+        regexp: constructor,
+        /// Returns the `Symbol` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-symbol-constructor
+        symbol: constructor,
+        /// Returns the `Error` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-error-constructor
+        error: constructor,
+        /// Returns the `ReferenceError` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-native-error-types-used-in-this-standard-referenceerror
+        reference_error: constructor,
+        /// Returns the `TypeError` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-native-error-types-used-in-this-standard-typeerror
+        type_error: constructor,
+        /// Returns the `RangeError` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-native-error-types-used-in-this-standard-rangeerror
+        range_error: constructor,
+        /// Returns the `SyntaxError` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-native-error-types-used-in-this-standard-syntaxerror
+        syntax_error: constructor,
+        /// Returns the `EvalError` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-native-error-types-used-in-this-standard-evalerror
+        eval_error: constructor,
+        /// Returns the `URIError` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-native-error-types-used-in-this-standard-urierror
+        uri_error: constructor,
+        /// Returns the `AggregateError` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-aggregate-error-constructor
+        aggregate_error: constructor,
+        /// Returns the `SuppressedError` constructor.
+        ///
+        /// More information:
+        ///  - [TC39 proposal][spec]
+        ///
+        /// [spec]: https://tc39.es/proposal-explicit-resource-management/#sec-suppressederror-constructor
+        suppressed_error: constructor,
+        /// Returns the `Map` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-map-constructor
+        map: constructor,
+        /// Returns the `Set` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-set-constructor
+        set: constructor,
+        /// Returns the `TypedArray` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        typed_array: constructor,
+        /// Returns the `Int8Array` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        typed_int8_array: constructor,
+        /// Returns the `Uint8Array` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        typed_uint8_array: constructor,
+        /// Returns the `Uint8ClampedArray` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        typed_uint8clamped_array: constructor,
+        /// Returns the `Int16Array` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        typed_int16_array: constructor,
+        /// Returns the `Uint16Array` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        typed_uint16_array: constructor,
+        /// Returns the `Uint32Array` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        typed_uint32_array: constructor,
+        /// Returns the `Int32Array` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        typed_int32_array: constructor,
+        /// Returns the `BigInt64Array` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        typed_bigint64_array: constructor,
+        /// Returns the `BigUint64Array` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        typed_biguint64_array: constructor,
+        /// Returns the `Float16Array` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        #[cfg(feature = "float16")]
+        typed_float16_array: constructor,
+        /// Returns the `Float32Array` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        typed_float32_array: constructor,
+        /// Returns the `Float64Array` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-typedarray-constructors
+        typed_float64_array: constructor,
+        /// Returns the `ArrayBuffer` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-arraybuffer-constructor
+        array_buffer: constructor,
+        /// Returns the `SharedArrayBuffer` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-sharedarraybuffer-constructor
+        shared_array_buffer: constructor,
+        /// Returns the `DataView` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-dataview-constructor
+        data_view: constructor,
+        /// Returns the `Intl.DateTimeFormat` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma402/#sec-intl-datetimeformat-constructor
+        date_time_format: constructor,
+        /// Returns the `Promise` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-promise-constructor
+        promise: constructor,
+        /// Returns the `WeakRef` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-weak-ref-constructor
+        weak_ref: constructor,
+        /// Returns the `WeakMap` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-weakmap-constructor
+        weak_map: constructor,
+        /// Returns the `WeakSet` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-weakset-constructor
+        weak_set: constructor,
+        /// Returns the `Iterator` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/proposal-iterator-helpers/#sec-iterator-constructor
+        iterator: constructor,
+        /// Returns the `FinalizationRegistry` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-finalization-registry-constructor
+        finalization_registry: constructor,
+        /// Returns the `Intl.Collator` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma402/#sec-intl.collator
+        #[cfg(feature = "intl")]
+        collator: constructor,
+        /// Returns the `Intl.ListFormat` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma402/#sec-Intl.ListFormat
+        #[cfg(feature = "intl")]
+        list_format: constructor,
+        /// Returns the `Intl.Locale` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma402/#sec-Intl.Locale
+        #[cfg(feature = "intl")]
+        locale: constructor,
+        /// Returns the `Intl.Segmenter` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma402/#sec-intl.segmenter
+        #[cfg(feature = "intl")]
+        segmenter: constructor,
+        /// Returns the `Intl.PluralRules` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma402/#sec-intl.pluralrules
+        #[cfg(feature = "intl")]
+        plural_rules: constructor,
+        /// Returns the `Intl.NumberFormat` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/ecma402/#sec-intl.numberformat
+        #[cfg(feature = "intl")]
+        number_format: constructor,
+        /// Returns the `Temporal.Instant` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal-instant-constructor
+        #[cfg(feature = "temporal")]
+        instant: constructor,
+        /// Returns the `Temporal.PlainDateTime` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal-plaindatetime-constructor
+        #[cfg(feature = "temporal")]
+        plain_date_time: constructor,
+        /// Returns the `Temporal.PlainDate` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal-plaindate-constructor
+        #[cfg(feature = "temporal")]
+        plain_date: constructor,
+        /// Returns the `Temporal.PlainTime` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal-plaintime-constructor
+        #[cfg(feature = "temporal")]
+        plain_time: constructor,
+        /// Returns the `Temporal.PlainYearMonth` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal-plainyearmonth-constructor
+        #[cfg(feature = "temporal")]
+        plain_year_month: constructor,
+        /// Returns the `Temporal.PlainMonthDay` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal-plainmonthday-constructor
+        #[cfg(feature = "temporal")]
+        plain_month_day: constructor,
+        /// Returns the `Temporal.TimeZone` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal-timezone-constructor
+        #[cfg(feature = "temporal")]
+        time_zone: constructor,
+        /// Returns the `Temporal.Duration` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal-duration-constructor
+        #[cfg(feature = "temporal")]
+        duration: constructor,
+        /// Returns the `Temporal.ZonedDateTime` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal-zoneddatetime-constructor
+        #[cfg(feature = "temporal")]
+        zoned_date_time: constructor,
+        /// Returns the `Temporal.Calendar` constructor.
+        ///
+        /// More information:
+        ///  - [ECMAScript reference][spec]
+        ///
+        /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal-calendar-constructor
+        #[cfg(feature = "temporal")]
+        calendar: constructor,
     }
-}
 
-impl StandardConstructors {
-    /// Returns the `AsyncGeneratorFunction` constructor.
-    ///
-    /// More information:
-    ///  - [ECMAScript reference][spec]
-    ///
-    /// [spec]: https://tc39.es/ecma262/#sec-asyncgeneratorfunction-constructor
-    #[inline]
-    #[must_use]
-    pub const fn async_generator_function(&self) -> &StandardConstructor {
-        &self.async_generator_function
-    }
-
-    /// Returns the `Object` constructor.
-    ///
-    /// More information:
-    ///  - [ECMAScript reference][spec]
-    ///
-    /// [spec]: https://tc39.es/ecma262/#sec-object-constructor
-    #[inline]
-    #[must_use]
-    pub const fn object(&self) -> &StandardConstructor {
-        &self.object
+    /// Cached intrinsic objects.
+    struct IntrinsicObjects {
+        /// Gets the [`%ThrowTypeError%`][spec] intrinsic function.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-%throwtypeerror%
+        throw_type_error: function,
+        /// Gets the [`%Array.prototype.values%`][spec] intrinsic function.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.values
+        array_prototype_values: function,
+        /// Gets the [`%Array.prototype.toString%`][spec] intrinsic function.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-array.prototype.tostring
+        array_prototype_to_string: function,
+        /// Gets the [`%RegExp.prototype.exec%`][spec] intrinsic function.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-regexp.prototype.exec
+        regexp_prototype_exec: function,
+        /// Gets the cached iterator prototypes.
+        iterator_prototypes: internal(IteratorPrototypes) = IteratorPrototypes::uninit(mc)?,
+        /// Gets the [`%GeneratorFunction.prototype.prototype%`][spec] intrinsic object.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-generator-objects
+        generator: object,
+        /// Gets the [`%AsyncGeneratorFunction.prototype.prototype%`][spec] intrinsic object.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-asyncgenerator-objects
+        async_generator: object,
+        /// Gets the [`%Atomics%`][spec] intrinsic object.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-atomics
+        atomics: object,
+        /// Gets the [`%eval%`][spec] intrinsic function.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-eval-x
+        eval: function,
+        /// Gets the URI intrinsic functions.
+        uri_functions: internal(UriFunctions) = UriFunctions::uninit_in(mc),
+        /// Gets the [`%Reflect%`][spec] intrinsic object.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-reflect
+        reflect: object,
+        /// Gets the [`%Math%`][spec] intrinsic object.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-math
+        math: object,
+        /// Gets the [`%JSON%`][spec] intrinsic object.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-json
+        json: object,
+        /// Gets the [`%isFinite%`][spec] intrinsic function.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-isfinite-number
+        is_finite: function,
+        /// Gets the [`%isNaN%`][spec] intrinsic function.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-isnan-number
+        is_nan: function,
+        /// Gets the [`%parseFloat%`][spec] intrinsic function.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-parsefloat-string
+        parse_float: function,
+        /// Gets the [`%parseInt%`][spec] intrinsic function.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-parseint-string-radix
+        parse_int: function,
+        /// Gets the [`%escape%`][spec] intrinsic function.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-escape-string
+        #[cfg(feature = "annex-b")]
+        escape: function,
+        /// Gets the [`%unescape%`][spec] intrinsic function.
+        ///
+        /// [spec]: https://tc39.es/ecma262/#sec-unescape-string
+        #[cfg(feature = "annex-b")]
+        unescape: function,
+        /// Gets the [`%Intl%`][spec] intrinsic object.
+        ///
+        /// [spec]: https://tc39.es/ecma402/#intl-object
+        #[cfg(feature = "intl")]
+        intl: object(Intl) = JsObject::new_unique(mc, None, Intl::new()?),
+        /// Gets the [`%SegmentsPrototype%`][spec] intrinsic object.
+        ///
+        /// [spec]: https://tc39.es/ecma402/#sec-%segmentsprototype%-object
+        #[cfg(feature = "intl")]
+        segments_prototype: object,
+        /// Gets the [`%Temporal%`][spec] intrinsic object.
+        ///
+        /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal-objects
+        #[cfg(feature = "temporal")]
+        temporal: object,
+        /// Gets the [`%Temporal.Now%`][spec] intrinsic object.
+        ///
+        /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal-now-object
+        #[cfg(feature = "temporal")]
+        now: object,
     }
 
     /// Returns the `Proxy` constructor.
@@ -1461,45 +1922,56 @@ pub(crate) struct ObjectTemplates {
 }
 
 impl ObjectTemplates {
-    pub(crate) fn new(root_shape: &RootShape, constructors: &StandardConstructors) -> Self {
+    pub(crate) fn new(
+        mc: &boa_gc::MutationContext<'static>,
+        root_shape: &RootShape,
+        constructors: &StandardConstructors,
+    ) -> Self {
         let root_shape = root_shape.shape();
 
         // pre-initialize used shapes.
         let ordinary_object =
-            ObjectTemplate::with_prototype(root_shape, constructors.object().prototype());
+            ObjectTemplate::with_prototype(mc, root_shape, constructors.object().prototype());
         let mut array = ObjectTemplate::new(root_shape);
         let length_property_key: PropertyKey = js_string!("length").into();
         array.property(
+            mc,
             length_property_key.clone(),
             Attribute::WRITABLE | Attribute::PERMANENT | Attribute::NON_ENUMERABLE,
         );
-        array.set_prototype(constructors.array().prototype());
+        array.set_prototype(mc, constructors.array().prototype());
 
-        let number = ObjectTemplate::with_prototype(root_shape, constructors.number().prototype());
-        let symbol = ObjectTemplate::with_prototype(root_shape, constructors.symbol().prototype());
-        let bigint = ObjectTemplate::with_prototype(root_shape, constructors.bigint().prototype());
+        let number =
+            ObjectTemplate::with_prototype(mc, root_shape, constructors.number().prototype());
+        let symbol =
+            ObjectTemplate::with_prototype(mc, root_shape, constructors.symbol().prototype());
+        let bigint =
+            ObjectTemplate::with_prototype(mc, root_shape, constructors.bigint().prototype());
         let boolean =
-            ObjectTemplate::with_prototype(root_shape, constructors.boolean().prototype());
+            ObjectTemplate::with_prototype(mc, root_shape, constructors.boolean().prototype());
         let mut string = ObjectTemplate::new(root_shape);
         string.property(
+            mc,
             length_property_key.clone(),
             Attribute::READONLY | Attribute::PERMANENT | Attribute::NON_ENUMERABLE,
         );
-        string.set_prototype(constructors.string().prototype());
+        string.set_prototype(mc, constructors.string().prototype());
 
         let mut regexp_without_proto = ObjectTemplate::new(root_shape);
-        regexp_without_proto.property(js_string!("lastIndex").into(), Attribute::WRITABLE);
+        regexp_without_proto.property(mc, js_string!("lastIndex").into(), Attribute::WRITABLE);
 
         let mut regexp = regexp_without_proto.clone();
-        regexp.set_prototype(constructors.regexp().prototype());
+        regexp.set_prototype(mc, constructors.regexp().prototype());
 
         let name_property_key: PropertyKey = js_string!("name").into();
         let mut function = ObjectTemplate::new(root_shape);
         function.property(
+            mc,
             length_property_key.clone(),
             Attribute::READONLY | Attribute::CONFIGURABLE | Attribute::NON_ENUMERABLE,
         );
         function.property(
+            mc,
             name_property_key,
             Attribute::READONLY | Attribute::CONFIGURABLE | Attribute::NON_ENUMERABLE,
         );
@@ -1509,6 +1981,7 @@ impl ObjectTemplates {
         let mut function_with_prototype = function.clone();
 
         function_with_prototype.property(
+            mc,
             PROTOTYPE.into(),
             Attribute::WRITABLE | Attribute::PERMANENT | Attribute::NON_ENUMERABLE,
         );
@@ -1517,14 +1990,16 @@ impl ObjectTemplates {
 
         let function_with_prototype_without_proto = function_with_prototype.clone();
 
-        function.set_prototype(constructors.function().prototype());
-        function_with_prototype.set_prototype(constructors.function().prototype());
-        async_function.set_prototype(constructors.async_function().prototype());
-        generator_function.set_prototype(constructors.generator_function().prototype());
-        async_generator_function.set_prototype(constructors.async_generator_function().prototype());
+        function.set_prototype(mc, constructors.function().prototype());
+        function_with_prototype.set_prototype(mc, constructors.function().prototype());
+        async_function.set_prototype(mc, constructors.async_function().prototype());
+        generator_function.set_prototype(mc, constructors.generator_function().prototype());
+        async_generator_function
+            .set_prototype(mc, constructors.async_generator_function().prototype());
 
         let mut function_prototype = ordinary_object.clone();
         function_prototype.property(
+            mc,
             CONSTRUCTOR.into(),
             Attribute::WRITABLE | Attribute::CONFIGURABLE | Attribute::NON_ENUMERABLE,
         );
@@ -1534,6 +2009,7 @@ impl ObjectTemplates {
         // 4. Perform DefinePropertyOrThrow(obj, "length", PropertyDescriptor { [[Value]]: 𝔽(len),
         // [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true }).
         unmapped_arguments.property(
+            mc,
             length_property_key,
             Attribute::WRITABLE | Attribute::NON_ENUMERABLE | Attribute::CONFIGURABLE,
         );
@@ -1542,6 +2018,7 @@ impl ObjectTemplates {
         // [[Value]]: %Array.prototype.values%, [[Writable]]: true, [[Enumerable]]: false,
         // [[Configurable]]: true }).
         unmapped_arguments.property(
+            mc,
             JsSymbol::iterator().into(),
             Attribute::WRITABLE | Attribute::NON_ENUMERABLE | Attribute::CONFIGURABLE,
         );
@@ -1552,6 +2029,7 @@ impl ObjectTemplates {
         // [[Get]]: %ThrowTypeError%, [[Set]]: %ThrowTypeError%, [[Enumerable]]: false,
         // [[Configurable]]: false }).
         unmapped_arguments.accessor(
+            mc,
             js_string!("callee").into(),
             true,
             true,
@@ -1561,33 +2039,36 @@ impl ObjectTemplates {
         // 21. Perform ! DefinePropertyOrThrow(obj, "callee", PropertyDescriptor {
         // [[Value]]: func, [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true }).
         mapped_arguments.property(
+            mc,
             js_string!("callee").into(),
             Attribute::WRITABLE | Attribute::NON_ENUMERABLE | Attribute::CONFIGURABLE,
         );
 
         let mut iterator_result = ordinary_object.clone();
         iterator_result.property(
+            mc,
             js_string!("value").into(),
             Attribute::WRITABLE | Attribute::CONFIGURABLE | Attribute::ENUMERABLE,
         );
         iterator_result.property(
+            mc,
             js_string!("done").into(),
             Attribute::WRITABLE | Attribute::CONFIGURABLE | Attribute::ENUMERABLE,
         );
 
         let mut namespace = ObjectTemplate::new(root_shape);
-        namespace.property(JsSymbol::to_string_tag().into(), Attribute::empty());
+        namespace.property(mc, JsSymbol::to_string_tag().into(), Attribute::empty());
 
         let with_resolvers = {
             let mut with_resolvers = ordinary_object.clone();
 
             with_resolvers
                 // 4. Perform ! CreateDataPropertyOrThrow(obj, "promise", promiseCapability.[[Promise]]).
-                .property(js_string!("promise").into(), Attribute::all())
+                .property(mc, js_string!("promise").into(), Attribute::all())
                 // 5. Perform ! CreateDataPropertyOrThrow(obj, "resolve", promiseCapability.[[Resolve]]).
-                .property(js_string!("resolve").into(), Attribute::all())
+                .property(mc, js_string!("resolve").into(), Attribute::all())
                 // 6. Perform ! CreateDataPropertyOrThrow(obj, "reject", promiseCapability.[[Reject]]).
-                .property(js_string!("reject").into(), Attribute::all());
+                .property(mc, js_string!("reject").into(), Attribute::all());
 
             with_resolvers
         };
@@ -1595,8 +2076,8 @@ impl ObjectTemplates {
         let wait_async = {
             let mut obj = ordinary_object.clone();
 
-            obj.property(js_string!("async").into(), Attribute::all())
-                .property(js_string!("value").into(), Attribute::all());
+            obj.property(mc, js_string!("async").into(), Attribute::all())
+                .property(mc, js_string!("value").into(), Attribute::all());
 
             obj
         };

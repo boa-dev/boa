@@ -18,12 +18,12 @@ use crate::{
     string::StaticJsStrings,
     symbol::JsSymbol,
 };
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, Trace, Write};
 use boa_macros::JsData;
 
 use super::iterable::IteratorHint;
 
-pub(crate) type NativeWeakSet = boa_gc::WeakMap<ErasedVTableObject, ()>;
+pub(crate) type NativeWeakSet = boa_gc::WeakMap<'static, ErasedVTableObject, ()>;
 
 #[derive(Trace, Finalize, JsData)]
 pub(crate) struct WeakSet(pub(crate) NativeWeakSet);
@@ -33,8 +33,8 @@ impl IntrinsicObject for WeakSet {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 
-    fn init(realm: &Realm) {
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .property(
                 JsSymbol::to_string_tag(),
                 Self::NAME,
@@ -85,6 +85,7 @@ impl BuiltInConstructor for WeakSet {
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::weak_set, context)?;
         let weak_set = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             WeakSet(NativeWeakSet::new()),
@@ -161,14 +162,14 @@ impl WeakSet {
 
         // 4. Let entries be the List that is S.[[WeakSetData]].
         // 5. For each element e of entries, do
-        if set.0.contains_key(value.inner()) {
+        if set.0.contains_key(context.mc(), *value.inner()) {
             // a. If e is not empty and SameValue(e, value) is true, then
             // i. Return S.
             return Ok(this.clone());
         }
 
         // 6. Append value as the last element of entries.
-        set.0.insert(value.inner(), ());
+        Write::from_mut(&mut set.0).insert(context.mc(), *value.inner(), ());
 
         // 7. Return S.
         Ok(this.clone())
@@ -213,7 +214,9 @@ impl WeakSet {
         // i. Replace the element of entries whose value is e with an element whose value is empty.
         // ii. Return true.
         // 6. Return false.
-        Ok(set.0.remove(value.inner()).into())
+        Ok(Write::from_mut(&mut set.0)
+            .remove(context.mc(), *value.inner())
+            .into())
     }
 
     /// `WeakSet.prototype.has( value )`
@@ -245,7 +248,12 @@ impl WeakSet {
         // 5. For each element e of entries, do
         // a. If e is not empty and SameValue(e, value) is true, return true.
         // 6. Return false.
-        Ok(set.borrow().data().0.contains_key(value.inner()).into())
+        Ok(set
+            .borrow()
+            .data()
+            .0
+            .contains_key(context.mc(), *value.inner())
+            .into())
     }
 }
 

@@ -12,7 +12,7 @@ use crate::{
 };
 use bitflags::bitflags;
 use boa_ast::scope::{BindingLocator, Scope};
-use boa_gc::{Finalize, Gc, Trace, empty_trace};
+use boa_gc::{Finalize, Gc, Trace, Write, empty_trace, field};
 use itertools::Itertools;
 use std::{cell::Cell, fmt::Display, fmt::Write as _};
 use thin_vec::ThinVec;
@@ -102,7 +102,7 @@ impl Handler {
 pub(crate) enum Constant {
     /// Property field names and private names `[[description]]`s.
     String(JsString),
-    Function(Gc<CodeBlock>),
+    Function(Gc<'static, CodeBlock>),
     BigInt(#[unsafe_ignore_trace] JsBigInt),
 
     /// Declarative or function scope.
@@ -332,7 +332,8 @@ impl CodeBlock {
     ///
     /// If the type of the [`Constant`] is not [`Constant::Function`].
     /// Or `index` is greater or equal to length of `constants`.
-    pub(crate) fn constant_function(&self, index: usize) -> Gc<Self> {
+    #[allow(clippy::clone_on_copy)]
+    pub(crate) fn constant_function(&self, index: usize) -> Gc<'static, Self> {
         if let Some(Constant::Function(value)) = self.constants.get(index) {
             return value.clone();
         }
@@ -1109,7 +1110,7 @@ impl Display for CodeBlock {
 ///
 /// This is slower than direct object template construction that is done in [`create_function_object_fast`].
 pub(crate) fn create_function_object(
-    code: Gc<CodeBlock>,
+    code: Gc<'static, CodeBlock>,
     prototype: JsObject,
     context: &mut Context,
 ) -> JsObject {
@@ -1131,6 +1132,7 @@ pub(crate) fn create_function_object(
 
     let (mut template, storage, constructor_prototype) = if is_generator {
         let prototype = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             if is_async {
                 context.intrinsics().objects().async_generator()
@@ -1152,9 +1154,11 @@ pub(crate) fn create_function_object(
             None,
         )
     } else {
-        let constructor_prototype = templates
-            .function_prototype()
-            .create(OrdinaryObject, vec![JsValue::undefined()]);
+        let constructor_prototype = templates.function_prototype().create(
+            context.mc(),
+            OrdinaryObject,
+            [JsValue::undefined()].into(),
+        );
 
         let template = templates.function_with_prototype_without_proto();
 
@@ -1165,9 +1169,9 @@ pub(crate) fn create_function_object(
         )
     };
 
-    template.set_prototype(prototype);
+    template.set_prototype(context.mc(), prototype);
 
-    let constructor = template.create(function, storage);
+    let constructor = template.create(context.mc(), function, storage);
 
     if let Some(constructor_prototype) = &constructor_prototype {
         constructor_prototype.borrow_mut().properties_mut().storage[0] = constructor.clone().into();
@@ -1180,7 +1184,10 @@ pub(crate) fn create_function_object(
 /// This is preferred over [`create_function_object`] if prototype is [`None`],
 /// because it constructs the function from a pre-initialized object template,
 /// with all the properties and prototype set.
-pub(crate) fn create_function_object_fast(code: Gc<CodeBlock>, context: &mut Context) -> JsObject {
+pub(crate) fn create_function_object_fast(
+    code: Gc<'static, CodeBlock>,
+    context: &mut Context,
+) -> JsObject {
     let name: JsValue = code.name().clone().into();
     let length: JsValue = code.length.into();
 
@@ -1198,6 +1205,7 @@ pub(crate) fn create_function_object_fast(code: Gc<CodeBlock>, context: &mut Con
 
     if is_generator {
         let prototype = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             if is_async {
                 context.intrinsics().objects().async_generator()
@@ -1212,31 +1220,39 @@ pub(crate) fn create_function_object_fast(code: Gc<CodeBlock>, context: &mut Con
             context.intrinsics().templates().generator_function()
         };
 
-        template.create(function, vec![length, name, prototype.into()])
+        template.create(
+            context.mc(),
+            function,
+            [length, name, prototype.into()].into(),
+        )
     } else if is_async {
         context
             .intrinsics()
             .templates()
             .async_function()
-            .create(function, vec![length, name])
+            .create(context.mc(), function, [length, name].into())
     } else if !has_prototype_property {
-        context
-            .intrinsics()
-            .templates()
-            .function()
-            .create(function, vec![length, name])
+        context.internal_intrinsics().templates().function().create(
+            context.mc(),
+            function,
+            [length, name].into(),
+        )
     } else {
         let prototype = context
             .intrinsics()
             .templates()
             .function_prototype()
-            .create(OrdinaryObject, vec![JsValue::undefined()]);
+            .create(context.mc(), OrdinaryObject, [JsValue::undefined()].into());
 
         let constructor = context
             .intrinsics()
             .templates()
             .function_with_prototype()
-            .create(function, vec![length, name, prototype.clone().into()]);
+            .create(
+                context.mc(),
+                function,
+                [length, name, prototype.clone().into()].into(),
+            );
 
         prototype.borrow_mut().properties_mut().storage[0] = constructor.clone().into();
 

@@ -45,6 +45,7 @@ impl UnmappedArguments {
             .templates()
             .unmapped_arguments()
             .create(
+                context.mc(),
                 Self,
                 vec![
                     // 4. Perform DefinePropertyOrThrow(obj, "length", PropertyDescriptor { [[Value]]: 𝔽(len),
@@ -83,7 +84,7 @@ impl UnmappedArguments {
 pub(crate) struct MappedArguments {
     #[unsafe_ignore_trace]
     binding_indices: Vec<Option<u32>>,
-    environment: Gc<DeclarativeEnvironment>,
+    environment: Gc<'static, DeclarativeEnvironment>,
 }
 
 impl JsData for MappedArguments {
@@ -222,7 +223,7 @@ impl MappedArguments {
         func: &JsObject,
         binding_indices: &[Option<u32>],
         arguments_list: &[JsValue],
-        env: &Gc<DeclarativeEnvironment>,
+        env: &Gc<'static, DeclarativeEnvironment>,
         context: &Context,
     ) -> JsObject {
         // 1. Assert: formals does not contain a rest parameter, any binding patterns, or any initializers.
@@ -248,21 +249,27 @@ impl MappedArguments {
         let values_function = context.intrinsics().objects().array_prototype_values();
 
         // 11. Set obj.[[ParameterMap]] to map.
-        let obj = context.intrinsics().templates().mapped_arguments().create(
-            map,
-            vec![
-                // 16. Perform ! DefinePropertyOrThrow(obj, "length", PropertyDescriptor { [[Value]]: 𝔽(len),
-                // [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true }).
-                len.into(),
-                // 20. Perform ! DefinePropertyOrThrow(obj, @@iterator, PropertyDescriptor {
-                // [[Value]]: %Array.prototype.values%, [[Writable]]: true, [[Enumerable]]: false,
-                // [[Configurable]]: true }).
-                values_function.into(),
-                // 21. Perform ! DefinePropertyOrThrow(obj, "callee", PropertyDescriptor {
-                // [[Value]]: func, [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true }).
-                func.clone().into(),
-            ],
-        );
+        let obj = context
+            .internal_intrinsics()
+            .templates()
+            .mapped_arguments()
+            .create(
+                context.mc(),
+                map,
+                [
+                    // 16. Perform ! DefinePropertyOrThrow(obj, "length", PropertyDescriptor { [[Value]]: 𝔽(len),
+                    // [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true }).
+                    len.into(),
+                    // 20. Perform ! DefinePropertyOrThrow(obj, @@iterator, PropertyDescriptor {
+                    // [[Value]]: %Array.prototype.values%, [[Writable]]: true, [[Enumerable]]: false,
+                    // [[Configurable]]: true }).
+                    values_function.into(),
+                    // 21. Perform ! DefinePropertyOrThrow(obj, "callee", PropertyDescriptor {
+                    // [[Value]]: func, [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true }).
+                    func.clone().into(),
+                ]
+                .into(),
+            );
 
         // 14. Let index be 0.
         // 15. Repeat, while index < len,

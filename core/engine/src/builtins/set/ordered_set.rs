@@ -14,10 +14,10 @@ pub struct OrderedSet {
 }
 
 unsafe impl Trace for OrderedSet {
-    custom_trace!(this, mark, {
-        for v in &this.inner {
-            if let MapKey::Key(v) = v {
-                mark(v);
+    custom_trace!(this, mark, needs_finalize: <JsValue as Trace>::needs_finalize(), {
+        for k in &this.inner {
+            if let MapKey::Key(key) = k {
+                mark(key);
             }
         }
     });

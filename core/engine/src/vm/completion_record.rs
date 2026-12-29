@@ -20,7 +20,8 @@ pub(crate) enum CompletionRecord {
 // SAFETY: this matches all possible variants and traces
 // their inner contents, which makes this safe.
 unsafe impl Trace for CompletionRecord {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark, needs_finalize: <JsValue as Trace>::needs_finalize()
+        || <JsError as Trace>::needs_finalize(), {
         match this {
             Self::Normal(v) => mark(v),
             Self::Return(r) => mark(r),

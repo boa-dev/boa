@@ -70,8 +70,8 @@ pub struct AsyncGenerator {
 }
 
 impl IntrinsicObject for AsyncGenerator {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .prototype(
                 realm
                     .intrinsics()
@@ -566,9 +566,11 @@ impl AsyncGenerator {
         // 10. Let promise be promiseCompletion.[[Value]].
         // 11. Let fulfilledClosure be a new Abstract Closure with parameters (value) that captures generator and performs the following steps when called:
         // 12. Let onFulfilled be CreateBuiltinFunction(fulfilledClosure, 1, "", « »).
-        let on_fulfilled = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure_with_captures(
+        let on_fulfilled = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure_with_captures(
+                context.mc(),
                 |_this, args, generator, context| {
                     // a. Assert: generator.[[AsyncGeneratorState]] is draining-queue.
                     assert_eq!(
@@ -597,9 +599,11 @@ impl AsyncGenerator {
 
         // 13. Let rejectedClosure be a new Abstract Closure with parameters (reason) that captures generator and performs the following steps when called:
         // 14. Let onRejected be CreateBuiltinFunction(rejectedClosure, 1, "", « »).
-        let on_rejected = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure_with_captures(
+        let on_rejected = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure_with_captures(
+                context.mc(),
                 |_this, args, generator, context| {
                     // a. Assert: generator.[[AsyncGeneratorState]] is draining-queue.
                     assert_eq!(

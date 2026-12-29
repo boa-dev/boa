@@ -29,8 +29,8 @@ use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
 pub struct GeneratorFunction;
 
 impl IntrinsicObject for GeneratorFunction {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .prototype(realm.intrinsics().constructors().function().constructor())
             .inherits(Some(
                 realm.intrinsics().constructors().function().prototype(),

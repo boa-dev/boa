@@ -15,11 +15,11 @@ pub(crate) struct StoreNewArray;
 impl StoreNewArray {
     #[inline(always)]
     pub(crate) fn operation(array: RegisterOperand, context: &mut Context) {
-        let value = context
-            .intrinsics()
-            .templates()
-            .array()
-            .create(Array, Vec::from([JsValue::new(0)]));
+        let value = context.internal_intrinsics().templates().array().create(
+            context.mc(),
+            Array,
+            [JsValue::new(0)].into(),
+        );
         context.vm.set_register(array.into(), value.into());
     }
 }

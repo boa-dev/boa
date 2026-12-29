@@ -167,6 +167,7 @@ impl JsPromise {
         F: FnOnce(&ResolvingFunctions, &mut Context) -> JsResult<JsValue>,
     {
         let promise = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             context.intrinsics().constructors().promise().prototype(),
             Promise::new(),
@@ -218,6 +219,7 @@ impl JsPromise {
     #[inline]
     pub fn new_pending(context: &mut Context) -> (Self, ResolvingFunctions) {
         let promise = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             context.intrinsics().constructors().promise().prototype(),
             Promise::new(),
@@ -1234,9 +1236,11 @@ impl JsPromise {
 
         // 3. Let fulfilledClosure be a new Abstract Closure with parameters (value) that captures asyncContext and performs the following steps when called:
         // 4. Let onFulfilled be CreateBuiltinFunction(fulfilledClosure, 1, "", « »).
-        let on_fulfilled = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure_with_captures(
+        let on_fulfilled = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure_with_captures(
+                context.mc(),
                 |_this, args, captures, context| {
                     // a. Let prevContext be the running execution context.
                     // b. Suspend prevContext.
@@ -1281,9 +1285,11 @@ impl JsPromise {
 
         // 5. Let rejectedClosure be a new Abstract Closure with parameters (reason) that captures asyncContext and performs the following steps when called:
         // 6. Let onRejected be CreateBuiltinFunction(rejectedClosure, 1, "", « »).
-        let on_rejected = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure_with_captures(
+        let on_rejected = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure_with_captures(
+                context.mc(),
                 |_this, args, captures, context| {
                     // a. Let prevContext be the running execution context.
                     // b. Suspend prevContext.

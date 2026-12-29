@@ -82,9 +82,9 @@ macro_rules! if_abrupt_close_iterators {
 pub(crate) struct IteratorConstructor;
 
 impl IntrinsicObject for IteratorConstructor {
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         let iterator_prototype = realm.intrinsics().constructors().iterator().prototype();
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .inherits(Some(iterator_prototype.clone()))
             // Static methods
             .static_method(Self::from, js_string!("from"), 1)
@@ -145,6 +145,7 @@ impl BuiltInConstructor for IteratorConstructor {
 
         // Create an ordinary object (Iterator instances have no internal data slots).
         Ok(JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             OrdinaryObject,
@@ -185,6 +186,7 @@ impl IteratorConstructor {
         // 5. Set wrapper.[[Iterated]] to iteratorRecord.
         // 6. Return wrapper.
         let wrapper = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             context
                 .intrinsics()
@@ -234,7 +236,10 @@ impl IteratorConstructor {
         //    (implemented via IteratorHelperOp::Concat in execute_next)
         // 4-5. Let result be CreateIteratorFromClosure(closure, "Iterator Helper", ...)
         //      with [[UnderlyingIterators]] set to a new empty List.
-        let helper = IteratorHelper::create(iterator_helper::Concat::new(iterables), context);
+        let helper = IteratorHelper::create(
+            iterator_helper::Concat::new(context.mc(), iterables),
+            context,
+        );
 
         // 6. Return result.
         Ok(helper.into())
@@ -294,7 +299,7 @@ impl IteratorConstructor {
         // 15. Let finishResults be a new Abstract Closure ... (handled in ZipIterator::create_zip_iterator)
         // 16. Return ? IteratorZip(iters, mode, padding, finishResults).
         let helper = IteratorHelper::create(
-            iterator_helper::Zip::new(iters, mode, padding, ZipResultKind::Array),
+            iterator_helper::Zip::new(context.mc(), iters, mode, padding, ZipResultKind::Array),
             context,
         );
         Ok(helper.into())
@@ -384,7 +389,13 @@ impl IteratorConstructor {
         // 15.b.c. Return obj.
         // All this is done within `Zip`.
         let helper = IteratorHelper::create(
-            iterator_helper::Zip::new(iters, mode, padding, ZipResultKind::Keyed(keys)),
+            iterator_helper::Zip::new(
+                context.mc(),
+                iters,
+                mode,
+                padding,
+                ZipResultKind::Keyed(keys),
+            ),
             context,
         );
 
@@ -399,7 +410,7 @@ fn parse_options(
     context: &mut Context,
 ) -> JsResult<(ZipMode, Option<JsObject>)> {
     // 2. Set options to ? GetOptionsObject(options).
-    let options = get_options_object(options)?;
+    let options = get_options_object(options, context.mc())?;
 
     // 3. Let mode be ? Get(options, "mode").
     let mode = options.get(js_string!("mode"), context)?;

@@ -1,6 +1,6 @@
 use std::{cell::Cell, ops::ControlFlow};
 
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, GcCell, Trace};
 
 use crate::{
     JsExpect, JsObject, JsValue,
@@ -57,6 +57,7 @@ impl Zip {
         reason = "slightly cleaner to have this be a `new` method"
     )]
     pub(crate) fn new(
+        mc: &boa_gc::MutationContext<'static>,
         iters: Vec<IteratorRecord>,
         mode: ZipMode,
         padding: Vec<JsValue>,
@@ -65,6 +66,7 @@ impl Zip {
         let iters = iters.into_iter().map(Some).collect();
 
         NativeCoroutine::from_copy_closure_with_captures(
+            mc,
             |completion, state, context| {
                 let st = state.take();
                 let (mut iters, mode, padding, result_kind) = match st {
@@ -252,7 +254,7 @@ impl Zip {
                     ZipResultKind::Keyed(keys) => {
                         // `Iterator.zipKeyed ( iterables [ , options ] )`
                         // 15.a. Let obj be OrdinaryObjectCreate(null).
-                        let obj = JsObject::with_null_proto();
+                        let obj = JsObject::with_null_proto(context.mc());
 
                         // 15.b. For each integer i such that 0 ≤ i < iterCount, in ascending order, do
                         for (key, value) in keys.iter().zip(results) {
@@ -273,7 +275,7 @@ impl Zip {
                 });
                 ControlFlow::Continue(results.into())
             },
-            Cell::new(Self::Yielding {
+            GcCell::new(Self::Yielding {
                 iters,
                 mode,
                 padding,

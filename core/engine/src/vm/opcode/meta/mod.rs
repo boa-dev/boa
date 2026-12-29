@@ -4,6 +4,7 @@ use crate::{
     module::ModuleKind,
     vm::{ActiveRunnable, opcode::Operation},
 };
+use boa_gc::field;
 use std::unreachable;
 
 /// `NewTarget` implements the Opcode Operation for `Opcode::NewTarget`
@@ -67,12 +68,12 @@ impl ImportMeta {
         // 4. If importMeta is empty, then
         // 5. Else,
         //     a. Assert: importMeta is an Object.
-        let import_meta = src
-            .import_meta()
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                // a. Set importMeta to OrdinaryObjectCreate(null).
-                let import_meta = JsObject::with_null_proto();
+        let existing = src.import_meta.borrow().clone();
+        let import_meta = if let Some(import_meta) = existing {
+            import_meta
+        } else {
+            // a. Set importMeta to OrdinaryObjectCreate(null).
+            let import_meta = JsObject::with_null_proto(context.mc());
 
                 // b. Let importMetaValues be HostGetImportMetaProperties(module).
                 // c. For each Record { [[Key]], [[Value]] } p of importMetaValues, do
@@ -82,10 +83,14 @@ impl ImportMeta {
                     .module_loader()
                     .init_import_meta(&import_meta, &module, context);
 
-                // e. Set module.[[ImportMeta]] to importMeta.
-                import_meta
-            })
-            .clone();
+            // e. Set module.[[ImportMeta]] to importMeta. The host hook above
+            //    may run code, so the barrier goes right before the store.
+            let Some(src) = module.write_source_text() else {
+                unreachable!("2. Assert: module is a Source Text Module Record.");
+            };
+            *field!(src, SourceTextModule, import_meta).borrow_mut() = Some(import_meta.clone());
+            import_meta
+        };
 
         //     b. Return importMeta.
         //     f. Return importMeta.

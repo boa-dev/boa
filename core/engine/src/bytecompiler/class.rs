@@ -20,11 +20,11 @@ use thin_vec::ThinVec;
 // Static class elements that are initialized at a later time in the class creation.
 enum StaticElement {
     // A static class block with it's function code.
-    StaticBlock(Gc<CodeBlock>),
+    StaticBlock(Gc<'static, CodeBlock>),
 
     // A static class field with it's function code, an optional name index and the information if the function is an anonymous function.
     StaticField {
-        code: Gc<CodeBlock>,
+        code: Gc<'static, CodeBlock>,
         name_index: StaticFieldName,
         is_anonymous_function: bool,
     },
@@ -103,6 +103,7 @@ impl ByteCompiler<'_> {
             false,
             false,
             self.interner,
+            self.mc.0,
             self.in_with,
             spanned_source_text,
             self.source_path.clone(),
@@ -160,7 +161,7 @@ impl ByteCompiler<'_> {
             class.super_ref.is_some(),
         );
 
-        let code = Gc::new(compiler.finish());
+        let code = self.mc.0.alloc(compiler.finish());
         let index = self.push_function_to_constants(code);
 
         let class_register = self.register_allocator.alloc();
@@ -425,6 +426,7 @@ impl ByteCompiler<'_> {
                         false,
                         false,
                         self.interner,
+                        self.mc.0,
                         self.in_with,
                         self.spanned_source_text.clone_only_source(),
                         self.source_path.clone(),
@@ -451,7 +453,7 @@ impl ByteCompiler<'_> {
 
                     field_compiler.code_block_flags |= CodeBlockFlags::IN_CLASS_FIELD_INITIALIZER;
 
-                    let code = Gc::new(field_compiler.finish());
+                    let code = self.mc.0.alloc(field_compiler.finish());
                     let index = self.push_function_to_constants(code);
 
                     let dst = self.register_allocator.alloc();
@@ -478,6 +480,7 @@ impl ByteCompiler<'_> {
                         false,
                         false,
                         self.interner,
+                        self.mc.0,
                         self.in_with,
                         self.spanned_source_text.clone_only_source(),
                         self.source_path.clone(),
@@ -499,7 +502,7 @@ impl ByteCompiler<'_> {
 
                     field_compiler.code_block_flags |= CodeBlockFlags::IN_CLASS_FIELD_INITIALIZER;
 
-                    let code = Gc::new(field_compiler.finish());
+                    let code = self.mc.0.alloc(field_compiler.finish());
                     let index = self.push_function_to_constants(code);
                     let dst = self.register_allocator.alloc();
                     self.emit_get_function(&dst, index);
@@ -532,6 +535,7 @@ impl ByteCompiler<'_> {
                         false,
                         false,
                         self.interner,
+                        self.mc.0,
                         self.in_with,
                         self.spanned_source_text.clone_only_source(),
                         self.source_path.clone(),
@@ -557,7 +561,7 @@ impl ByteCompiler<'_> {
                     field_compiler.code_block_flags |= CodeBlockFlags::IN_CLASS_FIELD_INITIALIZER;
 
                     let code = field_compiler.finish();
-                    let code = Gc::new(code);
+                    let code = self.mc.0.alloc(code);
 
                     static_elements.push(StaticElement::StaticField {
                         code,
@@ -576,6 +580,7 @@ impl ByteCompiler<'_> {
                         false,
                         false,
                         self.interner,
+                        self.mc.0,
                         self.in_with,
                         self.spanned_source_text.clone_only_source(),
                         self.source_path.clone(),
@@ -601,7 +606,7 @@ impl ByteCompiler<'_> {
                     field_compiler.code_block_flags |= CodeBlockFlags::IN_CLASS_FIELD_INITIALIZER;
 
                     let code = field_compiler.finish();
-                    let code = Gc::new(code);
+                    let code = self.mc.0.alloc(code);
 
                     static_elements.push(StaticElement::StaticField {
                         code,
@@ -619,6 +624,7 @@ impl ByteCompiler<'_> {
                         false,
                         false,
                         self.interner,
+                        self.mc.0,
                         self.in_with,
                         self.spanned_source_text.clone_only_source(),
                         self.source_path.clone(),
@@ -649,7 +655,7 @@ impl ByteCompiler<'_> {
                         });
                     }
 
-                    let code = Gc::new(compiler.finish());
+                    let code = self.mc.0.alloc(compiler.finish());
                     static_elements.push(StaticElement::StaticBlock(code));
                 }
             }

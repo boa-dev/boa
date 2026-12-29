@@ -99,10 +99,14 @@ pub struct Vm {
 
     pub(crate) empty_code_block: Gc<CodeBlock>,
 
+    pub(crate) empty_code_block: Gc<'static, CodeBlock>,
+
     #[cfg(feature = "trace")]
     pub(crate) trace: bool,
     #[cfg(feature = "trace")]
     pub(crate) current_frame: Option<*const CallFrame>,
+impl Finalize for Vm {}
+
 }
 
 /// The stack holds the [`JsValue`]s for the calling convention and registers.
@@ -386,7 +390,8 @@ pub enum ActiveRunnable {
 }
 
 unsafe impl Trace for ActiveRunnable {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark, needs_finalize: <Script as Trace>::needs_finalize()
+        || <Module as Trace>::needs_finalize(), {
         match this {
             Self::Script(script) => mark(script),
             Self::Module(module) => mark(module),
@@ -424,8 +429,8 @@ pub(crate) fn restore_frame_depth_on_drop<'a>(
 
 impl Vm {
     /// Creates a new virtual machine.
-    pub(crate) fn new(realm: Realm) -> Self {
-        let empty_code_block = Gc::new(CodeBlock::new(JsString::default(), 0, true));
+    pub(crate) fn new(realm: Realm, mc: &boa_gc::MutationContext<'static>) -> Self {
+        let empty_code_block = mc.alloc(CodeBlock::new(JsString::default(), 0, true));
         let mut frames = Vec::with_capacity(16);
         frames.push(CallFrame::new(
             empty_code_block.clone(),

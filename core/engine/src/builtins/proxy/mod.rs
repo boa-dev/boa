@@ -35,7 +35,7 @@ use crate::{
     string::StaticJsStrings,
     value::Type,
 };
-use boa_gc::{Finalize, GcRefCell, Trace};
+use boa_gc::{Finalize, GcCell, Trace};
 use rustc_hash::FxHashSet;
 /// Javascript `Proxy` object.
 #[derive(Debug, Clone, Trace, Finalize)]
@@ -95,8 +95,8 @@ impl JsData for Proxy {
 }
 
 impl IntrinsicObject for Proxy {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .static_method(Self::revocable, js_string!("revocable"), 2)
             .build_without_prototype();
     }
@@ -189,6 +189,7 @@ impl Proxy {
         // 6. Set P.[[ProxyTarget]] to target.
         // 7. Set P.[[ProxyHandler]] to handler.
         let p = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             context.intrinsics().constructors().object().prototype(),
             Self::new(target.clone(), handler.clone()),
@@ -202,13 +203,15 @@ impl Proxy {
     pub(crate) fn revoker(proxy: JsObject, context: &mut Context) -> JsFunction {
         // 3. Let revoker be ! CreateBuiltinFunction(revokerClosure, 0, "", « [[RevocableProxy]] »).
         // 4. Set revoker.[[RevocableProxy]] to p.
-
-        NativeFunction::from_copy_closure_with_captures(
+        // The slot lives in its own cell: a closure's captures are read-only.
+        let revocable_proxy = context.mc().alloc(GcCell::new(Some(proxy)));
+        NativeFunction::internal_from_copy_closure_with_captures(
+            context.mc(),
             |_, _, revocable_proxy, _| {
                 // a. Let F be the active function object.
                 // b. Let p be F.[[RevocableProxy]].
                 // d. Set F.[[RevocableProxy]] to null.
-                if let Some(p) = std::mem::take(&mut *revocable_proxy.borrow_mut()) {
+                if let Some(p) = revocable_proxy.write().take() {
                     // e. Assert: p is a Proxy object.
                     // f. Set p.[[ProxyTarget]] to null.
                     // g. Set p.[[ProxyHandler]] to null.
@@ -240,7 +243,7 @@ impl Proxy {
         let revoker = Self::revoker(p.clone(), context);
 
         // 5. Let result be ! OrdinaryObjectCreate(%Object.prototype%).
-        let result = JsObject::with_object_proto(context.intrinsics());
+        let result = JsObject::with_object_proto(context.mc(), context.internal_intrinsics());
 
         // 6. Perform ! CreateDataPropertyOrThrow(result, "proxy", p).
         result
@@ -555,6 +558,7 @@ pub(crate) fn proxy_exotic_get_own_property(
         extensible_target,
         PropertyDescriptor::from(result_desc.clone()),
         target_desc.clone(),
+        context.mc(),
     ) {
         return Err(JsNativeError::typ()
             .with_message("Proxy trap returned unexpected property")
@@ -674,6 +678,7 @@ pub(crate) fn proxy_exotic_define_own_property(
                 extensible_target,
                 desc.clone(),
                 Some(target_desc.clone()),
+                context.mc(),
             ) {
                 return Err(JsNativeError::typ()
                     .with_message("Proxy trap set property to unexpected value")

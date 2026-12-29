@@ -60,12 +60,13 @@ pub(crate) struct OrdinaryObject;
 
 /// Applies the pending builder data to the object.
 pub(crate) trait ApplyToObject {
-    fn apply_to(self, object: &JsObject);
+    fn apply_to(self, mc: &boa_gc::MutationContext<'static>, object: &JsObject);
 }
 
 impl ApplyToObject for Constructor {
-    fn apply_to(self, object: &JsObject) {
+    fn apply_to(self, mc: &boa_gc::MutationContext<'static>, object: &JsObject) {
         object.insert(
+            mc,
             PROTOTYPE,
             CompletePropertyDescriptor::Data {
                 value: self.prototype.clone().into(),
@@ -77,8 +78,9 @@ impl ApplyToObject for Constructor {
 
         {
             let mut prototype = self.prototype.borrow_mut();
-            prototype.set_prototype(self.inherits);
+            prototype.set_prototype(mc, self.inherits);
             prototype.insert(
+                mc,
                 CONSTRUCTOR,
                 CompletePropertyDescriptor::Data {
                     value: object.clone().into(),
@@ -92,15 +94,15 @@ impl ApplyToObject for Constructor {
 }
 
 impl ApplyToObject for ConstructorNoProto {
-    fn apply_to(self, _: &JsObject) {}
+    fn apply_to(self, _: &boa_gc::MutationContext<'static>, _: &JsObject) {}
 }
 
 impl ApplyToObject for OrdinaryFunction {
-    fn apply_to(self, _: &JsObject) {}
+    fn apply_to(self, _: &boa_gc::MutationContext<'static>, _: &JsObject) {}
 }
 
 impl<S: ApplyToObject + IsConstructor> ApplyToObject for Callable<S> {
-    fn apply_to(self, object: &JsObject) {
+    fn apply_to(self, mc: &boa_gc::MutationContext<'static>, object: &JsObject) {
         {
             let mut function = object
                 .downcast_mut::<NativeFunctionObject>()
@@ -110,6 +112,7 @@ impl<S: ApplyToObject + IsConstructor> ApplyToObject for Callable<S> {
             function.realm = Some(self.realm);
         }
         object.insert(
+            mc,
             StaticJsStrings::LENGTH,
             CompletePropertyDescriptor::Data {
                 value: self.length.into(),
@@ -119,6 +122,7 @@ impl<S: ApplyToObject + IsConstructor> ApplyToObject for Callable<S> {
             },
         );
         object.insert(
+            mc,
             js_string!("name"),
             CompletePropertyDescriptor::Data {
                 value: self.name.into(),
@@ -128,12 +132,12 @@ impl<S: ApplyToObject + IsConstructor> ApplyToObject for Callable<S> {
             },
         );
 
-        self.kind.apply_to(object);
+        self.kind.apply_to(mc, object);
     }
 }
 
 impl ApplyToObject for OrdinaryObject {
-    fn apply_to(self, _: &JsObject) {}
+    fn apply_to(self, _: &boa_gc::MutationContext<'static>, _: &JsObject) {}
 }
 
 /// Builder for creating built-in objects, like `Array`.
@@ -144,6 +148,7 @@ impl ApplyToObject for OrdinaryObject {
 #[must_use = "You need to call the `build` method in order for this to correctly assign the inner data"]
 pub(crate) struct BuiltInBuilder<'ctx, Kind> {
     realm: &'ctx Realm,
+    mc: &'ctx boa_gc::MutationContext<'static>,
     object: JsObject,
     kind: Kind,
     prototype: JsObject,
@@ -152,9 +157,11 @@ pub(crate) struct BuiltInBuilder<'ctx, Kind> {
 impl<'ctx> BuiltInBuilder<'ctx, OrdinaryObject> {
     pub(crate) fn with_intrinsic<I: IntrinsicObject>(
         realm: &'ctx Realm,
+        mc: &'ctx boa_gc::MutationContext<'static>,
     ) -> BuiltInBuilder<'ctx, OrdinaryObject> {
         BuiltInBuilder {
             realm,
+            mc,
             object: I::get(realm.intrinsics()),
             kind: OrdinaryObject,
             prototype: realm.intrinsics().constructors().object().prototype(),
@@ -226,7 +233,7 @@ impl BuiltInConstructorWithPrototype<'_> {
         B: Into<FunctionBinding>,
     {
         let binding = binding.into();
-        let function = BuiltInBuilder::callable(self.realm, function)
+        let function = BuiltInBuilder::callable(self.realm, function, self.mc)
             .name(binding.name)
             .length(length)
             .build();
@@ -306,7 +313,7 @@ impl BuiltInConstructorWithPrototype<'_> {
         B: Into<FunctionBinding>,
     {
         let binding = binding.into();
-        let function = BuiltInBuilder::callable(self.realm, function)
+        let function = BuiltInBuilder::callable(self.realm, function, self.mc)
             .name(binding.name)
             .length(length)
             .build();
@@ -519,6 +526,7 @@ impl BuiltInCallable<'_> {
 
     pub(crate) fn build(self) -> JsFunction {
         let object = self.realm.intrinsics().templates().function().create(
+            self.mc,
             NativeFunctionObject {
                 f: NativeFunction::from_fn_ptr(self.function),
                 name: self.name.clone(),
@@ -539,6 +547,7 @@ impl<'ctx> BuiltInBuilder<'ctx, OrdinaryObject> {
     ) -> BuiltInCallable<'ctx> {
         BuiltInCallable {
             realm,
+            mc,
             function,
             length: 0,
             name: js_string!(),
@@ -551,6 +560,7 @@ impl<'ctx> BuiltInBuilder<'ctx, OrdinaryObject> {
     ) -> BuiltInBuilder<'ctx, Callable<OrdinaryFunction>> {
         BuiltInBuilder {
             realm,
+            mc,
             object: I::get(realm.intrinsics()),
             kind: Callable {
                 function,
@@ -570,6 +580,7 @@ impl<'ctx> BuiltInBuilder<'ctx, OrdinaryObject> {
     ) -> BuiltInBuilder<'ctx, Callable<OrdinaryFunction>> {
         BuiltInBuilder {
             realm,
+            mc,
             object,
             kind: Callable {
                 function,
@@ -590,10 +601,12 @@ impl<'ctx> BuiltInBuilder<'ctx, Callable<Constructor>> {
     /// (less reallocations).
     pub(crate) fn from_standard_constructor<SC: BuiltInConstructor>(
         realm: &'ctx Realm,
+        mc: &'ctx boa_gc::MutationContext<'static>,
     ) -> BuiltInConstructorWithPrototype<'ctx> {
         let constructor = SC::STANDARD_CONSTRUCTOR(realm.intrinsics().constructors());
         BuiltInConstructorWithPrototype {
             realm,
+            mc,
             function: SC::constructor,
             name: js_string!(SC::NAME),
             length: SC::CONSTRUCTOR_ARGUMENTS,
@@ -638,12 +651,13 @@ impl<T> BuiltInBuilder<'_, T> {
         B: Into<FunctionBinding>,
     {
         let binding = binding.into();
-        let function = BuiltInBuilder::callable(self.realm, function)
+        let function = BuiltInBuilder::callable(self.realm, function, self.mc)
             .name(binding.name)
             .length(length)
             .build();
 
         self.object.insert(
+            self.mc,
             binding.binding,
             CompletePropertyDescriptor::Data {
                 value: function.into(),
@@ -662,6 +676,7 @@ impl<T> BuiltInBuilder<'_, T> {
         V: Into<JsValue>,
     {
         self.object.insert(
+            self.mc,
             key,
             CompletePropertyDescriptor::Data {
                 value: value.into(),
@@ -687,6 +702,7 @@ impl<T> BuiltInBuilder<'_, T> {
         let key = key.into();
 
         self.object.insert(
+            self.mc,
             key,
             CompletePropertyDescriptor::Accessor {
                 get,
@@ -730,9 +746,9 @@ impl<FnTyp> BuiltInBuilder<'_, Callable<FnTyp>> {
 impl BuiltInBuilder<'_, OrdinaryObject> {
     /// Build the builtin object.
     pub(crate) fn build(self) -> JsObject {
-        self.kind.apply_to(&self.object);
+        self.kind.apply_to(self.mc, &self.object);
 
-        self.object.set_prototype(Some(self.prototype));
+        self.object.set_prototype(self.mc, Some(self.prototype));
 
         self.object
     }
@@ -741,9 +757,9 @@ impl BuiltInBuilder<'_, OrdinaryObject> {
 impl<FnTyp: ApplyToObject + IsConstructor> BuiltInBuilder<'_, Callable<FnTyp>> {
     /// Build the builtin callable.
     pub(crate) fn build(self) -> JsFunction {
-        self.kind.apply_to(&self.object);
+        self.kind.apply_to(self.mc, &self.object);
 
-        self.object.set_prototype(Some(self.prototype));
+        self.object.set_prototype(self.mc, Some(self.prototype));
 
         JsFunction::from_object_unchecked(self.object)
     }

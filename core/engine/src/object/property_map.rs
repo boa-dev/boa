@@ -503,6 +503,10 @@ impl PropertyMap {
     /// Create a new [`PropertyMap`].
     #[must_use]
     #[inline]
+    pub(crate) fn empty_in(mc: &boa_gc::MutationContext<'static>) -> Self {
+        Self::new(Shape::empty_in(mc), IndexedProperties::default())
+    }
+
     pub fn new(shape: Shape, indexed_properties: IndexedProperties) -> Self {
         Self {
             indexed_properties,
@@ -514,10 +518,13 @@ impl PropertyMap {
     /// Construct a [`PropertyMap`] with the given prototype with a unique [`Shape`].
     #[must_use]
     #[inline]
-    pub fn from_prototype_unique_shape(prototype: JsPrototype) -> Self {
+    pub(crate) fn from_prototype_unique_shape(
+        mc: &boa_gc::MutationContext<'static>,
+        prototype: JsPrototype,
+    ) -> Self {
         Self {
             indexed_properties: IndexedProperties::default(),
-            shape: UniqueShape::new(prototype, PropertyTableInner::default()).into(),
+            shape: UniqueShape::new(mc, prototype, PropertyTableInner::default()).into(),
             storage: Vec::default(),
         }
     }
@@ -526,15 +533,24 @@ impl PropertyMap {
     #[must_use]
     #[inline]
     pub fn from_prototype_with_shared_shape(
+        mc: &boa_gc::MutationContext<'static>,
         root_shape: &RootShape,
         prototype: JsPrototype,
     ) -> Self {
-        let shape = root_shape.shape().change_prototype_transition(prototype);
+        let shape = root_shape
+            .shape()
+            .change_prototype_transition(mc, prototype);
         Self {
             indexed_properties: IndexedProperties::default(),
             shape: shape.into(),
             storage: Vec::default(),
         }
+    pub(super) fn change_prototype(
+        &mut self,
+        mc: &boa_gc::MutationContext<'static>,
+        prototype: JsPrototype,
+    ) {
+        self.shape = self.shape.change_prototype_transition(mc, prototype);
     }
 
     /// Get the property with the given key from the [`PropertyMap`].
@@ -602,14 +618,20 @@ impl PropertyMap {
     }
 
     /// Insert the given property descriptor with the given key [`PropertyMap`].
-    pub fn insert(&mut self, key: &PropertyKey, property: CompletePropertyDescriptor) -> bool {
+    pub(crate) fn insert(
+        &mut self,
+        mc: &boa_gc::MutationContext<'static>,
+        key: &PropertyKey,
+        property: CompletePropertyDescriptor,
+    ) -> bool {
         let mut dummy_slot = Slot::new();
-        self.insert_with_slot(key, property, &mut dummy_slot)
+        self.insert_with_slot(mc, key, property, &mut dummy_slot)
     }
 
     /// Insert the given property descriptor with the given key [`PropertyMap`].
     pub(crate) fn insert_with_slot(
         &mut self,
+        mc: &boa_gc::MutationContext<'static>,
         key: &PropertyKey,
         property: CompletePropertyDescriptor,
         out_slot: &mut Slot,
@@ -628,7 +650,7 @@ impl PropertyMap {
                     property_key: key.clone(),
                     attributes,
                 };
-                let transition = self.shape.change_attributes_transition(key);
+                let transition = self.shape.change_attributes_transition(mc, key);
                 self.shape = transition.shape;
                 match transition.action {
                     ChangeTransitionAction::Nothing => {}
@@ -661,7 +683,7 @@ impl PropertyMap {
             property_key: key.clone(),
             attributes,
         };
-        self.shape = self.shape.insert_property_transition(transition_key);
+        self.shape = self.shape.insert_property_transition(mc, transition_key);
 
         // Make Sure that if we are inserting, it has the correct slot index.
         debug_assert_eq!(
@@ -690,7 +712,11 @@ impl PropertyMap {
     }
 
     /// Remove the property with the given key from the [`PropertyMap`].
-    pub fn remove(&mut self, key: &PropertyKey) -> bool {
+    pub(crate) fn remove(
+        &mut self,
+        mc: &boa_gc::MutationContext<'static>,
+        key: &PropertyKey,
+    ) -> bool {
         if let PropertyKey::Index(index) = key {
             return self.indexed_properties.remove(index.get());
         }
@@ -701,7 +727,7 @@ impl PropertyMap {
             }
             self.storage.remove(slot.index as usize);
 
-            self.shape = self.shape.remove_property_transition(key);
+            self.shape = self.shape.remove_property_transition(mc, key);
             return true;
         }
 
@@ -846,8 +872,14 @@ impl PropertyMap {
     /// This iterator does not recurse down the prototype chain.
     #[inline]
     #[must_use]
-    pub fn index_property_values(&self) -> IndexPropertyValues<'_> {
-        self.indexed_properties.values()
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DenseI32 => "DenseI32",
+            Self::DenseF64 => "DenseF64",
+            Self::DenseElement => "DenseElement",
+            Self::SparseElement => "SparseElement",
+            Self::SparseProperty => "SparseProperty",
+        }
     }
 
     /// Returns `true` if the given key is contained in the [`PropertyMap`].

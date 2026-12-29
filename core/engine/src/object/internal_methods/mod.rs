@@ -536,6 +536,7 @@ pub(crate) fn ordinary_set_prototype_of(
     val: JsPrototype,
     _: &mut Context,
 ) -> JsResult<bool> {
+    let mc = context.mc();
     // 1. Assert: Either Type(V) is Object or Type(V) is Null.
     // 2. Let current be O.[[Prototype]].
     let current = obj.prototype();
@@ -575,7 +576,7 @@ pub(crate) fn ordinary_set_prototype_of(
     }
 
     // 9. Set O.[[Prototype]] to V.
-    obj.set_prototype(val);
+    obj.set_prototype(mc, val);
 
     // 10. Return true.
     Ok(true)
@@ -659,12 +660,14 @@ pub(crate) fn ordinary_define_own_property(
     let extensible = obj.__is_extensible__(context)?;
 
     // 3. Return ValidateAndApplyPropertyDescriptor(O, P, extensible, Desc, current).
+    let (slot, mc) = context.slot_and_mc();
     Ok(validate_and_apply_property_descriptor::<true>(
         (obj, key),
         extensible,
         desc,
         current,
-        context.slot(),
+        slot,
+        mc,
     ))
 }
 
@@ -948,7 +951,7 @@ pub(crate) fn ordinary_delete(
             // 4. If desc.[[Configurable]] is true, then
             Some(desc) if desc.configurable() => {
                 // a. Remove the own property with name P from O.
-                obj.borrow_mut().remove(key);
+                obj.borrow_mut().remove(context.mc(), key);
                 // b. Return true.
                 true
             }
@@ -1006,6 +1009,7 @@ pub(crate) fn is_compatible_property_descriptor(
     extensible: bool,
     desc: PropertyDescriptor,
     current: Option<CompletePropertyDescriptor>,
+    mc: &boa_gc::MutationContext<'static>,
 ) -> bool {
     // 1. Return ValidateAndApplyPropertyDescriptor(undefined, undefined, Extensible, Desc, Current).
     validate_and_apply_property_descriptor::<false>(
@@ -1014,6 +1018,7 @@ pub(crate) fn is_compatible_property_descriptor(
         desc,
         current,
         &mut Slot::new(),
+        mc,
     )
 }
 
@@ -1029,6 +1034,7 @@ pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
     desc: PropertyDescriptor,
     current: Option<CompletePropertyDescriptor>,
     slot: &mut Slot,
+    mc: &boa_gc::MutationContext<'static>,
 ) -> bool {
     // SKIP: 1. Assert: If O is not undefined, then IsPropertyKey(P) is true.
     // NOTE: This is guaranteed by the Rust type-system.
@@ -1046,6 +1052,7 @@ pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
             let enumerable = desc.enumerable().unwrap_or(false);
             let configurable = desc.configurable().unwrap_or(false);
             obj.borrow_mut().properties.insert_with_slot(
+                mc,
                 key,
                 match desc.kind {
                     // c. If IsAccessorDescriptor(Desc) is true, then
@@ -1138,7 +1145,7 @@ pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
                 // property named P of object O to the value of the field.
                 obj.borrow_mut()
                     .properties
-                    .insert_with_slot(key, current, slot);
+                    .insert_with_slot(mc, key, current, slot);
                 slot.attributes |= SlotAttributes::FOUND;
             }
 
@@ -1186,7 +1193,7 @@ pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
                 };
                 obj.borrow_mut()
                     .properties
-                    .insert_with_slot(key, current, slot);
+                    .insert_with_slot(mc, key, current, slot);
                 slot.attributes |= SlotAttributes::FOUND;
             }
 
@@ -1223,7 +1230,7 @@ pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
                 let current = current.fill_with(desc);
                 obj.borrow_mut()
                     .properties
-                    .insert_with_slot(key, current, slot);
+                    .insert_with_slot(mc, key, current, slot);
                 slot.attributes |= SlotAttributes::FOUND;
             }
 
@@ -1261,7 +1268,7 @@ pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
                 let current = current.fill_with(desc);
                 obj.borrow_mut()
                     .properties
-                    .insert_with_slot(key, current, slot);
+                    .insert_with_slot(mc, key, current, slot);
                 slot.attributes |= SlotAttributes::FOUND;
             }
 
@@ -1308,7 +1315,7 @@ pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
         let current = current.fill_with(desc);
         obj.borrow_mut()
             .properties
-            .insert_with_slot(key, current, slot);
+            .insert_with_slot(mc, key, current, slot);
         slot.attributes |= SlotAttributes::FOUND;
     }
 

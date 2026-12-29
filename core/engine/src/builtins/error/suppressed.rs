@@ -22,9 +22,9 @@ use super::{Error, ErrorKind};
 pub(crate) struct SuppressedError;
 
 impl IntrinsicObject for SuppressedError {
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         let attribute = Attribute::WRITABLE | Attribute::NON_ENUMERABLE | Attribute::CONFIGURABLE;
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .prototype(realm.intrinsics().constructors().error().constructor())
             .inherits(Some(realm.intrinsics().constructors().error().prototype()))
             .property(js_string!("name"), Self::NAME, attribute)
@@ -82,6 +82,7 @@ impl BuiltInConstructor for SuppressedError {
             context,
         )?;
         let o = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             Error::with_caller_position(ErrorKind::Suppressed, context),

@@ -54,8 +54,8 @@ impl Service for ListFormat {
 }
 
 impl IntrinsicObject for ListFormat {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .static_method(
                 Self::supported_locales_of,
                 js_string!("supportedLocalesOf"),
@@ -117,7 +117,7 @@ impl BuiltInConstructor for ListFormat {
         let requested_locales = canonicalize_locale_list(locales, context)?;
 
         // 4. Set options to ? GetOptionsObject(options).
-        let options = get_options_object(options)?;
+        let options = get_options_object(options, context.mc())?;
 
         // 5. Let opt be a new Record.
         // 6. Let matcher be ? GetOption(options, "localeMatcher", string, « "lookup", "best fit" », "best fit").
@@ -174,6 +174,7 @@ impl BuiltInConstructor for ListFormat {
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::list_format, context)?;
         let list_format = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             Self {
@@ -335,7 +336,7 @@ impl ListFormat {
                 .intrinsics()
                 .templates()
                 .ordinary_object()
-                .create(OrdinaryObject, vec![]);
+                .create(context.mc(), OrdinaryObject, ObjectStorage::default());
 
             // b. Perform ! CreateDataPropertyOrThrow(O, "type", part.[[Type]]).
             o.create_data_property_or_throw(js_string!("type"), js_string!(typ), context)
@@ -384,7 +385,7 @@ impl ListFormat {
             .intrinsics()
             .templates()
             .ordinary_object()
-            .create(OrdinaryObject, vec![]);
+            .create(context.mc(), OrdinaryObject, ObjectStorage::default());
 
         // 4. For each row of Table 11, except the header row, in table order, do
         //     a. Let p be the Property value of the current row.

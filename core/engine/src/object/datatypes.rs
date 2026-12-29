@@ -210,15 +210,15 @@ impl<T> JsData for Cell<Option<T>> {}
 #[cfg(feature = "intl")]
 default_impls!(icu_locale::Locale);
 
-impl<T: Trace + ?Sized> JsData for Gc<T> {}
+impl<T: Trace + ?Sized> JsData for Gc<'static, T> {}
 
-impl<T: Trace + ?Sized> JsData for WeakGc<T> {}
+impl<T: Trace + ?Sized> JsData for WeakGc<'static, T> {}
 
-impl<T: Trace + ?Sized, V: Trace> JsData for Ephemeron<T, V> {}
+impl<T: Trace + ?Sized, V: Trace> JsData for Ephemeron<'static, T, V> {}
 
 impl<T: Trace + ?Sized> JsData for GcRefCell<T> {}
 
-impl<K: Trace + ?Sized, V: Trace> JsData for WeakMap<K, V> {}
+impl<K: Trace + ?Sized, V: Trace> JsData for WeakMap<'static, K, V> {}
 
 /// Wrapper type to enforce consistent alignment for all [`JsData`] types.
 ///

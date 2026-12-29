@@ -24,15 +24,15 @@ use crate::{
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-weak-ref-objects
 #[derive(Clone, Trace, Finalize, JsData)]
-pub(crate) struct WeakRef(pub(crate) WeakGc<ErasedVTableObject>);
+pub(crate) struct WeakRef(pub(crate) WeakGc<'static, ErasedVTableObject>);
 
 impl IntrinsicObject for WeakRef {
     fn get(intrinsics: &Intrinsics) -> JsObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 
-    fn init(realm: &Realm) {
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .property(
                 JsSymbol::to_string_tag(),
                 js_string!("WeakRef"),
@@ -86,9 +86,10 @@ impl BuiltInConstructor for WeakRef {
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::weak_ref, context)?;
         let weak_ref = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
-            WeakRef(WeakGc::new(target.inner())),
+            WeakRef(context.mc().downgrade(*target.inner())),
         );
 
         // 4. Perform AddToKeptObjects(target).
@@ -117,7 +118,7 @@ impl WeakRef {
         // https://tc39.es/ecma262/multipage/managing-memory.html#sec-weakrefderef
         // 1. Let target be weakRef.[[WeakRefTarget]].
         // 2. If target is not empty, then
-        if let Some(object) = weak_ref.borrow().data().0.upgrade() {
+        if let Some(object) = weak_ref.borrow().data().0.upgrade(context.mc()) {
             let object = JsObject::from(object);
 
             // a. Perform AddToKeptObjects(target).

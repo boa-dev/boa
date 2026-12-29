@@ -191,6 +191,7 @@ impl JsMap {
 
         // Create a default map object with [[MapData]] as a new empty list
         JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             Map(<OrderedMap<JsValue>>::new()),

@@ -29,7 +29,7 @@ use crate::{
     symbol::JsSymbol,
     value::JsValue,
 };
-use boa_gc::{Finalize, Gc, GcRefCell, Trace, custom_trace};
+use boa_gc::{Finalize, Gc, GcCell, GcRefCell, Trace, custom_trace};
 use boa_macros::JsData;
 #[cfg(feature = "experimental")]
 use std::cell::RefCell;
@@ -49,7 +49,7 @@ pub enum PromiseState {
 }
 
 unsafe impl Trace for PromiseState {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark, needs_finalize: <JsValue as Trace>::needs_finalize(), {
         match this {
             Self::Fulfilled(v) | Self::Rejected(v) => mark(v),
             Self::Pending => {}
@@ -128,7 +128,7 @@ pub struct ResolvingFunctions {
 
 // Manually implementing `Trace` to allow destructuring.
 unsafe impl Trace for ResolvingFunctions {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark, needs_finalize: <JsFunction as Trace>::needs_finalize(), {
         mark(&this.resolve);
         mark(&this.reject);
     });
@@ -183,7 +183,8 @@ pub(crate) struct PromiseCapability {
 
 // SAFETY: manually implementing `Trace` to allow destructuring.
 unsafe impl Trace for PromiseCapability {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark, needs_finalize: <JsObject as Trace>::needs_finalize()
+        || <ResolvingFunctions as Trace>::needs_finalize(), {
         mark(&this.promise);
         mark(&this.functions);
     });
@@ -243,18 +244,20 @@ impl PromiseCapability {
 
         // 2. NOTE: C is assumed to be a constructor function that supports the parameter conventions of the Promise constructor (see 27.2.3.1).
         // 3. Let promiseCapability be the PromiseCapability Record { [[Promise]]: undefined, [[Resolve]]: undefined, [[Reject]]: undefined }.
-        let promise_capability = Gc::new(GcRefCell::new(RejectResolve {
+        let promise_capability = context.mc().alloc(GcRefCell::new(RejectResolve {
             reject: JsValue::undefined(),
             resolve: JsValue::undefined(),
         }));
 
         // 4. Let executorClosure be a new Abstract Closure with parameters (resolve, reject) that captures promiseCapability and performs the following steps when called:
         // 5. Let executor be CreateBuiltinFunction(executorClosure, 2, "", « »).
-        let executor = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure_with_captures(
+        let executor = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure_with_captures(
+                context.mc(),
                 |_this, args: &[JsValue], captures, _| {
-                    let mut promise_capability = captures.borrow_mut();
+                    let mut promise_capability = captures.write().borrow_mut();
                     // a. If promiseCapability.[[Resolve]] is not undefined, throw a TypeError exception.
                     if !promise_capability.resolve.is_undefined() {
                         return Err(JsNativeError::typ()
@@ -338,12 +341,12 @@ impl PromiseCapability {
 }
 
 impl IntrinsicObject for Promise {
-    fn init(realm: &Realm) {
-        let get_species = BuiltInBuilder::callable(realm, Self::get_species)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        let get_species = BuiltInBuilder::callable(realm, Self::get_species, mc)
             .name(js_string!("get [Symbol.species]"))
             .build();
 
-        let builder = BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        let builder = BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .static_method(Self::all, js_string!("all"), 1)
             .static_method(Self::all_settled, js_string!("allSettled"), 1)
             .static_method(Self::any, js_string!("any"), 1)
@@ -422,6 +425,7 @@ impl BuiltInConstructor for Promise {
             get_prototype_from_constructor(new_target, StandardConstructors::promise, context)?;
 
         let promise = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             promise,
             // 4. Set promise.[[PromiseState]] to pending.
@@ -537,10 +541,15 @@ impl Promise {
         // 4. Perform ! CreateDataPropertyOrThrow(obj, "promise", promiseCapability.[[Promise]]).
         // 5. Perform ! CreateDataPropertyOrThrow(obj, "resolve", promiseCapability.[[Resolve]]).
         // 6. Perform ! CreateDataPropertyOrThrow(obj, "reject", promiseCapability.[[Reject]]).
-        let obj = context.intrinsics().templates().with_resolvers().create(
-            OrdinaryObject,
-            vec![promise.into(), resolve.into(), reject.into()],
-        );
+        let obj = context
+            .internal_intrinsics()
+            .templates()
+            .with_resolvers()
+            .create(
+                context.mc(),
+                OrdinaryObject,
+                [promise.into(), resolve.into(), reject.into()].into(),
+            );
 
         // 7. Return obj.
         Ok(obj.into())
@@ -628,14 +637,14 @@ impl Promise {
             #[unsafe_ignore_trace]
             already_called: Rc<Cell<bool>>,
             index: usize,
-            values: Gc<GcRefCell<Vec<JsValue>>>,
+            values: Gc<'static, GcRefCell<Vec<JsValue>>>,
             capability_resolve: JsFunction,
             #[unsafe_ignore_trace]
             remaining_elements_count: Rc<Cell<i32>>,
         }
 
         // 1. Let values be a new empty List.
-        let values = Gc::new(GcRefCell::new(Vec::new()));
+        let values = context.mc().alloc(GcRefCell::new(Vec::new()));
 
         // 2. Let remainingElementsCount be the Record { [[Value]]: 1 }.
         let remaining_elements_count = Rc::new(Cell::new(1));
@@ -646,7 +655,7 @@ impl Promise {
         // 4. Repeat,
         while let Some(next) = iterator_record.step_value(context)? {
             // c. Append undefined to values.
-            values.borrow_mut().push(JsValue::undefined());
+            values.write().borrow_mut().push(JsValue::undefined());
 
             // d. Let nextPromise be ? Call(promiseResolve, constructor, « next »).
             let next_promise =
@@ -660,9 +669,11 @@ impl Promise {
             // j. Set onFulfilled.[[Values]] to values.
             // k. Set onFulfilled.[[Capability]] to resultCapability.
             // l. Set onFulfilled.[[RemainingElements]] to remainingElementsCount.
-            let on_fulfilled = FunctionObjectBuilder::new(
-                context.realm(),
-                NativeFunction::from_copy_closure_with_captures(
+            let on_fulfilled = FunctionObjectBuilder::internal_new(
+                context.internal_realm(),
+                context,
+                NativeFunction::internal_from_copy_closure_with_captures(
+                    context.mc(),
                     |_, args, captures, context| {
                         // https://tc39.es/ecma262/#sec-promise.all-resolve-element-functions
 
@@ -681,7 +692,7 @@ impl Promise {
                         // 7. Let remainingElementsCount be F.[[RemainingElements]].
 
                         // 8. Set values[index] to x.
-                        captures.values.borrow_mut()[captures.index] =
+                        captures.values.write().borrow_mut()[captures.index] =
                             args.get_or_undefined(0).clone();
 
                         // 9. Set remainingElementsCount.[[Value]] to remainingElementsCount.[[Value]] - 1.
@@ -843,14 +854,14 @@ impl Promise {
             #[unsafe_ignore_trace]
             already_called: Rc<Cell<bool>>,
             index: usize,
-            values: Gc<GcRefCell<Vec<JsValue>>>,
+            values: Gc<'static, GcRefCell<Vec<JsValue>>>,
             capability: JsFunction,
             #[unsafe_ignore_trace]
             remaining_elements: Rc<Cell<i32>>,
         }
 
         // 1. Let values be a new empty List.
-        let values = Gc::new(GcRefCell::new(Vec::new()));
+        let values = context.mc().alloc(GcRefCell::new(Vec::new()));
 
         // 2. Let remainingElementsCount be the Record { [[Value]]: 1 }.
         let remaining_elements_count = Rc::new(Cell::new(1));
@@ -861,7 +872,7 @@ impl Promise {
         // 4. Repeat,
         while let Some(next) = iterator_record.step_value(context)? {
             // c. Append undefined to values.
-            values.borrow_mut().push(JsValue::undefined());
+            values.write().borrow_mut().push(JsValue::undefined());
 
             // d. Let nextPromise be ? Call(promiseResolve, constructor, « next »).
             let next_promise =
@@ -878,9 +889,11 @@ impl Promise {
             // k. Set onFulfilled.[[Values]] to values.
             // l. Set onFulfilled.[[Capability]] to resultCapability.
             // m. Set onFulfilled.[[RemainingElements]] to remainingElementsCount.
-            let on_fulfilled = FunctionObjectBuilder::new(
-                context.realm(),
-                NativeFunction::from_copy_closure_with_captures(
+            let on_fulfilled = FunctionObjectBuilder::internal_new(
+                context.internal_realm(),
+                context,
+                NativeFunction::internal_from_copy_closure_with_captures(
+                    context.mc(),
                     |_, args, captures, context| {
                         // https://tc39.es/ecma262/#sec-promise.allsettled-resolve-element-functions
 
@@ -901,7 +914,10 @@ impl Promise {
                         // 8. Let remainingElementsCount be F.[[RemainingElements]].
 
                         // 9. Let obj be OrdinaryObjectCreate(%Object.prototype%).
-                        let obj = JsObject::with_object_proto(context.intrinsics());
+                        let obj = JsObject::with_object_proto(
+                            context.mc(),
+                            context.internal_intrinsics(),
+                        );
 
                         // 10. Perform ! CreateDataPropertyOrThrow(obj, "status", "fulfilled").
                         obj.create_data_property_or_throw(
@@ -920,7 +936,7 @@ impl Promise {
                         .js_expect("cannot fail per spec")?;
 
                         // 12. Set values[index] to obj.
-                        captures.values.borrow_mut()[captures.index] = obj.into();
+                        captures.values.write().borrow_mut()[captures.index] = obj.into();
 
                         // 13. Set remainingElementsCount.[[Value]] to remainingElementsCount.[[Value]] - 1.
                         captures
@@ -968,9 +984,11 @@ impl Promise {
             // s. Set onRejected.[[Values]] to values.
             // t. Set onRejected.[[Capability]] to resultCapability.
             // u. Set onRejected.[[RemainingElements]] to remainingElementsCount.
-            let on_rejected = FunctionObjectBuilder::new(
-                context.realm(),
-                NativeFunction::from_copy_closure_with_captures(
+            let on_rejected = FunctionObjectBuilder::internal_new(
+                context.internal_realm(),
+                context,
+                NativeFunction::internal_from_copy_closure_with_captures(
+                    context.mc(),
                     |_, args, captures, context| {
                         // https://tc39.es/ecma262/#sec-promise.allsettled-reject-element-functions
 
@@ -991,7 +1009,10 @@ impl Promise {
                         // 8. Let remainingElementsCount be F.[[RemainingElements]].
 
                         // 9. Let obj be OrdinaryObjectCreate(%Object.prototype%).
-                        let obj = JsObject::with_object_proto(context.intrinsics());
+                        let obj = JsObject::with_object_proto(
+                            context.mc(),
+                            context.internal_intrinsics(),
+                        );
 
                         // 10. Perform ! CreateDataPropertyOrThrow(obj, "status", "rejected").
                         obj.create_data_property_or_throw(
@@ -1010,7 +1031,7 @@ impl Promise {
                         .js_expect("cannot fail per spec")?;
 
                         // 12. Set values[index] to obj.
-                        captures.values.borrow_mut()[captures.index] = obj.into();
+                        captures.values.write().borrow_mut()[captures.index] = obj.into();
 
                         // 13. Set remainingElementsCount.[[Value]] to remainingElementsCount.[[Value]] - 1.
                         captures
@@ -1204,7 +1225,7 @@ impl Promise {
             variant: KeyedVariant,
             #[unsafe_ignore_trace]
             keys: Rc<RefCell<Vec<PropertyKey>>>,
-            values: Gc<GcRefCell<Vec<JsValue>>>,
+            values: Gc<'static, GcRefCell<Vec<JsValue>>>,
             capability: JsFunction,
             #[unsafe_ignore_trace]
             remaining_elements: Rc<Cell<i32>>,
@@ -1217,7 +1238,7 @@ impl Promise {
         let keys = Rc::new(RefCell::new(Vec::new()));
 
         // 3. Let values be a new empty List.
-        let values = Gc::new(GcRefCell::new(Vec::new()));
+        let values = context.mc().alloc(GcRefCell::new(Vec::new()));
 
         // 4. Let remainingElementsCount be the Record { [[Value]]: 1 }.
         let remaining_elements_count = Rc::new(Cell::new(1));
@@ -1242,7 +1263,7 @@ impl Promise {
                 keys.borrow_mut().push(key);
 
                 // iii. Append undefined to values.
-                values.borrow_mut().push(JsValue::undefined());
+                values.write().borrow_mut().push(JsValue::undefined());
 
                 // iv. Let nextPromise be ? Call(promiseResolve, constructor, « value »).
                 let next_promise =
@@ -1252,9 +1273,11 @@ impl Promise {
                 let already_called = Rc::new(Cell::new(false));
 
                 // vi. Let onFulfilled be a new Abstract Closure...
-                let on_fulfilled = FunctionObjectBuilder::new(
-                    context.realm(),
-                    NativeFunction::from_copy_closure_with_captures(
+                let on_fulfilled = FunctionObjectBuilder::internal_new(
+                    context.internal_realm(),
+                    context,
+                    NativeFunction::internal_from_copy_closure_with_captures(
+                        context.mc(),
                         |_, args, captures, context| {
                             // 1. If alreadyCalled.[[Value]] is true, return undefined.
                             if captures.already_called.get() {
@@ -1269,11 +1292,14 @@ impl Promise {
                             // 3. If variant is all, then
                             if captures.variant == KeyedVariant::All {
                                 // a. Set values[index] to x.
-                                captures.values.borrow_mut()[captures.index] = x;
+                                captures.values.write().borrow_mut()[captures.index] = x;
                             } else {
                                 // 4. Else (variant is all-settled)
                                 // a. Let obj be OrdinaryObjectCreate(%Object.prototype%).
-                                let obj = JsObject::with_object_proto(context.intrinsics());
+                                let obj = JsObject::with_object_proto(
+                                    context.mc(),
+                                    context.internal_intrinsics(),
+                                );
                                 // b. Perform ! CreateDataPropertyOrThrow(obj, "status", "fulfilled").
                                 obj.create_data_property_or_throw(
                                     js_string!("status"),
@@ -1285,7 +1311,7 @@ impl Promise {
                                 obj.create_data_property_or_throw(js_string!("value"), x, context)
                                     .js_expect("cannot fail per spec")?;
                                 // d. Set values[index] to obj.
-                                captures.values.borrow_mut()[captures.index] = obj.into();
+                                captures.values.write().borrow_mut()[captures.index] = obj.into();
                             }
 
                             // 5. Set remainingElementsCount.[[Value]] to remainingElementsCount.[[Value]] - 1.
@@ -1334,9 +1360,11 @@ impl Promise {
                     result_capability.functions.reject.clone().into()
                 } else {
                     // Else (variant is all-settled), let onRejected be a new Abstract Closure...
-                    let on_rejected_fn = FunctionObjectBuilder::new(
-                        context.realm(),
-                        NativeFunction::from_copy_closure_with_captures(
+                    let on_rejected_fn = FunctionObjectBuilder::internal_new(
+                        context.internal_realm(),
+                        context,
+                        NativeFunction::internal_from_copy_closure_with_captures(
+                            context.mc(),
                             |_, args, captures, context| {
                                 // 1. If alreadyCalled.[[Value]] is true, return undefined.
                                 if captures.already_called.get() {
@@ -1349,7 +1377,10 @@ impl Promise {
                                 let x = args.get_or_undefined(0).clone();
 
                                 // 3. Let obj be OrdinaryObjectCreate(%Object.prototype%).
-                                let obj = JsObject::with_object_proto(context.intrinsics());
+                                let obj = JsObject::with_object_proto(
+                                    context.mc(),
+                                    context.internal_intrinsics(),
+                                );
                                 // 4. Perform ! CreateDataPropertyOrThrow(obj, "status", "rejected").
                                 obj.create_data_property_or_throw(
                                     js_string!("status"),
@@ -1361,7 +1392,7 @@ impl Promise {
                                 obj.create_data_property_or_throw(js_string!("reason"), x, context)
                                     .js_expect("cannot fail per spec")?;
                                 // 6. Set values[index] to obj.
-                                captures.values.borrow_mut()[captures.index] = obj.into();
+                                captures.values.write().borrow_mut()[captures.index] = obj.into();
 
                                 // 7. Set remainingElementsCount.[[Value]] to remainingElementsCount.[[Value]] - 1.
                                 captures
@@ -1520,14 +1551,14 @@ impl Promise {
             #[unsafe_ignore_trace]
             already_called: Rc<Cell<bool>>,
             index: usize,
-            errors: Gc<GcRefCell<Vec<JsValue>>>,
+            errors: Gc<'static, GcRefCell<Vec<JsValue>>>,
             capability_reject: JsFunction,
             #[unsafe_ignore_trace]
             remaining_elements_count: Rc<Cell<i32>>,
         }
 
         // 1. Let errors be a new empty List.
-        let errors = Gc::new(GcRefCell::new(Vec::new()));
+        let errors = context.mc().alloc(GcRefCell::new(Vec::new()));
 
         // 2. Let remainingElementsCount be the Record { [[Value]]: 1 }.
         let remaining_elements_count = Rc::new(Cell::new(1));
@@ -1539,7 +1570,7 @@ impl Promise {
         //     a. Let next be ? IteratorStepValue(iteratorRecord).
         while let Some(next) = iterator_record.step_value(context)? {
             // c. Append undefined to errors.
-            errors.borrow_mut().push(JsValue::undefined());
+            errors.write().borrow_mut().push(JsValue::undefined());
 
             // d. Let nextPromise be ? Call(promiseResolve, constructor, « next »).
             let next_promise =
@@ -1553,9 +1584,11 @@ impl Promise {
             // j. Set onRejected.[[Errors]] to errors.
             // k. Set onRejected.[[Capability]] to resultCapability.
             // l. Set onRejected.[[RemainingElements]] to remainingElementsCount.
-            let on_rejected = FunctionObjectBuilder::new(
-                context.realm(),
-                NativeFunction::from_copy_closure_with_captures(
+            let on_rejected = FunctionObjectBuilder::internal_new(
+                context.internal_realm(),
+                context,
+                NativeFunction::internal_from_copy_closure_with_captures(
+                    context.mc(),
                     |_, args, captures, context| {
                         // https://tc39.es/ecma262/#sec-promise.any-reject-element-functions
 
@@ -1575,7 +1608,7 @@ impl Promise {
                         // 7. Let remainingElementsCount be F.[[RemainingElements]].
 
                         // 8. Set errors[index] to x.
-                        captures.errors.borrow_mut()[captures.index] =
+                        captures.errors.write().borrow_mut()[captures.index] =
                             args.get_or_undefined(0).clone();
 
                         // 9. Set remainingElementsCount.[[Value]] to remainingElementsCount.[[Value]] - 1.
@@ -1986,9 +2019,11 @@ impl Promise {
         }
 
         // a. Let thenFinallyClosure be a new Abstract Closure with parameters (value) that captures onFinally and C and performs the following steps when called:
-        let then_finally_closure = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure_with_captures(
+        let then_finally_closure = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure_with_captures(
+                context.mc(),
                 |_this, args, captures, context| {
                     /// Capture object for the abstract `returnValue` closure.
                     #[derive(Debug, Trace, Finalize)]
@@ -2007,9 +2042,11 @@ impl Promise {
                     let promise = Self::promise_resolve(&captures.c, result, context)?;
 
                     // iii. Let returnValue be a new Abstract Closure with no parameters that captures value and performs the following steps when called:
-                    let return_value = FunctionObjectBuilder::new(
-                        context.realm(),
-                        NativeFunction::from_copy_closure_with_captures(
+                    let return_value = FunctionObjectBuilder::internal_new(
+                        context.internal_realm(),
+                        context,
+                        NativeFunction::internal_from_copy_closure_with_captures(
+                            context.mc(),
                             |_this, _args, captures, _context| {
                                 // 1. Return value.
                                 Ok(captures.value.clone())
@@ -2037,9 +2074,11 @@ impl Promise {
         let then_finally = then_finally_closure.length(1).name("").build();
 
         // c. Let catchFinallyClosure be a new Abstract Closure with parameters (reason) that captures onFinally and C and performs the following steps when called:
-        let catch_finally_closure = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure_with_captures(
+        let catch_finally_closure = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure_with_captures(
+                context.mc(),
                 |_this, args, captures, context| {
                     /// Capture object for the abstract `throwReason` closure.
                     #[derive(Debug, Trace, Finalize)]
@@ -2058,9 +2097,11 @@ impl Promise {
                     let promise = Self::promise_resolve(&captures.c, result, context)?;
 
                     // iii. Let throwReason be a new Abstract Closure with no parameters that captures reason and performs the following steps when called:
-                    let throw_reason = FunctionObjectBuilder::new(
-                        context.realm(),
-                        NativeFunction::from_copy_closure_with_captures(
+                    let throw_reason = FunctionObjectBuilder::internal_new(
+                        context.internal_realm(),
+                        context,
+                        NativeFunction::internal_from_copy_closure_with_captures(
+                            context.mc(),
                             |_this, _args, captures, _context| {
                                 // 1. Return ThrowCompletion(reason).
                                 Err(JsError::from_opaque(captures.reason.clone()))
@@ -2423,14 +2464,16 @@ impl Promise {
         // 1. Let alreadyResolved be the Record { [[Value]]: false }.
         // 5. Set resolve.[[Promise]] to promise.
         // 6. Set resolve.[[AlreadyResolved]] to alreadyResolved.
-        let promise = Gc::new(Cell::new(Some(promise.clone())));
+        let promise = context.mc().alloc(GcCell::new(Some(promise.clone())));
 
         // 2. Let stepsResolve be the algorithm steps defined in Promise Resolve Functions.
         // 3. Let lengthResolve be the number of non-optional parameters of the function definition in Promise Resolve Functions.
         // 4. Let resolve be CreateBuiltinFunction(stepsResolve, lengthResolve, "", « [[Promise]], [[AlreadyResolved]] »).
-        let resolve = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure_with_captures(
+        let resolve = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure_with_captures(
+                context.mc(),
                 |_this, args, captures, context| {
                     // https://tc39.es/ecma262/#sec-promise-resolve-functions
 
@@ -2440,7 +2483,7 @@ impl Promise {
                     // 4. Let alreadyResolved be F.[[AlreadyResolved]].
                     // 5. If alreadyResolved.[[Value]] is true, return undefined.
                     // 6. Set alreadyResolved.[[Value]] to true.
-                    let Some(promise) = captures.take() else {
+                    let Some(promise) = captures.write().take() else {
                         return Ok(JsValue::undefined());
                     };
 
@@ -2525,9 +2568,11 @@ impl Promise {
         // 7. Let stepsReject be the algorithm steps defined in Promise Reject Functions.
         // 8. Let lengthReject be the number of non-optional parameters of the function definition in Promise Reject Functions.
         // 9. Let reject be CreateBuiltinFunction(stepsReject, lengthReject, "", « [[Promise]], [[AlreadyResolved]] »).
-        let reject = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure_with_captures(
+        let reject = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure_with_captures(
+                context.mc(),
                 |_this, args, captures, context| {
                     // https://tc39.es/ecma262/#sec-promise-reject-functions
 
@@ -2537,7 +2582,7 @@ impl Promise {
                     // 4. Let alreadyResolved be F.[[AlreadyResolved]].
                     // 5. If alreadyResolved.[[Value]] is true, return undefined.
                     // 6. Set alreadyResolved.[[Value]] to true.
-                    let Some(promise) = captures.take() else {
+                    let Some(promise) = captures.write().take() else {
                         return Ok(JsValue::undefined());
                     };
 
@@ -2739,7 +2784,7 @@ fn create_keyed_result_object(
     debug_assert_eq!(keys.len(), values.len());
 
     // 2. Let obj be OrdinaryObjectCreate(null).
-    let obj = JsObject::with_null_proto();
+    let obj = JsObject::with_null_proto(context.mc());
 
     // 3. For each integer i such that 0 ≤ i < the number of elements in keys, in ascending order, do
     for (key, value) in keys.iter().zip(values.iter()) {

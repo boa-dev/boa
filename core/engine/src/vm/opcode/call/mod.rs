@@ -1,5 +1,6 @@
 use std::{cell::RefCell, mem::MaybeUninit};
 
+use boa_gc::{Gc, field};
 use boa_string::JsString;
 use dynify::Dynify;
 
@@ -378,7 +379,7 @@ async fn load_dyn_import(
                 panic!("referrer cannot be a synthetic module");
             };
 
-            let mut loaded_modules = src.loaded_modules().borrow_mut();
+            let mut loaded_modules = field!(src, SourceTextModule, loaded_modules).borrow_mut();
 
             //     a. If referrer.[[LoadedModules]] contains a Record whose [[Specifier]] is specifier, then
             //     b. Else,
@@ -444,9 +445,12 @@ async fn load_dyn_import(
 
     // 4. Let rejectedClosure be a new Abstract Closure with parameters (reason) that captures promiseCapability and performs the following steps when called:
     // 5. Let onRejected be CreateBuiltinFunction(rejectedClosure, 1, "", « »).
-    let on_rejected = FunctionObjectBuilder::new(
-        context.borrow().realm(),
-        NativeFunction::from_copy_closure_with_captures(
+    let mc = *context.mc();
+    let on_rejected = FunctionObjectBuilder::internal_new(
+        context.internal_realm(),
+        context,
+        NativeFunction::internal_from_copy_closure_with_captures(
+            &mc,
             |_, args, cap, context| {
                 //     a. Perform ! Call(promiseCapability.[[Reject]], undefined, « reason »).
                 cap.reject()
@@ -463,9 +467,12 @@ async fn load_dyn_import(
 
     // 6. Let linkAndEvaluateClosure be a new Abstract Closure with no parameters that captures module, promiseCapability, and onRejected and performs the following steps when called:
     // 7. Let linkAndEvaluate be CreateBuiltinFunction(linkAndEvaluateClosure, 0, "", « »).
-    let link_evaluate = FunctionObjectBuilder::new(
-        context.borrow().realm(),
-        NativeFunction::from_copy_closure_with_captures(
+    let mc = *context.mc();
+    let link_evaluate = FunctionObjectBuilder::internal_new(
+        context.internal_realm(),
+        context,
+        NativeFunction::internal_from_copy_closure_with_captures(
+            &mc,
             |_, _, (module, cap, on_rejected), context| {
                 // a. Let link be Completion(module.Link()).
                 // b. If link is an abrupt completion, then
@@ -484,9 +491,11 @@ async fn load_dyn_import(
 
                 // d. Let fulfilledClosure be a new Abstract Closure with no parameters that captures module and promiseCapability and performs the following steps when called:
                 // e. Let onFulfilled be CreateBuiltinFunction(fulfilledClosure, 0, "", « »).
-                let fulfill = FunctionObjectBuilder::new(
-                    context.realm(),
-                    NativeFunction::from_copy_closure_with_captures(
+                let fulfill = FunctionObjectBuilder::internal_new(
+                    context.internal_realm(),
+                    context,
+                    NativeFunction::internal_from_copy_closure_with_captures(
+                        context.mc(),
                         |_, _, (module, cap), context| {
                             // i. Let namespace be GetModuleNamespace(module).
                             let namespace = module.namespace(context);

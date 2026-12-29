@@ -2,8 +2,8 @@ use arrayvec::ArrayVec;
 use itertools::Itertools;
 use std::{cell::Cell, fmt};
 
-use boa_gc::GcRefCell;
-use boa_macros::{Finalize, Trace};
+use boa_gc::{GcRefCell, HeapId, Trace, Write, field};
+use boa_macros::Finalize;
 
 use crate::{
     JsString,
@@ -40,6 +40,11 @@ pub(crate) struct InlineCache {
 
     /// Multiple cached shape-to-slot entries.
     pub(crate) entries: GcRefCell<ArrayVec<CacheEntry, PIC_CAPACITY>>,
+    /// The heap whose shapes `entries` name. Code blocks run in any context
+    /// and identities are per heap, so only this heap's lookups hit, and a
+    /// fill from another heap empties the entries first.
+    #[unsafe_ignore_trace]
+    heap: Cell<Option<HeapId>>,
 
     /// Whether this access site has seen too many shapes and should no longer be cached.
     #[unsafe_ignore_trace]
@@ -109,8 +114,9 @@ impl InlineCache {
         // Add a new entry if there's space.
         if entries
             .try_push(CacheEntry {
-                shape: shape.into(),
-                prototype_shape,
+                shape: WeakShape::new(mc, shape),
+                addr,
+                id,
                 slot,
             })
             .is_err()
@@ -121,11 +127,8 @@ impl InlineCache {
         }
     }
 
-    /// Returns the cached `(Shape, Slot)` if a matching shape exists in the inline cache.
-    ///
-    /// Opportunistically cleans up stale weak shape references during lookup.
-    pub(crate) fn get(&self, shape: &Shape) -> Option<(Shape, Slot)> {
-        if self.megamorphic.get() {
+    pub(crate) fn get(&self, shape: &Shape, heap: HeapId) -> Option<(Shape, Slot)> {
+        if self.megamorphic.get() || self.heap.get() != Some(heap) {
             return None;
         }
 

@@ -135,6 +135,7 @@ impl JsDataView {
         }
 
         let obj = JsObject::new(
+            context.mc(),
             context.root_shape(),
             prototype,
             DataView {

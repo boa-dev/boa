@@ -190,8 +190,8 @@ impl IteratorPrototypes {
 pub(crate) struct AsyncIterator;
 
 impl IntrinsicObject for AsyncIterator {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .static_method(|v, _, _| Ok(v.clone()), JsSymbol::async_iterator(), 0)
             .build();
     }
@@ -213,7 +213,7 @@ pub fn create_iter_result_object(value: JsValue, done: bool, context: &mut Conte
         .intrinsics()
         .templates()
         .iterator_result()
-        .create(OrdinaryObject, vec![value, done.into()]);
+        .create(context.mc(), OrdinaryObject, [value, done.into()].into());
 
     // 5. Return obj.
     obj.into()
@@ -251,7 +251,11 @@ impl JsValue {
         let next_method = iterator_obj.get(js_string!("next"), context)?;
         // 4. Let iteratorRecord be the Iterator Record { [[Iterator]]: iterator, [[NextMethod]]: nextMethod, [[Done]]: false }.
         // 5. Return iteratorRecord.
-        Ok(IteratorRecord::new(iterator_obj.clone(), next_method))
+        Ok(IteratorRecord::new(
+            iterator_obj.clone(),
+            next_method,
+            context.mc(),
+        ))
     }
 
     /// `GetIterator ( obj, kind )`
@@ -465,13 +469,17 @@ impl IteratorRecord {
     /// Creates a new `IteratorRecord` with the given iterator object, next method and `done` flag.
     #[inline]
     #[must_use]
-    pub fn new(iterator: JsObject, next_method: JsValue) -> Self {
+    pub(crate) fn new(
+        iterator: JsObject,
+        next_method: JsValue,
+        mc: &boa_gc::MutationContext<'static>,
+    ) -> Self {
         Self {
             iterator,
             next_method,
             done: false,
             last_result: IteratorResult {
-                object: JsObject::with_null_proto(),
+                object: JsObject::with_null_proto(mc),
             },
         }
     }
@@ -755,7 +763,7 @@ pub(crate) fn get_iterator_direct(
     let next_method = obj.get(js_string!("next"), context)?;
     // 2. Let iteratorRecord be the Iterator Record { [[Iterator]]: obj, [[NextMethod]]: nextMethod, [[Done]]: false }.
     // 3. Return iteratorRecord.
-    Ok(IteratorRecord::new(obj.clone(), next_method))
+    Ok(IteratorRecord::new(obj.clone(), next_method, context.mc()))
 }
 
 /// `GetIteratorFlattenable ( obj, stringHandling )`

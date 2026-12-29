@@ -27,8 +27,8 @@ pub(crate) struct AsyncFromSyncIterator {
 }
 
 impl IntrinsicObject for AsyncFromSyncIterator {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .prototype(
                 realm
                     .intrinsics()
@@ -64,6 +64,7 @@ impl AsyncFromSyncIterator {
         // 1. Let asyncIterator be OrdinaryObjectCreate(%AsyncFromSyncIteratorPrototype%, « [[SyncIteratorRecord]] »).
         // 2. Set asyncIterator.[[SyncIteratorRecord]] to syncIteratorRecord.
         let async_iterator = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             context
                 .intrinsics()
@@ -83,7 +84,7 @@ impl AsyncFromSyncIterator {
 
         // 4. Let iteratorRecord be the Iterator Record { [[Iterator]]: asyncIterator, [[NextMethod]]: nextMethod, [[Done]]: false }.
         // 5. Return iteratorRecord.
-        IteratorRecord::new(async_iterator, next_method)
+        IteratorRecord::new(async_iterator, next_method, context.mc())
     }
 
     /// `%AsyncFromSyncIteratorPrototype%.next ( [ value ] )`
@@ -366,16 +367,20 @@ impl AsyncFromSyncIterator {
         // 9. Let unwrap be a new Abstract Closure with parameters (value)
         // that captures done and performs the following steps when called:
         // 10. Let onFulfilled be CreateBuiltinFunction(unwrap, 1, "", « »).
-        let on_fulfilled = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure(move |_this, args, context| {
-                // a. Return CreateIterResultObject(value, done).
-                Ok(create_iter_result_object(
-                    args.get_or_undefined(0).clone(),
-                    done,
-                    context,
-                ))
-            }),
+        let on_fulfilled = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure(
+                context.mc(),
+                move |_this, args, context| {
+                    // a. Return CreateIterResultObject(value, done).
+                    Ok(create_iter_result_object(
+                        args.get_or_undefined(0).clone(),
+                        done,
+                        context,
+                    ))
+                },
+            ),
         )
         .name(js_string!())
         .length(1)
@@ -397,9 +402,11 @@ impl AsyncFromSyncIterator {
             //     c. NOTE: onRejected is used to close the Iterator when the "value" property of an
             //        IteratorResult object it yields is a rejected promise.
             Some(
-                FunctionObjectBuilder::new(
-                    context.realm(),
-                    NativeFunction::from_copy_closure_with_captures(
+                FunctionObjectBuilder::internal_new(
+                    context.internal_realm(),
+                    context,
+                    NativeFunction::internal_from_copy_closure_with_captures(
+                        context.mc(),
                         |_this, args, iter, context| {
                             // i. Return ? IteratorClose(syncIteratorRecord, ThrowCompletion(error)).
                             iter.close(

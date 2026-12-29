@@ -127,9 +127,13 @@ impl JsFunction {
     /// Mainly used to initialize objects before a [`Context`] is available to do so.
     ///
     /// [`Context`]: crate::Context
-    pub(crate) fn empty_intrinsic_function(constructor: bool) -> Self {
+    pub(crate) fn empty_intrinsic_function_in(
+        mc: &boa_gc::MutationContext<'static>,
+        constructor: bool,
+    ) -> Self {
         Self {
             inner: JsObject::from_proto_and_data(
+                mc,
                 None,
                 NativeFunctionObject {
                     f: NativeFunction::from_fn_ptr(|_, _, _| Ok(JsValue::undefined())),
@@ -141,7 +145,18 @@ impl JsFunction {
         }
     }
 
-    /// Creates a [`JsFunction`] from a [`JsObject`], or returns `None` if the object is not a function.
+    /// Creates a new, empty intrinsic function object with only its function internal methods set.
+    ///
+    /// Mainly used to initialize objects before a [`Context`] is available to do so.
+    ///
+    /// [`Context`]: crate::Context
+    #[expect(dead_code)]
+    pub(crate) fn empty_intrinsic_function(constructor: bool, context: &mut Context) -> Self {
+        Self::empty_intrinsic_function_in(context.mc(), constructor)
+    }
+
+    /// Creates a [`JsFunction`] from a [`JsObject`], or gives the object back if it is not a
+    /// function.
     ///
     /// This does not clone the fields of the function, it only does a shallow clone of the object.
     #[inline]

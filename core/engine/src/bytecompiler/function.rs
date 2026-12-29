@@ -122,7 +122,8 @@ impl FunctionCompiler {
         scopes: &FunctionScopes,
         contains_direct_eval: bool,
         interner: &mut Interner,
-    ) -> Gc<CodeBlock> {
+        mc: &boa_gc::MutationContext<'static>,
+    ) -> Gc<'static, CodeBlock> {
         self.strict = self.strict || body.strict();
 
         let length = parameters.length();
@@ -136,6 +137,7 @@ impl FunctionCompiler {
             self.r#async,
             self.generator,
             interner,
+            mc,
             self.in_with,
             self.spanned_source_text,
             self.source_path,
@@ -230,6 +232,6 @@ impl FunctionCompiler {
 
         let code = compiler.finish();
 
-        Gc::new(code)
+        mc.alloc(code)
     }
 }

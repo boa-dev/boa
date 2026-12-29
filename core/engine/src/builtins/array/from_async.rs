@@ -1,4 +1,4 @@
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, GcCell, Trace, Write, field};
 
 use super::Array;
 use crate::builtins::AsyncFromSyncIterator;
@@ -103,7 +103,7 @@ impl Array {
                         this_arg,
                         resolvers: resolvers.clone(),
                     },
-                    Cell::new(Some(ArrayLikeStateMachine::LoopStart {
+                    state_machine: GcCell::new(Some(ArrayLikeStateMachine::LoopStart {
                         array_like,
                         a,
                         len,
@@ -117,13 +117,14 @@ impl Array {
                 // Spec continues on `from_array_like`...
                 return match from_array_like(
                     CompletionRecord::Normal(JsValue::undefined()),
-                    &coroutine_state,
+                    Write::from_mut(&mut coroutine_state),
                     context,
                 ) {
                     CoroutineState::Continue(value) => {
                         // Coroutine yielded. We need to allocate it for a future execution.
                         JsPromise::resolve(value, context)?.await_native(
                             NativeCoroutine::from_copy_closure_with_captures(
+                                context.mc(),
                                 from_array_like,
                                 coroutine_state,
                             ),
@@ -155,7 +156,7 @@ impl Array {
                     this_arg,
                     resolvers: resolvers.clone(),
                 },
-                Cell::new(Some(AsyncIteratorStateMachine::LoopStart {
+                state_machine: GcCell::new(Some(AsyncIteratorStateMachine::LoopStart {
                     // vi. Let k be 0.
                     k: 0,
                     a,
@@ -168,12 +169,13 @@ impl Array {
             // Spec continues on `from_async_iterator`...
             match from_async_iterator(
                 CompletionRecord::Normal(JsValue::undefined()),
-                &coroutine_state,
+                Write::from_mut(&mut coroutine_state),
                 context,
             ) {
                 CoroutineState::Continue(value) => {
                     JsPromise::resolve(value, context)?.await_native(
                         NativeCoroutine::from_copy_closure_with_captures(
+                            context.mc(),
                             from_async_iterator,
                             coroutine_state,
                         ),
@@ -204,6 +206,10 @@ impl Array {
         // 5. Return promiseCapability.[[Promise]].
         Ok(promise.into())
     }
+#[derive(Trace, Finalize)]
+struct CoroutineCaptures<S: Trace + 'static> {
+    global_state: GlobalState,
+    state_machine: GcCell<Option<S>>,
 }
 
 #[derive(Trace, Finalize)]
@@ -244,9 +250,11 @@ enum AsyncIteratorStateMachine {
 /// Part of [`Array.fromAsync ( asyncItems [ , mapfn [ , thisArg ] ] )`](https://tc39.es/proposal-array-from-async/#sec-array.fromAsync).
 fn from_async_iterator(
     mut result: CompletionRecord,
-    (global_state, state_machine): &(GlobalState, Cell<Option<AsyncIteratorStateMachine>>),
+    captures: &Write<CoroutineCaptures<AsyncIteratorStateMachine>>,
     context: &mut Context,
 ) -> CoroutineState {
+    let global_state = &captures.global_state;
+    let state_machine = field!(captures, CoroutineCaptures, state_machine);
     let result = (|| {
         let Some(mut sm) = state_machine.take() else {
             return CoroutineState::Break(Ok(()));
@@ -524,9 +532,11 @@ enum ArrayLikeStateMachine {
 /// Part of [`Array.fromAsync ( asyncItems [ , mapfn [ , thisArg ] ] )`](https://tc39.es/proposal-array-from-async/#sec-array.fromAsync).
 fn from_array_like(
     mut result: CompletionRecord,
-    (global_state, state_machine): &(GlobalState, Cell<Option<ArrayLikeStateMachine>>),
+    captures: &Write<CoroutineCaptures<ArrayLikeStateMachine>>,
     context: &mut Context,
 ) -> CoroutineState {
+    let global_state = &captures.global_state;
+    let state_machine = field!(captures, CoroutineCaptures, state_machine);
     let result = (|| {
         let Some(mut sm) = state_machine.take() else {
             return CoroutineState::Break(Ok(()));

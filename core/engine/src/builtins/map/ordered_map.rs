@@ -43,7 +43,8 @@ pub struct OrderedMap<V> {
 }
 
 unsafe impl<V: Trace> Trace for OrderedMap<V> {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark, needs_finalize: <JsValue as Trace>::needs_finalize()
+        || <Option<V> as Trace>::needs_finalize(), {
         for (k, v) in &this.map {
             if let MapKey::Key(key) = k {
                 mark(key);

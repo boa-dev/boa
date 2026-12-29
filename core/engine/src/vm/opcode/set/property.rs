@@ -34,7 +34,7 @@ fn set_by_name(
     let ic = &context.vm.frame().code_block().ic[usize::from(index)];
 
     let object_borrowed = object.borrow();
-    if let Some((shape, slot)) = ic.get(object_borrowed.shape())
+    if let Some((shape, slot)) = ic.get(object_borrowed.shape(), context.mc().heap_id())
         && (receiver_is_object || slot.attributes.is_accessor_descriptor())
     {
         let slot_index = slot.index as usize;

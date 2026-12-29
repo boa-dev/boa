@@ -18,7 +18,11 @@ impl StoreEmptyObject {
             .intrinsics()
             .templates()
             .ordinary_object()
-            .create(OrdinaryObject, Vec::default());
+            .create(
+                context.mc(),
+                OrdinaryObject,
+                ObjectStorage::with_capacity(capacity as usize),
+            );
         context.vm.set_register(dst.into(), o.into());
     }
 }

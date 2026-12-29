@@ -1,6 +1,4 @@
-use std::cell::Cell;
-
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, GcCell, Trace};
 
 use crate::{
     JsValue,
@@ -39,10 +37,15 @@ impl FlatMap {
         clippy::new_ret_no_self,
         reason = "slightly cleaner to have this be a `new` method"
     )]
-    pub(crate) fn new(iterated: IteratorRecord, mapper: JsFunction) -> NativeCoroutine {
+    pub(crate) fn new(
+        mc: &boa_gc::MutationContext<'static>,
+        iterated: IteratorRecord,
+        mapper: JsFunction,
+    ) -> NativeCoroutine {
         // 6. Let closure be a new Abstract Closure with no parameters that captures
         //    iterated and mapper and performs the following steps when called:
         NativeCoroutine::from_copy_closure_with_captures(
+            mc,
             // a. Let counter be 0.
             // b. Repeat,
             |completion, state, context| {
@@ -160,7 +163,7 @@ impl FlatMap {
                     }
                 }
             },
-            Cell::new(Self::Mapping {
+            GcCell::new(Self::Mapping {
                 iterated,
                 mapper,
                 counter: 0,

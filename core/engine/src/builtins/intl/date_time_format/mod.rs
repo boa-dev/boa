@@ -39,7 +39,7 @@ use crate::{
     string::StaticJsStrings,
 };
 
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, Trace, custom_trace};
 use icu_calendar::{Iso, preferences::CalendarAlgorithm};
 use icu_datetime::{
     DateTimeFormatter, DateTimeFormatterPreferences, FormattedDateTime,
@@ -102,6 +102,15 @@ pub(crate) struct DateTimeFormat {
     resolved_options: Option<JsObject>,
 }
 
+// SAFETY: `bound_format` and `resolved_options` are the only fields that hold
+// GC handles; the cached bound function and options object must stay alive.
+unsafe impl Trace for DateTimeFormat {
+    custom_trace!(this, mark, needs_finalize: <JsObject as Trace>::needs_finalize(), {
+        mark(&this.bound_format);
+        mark(&this.resolved_options);
+    });
+}
+
 impl Service for DateTimeFormat {
     type LangMarker = DecimalSymbolsV1;
 
@@ -109,13 +118,13 @@ impl Service for DateTimeFormat {
 }
 
 impl IntrinsicObject for DateTimeFormat {
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         use crate::JsSymbol;
-        let get_format = BuiltInBuilder::callable(realm, Self::get_format)
+        let get_format = BuiltInBuilder::callable(realm, Self::get_format, mc)
             .name(js_string!("get format"))
             .build();
 
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .static_method(
                 Self::supported_locales_of,
                 js_string!("supportedLocalesOf"),
@@ -199,7 +208,7 @@ impl BuiltInConstructor for DateTimeFormat {
             FormatDefaults::Date,
             context,
         )?;
-        let date_time_format = JsObject::from_proto_and_data(prototype, dtf);
+        let date_time_format = JsObject::from_proto_and_data(context.mc(), prototype, dtf);
 
         // 3. If the implementation supports the normative optional constructor mode of 4.3 Note 1, then
         //     a. Let this be the this value.
@@ -267,9 +276,11 @@ impl DateTimeFormat {
             Ok(bound_format.clone().into())
         } else {
             // a. Let F be a new built-in function object as defined in DateTime Format Functions (11.5.4).
-            let bound_format = FunctionObjectBuilder::new(
-                context.realm(),
-                NativeFunction::from_copy_closure_with_captures(
+            let bound_format = FunctionObjectBuilder::internal_new(
+                context.internal_realm(),
+                context,
+                NativeFunction::internal_from_copy_closure_with_captures(
+                    context.mc(),
                     |_, args, dtf, context| {
                         // 1. Let dtf be F.[[DateTimeFormat]].
                         // 2. Assert: dtf is an Object and dtf has an [[InitializedDateTimeFormat]] internal slot.
@@ -976,7 +987,7 @@ pub(crate) fn format_date_time_to_parts(
             .intrinsics()
             .templates()
             .ordinary_object()
-            .create(OrdinaryObject, vec![]);
+            .create(context.mc(), OrdinaryObject, ObjectStorage::default());
 
         // b. Perform ! CreateDataPropertyOrThrow(partObj, "type", part.[[Type]]).
         part_obj

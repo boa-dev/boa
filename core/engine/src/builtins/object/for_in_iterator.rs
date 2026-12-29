@@ -58,6 +58,7 @@ impl ForInIterator {
         context: &Context,
     ) -> (JsObject, JsValue) {
         let iterator = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             context.intrinsics().constructors().iterator().prototype(),
             Self::new(object),

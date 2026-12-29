@@ -126,7 +126,7 @@ pub(crate) struct NumberFormat {
 // SAFETY: the implementation correctly traces the only field
 // that needs tracing.
 unsafe impl Trace for NumberFormat {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark, needs_finalize: <JsFunction as Trace>::needs_finalize(), {
         if let Some(f) = &this.bound_format {
             mark(f);
         }
@@ -162,12 +162,12 @@ impl Service for NumberFormat {
 }
 
 impl IntrinsicObject for NumberFormat {
-    fn init(realm: &Realm) {
-        let get_format = BuiltInBuilder::callable(realm, Self::get_format)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        let get_format = BuiltInBuilder::callable(realm, Self::get_format, mc)
             .name(js_string!("get format"))
             .build();
 
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .static_method(
                 Self::supported_locales_of,
                 js_string!("supportedLocalesOf"),
@@ -243,6 +243,7 @@ impl BuiltInConstructor for NumberFormat {
         let number_format = Self::new(locales, options, context)?;
 
         let number_format = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             number_format,
@@ -608,7 +609,8 @@ impl NumberFormat {
                 context.realm(),
                 // Number Format Functions
                 // <https://tc39.es/ecma402/#sec-number-format-functions>
-                NativeFunction::from_copy_closure_with_captures(
+                NativeFunction::internal_from_copy_closure_with_captures(
+                    context.mc(),
                     |_, args, nf, context| {
                         // 1. Let nf be F.[[NumberFormat]].
                         // 2. Assert: Type(nf) is Object and nf has an [[InitializedNumberFormat]] internal slot.
@@ -707,7 +709,7 @@ impl NumberFormat {
                 .intrinsics()
                 .templates()
                 .ordinary_object()
-                .create(OrdinaryObject, vec![]);
+                .create(context.mc(), OrdinaryObject, ObjectStorage::default());
             // b. Perform ! CreateDataPropertyOrThrow(partObj, "type", part.[[Type]]).
             part_obj
                 .create_data_property_or_throw(js_string!("type"), JsString::from(typ), context)
