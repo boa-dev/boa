@@ -199,10 +199,20 @@ pub trait HostHooks {
 
     /// Returns the offset of the local timezone to the `utc` timezone in seconds.
     fn local_timezone_offset_seconds(&self, unix_time_seconds: i64) -> i32 {
-        OffsetDateTime::from_unix_timestamp(unix_time_seconds)
-            .ok()
-            .and_then(|t| UtcOffset::local_offset_at(t).ok())
-            .map_or(0, UtcOffset::whole_seconds)
+        let offset_at = |unix_time_seconds| {
+            OffsetDateTime::from_unix_timestamp(unix_time_seconds)
+                .ok()
+                .and_then(|t| UtcOffset::local_offset_at(t).ok())
+                .map(UtcOffset::whole_seconds)
+        };
+
+        // Platforms can only answer for a limited range of dates (on Windows, years 1601 to
+        // 30827). Outside of it, use the offset at the epoch instead of pretending the local
+        // timezone is UTC, which would shift the dates at the ends of the Date range by the wrong
+        // amount.
+        offset_at(unix_time_seconds)
+            .or_else(|| offset_at(0))
+            .unwrap_or(0)
     }
 
     /// Gets the maximum size in bits that can be allocated for an `ArrayBuffer` or a
