@@ -96,7 +96,7 @@ pub struct Vm {
 
     pub(crate) shadow_stack: ShadowStack,
 
-    pub(crate) native_code_block: Gc<CodeBlock>,
+    pub(crate) empty_code_block: Gc<CodeBlock>,
 
     #[cfg(feature = "trace")]
     pub(crate) trace: bool,
@@ -424,9 +424,10 @@ pub(crate) fn restore_frame_depth_on_drop<'a>(
 impl Vm {
     /// Creates a new virtual machine.
     pub(crate) fn new(realm: Realm) -> Self {
+        let empty_code_block = Gc::new(CodeBlock::new(JsString::default(), 0, true));
         let mut frames = Vec::with_capacity(16);
         frames.push(CallFrame::new(
-            Gc::new(CodeBlock::new(JsString::default(), 0, true)),
+            empty_code_block.clone(),
             None,
             EnvironmentStack::new(),
             realm,
@@ -440,7 +441,7 @@ impl Vm {
             native_active_function: None,
             host_call_depth: 0,
             shadow_stack: ShadowStack::default(),
-            native_code_block: Gc::new(CodeBlock::new(JsString::default(), 0, true)),
+            empty_code_block,
             #[cfg(feature = "trace")]
             trace: false,
             #[cfg(feature = "trace")]
