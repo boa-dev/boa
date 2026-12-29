@@ -271,3 +271,68 @@ fn generator_return_value_survives_iterator_close() {
         TestAction::assert_eq("run(loop, missing)", 777),
     ]);
 }
+
+#[test]
+fn generator_surfaces_inner_iterator_exception_on_return() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            function inner() {
+              const it = { next() { return { done: false }; } };
+              return {
+                [Symbol.iterator]() {
+                  return new Proxy(it, {
+                    get(t, k) {
+                      if (k === "return") {
+                        throw "lookup"
+                      }
+                      return t[k]
+                    },
+                  });
+                },
+              };
+            }
+
+            function* loop(i) {
+              for (const x of i) yield x;
+            }
+
+            const g = loop(inner());
+        "#}),
+        TestAction::assert_opaque_error("g.next(); g.return();", js_str!("lookup")),
+    ]);
+}
+
+#[test]
+fn generator_throws_overrides_iterator_return_throws() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var called = false;
+            function inner() {
+              const it = { next() { return { done: false }; } };
+              return {
+                [Symbol.iterator]() {
+                  return new Proxy(it, {
+                    get(t, k) {
+                      if (k === "return") {
+                        called = true;
+                        throw "inner"
+                      }
+                      return t[k]
+                    },
+                  });
+                },
+              };
+            }
+
+            function* loop(i) {
+              for (const x of i) {
+                throw "outer";
+              }
+            }
+
+            const g = loop(inner());
+        "#}),
+        TestAction::assert_opaque_error("g.next()", js_str!("outer")),
+        TestAction::assert("called"),
+    ]);
+}
