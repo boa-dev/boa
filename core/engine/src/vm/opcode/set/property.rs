@@ -2,14 +2,13 @@ use crate::JsExpect;
 use crate::JsValue;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::JsVariant;
-use crate::vm::inline_cache::Layout;
 use crate::vm::opcode::{IndexOperand, RegisterOperand};
 use crate::{
     Context, JsNativeError, JsObject, JsResult,
     builtins::function::set_function_name,
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::{PropertyDescriptor, PropertyKey},
-    vm::opcode::Operation,
+    vm::{CodeBlock, InlineCache, inline_cache::LookupStart, opcode::Operation},
 };
 use boa_macros::js_str;
 
@@ -69,7 +68,7 @@ fn set_by_name(
         }
         return Ok(());
     }
-    let before = Layout::of(object_borrowed.shape());
+    let start = LookupStart::new(object_borrowed.shape());
     drop(object_borrowed);
 
     let name: PropertyKey = ic.name.clone().into();
@@ -91,7 +90,7 @@ fn set_by_name(
         let ic = &context.vm.frame().code_block.ic[usize::from(index)];
         let object_borrowed = object.borrow();
         let shape = object_borrowed.shape();
-        ic.set(shape, slot, before);
+        InlineCache::set(ic, context.mc(), shape, slot, &start);
     }
 
     Ok(())

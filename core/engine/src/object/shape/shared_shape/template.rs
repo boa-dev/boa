@@ -2,9 +2,8 @@ use boa_gc::{Finalize, Trace};
 use thin_vec::ThinVec;
 
 use crate::{
-    JsValue,
     object::{
-        IndexedProperties, JsObject, NativeObject, Object, ObjectData, PropertyMap,
+        IndexedProperties, JsObject, NativeObject, Object, ObjectData, ObjectStorage, PropertyMap,
         shape::slot::SlotAttributes,
     },
     property::{Attribute, PropertyKey},
@@ -71,8 +70,7 @@ impl ObjectTemplate {
     ) -> &mut Self {
         debug_assert!(!matches!(&key, PropertyKey::Index(_)));
 
-        let attributes = SlotAttributes::from_bits_truncate(attributes.bits());
-        self.shape = self.shape.insert_property_transition(TransitionKey {
+        let transition = TransitionKey {
             property_key: key,
             attributes: SlotAttributes::from_bits_truncate(attributes.bits()),
         };
@@ -92,7 +90,6 @@ impl ObjectTemplate {
         set: bool,
         attributes: Attribute,
     ) -> &mut Self {
-        // TODO: We don't support indexed keys.
         debug_assert!(!matches!(&key, PropertyKey::Index(_)));
 
         let attributes = {
@@ -131,10 +128,14 @@ impl ObjectTemplate {
     ) -> JsObject {
         let internal_methods = data.internal_methods();
 
-        let mut object = Object {
+        let mut properties =
+            PropertyMap::new(self.shape.clone().into(), IndexedProperties::default());
+        properties.storage = storage;
+
+        let object = Object {
             data: ObjectData::new(data),
             extensible: true,
-            properties: PropertyMap::new(self.shape.clone().into(), IndexedProperties::default()),
+            properties,
             private_elements: ThinVec::new(),
         };
 
@@ -149,7 +150,7 @@ impl ObjectTemplate {
         &self,
         mc: &boa_gc::MutationContext<'static>,
         data: T,
-        storage: Vec<JsValue>,
+        storage: ObjectStorage,
         indexed_properties: IndexedProperties,
     ) -> JsObject {
         let internal_methods = data.internal_methods();

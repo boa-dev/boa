@@ -4,7 +4,8 @@ use crate::{
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::PropertyKey,
     vm::{
-        inline_cache::Layout,
+        CodeBlock, InlineCache,
+        inline_cache::LookupStart,
         opcode::{IndexOperand, Operation, RegisterOperand},
     },
 };
@@ -82,7 +83,7 @@ impl GetNameGlobal {
                 return Ok(());
             }
 
-            let before = Layout::of(object_borrowed.shape());
+            let start = LookupStart::new(object_borrowed.shape());
             drop(object_borrowed);
 
             let key: PropertyKey = ic.name.clone().into();
@@ -101,7 +102,7 @@ impl GetNameGlobal {
                 let ic = &context.vm.frame().code_block.ic[usize::from(ic_index)];
                 let object_borrowed = object.borrow();
                 let shape = object_borrowed.shape();
-                ic.set(shape, slot, before);
+                InlineCache::set(ic, context.mc(), shape, slot, &start);
             }
 
             context.vm.set_register(dst.into(), result);

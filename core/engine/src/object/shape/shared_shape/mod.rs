@@ -109,6 +109,10 @@ struct Inner {
 
 /// Represents a shared object shape.
 #[derive(Debug, Trace, Finalize, Clone)]
+#[allow(
+    missing_copy_implementations,
+    reason = "a shape is shared by handle: copies must stay explicit clones"
+)]
 pub struct SharedShape {
     inner: Gc<'static, Inner>,
 }
@@ -117,29 +121,35 @@ impl SharedShape {
     fn property_table(&self) -> &PropertyTable {
         &self.inner.property_table
     }
+
     /// Return the property count that this shape owns in the [`PropertyTable`].
     fn property_count(&self) -> u32 {
         self.inner.property_count
     }
+
     /// Return the index to the property in the [`PropertyTable`].
     fn property_index(&self) -> u32 {
         self.inner.property_count.saturating_sub(1)
     }
+
     /// Getter for the transition count field.
     #[must_use]
     pub fn transition_count(&self) -> u16 {
         self.inner.transition_count
     }
+
     /// Getter for the previous field.
     #[must_use]
     pub fn previous(&self) -> Option<&Self> {
         self.inner.previous.as_ref()
     }
+
     /// Get the prototype of the shape.
     #[must_use]
     pub fn prototype(&self) -> JsPrototype {
         self.inner.prototype.clone()
     }
+
     /// Get the property this [`SharedShape`] refers to.
     pub(crate) fn property(&self) -> (PropertyKey, Slot) {
         let inner = self.property_table().inner().borrow();
@@ -149,10 +159,12 @@ impl SharedShape {
             .expect("There should be a property");
         (key.clone(), *slot)
     }
+
     /// Get the flags of the shape.
     fn flags(&self) -> ShapeFlags {
         self.inner.flags
     }
+
     /// Getter for the [`ForwardTransition`] field.
     fn forward_transitions(&self) -> &ForwardTransition {
         &self.inner.forward_transitions
@@ -505,6 +517,10 @@ impl SharedShape {
         let ptr: *const _ = self.inner.as_ref();
         ptr as usize
     }
+
+    pub(super) fn identity(&self) -> boa_gc::ObjectId {
+        self.inner.identity()
+    }
 }
 
 /// Represents a weak reference to [`SharedShape`].
@@ -523,10 +539,7 @@ impl WeakSharedShape {
             inner: self.inner.upgrade(mc)?,
         })
     }
-}
 
-    /// Upgrade returns a [`SharedShape`] pointer for the internal value if the pointer is still live,
-    /// or [`None`] if the value was already garbage collected.
     #[allow(dead_code)]
     pub(crate) fn is_upgradable(&self, mc: &boa_gc::MutationContext<'static>) -> bool {
         self.inner.is_upgradable(mc)

@@ -233,6 +233,14 @@ impl CodeBlock {
         let mut flags = self.flags.get();
         flags.set(CodeBlockFlags::TRACEABLE, value);
         self.flags.set(flags);
+    pub(crate) fn write_ic<'a>(
+        this: &'a Gc<'static, Self>,
+        index: IndexOperand,
+    ) -> &'a Write<InlineCache> {
+        field!(this.write(), CodeBlock, ic)
+            .unbox()
+            .get(usize::from(index))
+            .expect("inline cache index in range")
     }
 
     /// Check if the function is a class constructor.

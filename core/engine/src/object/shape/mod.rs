@@ -12,7 +12,7 @@ pub(crate) use unique_shape::UniqueShape;
 
 use std::fmt::Debug;
 
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, ObjectId, Trace};
 
 use crate::property::PropertyKey;
 
@@ -62,21 +62,24 @@ enum Inner {
     Shared(SharedShape),
 }
 
+/// A shape's GC identity: unique within its heap, never reused, and kept when
+/// the collector moves the shape. Built only by [`Shape::id`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ShapeId(ObjectId);
+
 /// Represents the shape of an object.
 #[derive(Debug, Trace, Finalize, Clone)]
 pub struct Shape {
     inner: Inner,
 }
 
-impl Default for Shape {
+impl Shape {
     #[inline]
     #[must_use]
     pub(crate) fn empty_in(mc: &boa_gc::MutationContext<'static>) -> Self {
         UniqueShape::empty_in(mc).into()
     }
-}
 
-impl Shape {
     /// The max transition count of a [`SharedShape`] from the root node,
     /// before the shape will be converted into a [`UniqueShape`]
     ///
@@ -226,6 +229,15 @@ impl Shape {
             Inner::Unique(shape) => shape.to_addr_usize(),
         }
     }
+
+    #[inline]
+    #[must_use]
+    pub(crate) fn id(&self) -> ShapeId {
+        ShapeId(match &self.inner {
+            Inner::Shared(shape) => shape.identity(),
+            Inner::Unique(shape) => shape.identity(),
+        })
+    }
 }
 
 impl From<UniqueShape> for Shape {
@@ -252,15 +264,6 @@ pub(crate) enum WeakShape {
 }
 
 impl WeakShape {
-    /// Return location in memory of the [`Shape`].
-    ///
-    /// Returns `0` if the shape has been freed.
-    #[inline]
-    #[must_use]
-    pub(crate) fn to_addr_usize(&self) -> usize {
-        self.upgrade().as_ref().map_or(0, Shape::to_addr_usize)
-    }
-
     /// Return location in memory of the [`Shape`].
     ///
     /// Returns `0` if the shape has been freed.

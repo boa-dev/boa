@@ -1085,6 +1085,11 @@ impl<T: NativeObject> JsObject<T> {
 
     pub(crate) fn from_inner(inner: Gc<'static, VTableObject<T>>) -> Self {
         Self { inner }
+    /// The object's stable identity: its allocation id, which a move keeps.
+    pub(crate) fn identity(&self) -> boa_gc::ObjectId {
+        self.inner.identity()
+    }
+
     /// # Safety
     ///
     /// The object must stay alive and in place for `'a`.

@@ -28,7 +28,7 @@ struct Inner {
 /// the builtin object.
 ///
 /// Cloning this does a shallow clone.
-#[derive(Default, Debug, Clone, Trace, Finalize)]
+#[derive(Debug, Clone, Trace, Finalize)]
 pub(crate) struct UniqueShape {
     inner: Gc<'static, Inner>,
 }
@@ -63,7 +63,7 @@ impl UniqueShape {
 
     /// Get the prototype of the [`UniqueShape`].
     pub(crate) fn prototype(&self) -> JsPrototype {
-        self.inner.prototype.borrow().clone()
+        (*self.inner.prototype.borrow()).clone()
     }
 
     /// Get the property table of the [`UniqueShape`].
@@ -265,6 +265,10 @@ impl UniqueShape {
         let ptr: *const _ = self.inner.as_ref();
         ptr as usize
     }
+
+    pub(super) fn identity(&self) -> boa_gc::ObjectId {
+        self.inner.identity()
+    }
 }
 
 /// Represents a weak reference to [`UniqueShape`].
@@ -283,7 +287,6 @@ impl WeakUniqueShape {
             inner: self.inner.upgrade(mc)?,
         })
     }
-}
 
     #[allow(dead_code)]
     pub(crate) fn is_upgradable(&self, mc: &boa_gc::MutationContext<'static>) -> bool {

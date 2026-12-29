@@ -1,47 +1,13 @@
+#![allow(clippy::trivially_copy_pass_by_ref)]
+#![allow(clippy::needless_pass_by_value)]
 use std::fmt::Debug;
 
-use boa_gc::{Finalize, Gc, GcRefCell, Trace, WeakGc, empty_trace};
+use boa_gc::{Finalize, Gc, GcRefCell, ObjectId, Trace, WeakGc, Write, field};
 use rustc_hash::FxHashMap;
 
-use crate::object::JsPrototype;
+use crate::object::{JsObject, JsPrototype};
 
 use super::{Inner as SharedShapeInner, TransitionKey};
-
-/// Identity of a prototype transition.
-///
-/// This deliberately stores the address of the prototype instead of a strong
-/// reference to it. A prototype can (indirectly) reference an object that uses
-/// the transitioned shape, and therefore reach the shape that owns this map.
-/// Keeping the prototype alive here would close that cycle and retain the
-/// prototype, the shape and everything reachable from them for as long as the
-/// shape holding this map is alive (for example the root shape of the realm).
-///
-/// The address is enough to identify the prototype because every shape stored
-/// under this key strongly references the prototype it was created for, so an
-/// entry whose shape is still alive can only match that same live prototype.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Finalize)]
-struct PrototypeTransitionKey(usize);
-
-// SAFETY: The key only stores an address, no garbage collected value is held.
-unsafe impl Trace for PrototypeTransitionKey {
-    empty_trace!();
-}
-
-impl PrototypeTransitionKey {
-    /// Creates the transition key of a prototype.
-    ///
-    /// The `null` prototype is represented by the address `0`, which can never
-    /// be the address of an allocation.
-    fn new(prototype: &JsPrototype) -> Self {
-        match prototype {
-            Some(prototype) => {
-                let ptr: *const _ = prototype.inner().as_ref();
-                Self(ptr as usize)
-            }
-            None => Self(0),
-        }
-    }
-}
 
 /// Maps transition key type to a [`SharedShapeInner`] transition.
 #[derive(Debug, Trace, Finalize)]
@@ -73,6 +39,21 @@ impl<T: Debug + Trace + Finalize> TransitionMap<T> {
     }
 }
 
+/// The key of a prototype transition: the prototype's identity, which keeps
+/// nothing alive, so a dropped realm's prototypes can die while the root
+/// shape lives.
+///
+/// The transition's shape holds its prototype, so a live transition implies
+/// a live prototype; ids are never reused and survive moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Finalize)]
+struct PrototypeKey(Option<ObjectId>);
+
+impl PrototypeKey {
+    fn of(prototype: &JsPrototype) -> Self {
+        Self(prototype.as_ref().map(JsObject::identity))
+    }
+}
+
 // SAFETY: an identity holds no GC pointer.
 unsafe impl Trace for PrototypeKey {
     boa_gc::empty_trace!();
@@ -82,7 +63,7 @@ unsafe impl Trace for PrototypeKey {
 #[derive(Default, Debug, Trace, Finalize)]
 struct Inner {
     properties: Option<Box<TransitionMap<TransitionKey>>>,
-    prototypes: Option<Box<TransitionMap<PrototypeTransitionKey>>>,
+    prototypes: Option<Box<TransitionMap<PrototypeKey>>>,
 }
 
 /// Holds a forward reference to a previously created transition.
@@ -149,10 +130,7 @@ impl ForwardTransition {
     ) -> Option<WeakGc<'static, SharedShapeInner>> {
         let this = self.inner.borrow();
         let transitions = this.prototypes.as_ref()?;
-        transitions
-            .map
-            .get(&PrototypeTransitionKey::new(key))
-            .cloned()
+        transitions.map.get(&PrototypeKey::of(prototype)).cloned()
     }
 
     /// Prunes the [`WeakGc`]s that have been garbage collected.
