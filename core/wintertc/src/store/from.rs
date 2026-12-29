@@ -197,7 +197,7 @@ fn clone_error(
     context: &mut Context,
 ) -> JsResult<JsValueStore> {
     // The cause can refer back to the error, so the store has to be seen before cloning it.
-    let mut store = JsValueStore::empty();
+    let store = JsValueStore::empty();
     seen.insert(original, store.clone());
 
     let name = original.get(js_string!("name"), context)?;
@@ -224,15 +224,13 @@ fn clone_error(
         .map(|cause| try_from_js_value(&cause, transfer, seen, context))
         .transpose()?;
 
-    // SAFETY: This is safe as this function is the sole owner of the store.
-    unsafe {
-        store.replace(ValueStoreInner::Error(ErrorStore {
-            kind,
-            message,
-            stack,
-            cause,
-        }));
-    }
+    store.replace(ValueStoreInner::Error(ErrorStore {
+        kind,
+        message,
+        stack,
+        cause,
+    }));
+
     Ok(store)
 }
 
