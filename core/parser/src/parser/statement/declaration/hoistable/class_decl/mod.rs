@@ -613,23 +613,40 @@ where
             }
             TokenKind::Punctuator(Punctuator::OpenBlock) if r#static => {
                 cursor.advance(interner);
-                let (statement_list, end) = if let Some(token) =
+                let body = if let Some(token) =
                     cursor.next_if(TokenKind::Punctuator(Punctuator::CloseBlock), interner)?
                 {
-                    (ast::StatementList::default(), token.span().end())
+                    AstFunctionBody::new(
+                        ast::StatementList::default(),
+                        Span::new(position, token.span().end()),
+                    )
                 } else {
                     let strict = cursor.strict();
                     cursor.set_strict(true);
+                    let start = position;
                     let position = cursor.peek(0, interner).or_abrupt()?.span().start();
                     let (statement_list, _end) =
                         StatementList::new(false, true, false, &FUNCTION_BREAK_TOKENS, false, true)
                             .parse(cursor, interner)?;
 
+                    let end = cursor
+                        .expect(
+                            TokenKind::Punctuator(Punctuator::CloseBlock),
+                            "class definition",
+                            interner,
+                        )?
+                        .span()
+                        .end();
+
+                    // The names are those of a function body, where a function declared at the top
+                    // level counts as a `var` name.
+                    let body = AstFunctionBody::new(statement_list, Span::new(start, end));
+
                     let mut lexical_names = FxHashSet::default();
 
                     // It is a Syntax Error if the LexicallyDeclaredNames of
                     // ClassStaticBlockStatementList contains any duplicate entries.
-                    for name in &lexically_declared_names(&statement_list) {
+                    for name in &lexically_declared_names(&body) {
                         if !lexical_names.insert(*name) {
                             return Err(Error::general(
                                 "lexical name declared multiple times",
@@ -641,7 +658,7 @@ where
                     // It is a Syntax Error if any element of the LexicallyDeclaredNames of
                     // ClassStaticBlockStatementList also occurs in the VarDeclaredNames of
                     // ClassStaticBlockStatementList.
-                    for name in var_declared_names(&statement_list) {
+                    for name in var_declared_names(&body) {
                         if lexical_names.contains(&name) {
                             return Err(Error::general(
                                 "lexical name declared in var names",
@@ -656,12 +673,12 @@ where
                     // ClassStaticBlockStatementList with argument « » is true.
                     // It is a Syntax Error if ContainsUndefinedContinueTarget of
                     // ClassStaticBlockStatementList with arguments « » and « » is true.
-                    check_labels(&statement_list).map_err(|error| {
+                    check_labels(&body).map_err(|error| {
                         Error::lex(LexError::Syntax(error.message(interner).into(), position))
                     })?;
 
                     // It is a Syntax Error if ContainsArguments of ClassStaticBlockStatementList is true.
-                    if contains_arguments(&statement_list) {
+                    if contains_arguments(&body) {
                         return Err(Error::general(
                             "'arguments' not allowed in class static block",
                             position,
@@ -669,39 +686,27 @@ where
                     }
 
                     // It is a Syntax Error if ClassStaticBlockStatementList Contains SuperCall is true.
-                    if contains(&statement_list, ContainsSymbol::SuperCall) {
+                    if contains(&body, ContainsSymbol::SuperCall) {
                         return Err(Error::general("invalid super usage", position));
                     }
 
                     // It is a Syntax Error if ClassStaticBlockStatementList Contains await is true.
-                    if contains(&statement_list, ContainsSymbol::AwaitExpression) {
+                    if contains(&body, ContainsSymbol::AwaitExpression) {
                         return Err(Error::general("invalid await usage", position));
                     }
 
-                    if contains_invalid_object_literal(&statement_list) {
+                    if contains_invalid_object_literal(&body) {
                         return Err(Error::lex(LexError::Syntax(
                             "invalid object literal in class static block statement list".into(),
                             position,
                         )));
                     }
 
-                    let end = cursor
-                        .expect(
-                            TokenKind::Punctuator(Punctuator::CloseBlock),
-                            "class definition",
-                            interner,
-                        )?
-                        .span()
-                        .end();
-
                     cursor.set_strict(strict);
 
-                    (statement_list, end)
+                    body
                 };
-                function::ClassElement::StaticBlock(StaticBlockBody::new(AstFunctionBody::new(
-                    statement_list,
-                    Span::new(position, end),
-                )))
+                function::ClassElement::StaticBlock(StaticBlockBody::new(body))
             }
             TokenKind::Punctuator(Punctuator::Mul) => {
                 let token = cursor.peek(1, interner).or_abrupt()?;

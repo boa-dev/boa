@@ -279,3 +279,38 @@ fn super_in_class_fields_and_private_accessors() {
         TestAction::assert_eq("new C().t()", js_str!("proto,proto,proto,proto,static")),
     ]);
 }
+
+#[test]
+fn class_static_block_functions_are_var_scoped() {
+    run_test_actions([
+        TestAction::assert_eq(
+            indoc! {r#"
+                var log = [];
+                class C {
+                    static {
+                        log.push(a(), typeof b, c());
+                        function a() { return 1; }
+                        function a() { return 2; }
+                        var b;
+                        function b() {}
+                        async function c() {}
+                        function c() { return 3; }
+                    }
+                }
+                log.join()
+            "#},
+            js_str!("2,function,3"),
+        ),
+        // They still clash with lexical names, and are lexical in a nested block.
+        TestAction::assert_native_error(
+            "class D { static { let a; function a() {} } }",
+            crate::JsNativeErrorKind::Syntax,
+            "lexical name declared in var names at line 1, col 20",
+        ),
+        TestAction::assert_native_error(
+            "class D { static { { function a() {} function a() {} } } }",
+            crate::JsNativeErrorKind::Syntax,
+            "lexical name declared multiple times at line 1, col 22",
+        ),
+    ]);
+}
