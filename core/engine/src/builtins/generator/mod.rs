@@ -22,9 +22,10 @@ use crate::{
     string::StaticJsStrings,
     symbol::JsSymbol,
     value::JsValue,
-    vm::{CallFrame, CallFrameFlags, CompletionRecord, GeneratorResumeKind, Stack},
+    vm::{CallFrame, CallFrameFlags, CompletionRecord, GeneratorResumeKind, Stack, frame_layout},
 };
 use boa_gc::{Finalize, Trace, custom_trace};
+use std::mem::DropGuard;
 
 use super::{BuiltInBuilder, IntrinsicObject};
 
@@ -83,7 +84,7 @@ impl GeneratorContext {
         if let Some(async_generator) = async_generator {
             stack.set_register(
                 &frame,
-                CallFrame::ASYNC_GENERATOR_OBJECT_REGISTER_INDEX,
+                frame_layout::ASYNC_GENERATOR_OBJECT_REGISTER_INDEX,
                 async_generator.into(),
             );
         }
@@ -101,10 +102,10 @@ impl GeneratorContext {
         resume_kind: GeneratorResumeKind,
         context: &mut Context,
     ) -> CompletionRecord {
-        std::mem::swap(&mut context.vm.stack, &mut self.stack);
         let Some(frame) = self.call_frame.take() else {
             return CompletionRecord::Throw(PanicError::new("should have a call frame").into());
         };
+        let context = &mut swap_stack_until_drop(&mut self.stack, context);
         let fp = frame.fp;
         let rp = frame.rp;
         context.vm.push_frame(frame);
@@ -121,7 +122,6 @@ impl GeneratorContext {
 
         let result = context.run();
 
-        std::mem::swap(&mut context.vm.stack, &mut self.stack);
         self.call_frame = context.vm.pop_frame();
         assert!(self.call_frame.is_some());
         result
@@ -139,11 +139,25 @@ impl GeneratorContext {
 
         let val = self
             .stack
-            .get_register(frame, CallFrame::ASYNC_GENERATOR_OBJECT_REGISTER_INDEX)
+            .get_register(frame, frame_layout::ASYNC_GENERATOR_OBJECT_REGISTER_INDEX)
             .js_expect("registers must have an async generator object")?;
 
         Ok(val.as_object())
     }
+}
+
+fn swap_stack_until_drop<'a>(
+    stack: &'a mut Stack,
+    context: &'a mut Context,
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    std::mem::swap(&mut context.vm.stack, stack);
+    let frames = context.vm.frames.len();
+    let shadow_stack = context.vm.shadow_stack.len();
+    DropGuard::new(context, move |context| {
+        std::mem::swap(&mut context.vm.stack, stack);
+        context.vm.frames.truncate(frames);
+        context.vm.shadow_stack.truncate(shadow_stack);
+    })
 }
 
 /// The internal representation of a `Generator` object.

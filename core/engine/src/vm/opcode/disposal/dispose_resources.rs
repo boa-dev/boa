@@ -25,7 +25,6 @@ impl PushDisposalScope {
 }
 
 impl Operation for PushDisposalScope {
-    const NAME: &'static str = "PushDisposalScope";
     const INSTRUCTION: &'static str = "INST - PushDisposalScope";
     const COST: u8 = 1;
 }
@@ -88,7 +87,6 @@ impl DisposeResources {
 }
 
 impl Operation for DisposeResources {
-    const NAME: &'static str = "DisposeResources";
     const INSTRUCTION: &'static str = "INST - DisposeResources";
     const COST: u8 = 5;
 }
