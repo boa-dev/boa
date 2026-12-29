@@ -2,9 +2,10 @@ use crate::JsExpect;
 use crate::JsValue;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::JsVariant;
+use crate::vm::inline_cache::Layout;
 use crate::vm::opcode::{IndexOperand, RegisterOperand};
 use crate::{
-    Context, JsNativeError, JsResult,
+    Context, JsNativeError, JsObject, JsResult,
     builtins::function::set_function_name,
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::{PropertyDescriptor, PropertyKey},
@@ -23,10 +24,19 @@ fn set_by_name(
 
     let object = value_object.to_object(context)?;
 
+    // `super.x = v` looks `x` up on `object` but stores to `receiver`, so a
+    // data slot the lookup found is the store's target only when `receiver`
+    // is `object` (ECMAScript PutValue on a Super Reference).
+    let receiver_is_object = receiver
+        .as_object()
+        .is_some_and(|receiver| JsObject::equals(&receiver, &object));
+
     let ic = &context.vm.frame().code_block().ic[usize::from(index)];
 
     let object_borrowed = object.borrow();
-    if let Some((shape, slot)) = ic.get(object_borrowed.shape()) {
+    if let Some((shape, slot)) = ic.get(object_borrowed.shape())
+        && (receiver_is_object || slot.attributes.is_accessor_descriptor())
+    {
         let slot_index = slot.index as usize;
 
         if slot.attributes.is_accessor_descriptor() {
@@ -59,6 +69,7 @@ fn set_by_name(
         }
         return Ok(());
     }
+    let before = Layout::of(object_borrowed.shape());
     drop(object_borrowed);
 
     let name: PropertyKey = ic.name.clone().into();
@@ -73,11 +84,14 @@ fn set_by_name(
 
     // Cache the property.
     let slot = *context.slot();
-    if succeeded && slot.is_cacheable() {
+    if succeeded
+        && slot.is_cacheable()
+        && (receiver_is_object || slot.attributes.is_accessor_descriptor())
+    {
         let ic = &context.vm.frame().code_block.ic[usize::from(index)];
         let object_borrowed = object.borrow();
         let shape = object_borrowed.shape();
-        ic.set(shape, slot);
+        ic.set(shape, slot, before);
     }
 
     Ok(())
@@ -102,7 +116,6 @@ impl SetPropertyByName {
 }
 
 impl Operation for SetPropertyByNameWithThis {
-    const NAME: &'static str = "SetPropertyByNameWithThis";
     const INSTRUCTION: &'static str = "INST - SetPropertyByNameWithThis";
     const COST: u8 = 4;
 }
@@ -132,7 +145,6 @@ impl SetPropertyByNameWithThis {
 }
 
 impl Operation for SetPropertyByName {
-    const NAME: &'static str = "SetPropertyByName";
     const INSTRUCTION: &'static str = "INST - SetPropertyByName";
     const COST: u8 = 4;
 }
@@ -202,7 +214,6 @@ impl SetPropertyByValue {
 }
 
 impl Operation for SetPropertyByValue {
-    const NAME: &'static str = "SetPropertyByValue";
     const INSTRUCTION: &'static str = "INST - SetPropertyByValue";
     const COST: u8 = 4;
 }
@@ -250,7 +261,6 @@ impl SetPropertyGetterByName {
 }
 
 impl Operation for SetPropertyGetterByName {
-    const NAME: &'static str = "SetPropertyGetterByName";
     const INSTRUCTION: &'static str = "INST - SetPropertyGetterByName";
     const COST: u8 = 4;
 }
@@ -294,7 +304,6 @@ impl SetPropertyGetterByValue {
 }
 
 impl Operation for SetPropertyGetterByValue {
-    const NAME: &'static str = "SetPropertyGetterByValue";
     const INSTRUCTION: &'static str = "INST - SetPropertyGetterByValue";
     const COST: u8 = 4;
 }
@@ -343,7 +352,6 @@ impl SetPropertySetterByName {
 }
 
 impl Operation for SetPropertySetterByName {
-    const NAME: &'static str = "SetPropertySetterByName";
     const INSTRUCTION: &'static str = "INST - SetPropertySetterByName";
     const COST: u8 = 4;
 }
@@ -388,7 +396,6 @@ impl SetPropertySetterByValue {
 }
 
 impl Operation for SetPropertySetterByValue {
-    const NAME: &'static str = "SetPropertySetterByValue";
     const INSTRUCTION: &'static str = "INST - SetPropertySetterByValue";
     const COST: u8 = 4;
 }
@@ -433,7 +440,6 @@ impl SetFunctionName {
 }
 
 impl Operation for SetFunctionName {
-    const NAME: &'static str = "SetFunctionName";
     const INSTRUCTION: &'static str = "INST - SetFunctionName";
     const COST: u8 = 4;
 }
