@@ -202,6 +202,26 @@ fn class_boolean_literal_getter_setter_names() {
     ]);
 }
 
+// https://github.com/boa-dev/boa/issues/5739
+#[test]
+fn computed_method_key_functions_resolve_bindings() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            const g = "a";
+            class C {
+                [(() => g)()]() { return 1; }
+                get [((o) => o)("b")]() { return 2; }
+                static [(() => { const l = g + "s"; return () => l; })()()]() { return 3; }
+            }
+            const E = class { [((o) => o + "")("c")]() { return 4; } };
+            function f(p) { return class { [(() => p)()]() { return 5; } }; }
+        "#}),
+        TestAction::assert_eq("new C().a() + new C().b + C.as()", 6),
+        TestAction::assert_eq("new E().c()", 4),
+        TestAction::assert_eq("new (f('d'))().d()", 5),
+    ]);
+}
+
 #[test]
 fn super_in_class_fields_and_private_accessors() {
     run_test_actions([
