@@ -281,6 +281,8 @@ boa_JsError_destroy(error);
     threw.
   - `InaccessibleRealm`: the realm of the constructor could not be found.
   - `EngineError`: the error is an `Engine` error, which has no native form.
+  - `TooManyErrors`: the `errors` of an aggregate error has more than 65,536
+    members.
 - An exception thrown while reading a property is discarded; only the reason
   is reported.
 

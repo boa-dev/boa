@@ -201,6 +201,8 @@ pub mod ffi {
         InaccessibleRealm,
         /// The error is an engine failure, which has no native form.
         EngineError,
+        /// An aggregate's `errors` has too many members to convert.
+        TooManyErrors,
     }
 
     /// Native error details borrowed from a live error handle.
@@ -340,6 +342,7 @@ pub mod ffi {
                     }
                     TryNativeError::InaccessibleRealm { .. } => JsTryNativeError::InaccessibleRealm,
                     TryNativeError::EngineError { .. } => JsTryNativeError::EngineError,
+                    TryNativeError::TooManyErrors { .. } => JsTryNativeError::TooManyErrors,
                 }),
             }
         }
@@ -990,6 +993,10 @@ pub mod ffi {
                 (
                     "function recurse() { recurse(); } recurse()",
                     JsTryNativeError::EngineError,
+                ),
+                (
+                    "var e = new AggregateError([]); e.errors = new Array(2 ** 32 - 1); throw e",
+                    JsTryNativeError::TooManyErrors,
                 ),
             ] {
                 let error = eval_error(&mut context, source);

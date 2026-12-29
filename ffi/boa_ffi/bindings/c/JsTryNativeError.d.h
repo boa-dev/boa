@@ -20,6 +20,7 @@ typedef enum JsTryNativeError {
   JsTryNativeError_InvalidErrorsIndex = 5,
   JsTryNativeError_InaccessibleRealm = 6,
   JsTryNativeError_EngineError = 7,
+  JsTryNativeError_TooManyErrors = 8,
 } JsTryNativeError;
 
 typedef struct JsTryNativeError_option {union { JsTryNativeError ok; }; bool is_ok; } JsTryNativeError_option;
