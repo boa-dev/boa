@@ -12,6 +12,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+oscars = { workspace = true, optional = true }
 itoa.workspace = true
 rustc-hash = { workspace = true, features = ["std"] }
 ryu-js.workspace = true
@@ -22,6 +23,10 @@ fast-float2.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# Implement the GC traits of oscars' collectors, which `boa_gc` enables.
+oscars_backend = ["dep:oscars"]
 
 [package.metadata.docs.rs]
 all-features = true

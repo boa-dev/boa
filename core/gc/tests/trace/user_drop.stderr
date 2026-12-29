@@ -1,0 +1,10 @@
+error[E0119]: conflicting implementations of trait `DerivedTraceMustNotImplDropUseFinalize` for type `Holder`
+ --> tests/trace/user_drop.rs:3:10
+  |
+3 | #[derive(Trace, Finalize)]
+  |          ^^^^^
+  |          |
+  |          first implementation here
+  |          conflicting implementation for `Holder`
+  |
+  = note: this error originates in the derive macro `Trace` (in Nightly builds, run with -Z macro-backtrace for more info)
