@@ -139,7 +139,7 @@ struct Opt {
     #[allow(clippy::option_option)]
     flowgraph: Option<Option<FlowgraphFormat>>,
 
-    /// Specifies the direction of the flowgraph. Default is top-top-bottom.
+    /// Specifies the direction of the flowgraph. Default is top-to-bottom.
     #[arg(
         long,
         value_name = "FORMAT",
