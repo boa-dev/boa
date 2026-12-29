@@ -53,6 +53,7 @@ use crate::{
     environments::DeclarativeEnvironment,
     object::{JsObject, JsPromise},
     realm::Realm,
+    vm::restore_frame_depth_on_drop,
 };
 
 mod loader;
@@ -579,6 +580,7 @@ impl Module {
     /// [spec]: https://tc39.es/ecma262/#table-abstract-methods-of-module-records
     #[inline]
     pub fn evaluate(&self, context: &mut Context) -> JsResult<JsPromise> {
+        let context = &mut restore_frame_depth_on_drop(context);
         match self.kind() {
             ModuleKind::SourceText(src) => src.evaluate(self, context),
             ModuleKind::Synthetic(synth) => synth.evaluate(self, context),

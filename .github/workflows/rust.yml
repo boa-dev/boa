@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - dev/**
       - releases/**
   push:
     branches:
