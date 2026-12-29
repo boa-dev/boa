@@ -202,11 +202,23 @@ macro_rules! js_error {
 /// let kind = native.kind();
 /// assert!(matches!(kind, JsNativeErrorKind::Type));
 /// ```
-#[derive(Debug, Clone, Trace, Finalize)]
+#[derive(Clone, Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
-pub struct JsError {
+pub struct RawError {
     inner: Repr,
     pub(crate) backtrace: Option<Backtrace>,
+}
+
+/// The public name of [`RawError`].
+pub type JsError = RawError;
+
+impl fmt::Debug for RawError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JsError")
+            .field("inner", &self.inner)
+            .field("backtrace", &self.backtrace)
+            .finish()
+    }
 }
 
 impl Eq for JsError {}

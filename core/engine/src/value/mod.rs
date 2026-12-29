@@ -115,8 +115,17 @@ pub use boa_macros::js_value;
 /// let value = JsValue::new(3);
 /// assert_eq!(value.to_string(&mut context), Ok(js_string!("3")));
 /// ```
-#[derive(Finalize, Debug, Clone, Trace)]
-pub struct JsValue(inner::InnerValue);
+#[derive(Finalize, Clone, Trace)]
+pub struct RawValue(inner::InnerValue);
+
+/// The public name of [`RawValue`].
+pub type JsValue = RawValue;
+
+impl std::fmt::Debug for RawValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("JsValue").field(&self.0).finish()
+    }
+}
 
 impl JsValue {
     /// Create a new [`JsValue`] from an inner value.

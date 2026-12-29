@@ -66,9 +66,12 @@ impl JsData for ErasedObjectData {
 /// Garbage collected `Object`.
 #[derive(Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
-pub struct JsObject<T: NativeObject = ErasedObjectData> {
+pub struct RawObject<T: NativeObject = ErasedObjectData> {
     inner: Gc<VTableObject<T>>,
 }
+
+/// The public name of [`RawObject`].
+pub type JsObject<T = ErasedObjectData> = RawObject<T>;
 
 impl<T: NativeObject> Clone for JsObject<T> {
     fn clone(&self) -> Self {

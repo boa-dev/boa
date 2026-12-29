@@ -149,7 +149,12 @@ pub use prelude::*;
 pub use boa_parser::Source;
 
 /// The result of a Javascript expression is represented like this so it can succeed (`Ok`) or fail (`Err`)
-pub type JsResult<T> = StdResult<T, JsError>;
+pub type RawResult<T> = StdResult<T, RawError>;
+
+/// The public name of [`RawResult`].
+pub type JsResult<T> = RawResult<T>;
+
+pub(crate) use crate::{error::RawError, object::RawObject, value::RawValue};
 
 /// Create a [`JsResult`] from a Rust value. This trait is used to
 /// convert Rust types to JS types, including [`JsResult`] of
