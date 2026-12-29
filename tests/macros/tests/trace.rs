@@ -1,6 +1,5 @@
-//! Tests for the `Trace` derive on the oscars backend.
+//! Tests for the `Trace` derive macro.
 
-#![cfg(all(feature = "oscars_backend", not(feature = "boa_gc_backend")))]
 #![allow(unused_crate_dependencies)]
 
 #[test]

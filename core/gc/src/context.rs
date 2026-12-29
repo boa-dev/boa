@@ -96,12 +96,6 @@ impl GcContext {
         self.heap.heap().collect_requested()
     }
 
-    /// Collection counts, pauses and heap size.
-    #[must_use]
-    pub fn gc_stats(&self) -> crate::GcStats {
-        self.heap.heap().gc_stats()
-    }
-
     /// Number of collections run so far.
     #[must_use]
     pub fn collection_count(&self) -> usize {

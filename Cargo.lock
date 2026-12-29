@@ -576,15 +576,9 @@ dependencies = [
 name = "boa_gc"
 version = "0.23.0"
 dependencies = [
- "arrayvec",
  "boa_macros",
  "boa_string",
- "either",
- "hashbrown 0.17.2",
- "icu_locale_core",
  "oscars",
- "thin-vec",
- "trybuild",
  "typeid",
 ]
 
