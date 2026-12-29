@@ -55,7 +55,6 @@ impl AddDisposableResource {
 }
 
 impl Operation for AddDisposableResource {
-    const NAME: &'static str = "AddDisposableResource";
     const INSTRUCTION: &'static str = "INST - AddDisposableResource";
     const COST: u8 = 3;
 }
