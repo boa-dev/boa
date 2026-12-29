@@ -24,7 +24,7 @@ use crate::{
         },
     },
     realm::Realm,
-    vm::{CallFrame, CallFrameFlags, CodeBlock},
+    vm::{CallFrame, CallFrameFlags, restore_frame_depth_on_drop},
 };
 
 mod continuation;
@@ -358,36 +358,38 @@ pub(crate) fn native_function_call(
 
     let pc = context.vm.frame().pc;
     let native_source_info = context.native_source_info();
-    context
+    let mut scope = restore_frame_depth_on_drop(context);
+    scope
         .vm
         .shadow_stack
         .push_native(pc, name, native_source_info);
 
-    let realm = realm.unwrap_or_else(|| context.realm().clone());
+    let realm = realm.unwrap_or_else(|| scope.realm().clone());
 
     // Push a lightweight frame for the native call so the frame stack
     // correctly represents the spec's execution context stack (§10.3).
     let native_frame = CallFrame::new(
-        Gc::new(CodeBlock::new(JsString::default(), 0, true)),
+        scope.vm.empty_code_block.clone(),
         None,
         EnvironmentStack::new(),
         realm,
     )
     .with_flags(CallFrameFlags::REGISTERS_ALREADY_PUSHED | CallFrameFlags::NATIVE_FRAME);
-    context.vm.frames.push(native_frame);
-    context.vm.native_active_function = Some(this_function_object);
+    scope.vm.frames.push(native_frame);
+    let caller_active_function = scope
+        .vm
+        .native_active_function
+        .replace(this_function_object);
 
     let result = if constructor.is_some() {
-        function.call(&JsValue::undefined(), &args, context)
+        function.call(&JsValue::undefined(), &args, &mut scope)
     } else {
-        function.call(&this, &args, context)
+        function.call(&this, &args, &mut scope)
     }
-    .map_err(|err| err.inject_realm(context.realm().clone()));
+    .map_err(|err| err.inject_realm(scope.realm().clone()));
 
-    context.vm.native_active_function = None;
-    context.vm.frames.pop();
-
-    context.vm.shadow_stack.pop();
+    scope.vm.native_active_function = caller_active_function;
+    drop(scope);
 
     context.vm.stack.push(result?);
 
@@ -420,26 +422,6 @@ fn native_function_construct(
         .expect("the object should be a native function object")
         .clone();
 
-    let pc = context.vm.frame().pc;
-    let native_source_info = context.native_source_info();
-    context
-        .vm
-        .shadow_stack
-        .push_native(pc, name, native_source_info);
-
-    let realm = realm.unwrap_or_else(|| context.realm().clone());
-
-    // Push a lightweight frame for the native construct call.
-    let native_frame = CallFrame::new(
-        Gc::new(CodeBlock::new(JsString::default(), 0, true)),
-        None,
-        EnvironmentStack::new(),
-        realm,
-    )
-    .with_flags(CallFrameFlags::REGISTERS_ALREADY_PUSHED | CallFrameFlags::NATIVE_FRAME);
-    context.vm.frames.push(native_frame);
-    context.vm.native_active_function = Some(this_function_object);
-
     let new_target = context.vm.stack.pop();
     let args = context
         .vm
@@ -448,9 +430,33 @@ fn native_function_construct(
     let _func = context.vm.stack.pop();
     let _this = context.vm.stack.pop();
 
+    let pc = context.vm.frame().pc;
+    let native_source_info = context.native_source_info();
+    let mut scope = restore_frame_depth_on_drop(context);
+    scope
+        .vm
+        .shadow_stack
+        .push_native(pc, name, native_source_info);
+
+    let realm = realm.unwrap_or_else(|| scope.realm().clone());
+
+    // Push a lightweight frame for the native construct call.
+    let native_frame = CallFrame::new(
+        scope.vm.empty_code_block.clone(),
+        None,
+        EnvironmentStack::new(),
+        realm,
+    )
+    .with_flags(CallFrameFlags::REGISTERS_ALREADY_PUSHED | CallFrameFlags::NATIVE_FRAME);
+    scope.vm.frames.push(native_frame);
+    let caller_active_function = scope
+        .vm
+        .native_active_function
+        .replace(this_function_object);
+
     let result = function
-        .call(&new_target, &args, context)
-        .map_err(|err| err.inject_realm(context.realm().clone()))
+        .call(&new_target, &args, &mut scope)
+        .map_err(|err| err.inject_realm(scope.realm().clone()))
         .and_then(|v| match v.variant() {
             JsVariant::Object(o) => Ok(o.clone()),
             val => {
@@ -458,10 +464,10 @@ fn native_function_construct(
                     let prototype = get_prototype_from_constructor(
                         &new_target,
                         StandardConstructors::object,
-                        context,
+                        &mut scope,
                     )?;
                     Ok(JsObject::from_proto_and_data_with_shared_shape(
-                        context.root_shape(),
+                        scope.root_shape(),
                         prototype,
                         OrdinaryObject,
                     )
@@ -474,10 +480,8 @@ fn native_function_construct(
             }
         });
 
-    context.vm.native_active_function = None;
-    context.vm.frames.pop();
-
-    context.vm.shadow_stack.pop();
+    scope.vm.native_active_function = caller_active_function;
+    drop(scope);
 
     context.vm.stack.push(result?);
 
