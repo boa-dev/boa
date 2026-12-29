@@ -201,3 +201,81 @@ fn class_boolean_literal_getter_setter_names() {
         TestAction::assert_eq("c.false", 84),
     ]);
 }
+
+// https://github.com/boa-dev/boa/issues/5739
+#[test]
+fn computed_method_key_functions_resolve_bindings() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            const g = "a";
+            class C {
+                [(() => g)()]() { return 1; }
+                get [((o) => o)("b")]() { return 2; }
+                static [(() => { const l = g + "s"; return () => l; })()()]() { return 3; }
+            }
+            const E = class { [((o) => o + "")("c")]() { return 4; } };
+            function f(p) { return class { [(() => p)()]() { return 5; } }; }
+        "#}),
+        TestAction::assert_eq("new C().a() + new C().b + C.as()", 6),
+        TestAction::assert_eq("new E().c()", 4),
+        TestAction::assert_eq("new (f('d'))().d()", 5),
+    ]);
+}
+
+#[test]
+fn derived_constructor_primitive_return_after_this_access() {
+    const NOT_OBJECT: &str = "derived constructor can only return an Object or undefined";
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            class A { constructor() { this.a = 1; } }
+            class PrimitiveAfterThis extends A {
+                constructor() { super(); this.b = 2; return 5; }
+            }
+            class PrimitiveThroughFinally extends A {
+                constructor() {
+                    super();
+                    try {
+                        return "x";
+                    } finally {
+                        this.b = 2;
+                    }
+                }
+            }
+            class UndefinedAfterThis extends A {
+                constructor() { super(); this.b = 2; return undefined; }
+            }
+        "#}),
+        TestAction::assert_native_error(
+            "new PrimitiveAfterThis()",
+            crate::JsNativeErrorKind::Type,
+            NOT_OBJECT,
+        ),
+        TestAction::assert_native_error(
+            "new PrimitiveThroughFinally()",
+            crate::JsNativeErrorKind::Type,
+            NOT_OBJECT,
+        ),
+        TestAction::assert_eq("new UndefinedAfterThis().b", 2),
+    ]);
+}
+
+#[test]
+fn super_in_class_fields_and_private_accessors() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            class A { m() { return "proto"; } static m() { return "static"; } }
+            A.prototype.x = "proto";
+            A.x = "static";
+            class C extends A {
+                a = super.x;
+                #b = super.x;
+                get #g() { return super.m(); }
+                set #s(v) { this.r = super.m(); }
+                static get #sg() { return super.m(); }
+                m() { return "own"; }
+                t() { this.#s = 1; return [this.a, this.#b, this.#g, this.r, C.#sg].join(); }
+            }
+        "#}),
+        TestAction::assert_eq("new C().t()", js_str!("proto,proto,proto,proto,static")),
+    ]);
+}
