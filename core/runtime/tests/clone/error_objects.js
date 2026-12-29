@@ -33,7 +33,10 @@ for (const Type of [
 {
   const renamed = new Error("x");
   renamed.name = "RangeError";
-  assertEq(Object.getPrototypeOf(structuredClone(renamed)), RangeError.prototype);
+  assertEq(
+    Object.getPrototypeOf(structuredClone(renamed)),
+    RangeError.prototype,
+  );
 
   const custom = new TypeError("x");
   custom.name = "CustomError";
@@ -79,7 +82,9 @@ for (const Type of [
     undefined,
   );
 
-  const nested = structuredClone(new Error("x", { cause: new RangeError("y") }));
+  const nested = structuredClone(
+    new Error("x", { cause: new RangeError("y") }),
+  );
   assertEq(Object.getPrototypeOf(nested.cause), RangeError.prototype);
   assertEq(nested.cause.message, "y");
 
