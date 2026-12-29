@@ -22,11 +22,16 @@ impl ByteCompiler<'_> {
         self.register_allocator.dealloc(called);
 
         if async_ {
+            let accum = self.register_allocator.alloc();
+            self.bytecode
+                .emit_set_register_from_accumulator(accum.variable());
             self.bytecode.emit_await(value.variable());
             let resume_kind = self.register_allocator.alloc();
             self.pop_into_register(&resume_kind);
             self.pop_into_register(&value);
             self.generator_next(&value, &resume_kind);
+            self.bytecode.emit_set_accumulator(accum.variable());
+            self.register_allocator.dealloc(accum);
             self.register_allocator.dealloc(resume_kind);
         }
 

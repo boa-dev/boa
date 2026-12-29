@@ -336,3 +336,25 @@ fn generator_throws_overrides_iterator_return_throws() {
         TestAction::assert("called"),
     ]);
 }
+
+#[test]
+fn async_generator_return_value_survives_iterator_close() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var output;
+            const it = {
+                [Symbol.asyncIterator]() { return this; },
+                async next() { return { done: false }; },
+                async return() { return { done: true, value: 776}; },
+            };
+            async function* loop(i) { for await (const x of it) yield x; }
+            (async () => {
+                const gen = loop();
+                await gen.next();
+                output = (await gen.return(777)).value
+            })();
+        "#}),
+        TestAction::inspect_context(|ctx| ctx.run_jobs().expect("no errors")),
+        TestAction::assert_eq("output", 777),
+    ]);
+}
