@@ -4,7 +4,10 @@ use crate::{
     Context, JsExpect, JsResult, JsValue, js_string,
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::PropertyKey,
-    vm::opcode::{IndexOperand, Operation, RegisterOperand},
+    vm::{
+        inline_cache::Layout,
+        opcode::{IndexOperand, Operation, RegisterOperand},
+    },
 };
 
 fn get_by_name<const LENGTH: bool>(
@@ -59,6 +62,7 @@ fn get_by_name<const LENGTH: bool>(
         return Ok(());
     }
 
+    let before = Layout::of(object_borrowed.shape());
     drop(object_borrowed);
 
     let key: PropertyKey = ic.name.clone().into();
@@ -72,7 +76,7 @@ fn get_by_name<const LENGTH: bool>(
         let ic = &context.vm.frame().code_block.ic[usize::from(index)];
         let object_borrowed = object.borrow();
         let shape = object_borrowed.shape();
-        ic.set(shape, slot);
+        ic.set(shape, slot, before);
     }
 
     context.vm.set_register(dst.into(), result);

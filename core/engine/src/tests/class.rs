@@ -201,3 +201,41 @@ fn class_boolean_literal_getter_setter_names() {
         TestAction::assert_eq("c.false", 84),
     ]);
 }
+
+#[test]
+fn derived_constructor_primitive_return_after_this_access() {
+    // Reading `this` caches it in the frame; a primitive return must still throw.
+    const NOT_OBJECT: &str = "derived constructor can only return an Object or undefined";
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            class A { constructor() { this.a = 1; } }
+            class PrimitiveAfterThis extends A {
+                constructor() { super(); this.b = 2; return 5; }
+            }
+            class PrimitiveThroughFinally extends A {
+                constructor() {
+                    super();
+                    try {
+                        return "x";
+                    } finally {
+                        this.b = 2;
+                    }
+                }
+            }
+            class UndefinedAfterThis extends A {
+                constructor() { super(); this.b = 2; return undefined; }
+            }
+        "#}),
+        TestAction::assert_native_error(
+            "new PrimitiveAfterThis()",
+            crate::JsNativeErrorKind::Type,
+            NOT_OBJECT,
+        ),
+        TestAction::assert_native_error(
+            "new PrimitiveThroughFinally()",
+            crate::JsNativeErrorKind::Type,
+            NOT_OBJECT,
+        ),
+        TestAction::assert_eq("new UndefinedAfterThis().b", 2),
+    ]);
+}

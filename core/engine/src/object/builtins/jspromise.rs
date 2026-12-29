@@ -1226,7 +1226,6 @@ impl JsPromise {
             vm::CompletionRecord,
         };
         use std::cell::Cell;
-        use std::ops::ControlFlow;
 
         // Clone the stack since we split it.
         let stack = context.vm.stack.clone();
@@ -1250,29 +1249,12 @@ impl JsPromise {
                     // NOTE: We need to get the object before resuming, since it could clear the stack.
                     let async_generator = r#gen.async_generator_object()?;
 
-                    std::mem::swap(&mut context.vm.stack, &mut r#gen.stack);
-                    let frame = r#gen
-                        .call_frame
-                        .take()
-                        .js_expect("should have a call frame")?;
-                    let fp = frame.fp;
-                    let rp = frame.rp;
-                    context.vm.push_frame(frame);
-                    context.vm.frame_mut().fp = fp;
-                    context.vm.frame_mut().rp = rp;
-
-                    match continuation.call(
+                    resume_native(
+                        &mut r#gen,
+                        continuation,
                         CompletionRecord::Normal(args.get_or_undefined(0).clone()),
                         context,
-                    ) {
-                        ControlFlow::Continue(value) => JsPromise::resolve(value, context)?
-                            .await_native(continuation.clone(), context),
-                        ControlFlow::Break(Err(err)) => return Err(err),
-                        ControlFlow::Break(Ok(())) => {}
-                    }
-
-                    std::mem::swap(&mut context.vm.stack, &mut r#gen.stack);
-                    r#gen.call_frame = context.vm.pop_frame();
+                    )?;
                     assert!(r#gen.call_frame.is_some());
 
                     if let Some(async_generator) = async_generator {
@@ -1316,31 +1298,14 @@ impl JsPromise {
                     // NOTE: We need to get the object before resuming, since it could clear the stack.
                     let async_generator = r#gen.async_generator_object()?;
 
-                    std::mem::swap(&mut context.vm.stack, &mut r#gen.stack);
-                    let frame = r#gen
-                        .call_frame
-                        .take()
-                        .js_expect("should have a call frame")?;
-                    let fp = frame.fp;
-                    let rp = frame.rp;
-                    context.vm.push_frame(frame);
-                    context.vm.frame_mut().fp = fp;
-                    context.vm.frame_mut().rp = rp;
-
-                    match continuation.call(
+                    resume_native(
+                        &mut r#gen,
+                        continuation,
                         CompletionRecord::Throw(JsError::from_opaque(
                             args.get_or_undefined(0).clone(),
                         )),
                         context,
-                    ) {
-                        ControlFlow::Continue(value) => JsPromise::resolve(value, context)?
-                            .await_native(continuation.clone(), context),
-                        ControlFlow::Break(Err(err)) => return Err(err),
-                        ControlFlow::Break(Ok(())) => {}
-                    }
-
-                    std::mem::swap(&mut context.vm.stack, &mut r#gen.stack);
-                    r#gen.call_frame = context.vm.pop_frame();
+                    )?;
                     assert!(r#gen.call_frame.is_some());
 
                     if let Some(async_generator) = async_generator {
@@ -1367,6 +1332,100 @@ impl JsPromise {
             None,
             context,
         );
+    }
+}
+
+/// Resumes `continuation` on the frame and stack of `r#gen`, and puts them back
+/// in `r#gen` once it suspends again or finishes, also when it fails or a panic
+/// unwinds out of it.
+#[cfg(feature = "experimental")]
+fn resume_native(
+    r#gen: &mut crate::builtins::generator::GeneratorContext,
+    continuation: &crate::native_function::NativeCoroutine,
+    completion: crate::vm::CompletionRecord,
+    context: &mut Context,
+) -> JsResult<()> {
+    use std::ops::ControlFlow;
+
+    let frame = r#gen
+        .call_frame
+        .take()
+        .js_expect("should have a call frame")?;
+    let context = &mut ResumedFrame::enter(r#gen, frame, context);
+    match continuation.call(completion, context) {
+        ControlFlow::Continue(value) => {
+            JsPromise::resolve(value, context)?.await_native(continuation.clone(), context);
+        }
+        ControlFlow::Break(Err(err)) => return Err(err),
+        ControlFlow::Break(Ok(())) => {}
+    }
+    Ok(())
+}
+
+/// A suspended native continuation's frame pushed and its stack installed as
+/// the VM's. Dropping it swaps the stacks back and moves the frame back into
+/// the generator context, dropping any frame left above it.
+#[cfg(feature = "experimental")]
+struct ResumedFrame<'a> {
+    r#gen: &'a mut crate::builtins::generator::GeneratorContext,
+    context: &'a mut Context,
+    frames: usize,
+    shadow_stack: usize,
+}
+
+#[cfg(feature = "experimental")]
+impl<'a> ResumedFrame<'a> {
+    fn enter(
+        r#gen: &'a mut crate::builtins::generator::GeneratorContext,
+        frame: crate::vm::CallFrame,
+        context: &'a mut Context,
+    ) -> Self {
+        std::mem::swap(&mut context.vm.stack, &mut r#gen.stack);
+        let frames = context.vm.frames.len();
+        let shadow_stack = context.vm.shadow_stack.len();
+        let fp = frame.fp;
+        let rp = frame.rp;
+        context.vm.push_frame(frame);
+        context.vm.frame_mut().fp = fp;
+        context.vm.frame_mut().rp = rp;
+        Self {
+            r#gen,
+            context,
+            frames,
+            shadow_stack,
+        }
+    }
+}
+
+#[cfg(feature = "experimental")]
+impl std::ops::Deref for ResumedFrame<'_> {
+    type Target = Context;
+
+    fn deref(&self) -> &Context {
+        self.context
+    }
+}
+
+#[cfg(feature = "experimental")]
+impl std::ops::DerefMut for ResumedFrame<'_> {
+    fn deref_mut(&mut self) -> &mut Context {
+        self.context
+    }
+}
+
+#[cfg(feature = "experimental")]
+impl Drop for ResumedFrame<'_> {
+    fn drop(&mut self) {
+        let vm = &mut self.context.vm;
+        std::mem::swap(&mut vm.stack, &mut self.r#gen.stack);
+        vm.frames.truncate(self.frames + 1);
+        vm.shadow_stack.truncate(self.shadow_stack + 1);
+        self.r#gen.call_frame = if vm.frames.len() > self.frames {
+            vm.pop_frame()
+        } else {
+            vm.shadow_stack.truncate(self.shadow_stack);
+            None
+        };
     }
 }
 

@@ -101,10 +101,11 @@ impl GeneratorContext {
         resume_kind: GeneratorResumeKind,
         context: &mut Context,
     ) -> CompletionRecord {
-        std::mem::swap(&mut context.vm.stack, &mut self.stack);
+        // Taken before the stacks swap, so this early return changes nothing.
         let Some(frame) = self.call_frame.take() else {
             return CompletionRecord::Throw(PanicError::new("should have a call frame").into());
         };
+        let context = &mut SwappedStack::enter(&mut self.stack, context);
         let fp = frame.fp;
         let rp = frame.rp;
         context.vm.push_frame(frame);
@@ -121,7 +122,6 @@ impl GeneratorContext {
 
         let result = context.run();
 
-        std::mem::swap(&mut context.vm.stack, &mut self.stack);
         self.call_frame = context.vm.pop_frame();
         assert!(self.call_frame.is_some());
         result
@@ -143,6 +143,53 @@ impl GeneratorContext {
             .js_expect("registers must have an async generator object")?;
 
         Ok(val.as_object())
+    }
+}
+
+/// The generator's stack installed as the VM's, with the caller's stack held
+/// in the generator's slot.
+///
+/// Dropping it swaps the stacks back and truncates the frames to their depth
+/// on entry, also when a panic unwinds out of the generator's body, so the
+/// caller's frames keep running on the caller's stack.
+struct SwappedStack<'a> {
+    stack: &'a mut Stack,
+    context: &'a mut Context,
+    frames: usize,
+    shadow_stack: usize,
+}
+
+impl<'a> SwappedStack<'a> {
+    fn enter(stack: &'a mut Stack, context: &'a mut Context) -> Self {
+        std::mem::swap(&mut context.vm.stack, stack);
+        Self {
+            frames: context.vm.frames.len(),
+            shadow_stack: context.vm.shadow_stack.len(),
+            stack,
+            context,
+        }
+    }
+}
+
+impl std::ops::Deref for SwappedStack<'_> {
+    type Target = Context;
+
+    fn deref(&self) -> &Context {
+        self.context
+    }
+}
+
+impl std::ops::DerefMut for SwappedStack<'_> {
+    fn deref_mut(&mut self) -> &mut Context {
+        self.context
+    }
+}
+
+impl Drop for SwappedStack<'_> {
+    fn drop(&mut self) {
+        std::mem::swap(&mut self.context.vm.stack, self.stack);
+        self.context.vm.frames.truncate(self.frames);
+        self.context.vm.shadow_stack.truncate(self.shadow_stack);
     }
 }
 

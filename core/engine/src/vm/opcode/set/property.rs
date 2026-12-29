@@ -2,9 +2,10 @@ use crate::JsExpect;
 use crate::JsValue;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::JsVariant;
+use crate::vm::inline_cache::Layout;
 use crate::vm::opcode::{IndexOperand, RegisterOperand};
 use crate::{
-    Context, JsNativeError, JsResult,
+    Context, JsNativeError, JsObject, JsResult,
     builtins::function::set_function_name,
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::{PropertyDescriptor, PropertyKey},
@@ -23,10 +24,19 @@ fn set_by_name(
 
     let object = value_object.to_object(context)?;
 
+    // A data store writes to the receiver. `super.x = v` looks `x` up from
+    // another object than the receiver, so the slot it finds is only the
+    // store's target when the receiver is that object.
+    let receiver_is_object = receiver
+        .as_object()
+        .is_some_and(|receiver| JsObject::equals(&receiver, &object));
+
     let ic = &context.vm.frame().code_block().ic[usize::from(index)];
 
     let object_borrowed = object.borrow();
-    if let Some((shape, slot)) = ic.get(object_borrowed.shape()) {
+    if let Some((shape, slot)) = ic.get(object_borrowed.shape())
+        && (receiver_is_object || slot.attributes.is_accessor_descriptor())
+    {
         let slot_index = slot.index as usize;
 
         if slot.attributes.is_accessor_descriptor() {
@@ -59,6 +69,7 @@ fn set_by_name(
         }
         return Ok(());
     }
+    let before = Layout::of(object_borrowed.shape());
     drop(object_borrowed);
 
     let name: PropertyKey = ic.name.clone().into();
@@ -73,11 +84,14 @@ fn set_by_name(
 
     // Cache the property.
     let slot = *context.slot();
-    if succeeded && slot.is_cacheable() {
+    if succeeded
+        && slot.is_cacheable()
+        && (receiver_is_object || slot.attributes.is_accessor_descriptor())
+    {
         let ic = &context.vm.frame().code_block.ic[usize::from(index)];
         let object_borrowed = object.borrow();
         let shape = object_borrowed.shape();
-        ic.set(shape, slot);
+        ic.set(shape, slot, before);
     }
 
     Ok(())

@@ -42,12 +42,14 @@ impl CheckReturn {
         if !frame.construct() {
             return ControlFlow::Continue(());
         }
+        let derived = frame.code_block().is_derived_constructor();
         let this = &context.vm.stack.get_this(frame);
         let result = context.vm.take_return_value();
 
         let result = if result.is_object() {
             result
-        } else if !this.is_undefined() {
+        } else if !derived {
+            // A base constructor got its `this` at entry.
             this.clone()
         } else if !result.is_undefined() {
             context.vm.pending_exception = Some(

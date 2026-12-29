@@ -759,3 +759,222 @@ fn local_postfix_update_preserves_binding_on_conversion_error(op: &str) {
         ))]);
     }
 }
+
+/// Asserts that every frame was popped and the VM stack was truncated back to
+/// empty once evaluation returned.
+fn assert_vm_unwound(context: &mut Context) {
+    assert_eq!(context.vm.frames.len(), 1, "only the dummy frame remains");
+    assert_eq!(context.vm.stack.stack.len(), 0, "the VM stack is empty");
+}
+
+/// Under the default 10 240-slot stack limit: if an uncaught throw left the
+/// slots of the frames it unwound on the VM stack, a few of them would make
+/// every later call fail with a stack size error.
+#[test]
+fn uncaught_throws_truncate_the_stack() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            function thrower(n) {
+                const a = 1, b = 2, c = 3;
+                if (n === 0) throw new RangeError("bottom");
+                return thrower(n - 1) + a + b + c;
+            }
+            function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); }
+        "#}),
+        TestAction::assert_native_error("thrower(400)", JsNativeErrorKind::Range, "bottom"),
+        TestAction::inspect_context(assert_vm_unwound),
+        TestAction::assert_native_error("thrower(400)", JsNativeErrorKind::Range, "bottom"),
+        TestAction::assert_native_error("thrower(400)", JsNativeErrorKind::Range, "bottom"),
+        TestAction::assert_native_error("thrower(400)", JsNativeErrorKind::Range, "bottom"),
+        // The throw also ends the exit-early frame of a native callback.
+        TestAction::assert_native_error(
+            "[1].map(() => thrower(300))",
+            JsNativeErrorKind::Range,
+            "bottom",
+        ),
+        TestAction::inspect_context(assert_vm_unwound),
+        TestAction::assert_eq("depth(400)", 400),
+    ]);
+}
+
+/// A context with a global `boom` native that panics.
+fn panicking_native_context() -> Context {
+    let mut context = Context::default();
+    context
+        .register_global_callable(
+            js_string!("boom"),
+            0,
+            NativeFunction::from_fn_ptr(|_, _, _| panic!("native panic")),
+        )
+        .expect("register boom");
+    context
+}
+
+/// Runs `evaluate`, which must panic, and asserts that the unwind popped
+/// every frame, value and backtrace entry it pushed.
+fn assert_panic_unwinds_vm<R>(context: &mut Context, evaluate: impl FnOnce(&mut Context) -> R) {
+    let stack = context.vm.stack.stack.len();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| evaluate(context)));
+    assert!(result.is_err(), "the native panic propagates");
+    assert_eq!(context.vm.frames.len(), 1, "only the dummy frame remains");
+    assert_eq!(
+        context.vm.stack.stack.len(),
+        stack,
+        "values left on the stack"
+    );
+    assert_eq!(
+        context.vm.shadow_stack.len(),
+        0,
+        "a backtrace entry outlived its call"
+    );
+    assert_eq!(
+        context.vm.host_call_depth, 0,
+        "a host call outlived its unwind"
+    );
+}
+
+/// A native function that panics under a native callback.
+#[test]
+fn native_panic_leaves_vm_balanced() {
+    let context = &mut panicking_native_context();
+    assert_panic_unwinds_vm(context, |context| {
+        context.eval(Source::from_bytes("[1].map((x) => boom(x))"))
+    });
+}
+
+/// The same out of a module's top-level code.
+#[test]
+fn native_panic_in_module_leaves_vm_balanced() {
+    let context = &mut panicking_native_context();
+    let module = crate::Module::parse(Source::from_bytes("boom();"), None, context).expect("parse");
+    let _loaded = module.load(context);
+    context.run_jobs().expect("load");
+    module.link(context).expect("link");
+    assert_panic_unwinds_vm(context, |context| module.evaluate(context));
+}
+
+/// An `evaluate_async_with_budget` future dropped part-way, as on an
+/// embedder's timeout, leaves no frame behind.
+#[test]
+fn dropped_async_script_future_leaves_vm_balanced() {
+    use std::{future::Future, pin::pin, task};
+
+    let context = &mut Context::default();
+    let script = crate::Script::parse(
+        Source::from_bytes("let n = 0; for (let i = 0; i < 1e6; i++) { n += i; } n"),
+        None,
+        context,
+    )
+    .expect("parse");
+    {
+        let mut future = pin!(script.evaluate_async_with_budget(context, 1));
+        let mut cx = task::Context::from_waker(task::Waker::noop());
+        assert!(
+            future.as_mut().poll(&mut cx).is_pending(),
+            "the budget yields"
+        );
+    }
+    assert_vm_unwound(context);
+    assert_eq!(
+        context.vm.shadow_stack.len(),
+        0,
+        "a backtrace entry remains"
+    );
+}
+
+/// A panic unwinding out of a generator's body leaves the caller's VM stack
+/// in place. Values pushed below the run stand in for a caller's frame.
+#[test]
+fn native_panic_in_generator_restores_caller_stack() {
+    let context = &mut panicking_native_context();
+    for _ in 0..8 {
+        context.vm.stack.push(JsValue::from(7));
+    }
+    assert_panic_unwinds_vm(context, |context| {
+        context.eval(Source::from_bytes(
+            "function* g() { yield 1; boom(); } const it = g(); it.next(); it.next();",
+        ))
+    });
+    assert!(
+        context
+            .vm
+            .stack
+            .stack
+            .iter()
+            .all(|v| *v == JsValue::from(7)),
+        "the caller's stack was replaced"
+    );
+}
+
+/// The same, caught by a native function inside JS: the JS caller keeps
+/// running on its own stack.
+#[test]
+fn native_panic_in_generator_caught_by_native_keeps_caller_registers() {
+    let context = &mut panicking_native_context();
+    context
+        .register_global_callable(
+            js_string!("trap"),
+            1,
+            NativeFunction::from_fn_ptr(|_, args, context| {
+                let f = args[0].as_object().expect("a function");
+                let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    f.call(&JsValue::undefined(), &[], context)
+                }))
+                .is_err();
+                Ok(caught.into())
+            }),
+        )
+        .expect("register trap");
+    let result = context.eval(Source::from_bytes(indoc! {r#"
+        function* g() { yield 1; boom(); }
+        const it = g();
+        it.next();
+        function caller(a, b, c) {
+            const x = a + 1, y = b + 2, z = c + 3;
+            const caught = trap(() => it.next());
+            return `${caught}:${x}:${y}:${z}`;
+        }
+        caller(10, 20, 30)
+    "#}));
+    assert_eq!(
+        result.map_err(|e| e.to_string()),
+        Ok(js_string!("true:11:22:33").into())
+    );
+}
+
+/// An uncatchable error thrown by the mapping function of `Array.fromAsync`
+/// after an `await` surfaces from the job queue: resuming the native
+/// continuation must swap the caller's stack back and drop its frame. Values
+/// pushed before the jobs run stand in for a caller's frame.
+#[cfg(feature = "experimental")]
+#[test]
+fn from_async_uncatchable_error_restores_caller_stack() {
+    let context = &mut Context::default();
+    context.runtime_limits_mut().set_loop_iteration_limit(100);
+    context
+        .eval(Source::from_bytes(indoc! {r#"
+            async function* items() { yield 1; yield 2; }
+            Array.fromAsync(items(), (x) => { while (true) {} });
+        "#}))
+        .expect("the call itself returns a promise");
+    for _ in 0..8 {
+        context.vm.stack.push(JsValue::from(7));
+    }
+    let err = context.run_jobs().expect_err("the loop limit surfaces");
+    assert_eq!(
+        err.as_engine(),
+        Some(&RuntimeLimitError::LoopIteration.into()),
+        "unexpected error: {err}"
+    );
+    assert_eq!(context.vm.frames.len(), 1, "only the dummy frame remains");
+    assert_eq!(context.vm.stack.stack.len(), 8, "values left on the stack");
+    assert!(
+        context
+            .vm
+            .stack
+            .stack
+            .iter()
+            .all(|v| *v == JsValue::from(7)),
+        "the caller's stack was replaced"
+    );
+}

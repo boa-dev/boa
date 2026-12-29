@@ -22,7 +22,7 @@ use crate::{
     js_string,
     realm::Realm,
     spanned_source_text::SourceText,
-    vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock},
+    vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock, FrameDepthScope},
 };
 
 /// ECMAScript's [**Script Record**][spec].
@@ -176,12 +176,10 @@ impl Script {
     ///
     /// [`JobExecutor::run_jobs`]: crate::job::JobExecutor::run_jobs
     pub fn evaluate(&self, context: &mut Context) -> JsResult<JsValue> {
-        self.prepare_run(context)?;
-        let record = context.run();
-
-        context.vm.pop_frame();
-
-        record.consume()
+        // Pops the script's frame, also when a panic unwinds out of it.
+        let mut context = FrameDepthScope::enter(context);
+        self.prepare_run(&mut context)?;
+        context.run().consume()
     }
 
     /// Evaluates this script and returns its result, periodically yielding to the executor
@@ -208,15 +206,13 @@ impl Script {
         context: &mut Context,
         budget: u32,
     ) -> JsResult<JsValue> {
-        self.prepare_run(context)?;
-
-        let record = context.run_async_with_budget(budget).await;
-
-        context.vm.pop_frame();
-
-        record.consume()
+        // Lives in the future: dropping the future part-way pops the frames.
+        let mut context = FrameDepthScope::enter(context);
+        self.prepare_run(&mut context)?;
+        context.run_async_with_budget(budget).await.consume()
     }
 
+    /// Pushes this script's frame; the caller's [`FrameDepthScope`] pops it.
     fn prepare_run(&self, context: &mut Context) -> JsResult<()> {
         let codeblock = self.codeblock(context)?;
 
@@ -236,13 +232,7 @@ impl Script {
 
         self.realm().resize_global_env();
 
-        context
-            .global_declaration_instantiation(&codeblock)
-            .inspect_err(|_| {
-                context.vm.pop_frame();
-            })?;
-
-        Ok(())
+        context.global_declaration_instantiation(&codeblock)
     }
 
     pub(super) fn path(&self) -> Option<&Path> {

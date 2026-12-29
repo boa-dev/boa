@@ -2,7 +2,7 @@ use boa_gc::Gc;
 use boa_parser::Source;
 
 use crate::{
-    Context, JsObject, JsResult, JsValue, TestAction,
+    Context, JsNativeErrorKind, JsObject, JsResult, JsValue, TestAction,
     builtins::{OrdinaryObject, function::OrdinaryFunction},
     js_string,
     object::{
@@ -501,5 +501,124 @@ fn prototype_property_redefined_after_cached_load() {
         TestAction::assert_eq("get(o)", 2),
         TestAction::run(r#"Object.defineProperty(p, "x", { value: 3, configurable: true });"#),
         TestAction::assert_eq("get(o)", 3),
+    ]);
+}
+
+/// `super.x = v` looks `x` up from the home object's prototype but stores to
+/// `this`. A store that wrote the found slot because `this` was its holder
+/// must not be replayed for another `this`.
+#[test]
+fn super_store_writes_found_slot_only_for_its_holder() {
+    run_test_actions([
+        // The slot is found on the home object's prototype.
+        TestAction::run(
+            r#"
+                var p = { x: 1 };
+                var o = Object.create(p);
+                var home = { __proto__: o, m() { super.x = 5; } };
+                home.m.call(p);
+                p.x = 1;
+                home.m.call(p);
+                p.x = 1;
+                var q = {};
+                home.m.call(q);
+            "#,
+        ),
+        TestAction::assert_eq("p.x", 1),
+        TestAction::assert("Object.hasOwn(q, 'x')"),
+        TestAction::assert_eq("q.x", 5),
+        // The slot is found on the home object's direct prototype itself.
+        TestAction::run(
+            r#"
+                var own = { x: 1 };
+                var home2 = { __proto__: own, m() { super.x = 5; } };
+                home2.m.call(own);
+                own.x = 1;
+                home2.m.call(own);
+                own.x = 1;
+                var r = {};
+                home2.m.call(r);
+            "#,
+        ),
+        TestAction::assert_eq("own.x", 1),
+        TestAction::assert("Object.hasOwn(r, 'x')"),
+        TestAction::assert_eq("r.x", 5),
+    ]);
+}
+
+/// An object with a unique shape gains properties in place, so a property it
+/// gains could shadow a cached prototype load without changing its shape.
+#[test]
+fn prototype_load_not_cached_for_unique_receiver() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+                function f() { return Math.toString; }
+                var g = new Function('return hasOwnProperty;');
+            "#,
+        ),
+        TestAction::assert("f() === Object.prototype.toString"),
+        TestAction::assert("f() === Object.prototype.toString"),
+        TestAction::run("Math.toString = 5;"),
+        TestAction::assert_eq("f()", 5),
+        TestAction::assert("g() === Object.prototype.hasOwnProperty"),
+        TestAction::assert("g() === Object.prototype.hasOwnProperty"),
+        TestAction::run("globalThis.hasOwnProperty = 6;"),
+        TestAction::assert_eq("g()", 6),
+    ]);
+}
+
+/// Making an own property of a unique-shaped object non-writable keeps the
+/// slot where it is, but must still stop cached stores.
+#[test]
+fn own_slot_store_after_unique_attribute_change() {
+    run_test_actions([
+        TestAction::run(
+            r#"
+                function s(v) { Math.foo = v; }
+                s(1); s(2);
+                Object.defineProperty(Math, 'foo', { writable: false });
+                s(3);
+            "#,
+        ),
+        TestAction::assert_eq("Math.foo", 2),
+        TestAction::run(
+            r#"
+                function t(v) { 'use strict'; Math.bar = v; }
+                t(1); t(2);
+                Object.defineProperty(Math, 'bar', { writable: false });
+            "#,
+        ),
+        TestAction::assert_native_error(
+            "t(3)",
+            JsNativeErrorKind::Type,
+            "cannot set non-writable property: bar",
+        ),
+        TestAction::assert_eq("Math.bar", 2),
+    ]);
+}
+
+/// A getter run by the lookup that would fill the cache can change the
+/// object's or the holder's layout; the slot it found is then stale.
+#[test]
+fn lookup_that_changes_layout_is_not_cached() {
+    run_test_actions([
+        // The getter deletes itself from the receiver.
+        TestAction::run(
+            r#"
+                var o = { a: 1, get x() { delete this.x; return 'first'; }, b: 'b' };
+                function f(q) { return q.x; }
+            "#,
+        ),
+        TestAction::assert_eq("[f(o), f(o), f(o)].join()", js_string!("first,,")),
+        // The getter deletes another property from its holder on the prototype.
+        TestAction::run(
+            r#"
+                var p = { a: 1, get x() { delete p.a; return 'got'; }, b: 'b' };
+                var c = Object.create(p);
+                function g(q) { return q.x; }
+            "#,
+        ),
+        TestAction::assert_eq("[g(c), g(c), g(c)].join()", js_string!("got,got,got")),
     ]);
 }

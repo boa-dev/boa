@@ -96,6 +96,10 @@ pub struct Vm {
 
     pub(crate) shadow_stack: ShadowStack,
 
+    /// Shared empty `CodeBlock` used by every native call frame, so native
+    /// calls don't allocate one per call.
+    pub(crate) native_code_block: Gc<CodeBlock>,
+
     #[cfg(feature = "trace")]
     pub(crate) trace: bool,
     #[cfg(feature = "trace")]
@@ -402,6 +406,55 @@ impl ActiveRunnable {
     }
 }
 
+/// Holds the frame stack, the shadow stack, the value stack and the host call
+/// depth at their state on entry. Dropping it truncates them back, also when a
+/// panic unwinds or a future is dropped part-way, so no frame outlives the call
+/// that pushed it.
+pub(crate) struct FrameDepthScope<'a> {
+    context: &'a mut Context,
+    frames: usize,
+    shadow_stack: usize,
+    stack: usize,
+    host_call_depth: usize,
+}
+
+impl<'a> FrameDepthScope<'a> {
+    pub(crate) fn enter(context: &'a mut Context) -> Self {
+        let vm = &context.vm;
+        Self {
+            frames: vm.frames.len(),
+            shadow_stack: vm.shadow_stack.len(),
+            stack: vm.stack.stack.len(),
+            host_call_depth: vm.host_call_depth,
+            context,
+        }
+    }
+}
+
+impl std::ops::Deref for FrameDepthScope<'_> {
+    type Target = Context;
+
+    fn deref(&self) -> &Context {
+        self.context
+    }
+}
+
+impl std::ops::DerefMut for FrameDepthScope<'_> {
+    fn deref_mut(&mut self) -> &mut Context {
+        self.context
+    }
+}
+
+impl Drop for FrameDepthScope<'_> {
+    fn drop(&mut self) {
+        let vm = &mut self.context.vm;
+        vm.frames.truncate(self.frames);
+        vm.shadow_stack.truncate(self.shadow_stack);
+        vm.stack.stack.truncate(self.stack);
+        vm.host_call_depth = self.host_call_depth;
+    }
+}
+
 impl Vm {
     /// Creates a new virtual machine.
     pub(crate) fn new(realm: Realm) -> Self {
@@ -421,6 +474,7 @@ impl Vm {
             native_active_function: None,
             host_call_depth: 0,
             shadow_stack: ShadowStack::default(),
+            native_code_block: Gc::new(CodeBlock::new(JsString::default(), 0, true)),
             #[cfg(feature = "trace")]
             trace: false,
             #[cfg(feature = "trace")]
@@ -815,7 +869,6 @@ impl Context {
         // If we hit the execution step limit, bubble up the error to the
         // (Rust) caller instead of trying to handle as an exception.
         if !err.is_catchable() {
-            let mut frame = None;
             let mut env_fp = self.vm.frame().environments.len();
             loop {
                 if self.vm.frame().exit_early() {
@@ -824,15 +877,15 @@ impl Context {
 
                 env_fp = self.vm.frame().env_fp as usize;
 
-                let Some(f) = self.vm.pop_frame() else {
+                if self.vm.pop_frame().is_none() {
                     break;
-                };
-                frame = Some(f);
+                }
             }
             self.vm.frame_mut().environments.truncate(env_fp);
-            if let Some(frame) = frame {
-                self.vm.stack.truncate_to_frame(&frame);
-            }
+            // The error ends the exit-early frame too, so its slots go with
+            // those of the frames popped above it.
+            let frame = self.vm.frames.last().expect("frame must exist");
+            self.vm.stack.truncate_to_frame(frame);
             return ControlFlow::Break(CompletionRecord::Throw(err));
         }
 
@@ -929,6 +982,10 @@ impl Context {
             }
 
             if exit_early {
+                // The throw ends this frame as well: drop its slots and those
+                // of the frames unwound above it.
+                let frame = self.vm.frames.last().expect("frame must exist");
+                self.vm.stack.truncate_to_frame(frame);
                 return ControlFlow::Break(CompletionRecord::Throw(
                     self.vm
                         .pending_exception
