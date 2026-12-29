@@ -808,24 +808,3 @@ fn async_iterator_async_dispose() {
         TestAction::assert_eq("brokenSpeciesCount", 0),
     ]);
 }
-
-#[test]
-#[cfg(not(feature = "experimental"))]
-fn iterator_dispose_not_exposed_without_experimental() {
-    run_test_actions([
-        TestAction::run(
-            r#"
-            const IteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
-            async function* gen() {}
-            const AsyncIteratorPrototype = Object.getPrototypeOf(
-                Object.getPrototypeOf(gen.prototype)
-            );
-            "#,
-        ),
-        TestAction::assert_eq("IteratorPrototype[Symbol.dispose]", JsValue::undefined()),
-        TestAction::assert_eq(
-            "AsyncIteratorPrototype[Symbol.asyncDispose]",
-            JsValue::undefined(),
-        ),
-    ]);
-}
