@@ -42,9 +42,12 @@ use std::{
     io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
     rc::Rc,
+    str::FromStr,
     sync::LazyLock,
     thread,
 };
+use temporal_rs::options::ToStringRoundingOptions;
+use timezone_provider::experimental_tzif::ZeroCompiledTzdbProvider;
 
 // ----
 
@@ -97,13 +100,25 @@ static VERSION: LazyLock<String> = LazyLock::new(|| {
         option_env!("BOA_COMMIT_HASH"),
         option_env!("BOA_COMMIT_TIMESTAMP"),
     ) {
-        // Only show the abbreviated hash and the date.
         let hash = hash.get(..9).unwrap_or(hash);
-        let date = timestamp.get(..10).unwrap_or(timestamp);
-        version = format!("{version} ({hash} {date})");
+        // Show the raw value if it is invalid, to make mistakes in our CI visible.
+        let timestamp = format_timestamp(timestamp).unwrap_or_else(|| timestamp.to_owned());
+        version = format!("{version} ({hash} {timestamp})");
     }
     version
 });
+
+/// Formats an ISO 8601 timestamp as the default ISO 8601 format of `temporal`, in UTC.
+fn format_timestamp(timestamp: &str) -> Option<String> {
+    temporal_rs::Instant::from_str(timestamp)
+        .ok()?
+        .to_ixdtf_string_with_provider(
+            None,
+            ToStringRoundingOptions::default(),
+            &ZeroCompiledTzdbProvider::default(),
+        )
+        .ok()
+}
 
 // Added #[allow(clippy::option_option)] because to StructOpt an Option<Option<T>>
 // is an optional argument that optionally takes a value ([--opt=[val]]).
@@ -860,4 +875,26 @@ fn add_runtime(printer: SharedExternalPrinterLogger, context: &mut Context) {
         context,
     )
     .expect("should not fail while registering the runtime");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_timestamp;
+
+    #[test]
+    fn format_timestamp_in_utc() {
+        for timestamp in ["2026-12-30T19:30:10Z", "2026-12-31T01:00:10+05:30"] {
+            assert_eq!(
+                format_timestamp(timestamp).as_deref(),
+                Some("2026-12-30T19:30:10Z")
+            );
+        }
+    }
+
+    #[test]
+    fn format_invalid_timestamp() {
+        for timestamp in ["", "2026-12-30", "1798659010", "invalid"] {
+            assert_eq!(format_timestamp(timestamp), None);
+        }
+    }
 }

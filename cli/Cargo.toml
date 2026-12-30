@@ -37,6 +37,8 @@ smol.workspace = true
 unsend = { workspace = true, features = ["alloc"] }
 async-channel.workspace = true
 rustls.workspace = true
+temporal_rs.workspace = true
+timezone_provider = { workspace = true, features = ["experimental_tzif"] }
 
 [features]
 default = [
