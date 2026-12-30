@@ -87,6 +87,29 @@ impl SyntheticModuleInitializer {
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
         unsafe { Self::internal_from_closure_with_captures(mc, closure, captures) }
+    /// Create a new `SyntheticModuleInitializer` from a closure and a list of traceable captures.
+    ///
+    /// # Safety
+    ///
+    /// Passing a closure that contains a captured variable that needs to be traced by the garbage
+    /// collector could cause an use after free, memory corruption or other kinds of **Undefined
+    /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
+    /// on why that is the case.
+    pub unsafe fn from_closure_with_captures<F, T>(
+        context: &Context,
+        closure: F,
+        captures: T,
+    ) -> Self
+    where
+        F: Fn(&SyntheticModule, &T, &mut Context) -> crate::JsResult<()> + 'static,
+        T: Trace + 'static,
+    {
+        let adapter = move |module: &SyntheticModule, captures: &T, context: &mut Context| {
+            closure(module, captures, context).map_err(|err| err.raw_in(context))
+        };
+        // SAFETY: the adapter holds only `closure`, which the caller vouches
+        // for.
+        unsafe { Self::rooted_closure(context, adapter, captures) }
     }
 
     /// Create a new `SyntheticModuleInitializer` from a closure and a list of traceable captures.
@@ -127,7 +150,76 @@ impl SyntheticModuleInitializer {
     /// Calls this `SyntheticModuleInitializer`, forwarding the arguments to the corresponding function.
     #[inline]
     pub(crate) fn call(&self, module: &SyntheticModule, context: &mut Context) -> JsResult<()> {
-        self.inner.call(module, context)
+        match &self.inner {
+            Inner::Heap(callback) => callback.call(module, context),
+            Inner::Rooted(callback) => {
+                let _pin = callback.handle().pin();
+                callback.initializer().call(module, context)
+            }
+        }
+    }
+    /// Creates a `SyntheticModuleInitializer` from a [`Copy`] closure.
+    pub fn from_copy_closure<F>(context: &Context, closure: F) -> Self
+    where
+        F: Fn(&SyntheticModule, &mut Context) -> crate::JsResult<()> + Copy + 'static,
+    {
+        // SAFETY: as in `NativeFunction::from_copy_closure`.
+        unsafe { Self::from_closure(context, closure) }
+    }
+
+    /// Creates a new `SyntheticModuleInitializer` from a closure.
+    ///
+    /// # Safety
+    ///
+    /// Passing a closure that contains a captured variable that needs to be traced by the garbage
+    /// collector could cause an use after free, memory corruption or other kinds of **Undefined
+    /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
+    /// on why that is the case.
+    pub unsafe fn from_closure<F>(context: &Context, closure: F) -> Self
+    where
+        F: Fn(&SyntheticModule, &mut Context) -> crate::JsResult<()> + 'static,
+    {
+        // SAFETY: the caller upholds the contract.
+        unsafe {
+            Self::from_closure_with_captures(
+                context,
+                move |module, (), context| closure(module, context),
+                (),
+            )
+        }
+    }
+}
+
+impl IntoRaw for SyntheticModuleInitializer {
+    type Raw = Self;
+
+    fn into_raw(&self, context: &Context) -> Self {
+        self.raw_in(context)
+    }
+}
+
+pub(crate) trait RootedCallback {
+    fn handle(&self) -> &RootHandle;
+
+    /// The callback as an initializer. Valid until the next collection,
+    /// which may move the callback.
+    fn initializer(&self) -> SyntheticModuleInitializer;
+}
+
+impl<F, T> RootedCallback for Root<'static, Callback<F, T>>
+where
+    F: Fn(&SyntheticModule, &T, &mut Context) -> JsResult<()> + 'static,
+    T: Trace + 'static,
+{
+    fn handle(&self) -> &RootHandle {
+        self.as_handle()
+    }
+
+    fn initializer(&self) -> SyntheticModuleInitializer {
+        let inner = unsize!(self.get_detached() => dyn TraceableCallback);
+        SyntheticModuleInitializer {
+            inner: Inner::Heap(inner),
+        }
     }
 }
 
@@ -186,6 +278,19 @@ impl SyntheticModule {
     /// # Note
     ///
     /// The default export corresponds to the name `"default"`, but note that it needs to
+    /// be passed to the list of exported names in [`Module::synthetic`](crate::Module::synthetic) beforehand.
+    ///
+    /// [spec]: https://tc39.es/proposal-json-modules/#sec-createsyntheticmodule
+    pub fn set_export<V: Into<crate::JsValue>>(
+        &self,
+        export_name: &JsString,
+        value: V,
+        context: &Context,
+    ) -> crate::JsResult<()> {
+        self.internal_set_export(export_name, value.into().raw_in(context))
+            .map_err(crate::JsError::from_handle_free)
+    }
+
     /// be passed to the list of exported names in [`Module::synthetic`] beforehand.
     ///
     /// [spec]: https://tc39.es/proposal-json-modules/#sec-createsyntheticmodule

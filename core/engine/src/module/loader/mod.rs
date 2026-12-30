@@ -122,21 +122,99 @@ pub enum Referrer {
 impl Referrer {
     /// Gets the path of the referrer, if it has one.
     #[must_use]
-    pub fn path(&self) -> Option<&Path> {
-        match self {
-            Self::Module(module) => module.path(),
-            Self::Realm(_) => None,
-            Self::Script(script) => script.path(),
+    pub fn path(&self) -> Option<PathBuf> {
+        match &self.0 {
+            ReferrerRepr::Module(module) => module.path(),
+            ReferrerRepr::Realm(_) => None,
+            ReferrerRepr::Script(script) => script.path(),
+        }
+    }
+
+    /// The module, if the request comes from a module.
+    #[must_use]
+    pub const fn as_module(&self) -> Option<&crate::Module> {
+        match &self.0 {
+            ReferrerRepr::Module(module) => Some(module),
+            _ => None,
+        }
+    }
+
+    /// The realm, if the request comes from a realm.
+    #[must_use]
+    pub const fn as_realm(&self) -> Option<&crate::Realm> {
+        match &self.0 {
+            ReferrerRepr::Realm(realm) => Some(realm),
+            _ => None,
+        }
+    }
+
+    /// The script, if the request comes from a script.
+    #[must_use]
+    pub const fn as_script(&self) -> Option<&crate::Script> {
+        match &self.0 {
+            ReferrerRepr::Script(script) => Some(script),
+            _ => None,
         }
     }
 }
 
-impl From<ActiveRunnable> for Referrer {
-    fn from(value: ActiveRunnable) -> Self {
-        match value {
-            ActiveRunnable::Script(script) => Self::Script(script),
-            ActiveRunnable::Module(module) => Self::Module(module),
-        }
+impl fmt::Debug for Referrer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl PartialEq for Referrer {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for Referrer {}
+
+impl std::hash::Hash for Referrer {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+impl From<crate::Module> for Referrer {
+    fn from(module: crate::Module) -> Self {
+        Referrer(ReferrerRepr::Module(module))
+    }
+}
+
+impl From<crate::Realm> for Referrer {
+    fn from(realm: crate::Realm) -> Self {
+        Referrer(ReferrerRepr::Realm(realm))
+    }
+}
+
+impl From<crate::Script> for Referrer {
+    fn from(script: crate::Script) -> Self {
+        Referrer(ReferrerRepr::Script(script))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum ReferrerRepr {
+    /// A source text module.
+    Module(crate::Module),
+    /// A realm.
+    Realm(crate::Realm),
+    /// A script.
+    Script(crate::Script),
+}
+
+impl IntoRooted for crate::module::internal::Referrer {
+    type Rooted = Referrer;
+
+    fn into_rooted(self, context: &Context) -> Referrer {
+        Referrer(match self {
+            Self::Module(module) => ReferrerRepr::Module(module.root(context)),
+            Self::Realm(realm) => ReferrerRepr::Realm(realm.root(context)),
+            Self::Script(script) => ReferrerRepr::Script(script.root(context)),
+        })
     }
 }
 
@@ -242,6 +320,13 @@ impl MapModuleLoader {
         self.inner
             .borrow_mut()
             .insert(PathBuf::from(specifier.as_ref()), module)
+    /// Gets the module mapped to `specifier`.
+    #[must_use]
+    pub fn get(&self, specifier: impl AsRef<str>) -> Option<crate::Module> {
+        self.inner
+            .borrow()
+            .get(Path::new(specifier.as_ref()))
+            .cloned()
     }
 
     /// Clear the map.

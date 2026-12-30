@@ -482,6 +482,17 @@ impl Context {
     #[inline]
     pub fn set_trace(&mut self, trace: bool) {
         self.vm.trace = trace;
+    /// Enables tracing of the code blocks marked with
+    /// [`CodeBlock::set_traceable`](crate::vm::CodeBlock::set_traceable).
+    ///
+    /// Off by default. The interpreter picks its dispatch loop when it
+    /// starts running, and only checks per instruction whether to trace if
+    /// this or [`set_trace`](Self::set_trace) is on, so turn it on before
+    /// running code that marks code blocks.
+    #[cfg(feature = "trace")]
+    #[inline]
+    pub fn set_trace_marked(&mut self, enabled: bool) {
+        self.vm.trace_marked = enabled;
     }
 
     /// Get optimizer options.
@@ -1206,8 +1217,29 @@ impl ContextBuilder {
         self
     }
 
+    /// Builds the context's heap as `config` says. Without it the heap
+    /// uses [`GcConfig::default`](boa_gc::GcConfig::default); a context
+    /// never reads the environment, so call
+    /// [`GcConfig::from_env`](boa_gc::GcConfig::from_env) at the edge of
+    /// the program to honour the `BOA_GC_*` and `OSCARS_*` variables.
+    #[must_use]
+    pub const fn gc_config(mut self, config: boa_gc::GcConfig) -> Self {
+        self.gc_config = Some(config);
+        self
+    }
+
     /// Builds a new [`Context`] with the provided parameters, and defaults
     /// all missing parameters to their default values.
+    ///
+    /// # Errors
+    ///
+    /// If the context cannot be created, such as when it can block and another
+    /// context is active on the thread.
+    pub fn build(self) -> crate::JsResult<Context> {
+        self.internal_build()
+            .map_err(crate::JsError::from_handle_free)
+    }
+
     // TODO: try to use a custom error here, since most of the `JsError` APIs
     // require having a `Context` in the first place.
     pub fn build(self) -> JsResult<Context> {
