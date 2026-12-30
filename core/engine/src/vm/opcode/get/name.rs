@@ -3,7 +3,10 @@ use crate::{
     error::JsNativeError,
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::PropertyKey,
-    vm::opcode::{IndexOperand, Operation, RegisterOperand},
+    vm::{
+        inline_cache::Layout,
+        opcode::{IndexOperand, Operation, RegisterOperand},
+    },
 };
 
 /// `GetName` implements the Opcode Operation for `Opcode::GetName`
@@ -79,6 +82,7 @@ impl GetNameGlobal {
                 return Ok(());
             }
 
+            let before = Layout::of(object_borrowed.shape());
             drop(object_borrowed);
 
             let key: PropertyKey = ic.name.clone().into();
@@ -97,7 +101,7 @@ impl GetNameGlobal {
                 let ic = &context.vm.frame().code_block.ic[usize::from(ic_index)];
                 let object_borrowed = object.borrow();
                 let shape = object_borrowed.shape();
-                ic.set(shape, slot);
+                ic.set(shape, slot, before);
             }
 
             context.vm.set_register(dst.into(), result);

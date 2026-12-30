@@ -17,7 +17,7 @@ use crate::{
 };
 use boa_gc::{Finalize, Gc, Trace, custom_trace};
 use shadow_stack::ShadowStack;
-use std::{future::Future, ops::ControlFlow, path::Path, pin::Pin, task};
+use std::{future::Future, mem::DropGuard, ops::ControlFlow, path::Path, pin::Pin, task};
 
 #[cfg(feature = "trace")]
 use crate::sys::time::Instant;
@@ -96,6 +96,8 @@ pub struct Vm {
     pub(crate) host_call_depth: usize,
 
     pub(crate) shadow_stack: ShadowStack,
+
+    pub(crate) empty_code_block: Gc<CodeBlock>,
 
     #[cfg(feature = "trace")]
     pub(crate) trace: bool,
@@ -403,12 +405,30 @@ impl ActiveRunnable {
     }
 }
 
+pub(crate) fn restore_frame_depth_on_drop<'a>(
+    context: &'a mut Context,
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    let vm = &context.vm;
+    let frames = vm.frames.len();
+    let shadow_stack = vm.shadow_stack.len();
+    let stack = vm.stack.stack.len();
+    let host_call_depth = vm.host_call_depth;
+    DropGuard::new(context, move |context| {
+        let vm = &mut context.vm;
+        vm.frames.truncate(frames);
+        vm.shadow_stack.truncate(shadow_stack);
+        vm.stack.stack.truncate(stack);
+        vm.host_call_depth = host_call_depth;
+    })
+}
+
 impl Vm {
     /// Creates a new virtual machine.
     pub(crate) fn new(realm: Realm) -> Self {
+        let empty_code_block = Gc::new(CodeBlock::new(JsString::default(), 0, true));
         let mut frames = Vec::with_capacity(16);
         frames.push(CallFrame::new(
-            Gc::new(CodeBlock::new(JsString::default(), 0, true)),
+            empty_code_block.clone(),
             None,
             EnvironmentStack::new(),
             realm,
@@ -422,6 +442,7 @@ impl Vm {
             native_active_function: None,
             host_call_depth: 0,
             shadow_stack: ShadowStack::default(),
+            empty_code_block,
             #[cfg(feature = "trace")]
             trace: false,
             #[cfg(feature = "trace")]
@@ -817,7 +838,6 @@ impl Context {
         // If we hit the execution step limit, bubble up the error to the
         // (Rust) caller instead of trying to handle as an exception.
         if !err.is_catchable() {
-            let mut frame = None;
             let mut env_fp = self.vm.frame().environments.len();
             loop {
                 if self.vm.frame().exit_early() {
@@ -826,15 +846,13 @@ impl Context {
 
                 env_fp = self.vm.frame().env_fp as usize;
 
-                let Some(f) = self.vm.pop_frame() else {
+                if self.vm.pop_frame().is_none() {
                     break;
-                };
-                frame = Some(f);
+                }
             }
             self.vm.frame_mut().environments.truncate(env_fp);
-            if let Some(frame) = frame {
-                self.vm.stack.truncate_to_frame(&frame);
-            }
+            let frame = self.vm.frames.last().expect("frame must exist");
+            self.vm.stack.truncate_to_frame(frame);
             return ControlFlow::Break(CompletionRecord::Throw(err));
         }
 
@@ -931,6 +949,8 @@ impl Context {
             }
 
             if exit_early {
+                let frame = self.vm.frames.last().expect("frame must exist");
+                self.vm.stack.truncate_to_frame(frame);
                 return ControlFlow::Break(CompletionRecord::Throw(
                     self.vm
                         .pending_exception

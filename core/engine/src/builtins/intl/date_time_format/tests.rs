@@ -6,6 +6,22 @@ use crate::{TestAction, js_string, run_test_actions};
 
 #[cfg(feature = "intl_bundled")]
 #[test]
+fn dtf_resolved_options_returns_fresh_object() {
+    run_test_actions([
+        TestAction::run(indoc! {"
+            const formatter = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC' });
+            const first = formatter.resolvedOptions();
+            first.timeZone = 'changed';
+            const second = formatter.resolvedOptions();
+        "}),
+        TestAction::assert_eq("first === second", false),
+        TestAction::assert_eq("first.timeZone", js_string!("changed")),
+        TestAction::assert_eq("second.timeZone", js_string!("UTC")),
+    ]);
+}
+
+#[cfg(feature = "intl_bundled")]
+#[test]
 fn dtf_basic() {
     run_test_actions([
         TestAction::run(indoc! {"

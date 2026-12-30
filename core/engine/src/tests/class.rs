@@ -20,6 +20,29 @@ fn class_field_initializer_name_static() {
 }
 
 #[test]
+fn string_literal_constructor() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            class A { 'constructor'(a, b) { this.x = a; } }
+            class B extends A { "\x63onstructor"() { super(1); this.y = 2; } }
+        "#}),
+        TestAction::assert_eq("new A(3).x", 3),
+        TestAction::assert_eq("A.length", 2),
+        TestAction::assert("A.prototype.constructor === A"),
+        TestAction::assert_eq("new B().x + new B().y", 3),
+        // A static or a computed `constructor` is an ordinary method.
+        TestAction::assert_eq(
+            "(class { static 'constructor'() { return 4; } }).constructor()",
+            4,
+        ),
+        TestAction::assert_eq(
+            "new (class { ['constructor']() { return 5; } })().constructor()",
+            5,
+        ),
+    ]);
+}
+
+#[test]
 fn class_field_initializer_name() {
     run_test_actions([
         TestAction::run(indoc! {r#"
@@ -202,6 +225,63 @@ fn class_boolean_literal_getter_setter_names() {
     ]);
 }
 
+// https://github.com/boa-dev/boa/issues/5739
+#[test]
+fn computed_method_key_functions_resolve_bindings() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            const g = "a";
+            class C {
+                [(() => g)()]() { return 1; }
+                get [((o) => o)("b")]() { return 2; }
+                static [(() => { const l = g + "s"; return () => l; })()()]() { return 3; }
+            }
+            const E = class { [((o) => o + "")("c")]() { return 4; } };
+            function f(p) { return class { [(() => p)()]() { return 5; } }; }
+        "#}),
+        TestAction::assert_eq("new C().a() + new C().b + C.as()", 6),
+        TestAction::assert_eq("new E().c()", 4),
+        TestAction::assert_eq("new (f('d'))().d()", 5),
+    ]);
+}
+
+#[test]
+fn derived_constructor_primitive_return_after_this_access() {
+    const NOT_OBJECT: &str = "derived constructor can only return an Object or undefined";
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            class A { constructor() { this.a = 1; } }
+            class PrimitiveAfterThis extends A {
+                constructor() { super(); this.b = 2; return 5; }
+            }
+            class PrimitiveThroughFinally extends A {
+                constructor() {
+                    super();
+                    try {
+                        return "x";
+                    } finally {
+                        this.b = 2;
+                    }
+                }
+            }
+            class UndefinedAfterThis extends A {
+                constructor() { super(); this.b = 2; return undefined; }
+            }
+        "#}),
+        TestAction::assert_native_error(
+            "new PrimitiveAfterThis()",
+            crate::JsNativeErrorKind::Type,
+            NOT_OBJECT,
+        ),
+        TestAction::assert_native_error(
+            "new PrimitiveThroughFinally()",
+            crate::JsNativeErrorKind::Type,
+            NOT_OBJECT,
+        ),
+        TestAction::assert_eq("new UndefinedAfterThis().b", 2),
+    ]);
+}
+
 #[test]
 fn super_in_class_fields_and_private_accessors() {
     run_test_actions([
@@ -220,5 +300,38 @@ fn super_in_class_fields_and_private_accessors() {
             }
         "#}),
         TestAction::assert_eq("new C().t()", js_str!("proto,proto,proto,proto,static")),
+    ]);
+}
+
+#[test]
+fn static_field_throws_if_property_cannot_be_defined() {
+    const CANNOT_DEFINE: &str = "failed to define own property";
+    let non_configurable = |field: &str| {
+        TestAction::assert_native_error(
+            format!(
+                "(class {{
+                    static {{
+                        Object.defineProperty(this, 'x', {{ value: 1, configurable: false }});
+                    }}
+                    {field}
+                }})"
+            ),
+            crate::JsNativeErrorKind::Type,
+            CANNOT_DEFINE,
+        )
+    };
+
+    run_test_actions([
+        non_configurable("static x = 2;"),
+        non_configurable("static x;"),
+        non_configurable("static x = () => {};"),
+        non_configurable("static ['x'] = 2;"),
+        TestAction::assert_native_error(
+            "(class { static { Object.freeze(this); } static x = 2; })",
+            crate::JsNativeErrorKind::Type,
+            CANNOT_DEFINE,
+        ),
+        // Defining a field again is allowed while the property is configurable.
+        TestAction::assert_eq("(class { static x = 1; static x = 2; }).x", 2),
     ]);
 }

@@ -110,7 +110,7 @@ struct Opt {
     #[allow(clippy::option_option)]
     dump_ast: Option<Option<DumpFormat>>,
 
-    /// Dump the AST to stdout with the given format.
+    /// Print the bytecode and the executed instructions.
     #[arg(long, short, conflicts_with = "graph")]
     trace: bool,
 
@@ -139,7 +139,7 @@ struct Opt {
     #[allow(clippy::option_option)]
     flowgraph: Option<Option<FlowgraphFormat>>,
 
-    /// Specifies the direction of the flowgraph. Default is top-top-bottom.
+    /// Specifies the direction of the flowgraph. Default is top-to-bottom.
     #[arg(
         long,
         value_name = "FORMAT",
@@ -401,15 +401,13 @@ fn evaluate_expr(
     if args.has_dump_flag() {
         dump(Source::from_bytes(line), args, args.module, context)?;
     } else if let Some(flowgraph) = args.flowgraph {
-        match generate_flowgraph(
+        let flowgraph = generate_flowgraph(
             context,
             Source::from_bytes(line),
             flowgraph.unwrap_or(FlowgraphFormat::Graphviz),
             args.flowgraph_direction,
-        ) {
-            Ok(v) => println!("{v}"),
-            Err(v) => eprintln!("{v:?}"),
-        }
+        )?;
+        println!("{flowgraph}");
     } else {
         let mut counters = Counters::new(args.time);
         let script = {

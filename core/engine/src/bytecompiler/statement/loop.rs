@@ -236,6 +236,7 @@ impl ByteCompiler<'_> {
                 IterableLoopInitializer::Access(access) => {
                     self.access_set(Access::Property { access }, |_| &value);
                 }
+                IterableLoopInitializer::Call(call) => self.throw_call_assignment(call),
                 IterableLoopInitializer::Var(declaration) => match declaration.binding() {
                     Binding::Identifier(ident) => {
                         let ident = ident.to_js_string(self.interner());
@@ -404,6 +405,7 @@ impl ByteCompiler<'_> {
                     IterableLoopInitializer::Access(access) => {
                         this.access_set(Access::Property { access }, |_| &value);
                     }
+                    IterableLoopInitializer::Call(call) => this.throw_call_assignment(call),
                     IterableLoopInitializer::Var(declaration) => {
                         // ignore initializers since those aren't allowed on for-of loops.
                         assert!(declaration.init().is_none());
