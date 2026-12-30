@@ -1,37 +1,20 @@
 //! A Rust API wrapper for Boa's `ArrayBuffer` Builtin ECMAScript Object
+
+use super::internal;
+use crate::handles::{IntoRooted, wrapper};
+use crate::{Context, JsNativeError, JsObject};
 use crate::{
-    Context, JsResult, JsValue,
+    JsError, JsResult, JsValue,
     builtins::array_buffer::ArrayBuffer,
-    context::intrinsics::StandardConstructors,
-    error::JsNativeError,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
-    value::TryFromJs,
+    handles::{Ref, RefMut},
 };
-use boa_gc::{Finalize, GcRef, GcRefMut, Trace};
-use std::ops::Deref;
 
 #[doc(inline)]
 pub use crate::builtins::array_buffer::AlignedVec;
 
-/// `JsArrayBuffer` provides a wrapper for Boa's implementation of the ECMAScript `ArrayBuffer` object
-#[derive(Debug, Clone, Trace, Finalize)]
-#[boa_gc(unsafe_no_drop)]
-pub struct JsArrayBuffer {
-    inner: JsObject<ArrayBuffer>,
-}
-
-impl From<JsArrayBuffer> for JsObject<ArrayBuffer> {
-    #[inline]
-    fn from(value: JsArrayBuffer) -> Self {
-        value.inner
-    }
-}
-
-impl From<JsObject<ArrayBuffer>> for JsArrayBuffer {
-    #[inline]
-    fn from(value: JsObject<ArrayBuffer>) -> Self {
-        Self { inner: value }
-    }
+wrapper! {
+    /// `JsArrayBuffer` provides a wrapper for Boa's implementation of the ECMAScript `ArrayBuffer` object
+    JsArrayBuffer(ArrayBuffer, from_inner_unchecked) with_raw;
 }
 
 // TODO: Add constructors that also take the `detach_key` as argument.
@@ -59,19 +42,7 @@ impl JsArrayBuffer {
     /// ```
     #[inline]
     pub fn new(byte_length: usize, context: &mut Context) -> JsResult<Self> {
-        let inner = ArrayBuffer::allocate(
-            &context
-                .intrinsics()
-                .constructors()
-                .array_buffer()
-                .constructor()
-                .into(),
-            byte_length as u64,
-            None,
-            context,
-        )?;
-
-        Ok(Self { inner })
+        internal::JsArrayBuffer::new(byte_length, context).into_rooted(context)
     }
 
     /// Create a new array buffer from byte block.
@@ -101,46 +72,14 @@ impl JsArrayBuffer {
     /// # }
     /// ```
     pub fn from_byte_block(byte_block: AlignedVec<u8>, context: &mut Context) -> JsResult<Self> {
-        let constructor = context
-            .intrinsics()
-            .constructors()
-            .array_buffer()
-            .constructor()
-            .into();
-
-        // 1. Let obj be ? OrdinaryCreateFromConstructor(constructor, "%ArrayBuffer.prototype%", « [[ArrayBufferData]], [[ArrayBufferByteLength]], [[ArrayBufferDetachKey]] »).
-        let prototype = get_prototype_from_constructor(
-            &constructor,
-            StandardConstructors::array_buffer,
-            context,
-        )?;
-
-        // 2. Let block be ? CreateByteDataBlock(byteLength).
-        //
-        // NOTE: We skip step 2. because we already have the block
-        // that is passed to us as a function argument.
-        let block = byte_block;
-
-        // 3. Set obj.[[ArrayBufferData]] to block.
-        // 4. Set obj.[[ArrayBufferByteLength]] to byteLength.
-        let obj = JsObject::new(
-            context.mc(),
-            context.root_shape(),
-            prototype,
-            ArrayBuffer::from_data(block, JsValue::undefined()),
-        );
-
-        Ok(Self { inner: obj })
+        internal::JsArrayBuffer::from_byte_block(byte_block, context).into_rooted(context)
     }
 
     /// Set a maximum length for the underlying array buffer.
-    #[inline]
     #[must_use]
+    #[inline]
     pub fn with_max_byte_length(self, max_byte_len: u64) -> Self {
-        self.inner
-            .borrow_mut()
-            .data_mut()
-            .set_max_byte_length(max_byte_len);
+        let _ = self.raw().with_max_byte_length(max_byte_len);
         self
     }
 
@@ -149,8 +88,10 @@ impl JsArrayBuffer {
     /// This does not clone the fields of the array buffer, it only does a shallow clone of the object.
     #[inline]
     pub fn from_object(object: JsObject) -> JsResult<Self> {
-        Ok(Self {
-            inner: object.require_internal_slot::<ArrayBuffer>()?,
+        Self::checked(object).map_err(|_| {
+            JsNativeError::typ()
+                .with_message("object is not an ArrayBuffer")
+                .into()
         })
     }
 
@@ -175,10 +116,10 @@ impl JsArrayBuffer {
     /// # Ok(())
     /// # }
     ///  ```
-    #[inline]
     #[must_use]
+    #[inline]
     pub fn byte_length(&self) -> usize {
-        self.inner.borrow().data().len()
+        self.raw().byte_length()
     }
 
     /// Take the inner `ArrayBuffer`'s `array_buffer_data` field and replace it with `None`
@@ -213,15 +154,9 @@ impl JsArrayBuffer {
     /// ```
     #[inline]
     pub fn detach(&self, detach_key: &JsValue) -> JsResult<AlignedVec<u8>> {
-        self.inner
-            .borrow_mut()
-            .data_mut()
-            .detach(detach_key)?
-            .ok_or_else(|| {
-                JsNativeError::typ()
-                    .with_message("ArrayBuffer was already detached")
-                    .into()
-            })
+        self.raw()
+            .detach(&detach_key.raw())
+            .map_err(JsError::from_handle_free)
     }
 
     /// Get an immutable reference to the [`JsArrayBuffer`]'s data.
@@ -247,10 +182,16 @@ impl JsArrayBuffer {
     /// # Ok(())
     /// # }
     /// ```
-    #[inline]
     #[must_use]
-    pub fn data(&self) -> Option<GcRef<'_, [u8]>> {
-        GcRef::try_map(self.inner.borrow(), |o| o.data().bytes())
+    #[inline]
+    pub fn data(&self) -> Option<Ref<'_, [u8]>> {
+        let object = self.borrow();
+        object.data().bytes()?;
+        Some(Ref::map(object, |o| {
+            o.data()
+                .bytes()
+                .expect("checked that the buffer is attached")
+        }))
     }
 
     /// Copies the contents of this [`JsArrayBuffer`] into a new [`Vec<u8>`].
@@ -276,8 +217,8 @@ impl JsArrayBuffer {
     /// # Ok(())
     /// # }
     /// ```
-    #[inline]
     #[must_use]
+    #[inline]
     pub fn to_vec(&self) -> Option<Vec<u8>> {
         self.data().map(|data| data.to_vec())
     }
@@ -309,45 +250,16 @@ impl JsArrayBuffer {
     /// # Ok(())
     /// # }
     /// ```
-    #[inline]
     #[must_use]
-    pub fn data_mut(&self) -> Option<GcRefMut<'_, [u8]>> {
-        GcRefMut::try_map(self.inner.borrow_mut(), |o| o.data_mut().bytes_mut())
-    }
-}
-
-impl From<JsArrayBuffer> for JsObject {
     #[inline]
-    fn from(o: JsArrayBuffer) -> Self {
-        o.inner.upcast()
-    }
-}
-
-impl From<JsArrayBuffer> for JsValue {
-    #[inline]
-    fn from(o: JsArrayBuffer) -> Self {
-        o.inner.upcast().into()
-    }
-}
-
-impl Deref for JsArrayBuffer {
-    type Target = JsObject<ArrayBuffer>;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl TryFromJs for JsArrayBuffer {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
-        if let Some(o) = value.as_object() {
-            Self::from_object(o.clone())
-        } else {
-            Err(JsNativeError::typ()
-                .with_message("value is not an ArrayBuffer object")
-                .into())
-        }
+    pub fn data_mut(&self) -> Option<RefMut<'_, [u8]>> {
+        let mut object = self.borrow_mut();
+        object.data_mut().bytes_mut()?;
+        Some(RefMut::map(object, |o| {
+            o.data_mut()
+                .bytes_mut()
+                .expect("checked that the buffer is attached")
+        }))
     }
 }
 

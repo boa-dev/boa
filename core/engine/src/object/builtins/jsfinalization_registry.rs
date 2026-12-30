@@ -2,10 +2,7 @@ use std::ops::Deref;
 
 use boa_gc::{Finalize, Trace};
 
-use crate::{
-    builtins::finalization_registry::FinalizationRegistry, object::JsObjectType, realm::Realm,
-    value::TryFromJs, Context, JsNativeError, JsObject, JsResult, JsValue,
-};
+use crate::{builtins::finalization_registry::FinalizationRegistry, object::{JsObjectType, internal::JsObject}, realm::internal::Realm, value::{TryFromJs, internal::JsValue}, Context, error::internal::{JsNativeError, JsResult}};
 
 /// `JsFinalizationRegistry` provides a wrapper for Boa's implementation of the ECMAScript
 /// [`FinalizationRegistry`] object.
@@ -96,7 +93,7 @@ impl Deref for JsFinalizationRegistry {
 
 impl JsObjectType for JsFinalizationRegistry {}
 
-impl TryFromJs for JsFinalizationRegistry {
+impl TryFromJs<JsValue> for JsFinalizationRegistry {
     fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
         match value {
             JsValue::Object(o) => Self::from_object(o.clone()),

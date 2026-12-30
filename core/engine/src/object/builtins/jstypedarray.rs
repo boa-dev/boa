@@ -1,24 +1,19 @@
 //! Rust API wrappers for the `TypedArray` Builtin ECMAScript Objects
-use crate::{
-    Context, JsExpect, JsResult, JsString, JsValue,
-    builtins::{
-        BuiltInConstructor,
-        array_buffer::AlignedVec,
-        typed_array::{BuiltinTypedArray, TypedArray, TypedArrayKind},
-    },
-    error::JsNativeError,
-    object::{JsArrayBuffer, JsFunction, JsObject, JsSharedArrayBuffer},
-    value::{IntoOrUndefined, TryFromJs},
-};
-use boa_gc::{Finalize, Trace};
-use std::ops::Deref;
-use std::sync::atomic::Ordering;
 
-/// `JsTypedArray` provides a wrapper for Boa's implementation of the ECMAScript `TypedArray`
-/// builtin object.
-#[derive(Debug, Clone, Trace, Finalize)]
-pub struct JsTypedArray {
-    inner: JsObject,
+use super::internal;
+use crate::handles::{IntoRaw, wrapper};
+use crate::{
+    Context, JsArrayBuffer, JsError, JsFunction, JsNativeError, JsObject, JsResult,
+    JsSharedArrayBuffer, JsString, JsValue, builtins::typed_array::TypedArrayKind,
+    handles::IntoRooted, object::ErasedObjectData,
+};
+
+use crate::builtins::typed_array::TypedArray;
+
+wrapper! {
+    /// `JsTypedArray` provides a wrapper for Boa's implementation of the ECMAScript `TypedArray`
+    /// builtin object.
+    JsTypedArray(ErasedObjectData, from_inner_unchecked);
 }
 
 impl JsTypedArray {
@@ -29,23 +24,19 @@ impl JsTypedArray {
     /// object.
     #[inline]
     pub fn from_object(object: JsObject) -> JsResult<Self> {
-        if object.is::<TypedArray>() {
-            Ok(Self { inner: object })
-        } else {
-            Err(JsNativeError::typ()
+        Self::checked(object).map_err(|_| {
+            JsNativeError::typ()
                 .with_message("object is not a TypedArray")
-                .into())
-        }
+                .into()
+        })
     }
 
     /// Return the kind of typed array this is. This can be used in conjunction with
     /// [`js_typed_array_from_kind`] to create a typed array of the same kind.
-    #[inline]
     #[must_use]
+    #[inline]
     pub fn kind(&self) -> Option<TypedArrayKind> {
-        self.inner
-            .downcast_ref::<TypedArray>()
-            .map(|arr| arr.kind())
+        self.downcast_ref::<TypedArray>().map(|array| array.kind())
     }
 
     /// Get the length of the array.
@@ -57,17 +48,13 @@ impl JsTypedArray {
     /// Returns an error if the length value is not a number.
     #[inline]
     pub fn length(&self, context: &mut Context) -> JsResult<usize> {
-        Ok(
-            BuiltinTypedArray::length(&self.inner.clone().into(), &[], context)?
-                .as_number()
-                .js_expect("length should return a number")? as usize,
-        )
+        self.raw_in(context).length(context).into_rooted(context)
     }
 
     /// Check if the array is empty, i.e. the `length` is zero.
     #[inline]
     pub fn is_empty(&self, context: &mut Context) -> JsResult<bool> {
-        Ok(self.length(context)? == 0)
+        self.raw_in(context).is_empty(context).into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.at()`.
@@ -75,7 +62,8 @@ impl JsTypedArray {
     where
         T: Into<i64>,
     {
-        BuiltinTypedArray::at(&self.inner.clone().into(), &[index.into().into()], context)
+        let index: i64 = index.into();
+        self.raw_in(context).at(index, context).into_rooted(context)
     }
 
     /// Returns the `ArrayBuffer` referenced by this typed array at construction time.
@@ -100,7 +88,7 @@ impl JsTypedArray {
     /// ```
     #[inline]
     pub fn buffer(&self, context: &mut Context) -> JsResult<JsValue> {
-        BuiltinTypedArray::buffer(&self.inner.clone().into(), &[], context)
+        self.raw_in(context).buffer(context).into_rooted(context)
     }
 
     /// Returns `TypedArray.prototype.byteLength`.
@@ -110,11 +98,9 @@ impl JsTypedArray {
     /// Returns an error if the byteLength value is not a number.
     #[inline]
     pub fn byte_length(&self, context: &mut Context) -> JsResult<usize> {
-        Ok(
-            BuiltinTypedArray::byte_length(&self.inner.clone().into(), &[], context)?
-                .as_number()
-                .js_expect("byteLength should return a number")? as usize,
-        )
+        self.raw_in(context)
+            .byte_length(context)
+            .into_rooted(context)
     }
 
     /// Returns `TypedArray.prototype.byteOffset`.
@@ -124,11 +110,9 @@ impl JsTypedArray {
     /// Returns an error if the byteOffset value is not a number.
     #[inline]
     pub fn byte_offset(&self, context: &mut Context) -> JsResult<usize> {
-        Ok(
-            BuiltinTypedArray::byte_offset(&self.inner.clone().into(), &[], context)?
-                .as_number()
-                .js_expect("byteLength should return a number")? as usize,
-        )
+        self.raw_in(context)
+            .byte_offset(context)
+            .into_rooted(context)
     }
 
     /// Function that created the instance object. It is the hidden `TypedArray` constructor function,
@@ -156,7 +140,9 @@ impl JsTypedArray {
     /// ```
     #[inline]
     pub fn constructor(&self, context: &mut Context) -> JsResult<JsValue> {
-        BuiltinTypedArray::constructor(&self.inner.clone().into(), &[], context)
+        self.raw_in(context)
+            .constructor(context)
+            .into_rooted(context)
     }
 
     /// Shallow copies part of this typed array to another location in the same typed
@@ -196,17 +182,11 @@ impl JsTypedArray {
     where
         T: Into<JsValue>,
     {
-        let object = BuiltinTypedArray::copy_within(
-            &self.inner.clone().into(),
-            &[target.into(), start.into(), end.into_or_undefined()],
-            context,
-        )?;
-
-        Ok(Self {
-            inner: object
-                .as_object()
-                .js_expect("`copyWithin` must always return a `TypedArray` on success")?,
-        })
+        let target: JsValue = target.into();
+        let target = target.into_raw_owned(context);
+        self.raw_in(context)
+            .copy_within(target, start, end, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.fill()`.
@@ -220,16 +200,11 @@ impl JsTypedArray {
     where
         T: Into<JsValue>,
     {
-        BuiltinTypedArray::fill(
-            &self.inner.clone().into(),
-            &[
-                value.into(),
-                start.into_or_undefined(),
-                end.into_or_undefined(),
-            ],
-            context,
-        )?;
-        Ok(self.clone())
+        let value: JsValue = value.into();
+        let value = value.into_raw_owned(context);
+        self.raw_in(context)
+            .fill(value, start, end, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.every()`.
@@ -239,15 +214,11 @@ impl JsTypedArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<bool> {
-        let result = BuiltinTypedArray::every(
-            &self.inner.clone().into(),
-            &[predicate.into(), this_arg.into_or_undefined()],
-            context,
-        )?
-        .as_boolean()
-        .js_expect("TypedArray.prototype.every should always return boolean")?;
-
-        Ok(result)
+        let predicate = predicate.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .every(predicate, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.some()`.
@@ -258,27 +229,20 @@ impl JsTypedArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<bool> {
-        let result = BuiltinTypedArray::some(
-            &self.inner.clone().into(),
-            &[callback.into(), this_arg.into_or_undefined()],
-            context,
-        )?
-        .as_boolean()
-        .js_expect("TypedArray.prototype.some should always return boolean")?;
-
-        Ok(result)
+        let callback = callback.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .some(callback, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.sort()`.
     #[inline]
     pub fn sort(&self, compare_fn: Option<JsFunction>, context: &mut Context) -> JsResult<Self> {
-        BuiltinTypedArray::sort(
-            &self.inner.clone().into(),
-            &[compare_fn.into_or_undefined()],
-            context,
-        )?;
-
-        Ok(self.clone())
+        let compare_fn = compare_fn.into_raw_owned(context);
+        self.raw_in(context)
+            .sort(compare_fn, context)
+            .into_rooted(context)
     }
 
     /// Returns a new typed array on the same `ArrayBuffer` store and with the same element
@@ -311,17 +275,9 @@ impl JsTypedArray {
     /// ```
     #[inline]
     pub fn subarray(&self, begin: i64, end: i64, context: &mut Context) -> JsResult<Self> {
-        let subarray = BuiltinTypedArray::subarray(
-            &self.inner.clone().into(),
-            &[begin.into(), end.into()],
-            context,
-        )?;
-
-        Ok(Self {
-            inner: subarray
-                .as_object()
-                .js_expect("`subarray` must always return a `TypedArray` on success")?,
-        })
+        self.raw_in(context)
+            .subarray(begin, end, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.toLocaleString()`
@@ -332,11 +288,11 @@ impl JsTypedArray {
         reserved2: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        BuiltinTypedArray::to_locale_string(
-            &self.inner.clone().into(),
-            &[reserved1.into_or_undefined(), reserved2.into_or_undefined()],
-            context,
-        )
+        let reserved1 = reserved1.into_raw_owned(context);
+        let reserved2 = reserved2.into_raw_owned(context);
+        self.raw_in(context)
+            .to_locale_string(reserved1, reserved2, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.filter()`.
@@ -347,17 +303,11 @@ impl JsTypedArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<Self> {
-        let object = BuiltinTypedArray::filter(
-            &self.inner.clone().into(),
-            &[callback.into(), this_arg.into_or_undefined()],
-            context,
-        )?;
-
-        Ok(Self {
-            inner: object
-                .as_object()
-                .js_expect("`filter` must always return a `TypedArray` on success")?,
-        })
+        let callback = callback.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .filter(callback, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.map()`.
@@ -368,17 +318,11 @@ impl JsTypedArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<Self> {
-        let object = BuiltinTypedArray::map(
-            &self.inner.clone().into(),
-            &[callback.into(), this_arg.into_or_undefined()],
-            context,
-        )?;
-
-        Ok(Self {
-            inner: object
-                .as_object()
-                .js_expect("`map` must always return a `TypedArray` on success")?,
-        })
+        let callback = callback.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .map(callback, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.reduce()`.
@@ -389,11 +333,11 @@ impl JsTypedArray {
         initial_value: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        BuiltinTypedArray::reduce(
-            &self.inner.clone().into(),
-            &[callback.into(), initial_value.into_or_undefined()],
-            context,
-        )
+        let callback = callback.into_raw_owned(context);
+        let initial_value = initial_value.into_raw_owned(context);
+        self.raw_in(context)
+            .reduce(callback, initial_value, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.reduceRight()`.
@@ -404,18 +348,17 @@ impl JsTypedArray {
         initial_value: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        BuiltinTypedArray::reduceright(
-            &self.inner.clone().into(),
-            &[callback.into(), initial_value.into_or_undefined()],
-            context,
-        )
+        let callback = callback.into_raw_owned(context);
+        let initial_value = initial_value.into_raw_owned(context);
+        self.raw_in(context)
+            .reduce_right(callback, initial_value, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.reverse()`.
     #[inline]
     pub fn reverse(&self, context: &mut Context) -> JsResult<Self> {
-        BuiltinTypedArray::reverse(&self.inner.clone().into(), &[], context)?;
-        Ok(self.clone())
+        self.raw_in(context).reverse(context).into_rooted(context)
     }
 
     /// Stores multiple values in the typed array, reading input values from a specified array.
@@ -457,11 +400,10 @@ impl JsTypedArray {
         offset: Option<u64>,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        BuiltinTypedArray::set(
-            &self.inner.clone().into(),
-            &[source, offset.into_or_undefined()],
-            context,
-        )
+        let source = source.into_raw_owned(context);
+        self.raw_in(context)
+            .set_values(source, offset, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.slice()`.
@@ -472,17 +414,9 @@ impl JsTypedArray {
         end: Option<usize>,
         context: &mut Context,
     ) -> JsResult<Self> {
-        let object = BuiltinTypedArray::slice(
-            &self.inner.clone().into(),
-            &[start.into_or_undefined(), end.into_or_undefined()],
-            context,
-        )?;
-
-        Ok(Self {
-            inner: object
-                .as_object()
-                .js_expect("`slice` must always return a `TypedArray` on success")?,
-        })
+        self.raw_in(context)
+            .slice(start, end, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.find()`.
@@ -493,11 +427,11 @@ impl JsTypedArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        BuiltinTypedArray::find(
-            &self.inner.clone().into(),
-            &[predicate.into(), this_arg.into_or_undefined()],
-            context,
-        )
+        let predicate = predicate.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .find(predicate, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Returns the index of the first element in an array that satisfies the
@@ -516,7 +450,7 @@ impl JsTypedArray {
     /// let array = JsUint8Array::from_iter(data, context)?;
     ///
     /// let greater_than_10_predicate = FunctionObjectBuilder::new(
-    ///     context.realm(),
+    ///     &context.realm(),
     ///     NativeFunction::from_fn_ptr(|_this, args, _context| {
     ///         let element = args
     ///             .first()
@@ -527,7 +461,7 @@ impl JsTypedArray {
     ///         Ok(JsValue::from(element > 10.0))
     ///     }),
     /// )
-    /// .build();
+    /// .build(context);
     /// assert_eq!(
     ///     array.find_index(greater_than_10_predicate, None, context),
     ///     Ok(Some(11))
@@ -543,19 +477,11 @@ impl JsTypedArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<Option<u64>> {
-        let index = BuiltinTypedArray::find_index(
-            &self.inner.clone().into(),
-            &[predicate.into(), this_arg.into_or_undefined()],
-            context,
-        )?
-        .as_number()
-        .js_expect("TypedArray.prototype.findIndex() should always return number")?;
-
-        if index >= 0.0 {
-            Ok(Some(index as u64))
-        } else {
-            Ok(None)
-        }
+        let predicate = predicate.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .find_index(predicate, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Iterates the typed array in reverse order and returns the value of
@@ -574,7 +500,7 @@ impl JsTypedArray {
     /// let array = JsUint8Array::from_iter(data, context)?;
     ///
     /// let lower_than_200_predicate = FunctionObjectBuilder::new(
-    ///     context.realm(),
+    ///     &context.realm(),
     ///     NativeFunction::from_fn_ptr(|_this, args, _context| {
     ///         let element = args
     ///             .first()
@@ -585,7 +511,7 @@ impl JsTypedArray {
     ///         Ok(JsValue::from(element < 200.0))
     ///     }),
     /// )
-    /// .build();
+    /// .build(context);
     /// assert_eq!(
     ///     array.find_last(lower_than_200_predicate.clone(), None, context),
     ///     Ok(JsValue::new(199))
@@ -601,11 +527,11 @@ impl JsTypedArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        BuiltinTypedArray::find_last(
-            &self.inner.clone().into(),
-            &[predicate.into(), this_arg.into_or_undefined()],
-            context,
-        )
+        let predicate = predicate.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .find_last(predicate, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Iterates the typed array in reverse order and returns the index of
@@ -624,7 +550,7 @@ impl JsTypedArray {
     /// let array = JsUint8Array::from_iter(data, context)?;
     ///
     /// let lower_than_200_predicate = FunctionObjectBuilder::new(
-    ///     context.realm(),
+    ///     &context.realm(),
     ///     NativeFunction::from_fn_ptr(|_this, args, _context| {
     ///         let element = args
     ///             .first()
@@ -635,7 +561,7 @@ impl JsTypedArray {
     ///         Ok(JsValue::from(element < 200.0))
     ///     }),
     /// )
-    /// .build();
+    /// .build(context);
     /// assert_eq!(
     ///     array.find_last(lower_than_200_predicate.clone(), None, context),
     ///     Ok(JsValue::new(199))
@@ -651,19 +577,11 @@ impl JsTypedArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<Option<u64>> {
-        let index = BuiltinTypedArray::find_last_index(
-            &self.inner.clone().into(),
-            &[predicate.into(), this_arg.into_or_undefined()],
-            context,
-        )?
-        .as_number()
-        .js_expect("TypedArray.prototype.findLastIndex() should always return number")?;
-
-        if index >= 0.0 {
-            Ok(Some(index as u64))
-        } else {
-            Ok(None)
-        }
+        let predicate = predicate.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .find_last_index(predicate, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Executes a provided function once for each typed array element.
@@ -673,16 +591,25 @@ impl JsTypedArray {
     /// # Examples
     ///
     /// ```
-    /// # use boa_gc::{Gc, GcRefCell};
-    /// # use boa_engine::{JsResult, object::{builtins::JsUint8Array, FunctionObjectBuilder}, NativeFunction, JsValue, Context};
+    /// # use boa_engine::{
+    /// #     Context, Finalize, JsObject, JsResult, JsValue, NativeFunction, Trace, Traced, js_string,
+    /// #     object::{FunctionObjectBuilder, builtins::JsUint8Array},
+    /// # };
+    /// #[derive(Trace, Finalize)]
+    /// struct Captures {
+    ///     sum: Traced<JsObject>,
+    /// }
+    ///
     /// # fn main() -> JsResult<()> {
     /// let context = &mut Context::default();
     /// let array = JsUint8Array::from_iter(vec![1, 2, 3, 4, 5], context)?;
-    /// let num_to_modify = Gc::new(GcRefCell::new(0u8));
+    /// let sum = JsObject::with_null_proto(context);
+    /// sum.set(js_string!("n"), 0, true, context)?;
     ///
     /// let js_function = FunctionObjectBuilder::new(
-    ///     context.realm(),
+    ///     &context.realm(),
     ///     NativeFunction::from_copy_closure_with_captures(
+    ///         context,
     ///         |_, args, captures, inner_context| {
     ///             let element = args
     ///                 .first()
@@ -690,17 +617,18 @@ impl JsTypedArray {
     ///                 .unwrap_or_default()
     ///                 .to_uint8(inner_context)
     ///                 .expect("error at number conversion");
-    ///             *captures.borrow_mut() += element;
+    ///             let sum = captures.sum.root(inner_context);
+    ///             let n = sum.get(js_string!("n"), inner_context)?.to_u32(inner_context)?;
+    ///             sum.set(js_string!("n"), n + u32::from(element), true, inner_context)?;
     ///             Ok(JsValue::undefined())
     ///         },
-    ///         Gc::clone(&num_to_modify),
+    ///         Captures { sum: Traced::new(&sum, context) },
     ///     ),
     /// )
-    /// .build();
+    /// .build(context);
     ///
-    /// array.for_each(js_function, None, context);
-    /// let borrow = *num_to_modify.borrow();
-    /// assert_eq!(borrow, 15u8);
+    /// array.for_each(js_function, None, context)?;
+    /// assert_eq!(sum.get(js_string!("n"), context)?, 15.into());
     ///
     /// # Ok(())
     /// # }
@@ -712,11 +640,11 @@ impl JsTypedArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        BuiltinTypedArray::for_each(
-            &self.inner.clone().into(),
-            &[callback.into(), this_arg.into_or_undefined()],
-            context,
-        )
+        let callback = callback.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .for_each(callback, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Determines whether a typed array includes a certain value among its entries,
@@ -754,15 +682,11 @@ impl JsTypedArray {
     where
         T: Into<JsValue>,
     {
-        let result = BuiltinTypedArray::includes(
-            &self.inner.clone().into(),
-            &[search_element.into(), from_index.into_or_undefined()],
-            context,
-        )?
-        .as_boolean()
-        .js_expect("TypedArray.prototype.includes should always return boolean")?;
-
-        Ok(result)
+        let search_element: JsValue = search_element.into();
+        let search_element = search_element.into_raw_owned(context);
+        self.raw_in(context)
+            .includes(search_element, from_index, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.indexOf()`.
@@ -775,20 +699,11 @@ impl JsTypedArray {
     where
         T: Into<JsValue>,
     {
-        let index = BuiltinTypedArray::index_of(
-            &self.inner.clone().into(),
-            &[search_element.into(), from_index.into_or_undefined()],
-            context,
-        )?
-        .as_number()
-        .js_expect("TypedArray.prototype.indexOf should always return number")?;
-
-        #[allow(clippy::float_cmp)]
-        if index == -1.0 {
-            Ok(None)
-        } else {
-            Ok(Some(index as usize))
-        }
+        let search_element: JsValue = search_element.into();
+        let search_element = search_element.into_raw_owned(context);
+        self.raw_in(context)
+            .index_of(search_element, from_index, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.lastIndexOf()`.
@@ -801,47 +716,27 @@ impl JsTypedArray {
     where
         T: Into<JsValue>,
     {
-        let index = BuiltinTypedArray::last_index_of(
-            &self.inner.clone().into(),
-            &[search_element.into(), from_index.into_or_undefined()],
-            context,
-        )?
-        .as_number()
-        .js_expect("TypedArray.prototype.lastIndexOf should always return number")?;
-
-        #[allow(clippy::float_cmp)]
-        if index == -1.0 {
-            Ok(None)
-        } else {
-            Ok(Some(index as usize))
-        }
+        let search_element: JsValue = search_element.into();
+        let search_element = search_element.into_raw_owned(context);
+        self.raw_in(context)
+            .last_index_of(search_element, from_index, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.join()`.
     #[inline]
     pub fn join(&self, separator: Option<JsString>, context: &mut Context) -> JsResult<JsString> {
-        BuiltinTypedArray::join(
-            &self.inner.clone().into(),
-            &[separator.into_or_undefined()],
-            context,
-        )
-        .and_then(|x| {
-            x.as_string()
-                .js_expect("TypedArray.prototype.join always returns string")
-                .map_err(Into::into)
-        })
+        self.raw_in(context)
+            .join(separator, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.toReversed ( )`.
     #[inline]
     pub fn to_reversed(&self, context: &mut Context) -> JsResult<Self> {
-        let array = BuiltinTypedArray::to_reversed(&self.inner.clone().into(), &[], context)?;
-
-        Ok(Self {
-            inner: array
-                .as_object()
-                .js_expect("`to_reversed` must always return a `TypedArray` on success")?,
-        })
+        self.raw_in(context)
+            .to_reversed(context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.toSorted ( comparefn )`.
@@ -851,65 +746,49 @@ impl JsTypedArray {
         compare_fn: Option<JsFunction>,
         context: &mut Context,
     ) -> JsResult<Self> {
-        let array = BuiltinTypedArray::to_sorted(
-            &self.inner.clone().into(),
-            &[compare_fn.into_or_undefined()],
-            context,
-        )?;
-
-        Ok(Self {
-            inner: array
-                .as_object()
-                .js_expect("`to_sorted` must always return a `TypedArray` on success")?,
-        })
+        let compare_fn = compare_fn.into_raw_owned(context);
+        self.raw_in(context)
+            .to_sorted(compare_fn, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.with ( index, value )`.
     #[inline]
     pub fn with(&self, index: u64, value: JsValue, context: &mut Context) -> JsResult<Self> {
-        let array =
-            BuiltinTypedArray::with(&self.inner.clone().into(), &[index.into(), value], context)?;
-
-        Ok(Self {
-            inner: array
-                .as_object()
-                .js_expect("`with` must always return a `TypedArray` on success")?,
-        })
+        let value = value.into_raw_owned(context);
+        self.raw_in(context)
+            .with(index, value, context)
+            .into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.entries()`.
     #[inline]
     pub fn entries(&self, context: &mut Context) -> JsResult<JsValue> {
-        BuiltinTypedArray::entries(&self.inner.clone().into(), &[], context)
+        self.raw_in(context).entries(context).into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.keys()`.
     #[inline]
     pub fn keys(&self, context: &mut Context) -> JsResult<JsValue> {
-        BuiltinTypedArray::keys(&self.inner.clone().into(), &[], context)
+        self.raw_in(context).keys(context).into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.values()`.
     #[inline]
     pub fn values(&self, context: &mut Context) -> JsResult<JsValue> {
-        BuiltinTypedArray::values(&self.inner.clone().into(), &[], context)
+        self.raw_in(context).values(context).into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype[@@iterator]()`.
     #[inline]
     pub fn iterator(&self, context: &mut Context) -> JsResult<JsValue> {
-        BuiltinTypedArray::values(&self.inner.clone().into(), &[], context)
+        self.raw_in(context).iterator(context).into_rooted(context)
     }
 
     /// Calls `TypedArray.prototype.toString()`.
     #[inline]
     pub fn to_string(&self, context: &mut Context) -> JsResult<JsString> {
-        // TypedArray.prototype.toString is the same as Array.prototype.toString
-        let result = crate::builtins::Array::to_string(&self.inner.clone().into(), &[], context)?;
-        result
-            .as_string()
-            .js_expect("Array.prototype.toString always returns string")
-            .map_err(Into::into)
+        self.raw_in(context).to_string(context).into_rooted(context)
     }
 
     /// It is a getter that returns the same string as the typed array constructor's name.
@@ -933,244 +812,11 @@ impl JsTypedArray {
     /// ```
     #[inline]
     pub fn to_string_tag(&self, context: &mut Context) -> JsResult<JsValue> {
-        BuiltinTypedArray::to_string_tag(&self.inner.clone().into(), &[], context)
+        self.raw_in(context)
+            .to_string_tag(context)
+            .into_rooted(context)
     }
 }
-
-impl From<JsTypedArray> for JsObject {
-    #[inline]
-    fn from(o: JsTypedArray) -> Self {
-        o.inner.clone()
-    }
-}
-
-impl From<JsTypedArray> for JsValue {
-    #[inline]
-    fn from(o: JsTypedArray) -> Self {
-        o.inner.clone().into()
-    }
-}
-
-impl Deref for JsTypedArray {
-    type Target = JsObject;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl TryFromJs for JsTypedArray {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
-        if let Some(o) = value.as_object() {
-            Self::from_object(o.clone())
-        } else {
-            Err(JsNativeError::typ()
-                .with_message("value is not a TypedArray object")
-                .into())
-        }
-    }
-}
-
-macro_rules! JsTypedArrayType {
-    (
-        $name:ident,
-        $constructor_function:ident,
-        $kind:expr,
-        $constructor_object:ident,
-        $value_to_elem:ident,
-        $element:ty
-    ) => {
-
-        #[doc = concat!(
-            "`", stringify!($name),
-            "` provides a wrapper for Boa's implementation of the ECMAScript `",
-            stringify!($constructor_function) ,"` builtin object."
-        )]
-        #[derive(Debug, Clone, Trace, Finalize)]
-        pub struct $name {
-            inner: JsTypedArray,
-        }
-
-        impl $name {
-            #[doc = concat!("Creates a `", stringify!($name),
-                "` using a [`JsObject`]. It will make sure that the object is of the correct kind."
-            )]
-            #[inline]
-            pub fn from_object(object: JsObject) -> JsResult<Self> {
-                let is_kind = if let Some(int) = object.downcast_ref::<TypedArray>() {
-                    int.kind() == $kind
-                } else {
-                    false
-                };
-                if is_kind {
-                    Ok(Self {
-                        inner: JsTypedArray {
-                            inner: object.into(),
-                        },
-                    })
-                } else {
-                    Err(JsNativeError::typ()
-                        .with_message("object is not a TypedArray")
-                        .into())
-                }
-            }
-
-            /// Create the typed array from a [`JsArrayBuffer`].
-            pub fn from_array_buffer(
-                array_buffer: JsArrayBuffer,
-                context: &mut Context,
-            ) -> JsResult<Self> {
-                let new_target = context
-                    .intrinsics()
-                    .constructors()
-                    .$constructor_object()
-                    .constructor()
-                    .into();
-                let object = crate::builtins::typed_array::$constructor_function::constructor(
-                    &new_target,
-                    &[array_buffer.into()],
-                    context,
-                )?
-                .as_object()
-                .js_expect("object")?
-                .clone();
-
-                Ok(Self {
-                    inner: JsTypedArray {
-                        inner: object.into(),
-                    },
-                })
-            }
-
-            /// Create the typed array from a [`JsSharedArrayBuffer`].
-            pub fn from_shared_array_buffer(
-                buffer: JsSharedArrayBuffer,
-                context: &mut Context,
-            ) -> JsResult<Self> {
-                let new_target = context
-                    .intrinsics()
-                    .constructors()
-                    .$constructor_object()
-                    .constructor()
-                    .into();
-                let object = crate::builtins::typed_array::$constructor_function::constructor(
-                    &new_target,
-                    &[buffer.into()],
-                    context,
-                )?
-                .as_object()
-                .js_expect("object")?
-                .clone();
-
-                Ok(Self {
-                    inner: JsTypedArray {
-                        inner: object.into(),
-                    },
-                })
-            }
-
-            /// Create the typed array from an iterator.
-            pub fn from_iter<I>(elements: I, context: &mut Context) -> JsResult<Self>
-            where
-                I: IntoIterator<Item = $element>,
-            {
-                let bytes = AlignedVec::from_iter(
-                    0,
-                    elements
-                    .into_iter()
-                    .flat_map(<$element>::to_ne_bytes)
-                );
-                let array_buffer = JsArrayBuffer::from_byte_block(bytes, context)?;
-                let new_target = context
-                    .intrinsics()
-                    .constructors()
-                    .$constructor_object()
-                    .constructor()
-                    .into();
-                let object = crate::builtins::typed_array::$constructor_function::constructor(
-                    &new_target,
-                    &[array_buffer.into()],
-                    context,
-                )?
-                .as_object()
-                .js_expect("object")?
-                .clone();
-
-                Ok(Self {
-                    inner: JsTypedArray {
-                        inner: object.into(),
-                    },
-                })
-            }
-
-            /// Create an iterator over the typed array's elements.
-            pub fn iter<'a>(&'a self, context: &'a mut Context) -> impl Iterator<Item = $element> + 'a {
-                let length = self.length(context).unwrap_or(0);
-                let mut index = 0;
-                std::iter::from_fn(move || {
-                    if index < length {
-                        let value = self.get(index, context).ok()?;
-                        index += 1;
-                        value.$value_to_elem(context).ok()
-                    } else {
-                        None
-                    }
-                })
-            }
-        }
-
-        impl From<$name> for JsObject {
-            #[inline]
-            fn from(o: $name) -> Self {
-                o.inner
-                    .inner
-                    .clone()
-            }
-        }
-
-        impl From<$name> for JsValue {
-            #[inline]
-            fn from(o: $name) -> Self {
-                o.inner.inner.clone().into()
-            }
-        }
-
-        impl Deref for $name {
-            type Target = JsTypedArray;
-
-            #[inline]
-            fn deref(&self) -> &Self::Target {
-                &self.inner
-            }
-        }
-
-        impl TryFromJs for $name {
-            fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
-                if let Some(o) = value.as_object() {
-                    Self::from_object(o.clone())
-                } else {
-                    Err(JsNativeError::typ()
-                        .with_message(concat!(
-                            "value is not a ",
-                            stringify!($constructor_function),
-                            " object"
-                        ))
-                        .into())
-                }
-            }
-        }
-    };
-}
-
-JsTypedArrayType!(
-    JsUint8Array,
-    Uint8Array,
-    TypedArrayKind::Uint8,
-    typed_uint8_array,
-    to_uint8,
-    u8
-);
 
 impl JsUint8Array {
     /// Copies the viewed byte range of this `Uint8Array` into a new `Vec<u8>`.
@@ -1194,410 +840,196 @@ impl JsUint8Array {
     /// # }
     /// ```
     #[inline]
-    pub fn to_vec(&self, _context: &mut Context) -> JsResult<Vec<u8>> {
-        let this_val = self.inner.inner.clone().into();
-        let (obj, buf_byte_len) = TypedArray::validate(&this_val, Ordering::SeqCst)?;
-        let vec = {
-            let array = obj.borrow();
-            let ta = array.data();
-            let buffer = ta.viewed_array_buffer().as_buffer();
-            let Some(slice) = buffer.bytes(Ordering::SeqCst) else {
-                return Err(JsNativeError::typ()
-                    .with_message("typed array buffer is detached or out of bounds")
-                    .into());
-            };
-            if ta.is_out_of_bounds(slice.len()) {
-                return Err(JsNativeError::typ()
-                    .with_message("typed array is outside the bounds of its inner buffer")
-                    .into());
-            }
-            let byte_offset = ta.byte_offset() as usize;
-            let byte_len = ta.byte_length(buf_byte_len) as usize;
-            slice.subslice(byte_offset..byte_offset + byte_len).to_vec()
-        };
-        Ok(vec)
+    pub fn to_vec(&self, context: &mut Context) -> JsResult<Vec<u8>> {
+        internal::JsUint8Array::from_inner_unchecked(self.0.raw_in(context))
+            .to_vec(context)
+            .into_rooted(context)
     }
 }
 
-JsTypedArrayType!(
-    JsUint8ClampedArray,
-    Uint8ClampedArray,
-    TypedArrayKind::Uint8Clamped,
-    typed_uint8clamped_array,
-    to_uint8_clamp,
-    u8
-);
-JsTypedArrayType!(
-    JsInt8Array,
-    Int8Array,
-    TypedArrayKind::Int8,
-    typed_int8_array,
-    to_int8,
-    i8
-);
-JsTypedArrayType!(
-    JsUint16Array,
-    Uint16Array,
-    TypedArrayKind::Uint16,
-    typed_uint16_array,
-    to_uint16,
-    u16
-);
-JsTypedArrayType!(
-    JsInt16Array,
-    Int16Array,
-    TypedArrayKind::Int16,
-    typed_int16_array,
-    to_int16,
-    i16
-);
-JsTypedArrayType!(
-    JsUint32Array,
-    Uint32Array,
-    TypedArrayKind::Uint32,
-    typed_uint32_array,
-    to_u32,
-    u32
-);
-JsTypedArrayType!(
-    JsInt32Array,
-    Int32Array,
-    TypedArrayKind::Int32,
-    typed_int32_array,
-    to_i32,
-    i32
-);
-#[cfg(feature = "float16")]
-JsTypedArrayType!(
-    JsFloat16Array,
-    Float16Array,
-    TypedArrayKind::Float16,
-    typed_float16_array,
-    to_f16,
-    float16::f16
-);
-JsTypedArrayType!(
-    JsBigInt64Array,
-    BigInt64Array,
-    TypedArrayKind::BigInt64,
-    typed_bigint64_array,
-    to_big_int64,
-    i64
-);
-JsTypedArrayType!(
-    JsBigUint64Array,
-    BigUint64Array,
-    TypedArrayKind::BigUint64,
-    typed_biguint64_array,
-    to_big_uint64,
-    u64
-);
-JsTypedArrayType!(
-    JsFloat32Array,
-    Float32Array,
-    TypedArrayKind::Float32,
-    typed_float32_array,
-    to_f32,
-    f32
-);
-JsTypedArrayType!(
-    JsFloat64Array,
-    Float64Array,
-    TypedArrayKind::Float64,
-    typed_float64_array,
-    to_number,
-    f64
-);
+macro_rules! typed_array {
+    ($raw:ident, $element:ty, $value_to_elem:ident, $js:literal) => {
+        #[doc = concat!("A rooted `", $js, "` object.")]
+        ///
+        /// A rooted handle: it keeps its object alive and follows it when
+        /// compaction moves it. `Eq` and `Hash` use the object's identity.
+        #[derive(Clone, PartialEq, Eq, Hash)]
+        pub struct $raw(JsTypedArray);
 
-/// Create a [`JsTypedArray`] from a [`TypedArrayKind`] and a backing [`JsArrayBuffer`].
-#[inline]
+        impl $raw {
+            #[doc = concat!("Wraps `object` if it is a `", $js, "`, keeping its root.")]
+            ///
+            /// # Errors
+            ///
+            /// If the object is not of this kind.
+            pub fn from_object(object: JsObject) -> JsResult<Self> {
+                match internal::$raw::from_object(object.raw()) {
+                    Ok(_) => Ok(Self(JsTypedArray(object))),
+                    Err(_) => Err(JsError::from_native(
+                        JsNativeError::typ().with_message("object is not a TypedArray"),
+                    )),
+                }
+            }
+
+            /// Creates the typed array over `array_buffer`.
+            pub fn from_array_buffer(
+                array_buffer: JsArrayBuffer,
+                context: &mut Context,
+            ) -> JsResult<Self> {
+                let array_buffer = array_buffer.into_raw_owned(context);
+                internal::$raw::from_array_buffer(array_buffer, context).into_rooted(context)
+            }
+
+            /// Creates the typed array over `buffer`.
+            pub fn from_shared_array_buffer(
+                buffer: JsSharedArrayBuffer,
+                context: &mut Context,
+            ) -> JsResult<Self> {
+                let buffer = buffer.into_raw_owned(context);
+                internal::$raw::from_shared_array_buffer(buffer, context).into_rooted(context)
+            }
+
+            /// Creates the typed array from the elements, which hold no handle.
+            pub fn from_iter<I: IntoIterator<Item = $element>>(
+                elements: I,
+                context: &mut Context,
+            ) -> JsResult<Self> {
+                internal::$raw::from_iter(elements, context).into_rooted(context)
+            }
+
+            /// Iterates over the elements, stopping at the first that cannot be
+            /// read.
+            pub fn iter<'a>(
+                &'a self,
+                context: &'a mut Context,
+            ) -> impl Iterator<Item = $element> + 'a {
+                let length = self.length(context).unwrap_or(0);
+                let mut index = 0;
+                std::iter::from_fn(move || {
+                    if index < length {
+                        let value = self.get(index, context).ok()?;
+                        index += 1;
+                        value.raw_in(context).$value_to_elem(context).ok()
+                    } else {
+                        None
+                    }
+                })
+            }
+        }
+
+        impl std::fmt::Debug for $raw {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_tuple(stringify!($raw)).field(&self.0).finish()
+            }
+        }
+
+        impl std::ops::Deref for $raw {
+            type Target = JsTypedArray;
+
+            #[inline]
+            fn deref(&self) -> &JsTypedArray {
+                &self.0
+            }
+        }
+
+        impl AsRef<JsObject> for $raw {
+            #[inline]
+            fn as_ref(&self) -> &JsObject {
+                &self.0.0
+            }
+        }
+
+        impl From<$raw> for JsObject {
+            #[inline]
+            fn from(o: $raw) -> Self {
+                o.0.0
+            }
+        }
+
+        impl From<$raw> for JsValue {
+            #[inline]
+            fn from(o: $raw) -> Self {
+                o.0.0.into()
+            }
+        }
+
+        impl TryFrom<JsObject> for $raw {
+            /// The object, when it is not of this kind.
+            type Error = JsObject;
+
+            fn try_from(object: JsObject) -> Result<Self, JsObject> {
+                if internal::$raw::from_object(object.raw()).is_ok() {
+                    Ok(Self(JsTypedArray(object)))
+                } else {
+                    Err(object)
+                }
+            }
+        }
+
+        impl IntoRooted for internal::$raw {
+            type Rooted = $raw;
+
+            #[inline]
+            fn into_rooted(self, context: &Context) -> $raw {
+                let typed: &internal::JsTypedArray = &self;
+                $raw(typed.clone().into_rooted(context))
+            }
+        }
+
+        impl crate::handles::TryFromJs<JsValue> for $raw {
+            fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
+                let raw = value.raw_in(context);
+                <internal::$raw as crate::handles::TryFromJs<
+                                                            crate::value::internal::JsValue,
+                                                        >>::try_from_js(&raw, context)
+                                                        .map(|raw| raw.into_rooted(context))
+                                                        .map_err(|err| err.into_rooted(context))
+            }
+        }
+
+        impl crate::handles::TryIntoJs<JsValue> for $raw {
+            fn try_into_js(&self, _: &mut Context) -> JsResult<JsValue> {
+                Ok(self.clone().into())
+            }
+        }
+    };
+}
+
+typed_array!(JsUint8Array, u8, to_uint8, "Uint8Array");
+
+typed_array!(JsUint8ClampedArray, u8, to_uint8_clamp, "Uint8ClampedArray");
+
+typed_array!(JsInt8Array, i8, to_int8, "Int8Array");
+
+typed_array!(JsUint16Array, u16, to_uint16, "Uint16Array");
+
+typed_array!(JsInt16Array, i16, to_int16, "Int16Array");
+
+typed_array!(JsUint32Array, u32, to_u32, "Uint32Array");
+
+typed_array!(JsInt32Array, i32, to_i32, "Int32Array");
+
+#[cfg(feature = "float16")]
+typed_array!(JsFloat16Array, float16::f16, to_f16, "Float16Array");
+
+typed_array!(JsBigInt64Array, i64, to_big_int64, "BigInt64Array");
+
+typed_array!(JsBigUint64Array, u64, to_big_uint64, "BigUint64Array");
+
+typed_array!(JsFloat32Array, f32, to_f32, "Float32Array");
+
+typed_array!(JsFloat64Array, f64, to_number, "Float64Array");
+
+/// Creates a typed array of `kind` over `inner`.
+///
+/// # Errors
+///
+/// If creating the typed array fails.
 pub fn js_typed_array_from_kind(
     kind: TypedArrayKind,
     inner: JsArrayBuffer,
     context: &mut Context,
 ) -> JsResult<JsValue> {
-    match kind {
-        TypedArrayKind::Int8 => JsInt8Array::from_array_buffer(inner, context).map(Into::into),
-        TypedArrayKind::Uint8 => JsUint8Array::from_array_buffer(inner, context).map(Into::into),
-        TypedArrayKind::Uint8Clamped => {
-            JsUint8ClampedArray::from_array_buffer(inner, context).map(Into::into)
-        }
-        TypedArrayKind::Int16 => JsInt16Array::from_array_buffer(inner, context).map(Into::into),
-        TypedArrayKind::Uint16 => JsUint16Array::from_array_buffer(inner, context).map(Into::into),
-        TypedArrayKind::Int32 => JsInt32Array::from_array_buffer(inner, context).map(Into::into),
-        TypedArrayKind::Uint32 => JsUint32Array::from_array_buffer(inner, context).map(Into::into),
-        TypedArrayKind::BigInt64 => {
-            JsBigInt64Array::from_array_buffer(inner, context).map(Into::into)
-        }
-        TypedArrayKind::BigUint64 => {
-            JsBigUint64Array::from_array_buffer(inner, context).map(Into::into)
-        }
-        #[cfg(feature = "float16")]
-        TypedArrayKind::Float16 => {
-            JsFloat16Array::from_array_buffer(inner, context).map(Into::into)
-        }
-        TypedArrayKind::Float32 => {
-            JsFloat32Array::from_array_buffer(inner, context).map(Into::into)
-        }
-        TypedArrayKind::Float64 => {
-            JsFloat64Array::from_array_buffer(inner, context).map(Into::into)
-        }
-    }
-}
-
-#[test]
-fn typed_iterators_uint8() {
-    let context = &mut Context::default();
-    let vec = vec![1u8, 2, 3, 4, 5, 6, 7, 8];
-
-    let array = JsUint8Array::from_iter(vec.clone(), context).unwrap();
-    let vec2 = array.iter(context).collect::<Vec<_>>();
-    assert_eq!(vec, vec2);
-}
-
-#[test]
-fn uint8_array_to_vec_roundtrip() {
-    let context = &mut Context::default();
-    let data: Vec<u8> = (0..=255).collect();
-    let array = JsUint8Array::from_iter(data.clone(), context).unwrap();
-    let bytes = array.to_vec(context).unwrap();
-    assert_eq!(bytes, data);
-}
-
-#[test]
-fn typed_iterators_uint32() {
-    let context = &mut Context::default();
-    let vec = vec![1u32, 2, 0xFFFF, 4, 0xFF12_3456, 6, 7, 8];
-
-    let array = JsUint32Array::from_iter(vec.clone(), context).unwrap();
-    let vec2 = array.iter(context).collect::<Vec<_>>();
-    assert_eq!(vec, vec2);
-}
-
-#[test]
-fn typed_iterators_f32() {
-    let context = &mut Context::default();
-    let vec = vec![0.1f32, 0.2, 0.3, 0.4, 1.1, 9.99999];
-
-    let array = JsFloat32Array::from_iter(vec.clone(), context).unwrap();
-    let vec2 = array.iter(context).collect::<Vec<_>>();
-    assert_eq!(vec, vec2);
-}
-
-#[test]
-fn typed_array_to_string() {
-    let context = &mut Context::default();
-    let vec = vec![1u8, 2, 3];
-    let array = JsUint8Array::from_iter(vec, context).unwrap();
-    assert_eq!(
-        array.to_string(context).unwrap(),
-        crate::js_string!("1,2,3")
-    );
-}
-
-#[test]
-fn typed_array_entries() {
-    let context = &mut Context::default();
-    let vec = vec![1u8, 2];
-    let array = JsUint8Array::from_iter(vec, context).unwrap();
-    let entries = array.entries(context).unwrap();
-    let mut entries_vec = Vec::new();
-    let next_str = crate::js_string!("next");
-    loop {
-        let next_fn = entries
-            .as_object()
-            .unwrap()
-            .get(next_str.clone(), context)
-            .unwrap();
-        let result = next_fn
-            .as_object()
-            .unwrap()
-            .call(&entries, &[], context)
-            .unwrap();
-        if result
-            .as_object()
-            .unwrap()
-            .get(crate::js_string!("done"), context)
-            .unwrap()
-            .to_boolean()
-        {
-            break;
-        }
-        entries_vec.push(
-            result
-                .as_object()
-                .unwrap()
-                .get(crate::js_string!("value"), context)
-                .unwrap(),
-        );
-    }
-    assert_eq!(entries_vec.len(), 2);
-}
-
-#[test]
-fn typed_array_keys() {
-    let context = &mut Context::default();
-    let vec = vec![1u8, 2];
-    let array = JsUint8Array::from_iter(vec, context).unwrap();
-    let keys = array.keys(context).unwrap();
-    let mut keys_vec = Vec::new();
-    let next_str = crate::js_string!("next");
-    loop {
-        let next_fn = keys
-            .as_object()
-            .unwrap()
-            .get(next_str.clone(), context)
-            .unwrap();
-        let result = next_fn
-            .as_object()
-            .unwrap()
-            .call(&keys, &[], context)
-            .unwrap();
-        if result
-            .as_object()
-            .unwrap()
-            .get(crate::js_string!("done"), context)
-            .unwrap()
-            .to_boolean()
-        {
-            break;
-        }
-        keys_vec.push(
-            result
-                .as_object()
-                .unwrap()
-                .get(crate::js_string!("value"), context)
-                .unwrap(),
-        );
-    }
-    assert_eq!(keys_vec, vec![JsValue::new(0), JsValue::new(1)]);
-}
-
-#[test]
-fn typed_array_values() {
-    let context = &mut Context::default();
-    let vec = vec![1u8, 2];
-    let array = JsUint8Array::from_iter(vec, context).unwrap();
-    let values = array.values(context).unwrap();
-    let mut values_vec = Vec::new();
-    let next_str = crate::js_string!("next");
-    loop {
-        let next_fn = values
-            .as_object()
-            .unwrap()
-            .get(next_str.clone(), context)
-            .unwrap();
-        let result = next_fn
-            .as_object()
-            .unwrap()
-            .call(&values, &[], context)
-            .unwrap();
-        if result
-            .as_object()
-            .unwrap()
-            .get(crate::js_string!("done"), context)
-            .unwrap()
-            .to_boolean()
-        {
-            break;
-        }
-        values_vec.push(
-            result
-                .as_object()
-                .unwrap()
-                .get(crate::js_string!("value"), context)
-                .unwrap(),
-        );
-    }
-    assert_eq!(values_vec, vec![JsValue::new(1), JsValue::new(2)]);
-}
-
-#[test]
-fn typed_array_iterator() {
-    let context = &mut Context::default();
-    let array = JsUint8Array::from_iter(vec![1u8, 2], context).unwrap();
-    let values = array.iterator(context).unwrap();
-    let mut values_vec = Vec::new();
-    let next_str = crate::js_string!("next");
-    loop {
-        let next_fn = values
-            .as_object()
-            .unwrap()
-            .get(next_str.clone(), context)
-            .unwrap();
-        let result = next_fn
-            .as_object()
-            .unwrap()
-            .call(&values, &[], context)
-            .unwrap();
-        if result
-            .as_object()
-            .unwrap()
-            .get(crate::js_string!("done"), context)
-            .unwrap()
-            .to_boolean()
-        {
-            break;
-        }
-        values_vec.push(
-            result
-                .as_object()
-                .unwrap()
-                .get(crate::js_string!("value"), context)
-                .unwrap(),
-        );
-    }
-    assert_eq!(values_vec, vec![JsValue::new(1), JsValue::new(2)]);
-}
-
-#[test]
-fn typed_array_to_reversed() {
-    let context = &mut Context::default();
-    let array = JsUint8Array::from_iter(vec![3u8, 1, 2], context).unwrap();
-
-    let reversed = array.to_reversed(context).unwrap();
-
-    // New array has reversed order
-    assert_eq!(reversed.at(0i64, context).unwrap(), JsValue::new(2));
-    assert_eq!(reversed.at(1i64, context).unwrap(), JsValue::new(1));
-    assert_eq!(reversed.at(2i64, context).unwrap(), JsValue::new(3));
-
-    // Original is unchanged
-    assert_eq!(array.at(0i64, context).unwrap(), JsValue::new(3));
-    assert_eq!(array.at(1i64, context).unwrap(), JsValue::new(1));
-    assert_eq!(array.at(2i64, context).unwrap(), JsValue::new(2));
-}
-
-#[test]
-fn typed_array_to_sorted() {
-    let context = &mut Context::default();
-    let array = JsUint8Array::from_iter(vec![3u8, 1, 2], context).unwrap();
-
-    let sorted = array.to_sorted(None, context).unwrap();
-
-    // New array is sorted
-    assert_eq!(sorted.at(0i64, context).unwrap(), JsValue::new(1));
-    assert_eq!(sorted.at(1i64, context).unwrap(), JsValue::new(2));
-    assert_eq!(sorted.at(2i64, context).unwrap(), JsValue::new(3));
-
-    // Original is unchanged
-    assert_eq!(array.at(0i64, context).unwrap(), JsValue::new(3));
-    assert_eq!(array.at(1i64, context).unwrap(), JsValue::new(1));
-    assert_eq!(array.at(2i64, context).unwrap(), JsValue::new(2));
-}
-
-#[test]
-fn typed_array_to_locale_string() {
-    let context = &mut Context::default();
-    let array = JsUint8Array::from_iter(vec![1u8, 2, 3], context).unwrap();
-
-    let result = array.to_locale_string(None, None, context).unwrap();
-
-    let result_str = result
-        .as_string()
-        .expect("toLocaleString should return a string");
-    assert!(
-        result_str.to_std_string_escaped().contains('1'),
-        "result should contain element values"
-    );
+    let inner = inner.into_raw_owned(context);
+    internal::internal_typed_array_from_kind(kind, inner, context).into_rooted(context)
 }

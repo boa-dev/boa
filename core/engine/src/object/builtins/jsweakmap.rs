@@ -1,20 +1,12 @@
 //! A Rust API wrapper for the `WeakMap` Builtin ECMAScript Object
-use std::ops::Deref;
 
-use boa_gc::{Finalize, Trace};
+use super::internal;
+use crate::handles::{IntoRaw, wrapper};
+use crate::{Context, JsObject, JsResult, JsValue, handles::IntoRooted, object::ErasedObjectData};
 
-use crate::{
-    Context, JsResult, JsValue,
-    builtins::weak_map::{NativeWeakMap, WeakMap},
-    error::JsNativeError,
-    object::JsObject,
-    value::TryFromJs,
-};
-
-/// `JsWeakMap` provides a wrapper for Boa's implementation of the ECMAScript `WeakMap` object.
-#[derive(Debug, Clone, Trace, Finalize)]
-pub struct JsWeakMap {
-    inner: JsObject,
+wrapper! {
+    /// `JsWeakMap` provides a wrapper for Boa's implementation of the ECMAScript `WeakMap` object.
+    JsWeakMap(ErasedObjectData, from_inner_unchecked);
 }
 
 impl JsWeakMap {
@@ -26,15 +18,7 @@ impl JsWeakMap {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/WeakMap
     #[inline]
     pub fn new(context: &mut Context) -> Self {
-        Self {
-            inner: JsObject::from_proto_and_data_with_shared_shape(
-                context.mc(),
-                context.root_shape(),
-                context.intrinsics().constructors().weak_map().prototype(),
-                WeakMap(NativeWeakMap::new()),
-            )
-            .upcast(),
-        }
+        internal::JsWeakMap::new(context).into_rooted(context)
     }
 
     /// Returns the value associated with the specified key in the `WeakMap`,
@@ -46,7 +30,8 @@ impl JsWeakMap {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/get
     #[inline]
     pub fn get(&self, key: &JsObject, context: &mut Context) -> JsResult<JsValue> {
-        WeakMap::get(&self.inner.clone().into(), &[key.clone().into()], context)
+        let key = key.into_raw_owned(context);
+        self.raw_in(context).get(&key, context).into_rooted(context)
     }
 
     /// Inserts a key-value pair into the `WeakMap`.
@@ -57,11 +42,11 @@ impl JsWeakMap {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/set
     #[inline]
     pub fn set(&self, key: &JsObject, value: JsValue, context: &mut Context) -> JsResult<JsValue> {
-        WeakMap::set(
-            &self.inner.clone().into(),
-            &[key.clone().into(), value],
-            context,
-        )
+        let key = key.into_raw_owned(context);
+        let value = value.into_raw_owned(context);
+        self.raw_in(context)
+            .set(&key, value, context)
+            .into_rooted(context)
     }
 
     /// Returns `true` if the specified key exists in the `WeakMap`.
@@ -72,8 +57,8 @@ impl JsWeakMap {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/has
     #[inline]
     pub fn has(&self, key: &JsObject, context: &mut Context) -> JsResult<bool> {
-        WeakMap::has(&self.inner.clone().into(), &[key.clone().into()], context)
-            .map(|v| v.as_boolean().unwrap_or(false))
+        let key = key.into_raw_owned(context);
+        self.raw_in(context).has(&key, context).into_rooted(context)
     }
 
     /// Removes the element associated with the specified key.
@@ -85,8 +70,10 @@ impl JsWeakMap {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap/delete
     #[inline]
     pub fn delete(&self, key: &JsObject, context: &mut Context) -> JsResult<bool> {
-        WeakMap::delete(&self.inner.clone().into(), &[key.clone().into()], context)
-            .map(|v| v.as_boolean().unwrap_or(false))
+        let key = key.into_raw_owned(context);
+        self.raw_in(context)
+            .delete(&key, context)
+            .into_rooted(context)
     }
 
     /// Returns the value associated with the key if it exists; otherwise inserts
@@ -103,11 +90,11 @@ impl JsWeakMap {
         default: JsValue,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        WeakMap::get_or_insert(
-            &self.inner.clone().into(),
-            &[key.clone().into(), default],
-            context,
-        )
+        let key = key.into_raw_owned(context);
+        let default = default.into_raw_owned(context);
+        self.raw_in(context)
+            .get_or_insert(&key, default, context)
+            .into_rooted(context)
     }
 
     /// Returns the value associated with the key if it exists; otherwise calls
@@ -124,57 +111,17 @@ impl JsWeakMap {
         callback: JsValue,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        WeakMap::get_or_insert_computed(
-            &self.inner.clone().into(),
-            &[key.clone().into(), callback],
-            context,
-        )
+        let key = key.into_raw_owned(context);
+        let callback = callback.into_raw_owned(context);
+        self.raw_in(context)
+            .get_or_insert_computed(&key, callback, context)
+            .into_rooted(context)
     }
 
     /// Creates a `JsWeakMap` from a `JsObject`, or returns the original object as `Err`
     /// if it is not a `WeakMap`.
     #[inline]
     pub fn from_object(object: JsObject) -> Result<Self, JsObject> {
-        if object.downcast_ref::<WeakMap>().is_some() {
-            Ok(Self { inner: object })
-        } else {
-            Err(object)
-        }
-    }
-}
-
-impl From<JsWeakMap> for JsObject {
-    #[inline]
-    fn from(o: JsWeakMap) -> Self {
-        o.inner.clone()
-    }
-}
-
-impl From<JsWeakMap> for JsValue {
-    #[inline]
-    fn from(o: JsWeakMap) -> Self {
-        o.inner.clone().into()
-    }
-}
-
-impl Deref for JsWeakMap {
-    type Target = JsObject;
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl TryFromJs for JsWeakMap {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
-        if let Some(o) = value.as_object()
-            && let Ok(weak_map) = Self::from_object(o.clone())
-        {
-            Ok(weak_map)
-        } else {
-            Err(JsNativeError::typ()
-                .with_message("value is not a WeakMap object")
-                .into())
-        }
+        Self::checked(object)
     }
 }

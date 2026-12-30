@@ -1,115 +1,120 @@
 //! A Rust API wrapper for Boa's promise Builtin ECMAScript Object
 
-use super::{JsArray, JsFunction};
-use crate::value::TryIntoJs;
+use super::internal;
+use crate::handles::unroot;
+use crate::handles::{IntoRaw, wrapper};
 use crate::{
-    Context, JsArgs, JsError, JsExpect, JsNativeError, JsResult, JsValue, NativeFunction,
+    Context, JsArgs, JsError, JsFunction, JsResult, JsValue,
     builtins::{
         Promise,
         promise::{PromiseState, ResolvingFunctions},
     },
-    job::NativeAsyncJob,
-    object::JsObject,
-    value::TryFromJs,
+    handles::{IntoRooted, NativeFunction},
 };
-use boa_gc::{Finalize, Gc, GcRefCell, Trace};
-use std::cell::RefCell;
-use std::{future::Future, pin::Pin, task};
+use crate::{JsNativeError, JsObject};
+use std::{
+    cell::RefCell,
+    fmt,
+    pin::Pin,
+    rc::Rc,
+    task::{self, Poll, Waker},
+};
 
-/// An ECMAScript [promise] object.
-///
-/// Known as the concurrency primitive of ECMAScript, this is the main struct used to manipulate,
-/// chain and inspect `Promises` from Rust code.
-///
-/// # Examples
-///
-/// ```
-/// # use boa_engine::{
-/// #     builtins::promise::PromiseState,
-/// #     js_string,
-/// #     object::{builtins::JsPromise, FunctionObjectBuilder},
-/// #     property::Attribute,
-/// #     Context, JsArgs, JsError, JsValue, NativeFunction,
-/// # };
-/// # use std::error::Error;
-/// # fn main() -> Result<(), Box<dyn Error>> {
-/// let context = &mut Context::default();
-///
-/// context.register_global_property(
-///     js_string!("finally"),
-///     false,
-///     Attribute::all(),
-/// );
-///
-/// let promise = JsPromise::new(
-///     |resolvers, context| {
-///         let result = js_string!("hello world!").into();
-///         resolvers.resolve.call(
-///             &JsValue::undefined(),
-///             &[result],
-///             context,
-///         )?;
-///         Ok(JsValue::undefined())
-///     },
-///     context,
-/// )?;
-///
-/// let promise = promise
-///     .then(
-///         Some(
-///             NativeFunction::from_fn_ptr(|_, args, _| {
-///                 Err(JsError::from_opaque(args.get_or_undefined(0).clone())
-///                     .into())
-///             })
-///             .to_js_function(context.realm()),
-///         ),
-///         None,
-///         context,
-///     )?
-///     .catch(
-///         NativeFunction::from_fn_ptr(|_, args, _| {
-///             Ok(args.get_or_undefined(0).clone())
-///         })
-///         .to_js_function(context.realm()),
-///         context,
-///     )?
-///     .finally(
-///         NativeFunction::from_fn_ptr(|_, _, context| {
-///             context.global_object().clone().set(
-///                 js_string!("finally"),
-///                 JsValue::from(true),
-///                 true,
-///                 context,
-///             )?;
-///             Ok(JsValue::undefined())
-///         })
-///         .to_js_function(context.realm()),
-///         context,
-///     )?;
-///
-/// context.run_jobs();
-///
-/// assert_eq!(
-///     promise.state(),
-///     PromiseState::Fulfilled(js_string!("hello world!").into())
-/// );
-///
-/// assert_eq!(
-///     context
-///         .global_object()
-///         .clone()
-///         .get(js_string!("finally"), context)?,
-///     JsValue::from(true)
-/// );
-///
-/// # Ok(())
-/// # }
-/// ```
-///
-/// [promise]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise
-#[derive(Debug, Clone, Trace, Finalize)]
-pub struct JsPromise {
-    inner: JsObject<Promise>,
+use std::future::Future;
+
+wrapper! {
+    /// An ECMAScript [promise] object.
+    ///
+    /// Known as the concurrency primitive of ECMAScript, this is the main struct used to manipulate,
+    /// chain and inspect `Promises` from Rust code.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use boa_engine::{
+    /// #     builtins::promise::PromiseState,
+    /// #     js_string,
+    /// #     object::{builtins::JsPromise, FunctionObjectBuilder},
+    /// #     property::Attribute,
+    /// #     Context, JsArgs, JsError, JsValue, NativeFunction,
+    /// # };
+    /// # use std::error::Error;
+    /// # fn main() -> Result<(), Box<dyn Error>> {
+    /// let context = &mut Context::default();
+    ///
+    /// context.register_global_property(
+    ///     js_string!("finally"),
+    ///     false,
+    ///     Attribute::all(),
+    /// );
+    ///
+    /// let promise = JsPromise::new(
+    ///     |resolvers, context| {
+    ///         let result = js_string!("hello world!").into();
+    ///         resolvers.resolve.call(
+    ///             &JsValue::undefined(),
+    ///             &[result],
+    ///             context,
+    ///         )?;
+    ///         Ok(JsValue::undefined())
+    ///     },
+    ///     context,
+    /// )?;
+    ///
+    /// let promise = promise
+    ///     .then(
+    ///         Some(
+    ///             NativeFunction::from_fn_ptr(|_, args, _| {
+    ///                 Err(JsError::from_opaque(args.get_or_undefined(0).clone())
+    ///                     .into())
+    ///             })
+    ///             .to_js_function(&context.realm(), context),
+    ///         ),
+    ///         None,
+    ///         context,
+    ///     )?
+    ///     .catch(
+    ///         NativeFunction::from_fn_ptr(|_, args, _| {
+    ///             Ok(args.get_or_undefined(0).clone())
+    ///         })
+    ///         .to_js_function(&context.realm(), context),
+    ///         context,
+    ///     )?
+    ///     .finally(
+    ///         NativeFunction::from_fn_ptr(|_, _, context| {
+    ///             context.global_object().clone().set(
+    ///                 js_string!("finally"),
+    ///                 JsValue::from(true),
+    ///                 true,
+    ///                 context,
+    ///             )?;
+    ///             Ok(JsValue::undefined())
+    ///         })
+    ///         .to_js_function(&context.realm(), context),
+    ///         context,
+    ///     )?;
+    ///
+    /// context.run_jobs();
+    ///
+    /// assert_eq!(
+    ///     promise.state(),
+    ///     PromiseState::Fulfilled(js_string!("hello world!").into())
+    /// );
+    ///
+    /// assert_eq!(
+    ///     context
+    ///         .global_object()
+    ///         .clone()
+    ///         .get(js_string!("finally"), context)?,
+    ///     JsValue::from(true)
+    /// );
+    ///
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [promise]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise
+    JsPromise(Promise, from_inner_unchecked) with_raw;
 }
 
 impl JsPromise {
@@ -166,23 +171,15 @@ impl JsPromise {
     where
         F: FnOnce(&ResolvingFunctions, &mut Context) -> JsResult<JsValue>,
     {
-        let promise = JsObject::from_proto_and_data_with_shared_shape(
-            context.mc(),
-            context.root_shape(),
-            context.intrinsics().constructors().promise().prototype(),
-            Promise::new(),
-        );
-        let resolvers = Promise::create_resolving_functions(&promise, context);
-
-        if let Err(e) = executor(&resolvers, context) {
-            let e = e.into_opaque(context)?;
-            resolvers
-                .reject
-                .call(&JsValue::undefined(), &[e], context)
-                .js_expect("default `reject` function cannot throw")?;
-        }
-
-        Ok(Self { inner: promise })
+        internal::JsPromise::new(
+            |resolvers, context| {
+                let resolvers = resolvers.clone().into_rooted(context);
+                let result = executor(&resolvers, context);
+                unroot(result, context)
+            },
+            context,
+        )
+        .into_rooted(context)
     }
 
     /// Creates a new pending promise and returns it and its associated `ResolvingFunctions`.
@@ -218,15 +215,8 @@ impl JsPromise {
     /// ```
     #[inline]
     pub fn new_pending(context: &mut Context) -> (Self, ResolvingFunctions) {
-        let promise = JsObject::from_proto_and_data_with_shared_shape(
-            context.mc(),
-            context.root_shape(),
-            context.intrinsics().constructors().promise().prototype(),
-            Promise::new(),
-        );
-        let resolvers = Promise::create_resolving_functions(&promise, context);
-
-        (promise.into(), resolvers)
+        let (promise, resolvers) = internal::JsPromise::new_pending(context);
+        (promise.into_rooted(context), resolvers.into_rooted(context))
     }
 
     /// Wraps an existing object with the `JsPromise` interface, returning `Err` if the object
@@ -256,15 +246,17 @@ impl JsPromise {
     ///     PromiseState::Fulfilled(JsValue::undefined())
     /// );
     ///
-    /// assert!(JsPromise::from_object(JsObject::with_null_proto()).is_err());
+    /// assert!(JsPromise::from_object(JsObject::with_null_proto(context)).is_err());
     ///
     /// # Ok(())
     /// # }
     /// ```
     #[inline]
     pub fn from_object(object: JsObject) -> JsResult<Self> {
-        Ok(Self {
-            inner: object.require_internal_slot::<Promise>()?,
+        Self::checked(object).map_err(|_| {
+            JsNativeError::typ()
+                .with_message("`object` is not a Promise")
+                .into()
         })
     }
 
@@ -300,25 +292,14 @@ impl JsPromise {
     where
         F: AsyncFnOnce(&RefCell<&mut Context>) -> JsResult<JsValue> + 'static,
     {
-        let (promise, resolvers) = Self::new_pending(context);
-
-        context.enqueue_job(
-            NativeAsyncJob::new(async move |context| {
+        internal::JsPromise::from_async_fn(
+            async move |context: &RefCell<&mut Context>| {
                 let result = f(context).await;
-
-                let context = &mut context.borrow_mut();
-                match result {
-                    Ok(v) => resolvers.resolve.call(&JsValue::undefined(), &[v], context),
-                    Err(e) => {
-                        let e = e.into_opaque(context)?;
-                        resolvers.reject.call(&JsValue::undefined(), &[e], context)
-                    }
-                }
-            })
-            .into(),
-        );
-
-        promise
+                unroot(result, &context.borrow())
+            },
+            context,
+        )
+        .into_rooted(context)
     }
 
     /// Creates a new `JsPromise` from a `Result<T, JsError>`, where `T` is the fulfilled value of
@@ -361,10 +342,10 @@ impl JsPromise {
         value: Result<V, E>,
         context: &mut Context,
     ) -> JsResult<Self> {
-        match value {
-            Ok(v) => Self::resolve(v, context),
-            Err(e) => Self::reject(e, context),
-        }
+        let value = value
+            .map(|value| value.into().raw_in(context))
+            .map_err(|err| err.into().raw_in(context));
+        internal::JsPromise::from_result(value, context).into_rooted(context)
     }
 
     /// Resolves a `JsValue` into a `JsPromise`.
@@ -400,14 +381,8 @@ impl JsPromise {
     /// [`Promise.resolve()`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/resolve
     /// [thenables]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise#thenables
     pub fn resolve<V: Into<JsValue>>(value: V, context: &mut Context) -> JsResult<Self> {
-        Promise::promise_resolve(
-            &context.intrinsics().constructors().promise().constructor(),
-            value.into(),
-            context,
-        )
-        .and_then(Self::from_object)
-        .js_expect("default resolve functions cannot throw and must return a promise")
-        .map_err(Into::into)
+        let value = value.into().raw_in(context);
+        internal::JsPromise::resolve(value, context).into_rooted(context)
     }
 
     /// Creates a `JsPromise` that is rejected with the reason `error`.
@@ -445,20 +420,8 @@ impl JsPromise {
     /// [`Promise.reject`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/reject
     /// [thenable]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise#thenables
     pub fn reject<E: Into<JsError>>(error: E, context: &mut Context) -> JsResult<Self> {
-        let error = error.into();
-        assert!(
-            error.is_catchable(),
-            "cannot create a reject function from an uncatchable error"
-        );
-
-        Promise::promise_reject(
-            &context.intrinsics().constructors().promise().constructor(),
-            error,
-            context,
-        )
-        .and_then(Self::from_object)
-        .js_expect("default resolve functions cannot throw and must return a promise")
-        .map_err(Into::into)
+        let error = error.into().raw_in(context);
+        internal::JsPromise::reject(error, context).into_rooted(context)
     }
 
     /// Gets the current state of the promise.
@@ -478,10 +441,19 @@ impl JsPromise {
     ///
     /// assert_eq!(promise.state(), PromiseState::Pending);
     /// ```
-    #[inline]
     #[must_use]
+    #[inline]
     pub fn state(&self) -> PromiseState {
-        self.inner.borrow().data().state().clone()
+        let anchor = self.0.anchor();
+        match self.raw().state() {
+            PromiseState::Pending => PromiseState::Pending,
+            PromiseState::Fulfilled(value) => {
+                PromiseState::Fulfilled(JsValue::reached_from(anchor, &value))
+            }
+            PromiseState::Rejected(reason) => {
+                PromiseState::Rejected(JsValue::reached_from(anchor, &reason))
+            }
+        }
     }
 
     /// Schedules callback functions to run when the promise settles.
@@ -539,7 +511,7 @@ impl JsPromise {
     ///                 .to_string(context)
     ///                 .map(JsValue::from)
     ///         })
-    ///         .to_js_function(context.realm()),
+    ///         .to_js_function(&context.realm(), context),
     ///     ),
     ///     None,
     ///     context,
@@ -564,10 +536,11 @@ impl JsPromise {
         on_rejected: Option<JsFunction>,
         context: &mut Context,
     ) -> JsResult<Self> {
-        Promise::inner_then(self, on_fulfilled, on_rejected, context)
-            .and_then(Self::from_object)
-            .js_expect("`inner_then` cannot fail for native `JsPromise`")
-            .map_err(Into::into)
+        let on_fulfilled = on_fulfilled.into_raw_owned(context);
+        let on_rejected = on_rejected.into_raw_owned(context);
+        self.raw_in(context)
+            .then(on_fulfilled, on_rejected, context)
+            .into_rooted(context)
     }
 
     /// Schedules a callback to run when the promise is rejected.
@@ -609,7 +582,7 @@ impl JsPromise {
     ///             .to_string(context)
     ///             .map(JsValue::from)
     ///     })
-    ///     .to_js_function(context.realm()),
+    ///     .to_js_function(&context.realm(), context),
     ///     context,
     /// )?;
     ///
@@ -628,7 +601,10 @@ impl JsPromise {
     #[inline]
     #[allow(clippy::return_self_not_must_use)] // Could just be used to add a handler on an existing promise
     pub fn catch(&self, on_rejected: JsFunction, context: &mut Context) -> JsResult<Self> {
-        self.then(None, Some(on_rejected), context)
+        let on_rejected = on_rejected.into_raw_owned(context);
+        self.raw_in(context)
+            .catch(on_rejected, context)
+            .into_rooted(context)
     }
 
     /// Schedules a callback to run when the promise is rejected.
@@ -683,7 +659,7 @@ impl JsPromise {
     ///         )?;
     ///         Ok(JsValue::undefined())
     ///     })
-    ///     .to_js_function(context.realm()),
+    ///     .to_js_function(&context.realm(), context),
     ///     context,
     /// )?;
     ///
@@ -706,15 +682,10 @@ impl JsPromise {
     #[inline]
     #[allow(clippy::return_self_not_must_use)] // Could just be used to add a handler on an existing promise
     pub fn finally(&self, on_finally: JsFunction, context: &mut Context) -> JsResult<Self> {
-        let (then, catch) = Promise::then_catch_finally_closures(
-            context.intrinsics().constructors().promise().constructor(),
-            on_finally,
-            context,
-        );
-        Promise::inner_then(self, Some(then), Some(catch), context)
-            .and_then(Self::from_object)
-            .js_expect("`inner_then` cannot fail for native `JsPromise`")
-            .map_err(Into::into)
+        let on_finally = on_finally.into_raw_owned(context);
+        self.raw_in(context)
+            .finally(on_finally, context)
+            .into_rooted(context)
     }
 
     /// Waits for a list of promises to settle with fulfilled values, rejecting the aggregate promise
@@ -777,24 +748,8 @@ impl JsPromise {
     where
         I: IntoIterator<Item = Self>,
     {
-        let promises = JsArray::from_iter(promises.into_iter().map(JsValue::from), context);
-
-        let c = &context
-            .intrinsics()
-            .constructors()
-            .promise()
-            .constructor()
-            .into();
-
-        let value = Promise::all(c, &[promises.into()], context)
-            .js_expect("Promise.all cannot fail with the default `%Promise%` constructor")?;
-
-        let object = value
-            .as_object()
-            .js_expect("`Promise.all` always returns an object on success")?;
-
-        Self::from_object(object.clone())
-            .js_expect("`Promise::all` with the default `%Promise%` constructor always returns a native `JsPromise`").map_err(Into::into)
+        let promises = Self::raw_list(promises, context);
+        internal::JsPromise::all(promises, context).into_rooted(context)
     }
 
     /// Waits for a list of promises to settle, fulfilling with an array of the outcomes of every
@@ -866,25 +821,8 @@ impl JsPromise {
     where
         I: IntoIterator<Item = Self>,
     {
-        let promises = JsArray::from_iter(promises.into_iter().map(JsValue::from), context);
-
-        let c = &context
-            .intrinsics()
-            .constructors()
-            .promise()
-            .constructor()
-            .into();
-
-        let value = Promise::all_settled(c, &[promises.into()], context).js_expect(
-            "`Promise.all_settled` cannot fail with the default `%Promise%` constructor",
-        )?;
-
-        let object = value
-            .as_object()
-            .js_expect("`Promise.all_settled` always returns an object on success")?;
-
-        Self::from_object(object.clone())
-            .js_expect("`Promise::all_settled` with the default `%Promise%` constructor always returns a native `JsPromise`").map_err(Into::into)
+        let promises = Self::raw_list(promises, context);
+        internal::JsPromise::all_settled(promises, context).into_rooted(context)
     }
 
     /// Returns the first promise that fulfills from a list of promises.
@@ -933,24 +871,8 @@ impl JsPromise {
     where
         I: IntoIterator<Item = Self>,
     {
-        let promises = JsArray::from_iter(promises.into_iter().map(JsValue::from), context);
-
-        let c = &context
-            .intrinsics()
-            .constructors()
-            .promise()
-            .constructor()
-            .into();
-
-        let value = Promise::any(c, &[promises.into()], context)
-            .js_expect("`Promise.any` cannot fail with the default `%Promise%` constructor")?;
-
-        let object = value
-            .as_object()
-            .js_expect("`Promise.any` always returns an object on success")?;
-
-        Self::from_object(object.clone())
-            .js_expect("`Promise::any` with the default `%Promise%` constructor always returns a native `JsPromise`").map_err(Into::into)
+        let promises = Self::raw_list(promises, context);
+        internal::JsPromise::any(promises, context).into_rooted(context)
     }
 
     /// Returns the first promise that settles from a list of promises.
@@ -1007,24 +929,20 @@ impl JsPromise {
     where
         I: IntoIterator<Item = Self>,
     {
-        let promises = JsArray::from_iter(promises.into_iter().map(JsValue::from), context);
+        let promises = Self::raw_list(promises, context);
+        internal::JsPromise::race(promises, context).into_rooted(context)
+    }
 
-        let c = &context
-            .intrinsics()
-            .constructors()
-            .promise()
-            .constructor()
-            .into();
-
-        let value = Promise::race(c, &[promises.into()], context)
-            .js_expect("`Promise.race` cannot fail with the default `%Promise%` constructor")?;
-
-        let object = value
-            .as_object()
-            .js_expect("`Promise.race` always returns an object on success")?;
-
-        Self::from_object(object.clone())
-            .js_expect("`Promise::race` with the default `%Promise%` constructor always returns a native `JsPromise`").map_err(Into::into)
+    /// The promises as unrooted ones. The unrooted combinators copy them
+    /// into an array before anything can collect.
+    fn raw_list<I: IntoIterator<Item = Self>>(
+        promises: I,
+        context: &Context,
+    ) -> Vec<internal::JsPromise> {
+        promises
+            .into_iter()
+            .map(|promise| promise.raw_in(context))
+            .collect()
     }
 
     /// Creates a `JsFuture` from this `JsPromise`.
@@ -1067,68 +985,36 @@ impl JsPromise {
     /// # }
     /// ```
     pub fn into_js_future(self, context: &mut Context) -> JsResult<JsFuture> {
-        // Mostly based from:
-        // https://docs.rs/wasm-bindgen-futures/0.4.37/src/wasm_bindgen_futures/lib.rs.html#109-168
-
-        fn finish(state: &GcRefCell<Inner>, val: JsResult<JsValue>) {
-            let task = {
-                let mut state = state.borrow_mut();
-
-                // The engine ensures both `resolve` and `reject` are called only once,
-                // and only one of them.
-                debug_assert!(state.result.is_none());
-
-                // Store the received value into the state shared by the resolving functions
-                // and the `JsFuture` itself. This will be accessed when the executor polls
-                // the `JsFuture` again.
-                state.result = Some(val);
-                state.task.take()
+        let state = Rc::new(RefCell::new(FutureState::default()));
+        let realm = context.realm();
+        let settle = |fulfilled: bool, context: &mut Context| {
+            let state = Rc::clone(&state);
+            // SAFETY: the closure captures only the state, which holds rooted
+            // handles and no unrooted one.
+            let function = unsafe {
+                NativeFunction::from_closure(context, move |_, args, _| {
+                    let value = args.get_or_undefined(0).clone();
+                    let waker = {
+                        let mut state = state.borrow_mut();
+                        state.result = Some(if fulfilled {
+                            Ok(value)
+                        } else {
+                            Err(JsError::from_opaque(value))
+                        });
+                        state.waker.take()
+                    };
+                    if let Some(waker) = waker {
+                        waker.wake();
+                    }
+                    Ok(JsValue::undefined())
+                })
             };
-
-            // `task` could be `None` if the `JsPromise` was already fulfilled before polling
-            // the `JsFuture`.
-            if let Some(task) = task {
-                task.wake();
-            }
-        }
-
-        let state = Gc::new(GcRefCell::new(Inner {
-            result: None,
-            task: None,
-        }));
-
-        let resolve = {
-            let state = state.clone();
-
-            NativeFunction::from_copy_closure_with_captures(
-                move |_, args, state, _| {
-                    finish(state, Ok(args.get_or_undefined(0).clone()));
-                    Ok(JsValue::undefined())
-                },
-                state,
-            )
+            function.to_js_function(&realm, context)
         };
-
-        let reject = {
-            let state = state.clone();
-
-            NativeFunction::from_copy_closure_with_captures(
-                move |_, args, state, _| {
-                    let err = JsError::from_opaque(args.get_or_undefined(0).clone());
-                    finish(state, Err(err));
-                    Ok(JsValue::undefined())
-                },
-                state,
-            )
-        };
-
-        drop(self.then(
-            Some(resolve.to_js_function(context.realm())),
-            Some(reject.to_js_function(context.realm())),
-            context,
-        )?);
-
-        Ok(JsFuture { inner: state })
+        let resolve = settle(true, context);
+        let reject = settle(false, context);
+        drop(self.then(Some(resolve), Some(reject), context)?);
+        Ok(JsFuture { state })
     }
 
     /// Run jobs until this promise is resolved or rejected. This could
@@ -1163,7 +1049,7 @@ impl JsPromise {
     ///             assert_eq!(*args.get_or_undefined(0), JsValue::new(1));
     ///             Ok(JsValue::new(2))
     ///         })
-    ///         .to_js_function(context.realm()),
+    ///         .to_js_function(&context.realm(), context),
     ///     ),
     ///     None,
     ///     context,
@@ -1190,7 +1076,7 @@ impl JsPromise {
     ///         NativeFunction::from_fn_ptr(|_, _, _| {
     ///             panic!("This will not happen.");
     ///         })
-    ///         .to_js_function(context.realm()),
+    ///         .to_js_function(&context.realm(), context),
     ///     ),
     ///     None,
     ///     context,
@@ -1206,215 +1092,13 @@ impl JsPromise {
     pub fn await_blocking(&self, context: &mut Context) -> Result<JsValue, JsError> {
         loop {
             match self.state() {
-                PromiseState::Pending => {
-                    context.run_jobs()?;
+                PromiseState::Pending => context.internal_run_jobs().into_rooted(context)?,
+                PromiseState::Fulfilled(value) => break Ok(value),
+                PromiseState::Rejected(reason) => {
+                    break Err(JsError::from_opaque(reason));
                 }
-                PromiseState::Fulfilled(f) => break Ok(f),
-                PromiseState::Rejected(r) => break Err(JsError::from_opaque(r)),
             }
         }
-    }
-
-    #[cfg(feature = "experimental")]
-    pub(crate) fn await_native(
-        &self,
-        continuation: crate::native_function::NativeCoroutine,
-        context: &mut Context,
-    ) {
-        use crate::{
-            builtins::{async_generator::AsyncGenerator, generator::GeneratorContext},
-            js_string,
-            object::FunctionObjectBuilder,
-            vm::CompletionRecord,
-        };
-        use std::cell::Cell;
-
-        // The execution context of the awaiting native function is its native
-        // frame: the continuation resumes on a copy of it, which needs its
-        // native frame entry for the frame stack to stay balanced.
-        let entry = context
-            .vm
-            .native_frames
-            .last()
-            .expect("only a native function awaits natively")
-            .clone();
-        let realm = context.internal_realm().clone();
-
-        // 3. Let fulfilledClosure be a new Abstract Closure with parameters (value) that captures asyncContext and performs the following steps when called:
-        // 4. Let onFulfilled be CreateBuiltinFunction(fulfilledClosure, 1, "", « »).
-        let on_fulfilled = FunctionObjectBuilder::internal_new(
-            context.internal_realm(),
-            context,
-            NativeFunction::internal_from_copy_closure_with_captures(
-                context.mc(),
-                |_this, args, captures, context| {
-                    // a. Let prevContext be the running execution context.
-                    // b. Suspend prevContext.
-                    // c. Push asyncContext onto the execution context stack; asyncContext is now the running execution context.
-                    // d. Resume the suspended evaluation of asyncContext using NormalCompletion(value) as the result of the operation that suspended it.
-
-                    let continuation = &captures.0;
-                    let mut r#gen = captures.1.take().js_expect("should only run once")?;
-
-                    // NOTE: We need to get the object before resuming, since it could clear the stack.
-                    let async_generator = r#gen.async_generator_object()?;
-
-                    resume_native(
-                        &mut r#gen,
-                        continuation,
-                        CompletionRecord::Normal(args.get_or_undefined(0).clone()),
-                        context,
-                    )?;
-                    assert!(r#gen.call_frame.is_some());
-
-                    if let Some(async_generator) = async_generator {
-                        async_generator
-                            .downcast_mut::<AsyncGenerator>()
-                            .js_expect("must be async generator")?
-                            .context = Some(r#gen);
-                    }
-
-                    // e. Assert: When we reach this step, asyncContext has already been removed from the execution context stack and prevContext is the currently running execution context.
-                    // f. Return undefined.
-                    Ok(JsValue::undefined())
-                },
-                (continuation.clone(), Cell::new(Some(gen_ctx))),
-            ),
-        )
-        .name(js_string!())
-        .length(1)
-        .build();
-
-        let stack = context.vm.stack.clone();
-        let gen_ctx = GeneratorContext::from_current(context, None);
-        context.vm.stack = stack;
-
-        // 5. Let rejectedClosure be a new Abstract Closure with parameters (reason) that captures asyncContext and performs the following steps when called:
-        // 6. Let onRejected be CreateBuiltinFunction(rejectedClosure, 1, "", « »).
-        let on_rejected = FunctionObjectBuilder::internal_new(
-            context.internal_realm(),
-            context,
-            NativeFunction::internal_from_copy_closure_with_captures(
-                context.mc(),
-                |_this, args, captures, context| {
-                    // a. Let prevContext be the running execution context.
-                    // b. Suspend prevContext.
-                    // c. Push asyncContext onto the execution context stack; asyncContext is now the running execution context.
-                    // d. Resume the suspended evaluation of asyncContext using ThrowCompletion(reason) as the result of the operation that suspended it.
-                    // e. Assert: When we reach this step, asyncContext has already been removed from the execution context stack and prevContext is the currently running execution context.
-                    // f. Return undefined.
-
-                    let continuation = &captures.0;
-                    let mut r#gen = captures.1.take().js_expect("should only run once")?;
-
-                    // NOTE: We need to get the object before resuming, since it could clear the stack.
-                    let async_generator = r#gen.async_generator_object()?;
-
-                    resume_native(
-                        &mut r#gen,
-                        continuation,
-                        CompletionRecord::Throw(JsError::from_opaque(
-                            args.get_or_undefined(0).clone(),
-                        )),
-                        context,
-                    )?;
-                    assert!(r#gen.call_frame.is_some());
-
-                    if let Some(async_generator) = async_generator {
-                        async_generator
-                            .downcast_mut::<AsyncGenerator>()
-                            .js_expect("must be async generator")?
-                            .context = Some(r#gen);
-                    }
-
-                    Ok(JsValue::undefined())
-                },
-                (continuation, Cell::new(Some(gen_ctx))),
-            ),
-        )
-        .name(js_string!())
-        .length(1)
-        .build();
-
-        // 7. Perform PerformPromiseThen(promise, onFulfilled, onRejected).
-        Promise::perform_promise_then(
-            &self.inner,
-            Some(on_fulfilled),
-            Some(on_rejected),
-            None,
-            context,
-        );
-    }
-}
-
-#[cfg(feature = "experimental")]
-fn resume_native(
-    (continuation, entry, realm): &(
-        crate::native_function::NativeCoroutine,
-        crate::vm::native_frames::NativeEntry,
-        crate::realm::Realm,
-    ),
-    completion: crate::vm::CompletionRecord,
-    context: &mut Context,
-) -> JsResult<()> {
-    use std::ops::ControlFlow;
-
-    let mut scope = crate::vm::restore_frame_depth_on_drop(context);
-    scope.vm.push_native_frame(entry.clone(), realm.clone());
-    match continuation.call(completion, &mut scope) {
-        ControlFlow::Continue(value) => {
-            JsPromise::resolve(value, context)?.await_native(continuation.clone(), context);
-        }
-        ControlFlow::Break(Err(err)) => return Err(err),
-        ControlFlow::Break(Ok(())) => {}
-    }
-    Ok(JsValue::undefined())
-}
-
-impl From<JsObject<Promise>> for JsPromise {
-    fn from(value: JsObject<Promise>) -> Self {
-        Self { inner: value }
-    }
-}
-
-impl From<JsPromise> for JsObject {
-    #[inline]
-    fn from(o: JsPromise) -> Self {
-        o.inner.clone().upcast()
-    }
-}
-
-impl From<JsPromise> for JsValue {
-    #[inline]
-    fn from(o: JsPromise) -> Self {
-        o.inner.clone().into()
-    }
-}
-
-impl std::ops::Deref for JsPromise {
-    type Target = JsObject<Promise>;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl TryFromJs for JsPromise {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
-        if let Some(o) = value.as_object() {
-            Self::from_object(o.clone())
-        } else {
-            Err(JsNativeError::typ()
-                .with_message("value is not a Promise object")
-                .into())
-        }
-    }
-}
-
-impl TryIntoJs for JsPromise {
-    fn try_into_js(&self, _: &mut Context) -> JsResult<JsValue> {
-        Ok(self.clone().into())
     }
 }
 
@@ -1425,20 +1109,7 @@ impl TryIntoJs for JsPromise {
 ///
 /// The only way to construct an instance of `JsFuture` is by calling [`JsPromise::into_js_future`].
 pub struct JsFuture {
-    inner: Gc<GcRefCell<Inner>>,
-}
-
-impl std::fmt::Debug for JsFuture {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("JsFuture").finish_non_exhaustive()
-    }
-}
-
-#[derive(Trace, Finalize)]
-struct Inner {
-    result: Option<JsResult<JsValue>>,
-    #[unsafe_ignore_trace]
-    task: Option<task::Waker>,
+    state: Rc<RefCell<FutureState>>,
 }
 
 // Taken from:
@@ -1446,14 +1117,35 @@ struct Inner {
 impl Future for JsFuture {
     type Output = JsResult<JsValue>;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> task::Poll<Self::Output> {
-        let mut inner = self.inner.borrow_mut();
-
-        if let Some(result) = inner.result.take() {
-            return task::Poll::Ready(result);
+    fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
+        let mut state = self.state.borrow_mut();
+        if let Some(result) = state.result.take() {
+            return Poll::Ready(result);
         }
-
-        inner.task = Some(cx.waker().clone());
-        task::Poll::Pending
+        state.waker = Some(cx.waker().clone());
+        Poll::Pending
     }
+}
+
+impl fmt::Debug for JsFuture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JsFuture").finish_non_exhaustive()
+    }
+}
+
+impl IntoRooted for ResolvingFunctions<internal::JsFunction> {
+    type Rooted = ResolvingFunctions;
+
+    fn into_rooted(self, context: &Context) -> ResolvingFunctions {
+        ResolvingFunctions {
+            resolve: self.resolve.into_rooted(context),
+            reject: self.reject.into_rooted(context),
+        }
+    }
+}
+
+#[derive(Default)]
+struct FutureState {
+    result: Option<JsResult<JsValue>>,
+    waker: Option<Waker>,
 }

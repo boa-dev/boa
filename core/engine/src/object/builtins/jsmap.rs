@@ -1,82 +1,77 @@
 //! A Rust API wrapper for Boa's `Map` Builtin ECMAScript Object
+
+use super::internal;
+use crate::handles::restore_error;
+use crate::handles::{IntoRaw, wrapper};
 use crate::{
-    Context, JsResult, JsValue,
-    builtins::{
-        Map,
-        iterable::IteratorHint,
-        map::{add_entries_from_iterable, ordered_map::OrderedMap},
-    },
-    error::JsNativeError,
-    js_string,
-    object::{JsFunction, JsMapIterator, JsObject},
-    value::TryFromJs,
+    Context, JsFunction, JsObject, JsResult, JsValue, handles::IntoRooted, object::ErasedObjectData,
 };
 
-use boa_gc::{Finalize, Trace};
-use std::ops::Deref;
+use crate::JsNativeError;
 
-/// `JsMap` provides a wrapper for Boa's implementation of the ECMAScript `Map` object.
-///
-/// # Examples
-///
-/// Create a `JsMap` and set a new entry
-/// ```
-/// # use boa_engine::{
-/// #  object::builtins::JsMap,
-/// #  Context, JsValue, JsResult, js_string
-/// # };
-/// # fn main() -> JsResult<()> {
-/// // Create default `Context`
-/// let context = &mut Context::default();
-///
-/// // Create a new empty `JsMap`.
-/// let map = JsMap::new(context);
-///
-/// // Set key-value pairs for the `JsMap`.
-/// map.set(js_string!("Key-1"), js_string!("Value-1"), context)?;
-/// map.set(js_string!("Key-2"), 10, context)?;
-///
-/// assert_eq!(map.get_size(context)?, 2.into());
-/// # Ok(())
-/// # }
-/// ```
-///
-/// Create a `JsMap` from a `JsArray`
-/// ```
-/// # use boa_engine::{
-/// #    object::builtins::{JsArray, JsMap},
-/// #    Context, JsValue, JsResult, js_string
-/// # };
-/// # fn main() -> JsResult<()> {
-/// // Create a default `Context`
-/// let context = &mut Context::default();
-///
-/// // Create an array of two `[key, value]` pairs
-/// let js_array = JsArray::new(context)?;
-///
-/// // Create a `[key, value]` pair of JsValues
-/// let vec_one: Vec<JsValue> = vec![
-///     js_string!("first-key").into(),
-///     js_string!("first-value").into()
-/// ];
-///
-/// // We create an push our `[key, value]` pair onto our array as a `JsArray`
-/// js_array.push(JsArray::from_iter(vec_one, context), context)?;
-///
-/// // Create a `JsMap` from the `JsArray` using it's iterable property.
-/// let js_iterable_map = JsMap::from_js_iterable(&js_array.into(), context)?;
-///
-/// assert_eq!(
-///     js_iterable_map.get(js_string!("first-key"), context)?,
-///     js_string!("first-value").into()
-/// );
-///
-/// # Ok(())
-/// }
-/// ```
-#[derive(Debug, Clone, Trace, Finalize)]
-pub struct JsMap {
-    inner: JsObject,
+use crate::object::builtins::JsMapIterator;
+
+wrapper! {
+    /// `JsMap` provides a wrapper for Boa's implementation of the ECMAScript `Map` object.
+    ///
+    /// # Examples
+    ///
+    /// Create a `JsMap` and set a new entry
+    /// ```
+    /// # use boa_engine::{
+    /// #  object::builtins::JsMap,
+    /// #  Context, JsValue, JsResult, js_string
+    /// # };
+    /// # fn main() -> JsResult<()> {
+    /// // Create default `Context`
+    /// let context = &mut Context::default();
+    ///
+    /// // Create a new empty `JsMap`.
+    /// let map = JsMap::new(context);
+    ///
+    /// // Set key-value pairs for the `JsMap`.
+    /// map.set(js_string!("Key-1"), js_string!("Value-1"), context)?;
+    /// map.set(js_string!("Key-2"), 10, context)?;
+    ///
+    /// assert_eq!(map.get_size(context)?, 2.into());
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Create a `JsMap` from a `JsArray`
+    /// ```
+    /// # use boa_engine::{
+    /// #    object::builtins::{JsArray, JsMap},
+    /// #    Context, JsValue, JsResult, js_string
+    /// # };
+    /// # fn main() -> JsResult<()> {
+    /// // Create a default `Context`
+    /// let context = &mut Context::default();
+    ///
+    /// // Create an array of two `[key, value]` pairs
+    /// let js_array = JsArray::new(context)?;
+    ///
+    /// // Create a `[key, value]` pair of JsValues
+    /// let vec_one: Vec<JsValue> = vec![
+    ///     js_string!("first-key").into(),
+    ///     js_string!("first-value").into()
+    /// ];
+    ///
+    /// // We create an push our `[key, value]` pair onto our array as a `JsArray`
+    /// js_array.push(JsArray::from_iter(vec_one, context), context)?;
+    ///
+    /// // Create a `JsMap` from the `JsArray` using it's iterable property.
+    /// let js_iterable_map = JsMap::from_js_iterable(&js_array.into(), context)?;
+    ///
+    /// assert_eq!(
+    ///     js_iterable_map.get(js_string!("first-key"), context)?,
+    ///     js_string!("first-value").into()
+    /// );
+    ///
+    /// # Ok(())
+    /// }
+    /// ```
+    JsMap(ErasedObjectData, from_inner_unchecked) with_raw;
 }
 
 impl JsMap {
@@ -95,8 +90,7 @@ impl JsMap {
     /// ```
     #[inline]
     pub fn new(context: &mut Context) -> Self {
-        let map = Self::create_map(context);
-        Self { inner: map }
+        internal::JsMap::new(context).into_rooted(context)
     }
 
     /// Create a new [`JsMap`] object from a [`JsObject`] that has an `@@Iterator` field.
@@ -124,20 +118,8 @@ impl JsMap {
     /// # }
     /// ```
     pub fn from_js_iterable(iterable: &JsValue, context: &mut Context) -> JsResult<Self> {
-        // Create a new map object.
-        let map = Self::create_map(context);
-
-        // Let adder be Get(map, "set") per spec. This action should not fail with default map.
-        let adder = map
-            .get(js_string!("set"), context)?
-            .as_function()
-            .ok_or_else(|| {
-                JsNativeError::typ().with_message("property `set` on new `Map` must be callable")
-            })?;
-
-        let _completion_record = add_entries_from_iterable(&map, iterable, &adder, context)?;
-
-        Ok(Self { inner: map })
+        let iterable = iterable.into_raw_owned(context);
+        internal::JsMap::from_js_iterable(&iterable, context).into_rooted(context)
     }
 
     /// Creates a [`JsMap`] from a valid [`JsObject`], or returns a `TypeError` if the provided object is not a [`JsMap`]
@@ -179,42 +161,23 @@ impl JsMap {
     /// ```
     #[inline]
     pub fn from_object(object: JsObject) -> JsResult<Self> {
-        Ok(Self {
-            inner: object.require_internal_slot::<Map>()?.upcast(),
+        Self::checked(object).map_err(|_| {
+            JsNativeError::typ()
+                .with_message("object is not a Map")
+                .into()
         })
-    }
-
-    // Utility function to generate the default `Map` object.
-    fn create_map(context: &mut Context) -> JsObject {
-        // Get default Map prototype
-        let prototype = context.intrinsics().constructors().map().prototype();
-
-        // Create a default map object with [[MapData]] as a new empty list
-        JsObject::from_proto_and_data_with_shared_shape(
-            context.mc(),
-            context.root_shape(),
-            prototype,
-            Map(<OrderedMap<JsValue>>::new()),
-        )
-        .upcast()
     }
 
     /// Returns a new [`JsMapIterator`] object that yields the `[key, value]` pairs within the [`JsMap`] in insertion order.
     #[inline]
     pub fn entries(&self, context: &mut Context) -> JsResult<JsMapIterator> {
-        let iterator_record = Map::entries(&self.inner.clone().into(), &[], context)?
-            .get_iterator(IteratorHint::Sync, context)?;
-        let map_iterator_object = iterator_record.iterator();
-        JsMapIterator::from_object(map_iterator_object.clone())
+        self.raw_in(context).entries(context).into_rooted(context)
     }
 
     /// Returns a new [`JsMapIterator`] object that yields the `key` for each element within the [`JsMap`] in insertion order.
     #[inline]
     pub fn keys(&self, context: &mut Context) -> JsResult<JsMapIterator> {
-        let iterator_record = Map::keys(&self.inner.clone().into(), &[], context)?
-            .get_iterator(IteratorHint::Sync, context)?;
-        let map_iterator_object = iterator_record.iterator();
-        JsMapIterator::from_object(map_iterator_object.clone())
+        self.raw_in(context).keys(context).into_rooted(context)
     }
 
     /// Inserts a new entry into the [`JsMap`] object
@@ -246,11 +209,13 @@ impl JsMap {
         K: Into<JsValue>,
         V: Into<JsValue>,
     {
-        Map::set(
-            &self.inner.clone().into(),
-            &[key.into(), value.into()],
-            context,
-        )
+        let key: JsValue = key.into();
+        let key = key.into_raw_owned(context);
+        let value: JsValue = value.into();
+        let value = value.into_raw_owned(context);
+        self.raw_in(context)
+            .set(key, value, context)
+            .into_rooted(context)
     }
 
     /// Gets the size of the [`JsMap`] object.
@@ -276,7 +241,7 @@ impl JsMap {
     /// ```
     #[inline]
     pub fn get_size(&self, context: &mut Context) -> JsResult<JsValue> {
-        Map::get_size(&self.inner.clone().into(), &[], context)
+        self.raw_in(context).get_size(context).into_rooted(context)
     }
 
     /// Removes element from [`JsMap`] with a matching `key` value.
@@ -308,7 +273,11 @@ impl JsMap {
     where
         T: Into<JsValue>,
     {
-        Map::delete(&self.inner.clone().into(), &[key.into()], context)
+        let key: JsValue = key.into();
+        let key = key.into_raw_owned(context);
+        self.raw_in(context)
+            .delete(key, context)
+            .into_rooted(context)
     }
 
     /// Gets the value associated with the specified key within the [`JsMap`], or `undefined` if the key does not exist.
@@ -335,7 +304,9 @@ impl JsMap {
     where
         T: Into<JsValue>,
     {
-        Map::get(&self.inner.clone().into(), &[key.into()], context)
+        let key: JsValue = key.into();
+        let key = key.into_raw_owned(context);
+        self.raw_in(context).get(key, context).into_rooted(context)
     }
 
     /// Removes all entries from the [`JsMap`].
@@ -361,7 +332,7 @@ impl JsMap {
     /// ```
     #[inline]
     pub fn clear(&self, context: &mut Context) -> JsResult<JsValue> {
-        Map::clear(&self.inner.clone().into(), &[], context)
+        self.raw_in(context).clear(context).into_rooted(context)
     }
 
     /// Checks if [`JsMap`] has an entry with the provided `key` value.
@@ -388,7 +359,9 @@ impl JsMap {
     where
         T: Into<JsValue>,
     {
-        Map::has(&self.inner.clone().into(), &[key.into()], context)
+        let key: JsValue = key.into();
+        let key = key.into_raw_owned(context);
+        self.raw_in(context).has(key, context).into_rooted(context)
     }
 
     /// Executes the provided callback function for each key-value pair within the [`JsMap`].
@@ -399,64 +372,39 @@ impl JsMap {
         this_arg: JsValue,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        Map::for_each(
-            &self.inner.clone().into(),
-            &[callback.into(), this_arg],
-            context,
-        )
+        let callback = callback.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .for_each(callback, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Executes the provided callback function for each key-value pair within the [`JsMap`].
     #[inline]
-    pub fn for_each_native<F>(&self, f: F) -> JsResult<()>
+    pub fn for_each_native<F>(&self, mut f: F) -> JsResult<()>
     where
         F: FnMut(JsValue, JsValue) -> JsResult<()>,
     {
-        let this = self.inner.clone().into();
-        Map::for_each_native(&this, f)
+        let anchor = self.0.anchor();
+        // `f` can run JS through a context it captures, and the map's
+        // unrooted handle is read again after each call: pin the map.
+        let _pin = anchor.as_handle().pin();
+        let mut failure = None;
+        let result = self.raw().for_each_native(|key, value| {
+            let key = JsValue::reached_from(anchor, &key);
+            let value = JsValue::reached_from(anchor, &value);
+            f(key, value).map_err(|err| {
+                let raw = err.raw();
+                failure = Some(err);
+                raw
+            })
+        });
+        result.map_err(|err| restore_error(err, failure))
     }
 
     /// Returns a new [`JsMapIterator`] object that yields the `value` for each element within the [`JsMap`] in insertion order.
     #[inline]
     pub fn values(&self, context: &mut Context) -> JsResult<JsMapIterator> {
-        let iterator_record = Map::values(&self.inner.clone().into(), &[], context)?
-            .get_iterator(IteratorHint::Sync, context)?;
-        let map_iterator_object = iterator_record.iterator();
-        JsMapIterator::from_object(map_iterator_object.clone())
-    }
-}
-
-impl From<JsMap> for JsObject {
-    #[inline]
-    fn from(o: JsMap) -> Self {
-        o.inner.clone()
-    }
-}
-
-impl From<JsMap> for JsValue {
-    #[inline]
-    fn from(o: JsMap) -> Self {
-        o.inner.clone().into()
-    }
-}
-
-impl Deref for JsMap {
-    type Target = JsObject;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl TryFromJs for JsMap {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
-        if let Some(o) = value.as_object() {
-            Self::from_object(o.clone())
-        } else {
-            Err(JsNativeError::typ()
-                .with_message("value is not a Map object")
-                .into())
-        }
+        self.raw_in(context).values(context).into_rooted(context)
     }
 }
