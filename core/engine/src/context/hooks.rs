@@ -197,6 +197,21 @@ pub trait HostHooks {
         now.unix_timestamp() * 1000 + i64::from(now.millisecond())
     }
 
+    /// Returns the host's default IANA time zone identifier, if available.
+    ///
+    /// The default uses the system time zone with the `system-time-zone` feature
+    /// and UTC otherwise. Embedders can override this to select a time zone.
+    fn system_time_zone_identifier(&self) -> Option<String> {
+        #[cfg(feature = "system-time-zone")]
+        {
+            iana_time_zone::get_timezone().ok()
+        }
+        #[cfg(not(feature = "system-time-zone"))]
+        {
+            Some("Etc/UTC".to_owned())
+        }
+    }
+
     /// Returns the offset of the local timezone to the `utc` timezone in seconds.
     fn local_timezone_offset_seconds(&self, unix_time_seconds: i64) -> i32 {
         let offset_at = |unix_time_seconds| {

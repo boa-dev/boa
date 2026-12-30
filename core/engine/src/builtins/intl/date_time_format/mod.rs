@@ -714,13 +714,11 @@ pub(crate) fn create_date_time_format(
     // 16. If timeZone is undefined, then
     let time_zone = if time_zone.is_undefined() {
         // a. Set timeZone to SystemTimeZoneIdentifier().
-        #[cfg(feature = "system-time-zone")]
-        let zone = iana_time_zone::get_timezone()
-            .ok()
+        let zone = context
+            .host_hooks()
+            .system_time_zone_identifier()
             .filter(|zone| context.timezone_provider().get(zone.as_bytes()).is_ok())
             .unwrap_or_else(|| "Etc/UTC".to_owned());
-        #[cfg(not(feature = "system-time-zone"))]
-        let zone = "Etc/UTC";
         JsString::from(zone)
     // 17. Else,
     } else {

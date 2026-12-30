@@ -2,6 +2,57 @@ use indoc::indoc;
 
 use crate::{TestAction, js_string, run_test_actions};
 
+#[cfg(feature = "intl_bundled")]
+#[test]
+fn dtf_uses_host_time_zone_hook() {
+    use std::rc::Rc;
+
+    use crate::{Context, context::HostHooks, run_test_actions_with};
+
+    struct Hooks(&'static str);
+
+    impl HostHooks for Hooks {
+        fn system_time_zone_identifier(&self) -> Option<String> {
+            Some(self.0.to_owned())
+        }
+    }
+
+    for (zone, expected) in [
+        ("Asia/Kolkata", "Asia/Kolkata"),
+        ("Invalid/Zone", "Etc/UTC"),
+    ] {
+        let mut context = Context::builder()
+            .host_hooks(Rc::new(Hooks(zone)))
+            .build()
+            .unwrap();
+        run_test_actions_with(
+            [
+                TestAction::assert_eq(
+                    format!(
+                        "new Intl.DateTimeFormat().resolvedOptions().timeZone === {expected:?}"
+                    ),
+                    true,
+                ),
+                TestAction::assert_eq(
+                    "new Intl.DateTimeFormat('en', { timeZone: 'UTC' }).resolvedOptions().timeZone === 'UTC'",
+                    true,
+                ),
+            ],
+            &mut context,
+        );
+        #[cfg(feature = "temporal")]
+        if zone == "Asia/Kolkata" {
+            run_test_actions_with(
+                [TestAction::assert_eq(
+                    "Temporal.Now.timeZoneId() === 'Asia/Kolkata'",
+                    true,
+                )],
+                &mut context,
+            );
+        }
+    }
+}
+
 // Intl.DateTimeFormat tests
 
 #[cfg(all(feature = "intl_bundled", feature = "system-time-zone"))]
