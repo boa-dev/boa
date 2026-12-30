@@ -1,5 +1,37 @@
 use crate::builtins::intl::number_format::RoundingIncrement;
+use crate::{Context, TestAction, js_string, run_test_actions_with};
 use fixed_decimal::RoundingIncrement::*;
+use indoc::indoc;
+
+#[cfg(feature = "intl_bundled")]
+#[test]
+fn format_to_parts_preserves_group_parts() {
+    #[cfg(feature = "fuzz")]
+    let mut context = Context::builder()
+        .instructions_remaining(100_000)
+        .build()
+        .unwrap();
+    #[cfg(not(feature = "fuzz"))]
+    let mut context = Context::default();
+    context.runtime_limits_mut().set_recursion_limit(2048);
+    context.runtime_limits_mut().set_stack_size_limit(100_000);
+
+    run_test_actions_with(
+        [
+            TestAction::run(indoc! {"
+            const parts = new Intl.NumberFormat('en-US').formatToParts(1234567.89);
+        "}),
+            TestAction::assert_eq("parts.length", 7),
+            TestAction::assert_eq("parts[1].type", js_string!("group")),
+            TestAction::assert_eq("parts[1].value", js_string!(",")),
+            TestAction::assert_eq(
+                "parts[0].value + parts[2].value + parts[4].value",
+                js_string!("1234567"),
+            ),
+        ],
+        &mut context,
+    );
+}
 
 #[test]
 fn u16_to_rounding_increment_sunny_day() {
