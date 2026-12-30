@@ -42,6 +42,7 @@ use std::{
     io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
     rc::Rc,
+    sync::LazyLock,
     thread,
 };
 
@@ -83,11 +84,20 @@ static ALLOC: dhat::Alloc = dhat::Alloc;
 /// CLI configuration for Boa.
 static CLI_HISTORY: &str = ".boa_history";
 
+/// Version of the CLI.
+///
+/// Our CI sets `BOA_VERSION_SUFFIX` when building the published binaries, to add the release
+/// channel and commit. Any other build only has the package version.
+static VERSION: LazyLock<String> = LazyLock::new(|| {
+    let suffix = option_env!("BOA_VERSION_SUFFIX").unwrap_or_default();
+    format!("{}{suffix}", env!("CARGO_PKG_VERSION"))
+});
+
 // Added #[allow(clippy::option_option)] because to StructOpt an Option<Option<T>>
 // is an optional argument that optionally takes a value ([--opt=[val]]).
 // https://docs.rs/structopt/0.3.11/structopt/#type-magic
 #[derive(Debug, Parser)]
-#[command(author, version = env!("BOA_CLI_VERSION"), about, name = "boa")]
+#[command(author, version = VERSION.as_str(), about, name = "boa")]
 #[allow(clippy::struct_excessive_bools)] // NOTE: Allow having more than 3 bools in struct
 struct Opt {
     /// The JavaScript file(s) to be evaluated.

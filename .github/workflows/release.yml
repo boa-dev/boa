@@ -129,6 +129,10 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      - name: Set version suffix
+        shell: bash
+        run: echo "BOA_VERSION_SUFFIX= ($(git log -1 --abbrev=9 --format='%h %cs'))" >> "$GITHUB_ENV"
+
       - name: Build
         run: cargo build --target ${{ matrix.target }} --verbose --release --locked --bin boa
 
