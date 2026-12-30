@@ -2,7 +2,6 @@ use std::cell::RefCell;
 
 use boa_gc::{Gc, field};
 use boa_string::JsString;
-use dynify::Dynify;
 
 use super::{IndexOperand, RegisterOperand};
 use crate::{
@@ -346,6 +345,10 @@ fn parse_import_attributes(
 /// [load]: https://tc39.es/ecma262/#sec-HostLoadImportedModule
 /// [finish]: https://tc39.es/ecma262/#sec-FinishLoadingImportedModule
 /// [continue]: https://tc39.es/ecma262/#sec-ContinueDynamicImport
+///
+/// `captures` holds the referrer, the request and the promise capability.
+/// The job keeps it pinned and the collector rewrites its fields in place, so
+/// they are read through it, never held across the loader's await.
 async fn load_dyn_import(
     captures: Gc<'_, (Referrer, ModuleRequest, PromiseCapability)>,
     phase: u32,
@@ -589,17 +592,6 @@ impl ImportCall {
         // 3. Let argRef be ? Evaluation of AssignmentExpression.
         // 4. Let specifier be ? GetValue(argRef).
         let specifier = context.vm.get_register(specifier_op.into()).clone();
-
-        // Get options if provided
-        let options = context.vm.get_register(options_op.into()).clone();
-
-        // 5. Let promiseCapability be ! NewPromiseCapability(%Promise%).
-        let cap = PromiseCapability::new(
-            &context.intrinsics().constructors().promise().constructor(),
-            context,
-        )
-        .expect("operation cannot fail for the %Promise% intrinsic");
-        let promise = cap.promise().clone();
 
         // 6. Let specifierString be Completion(ToString(specifier)).
         let specifier_str = match specifier.to_string(context) {

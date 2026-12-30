@@ -1,5 +1,3 @@
-#[cfg(feature = "experimental")]
-use crate::JsError;
 use crate::{
     Context,
     error::internal::JsResult,

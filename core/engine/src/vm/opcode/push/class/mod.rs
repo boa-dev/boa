@@ -25,9 +25,6 @@ impl StoreClassPrototype {
         (dst, class, superclass): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let class = context.vm.get_register(class.into()).clone();
-        let superclass = context.vm.get_register(superclass.into()).clone();
-
         // // Taken from `15.7.14 Runtime Semantics: ClassDefinitionEvaluation`:
         // <https://tc39.es/ecma262/#sec-runtime-semantics-classdefinitionevaluation>
         //

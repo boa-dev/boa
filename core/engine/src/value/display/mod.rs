@@ -15,7 +15,7 @@ mod value;
 #[derive(Debug, Clone, Copy)]
 pub struct ValueDisplay<'value, V = crate::JsValue> {
     pub(crate) value: &'value V,
-    pub(super) internals: bool,
+    pub(crate) internals: bool,
 }
 
 impl<V> ValueDisplay<'_, V> {

@@ -336,13 +336,6 @@ impl BindThisValue {
             function_env.slots().function_object().clone()
         };
 
-        // 8. Perform ? thisER.BindThisValue(result).
-        this_env.bind_this_value(result.clone())?;
-
-        // 9. Let F be thisER.[[FunctionObject]].
-        // SKIP: 10. Assert: F is an ECMAScript function object.
-        let active_function = this_env.slots().function_object().clone();
-
         // 11. Perform ? InitializeInstanceElements(result, F).
         result.initialize_instance_elements(&active_function, context)?;
 

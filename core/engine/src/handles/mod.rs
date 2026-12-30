@@ -66,7 +66,7 @@ macro_rules! forward {
     };
 }
 
-mod no_trace {
+pub(crate) mod no_trace {
     /// Never implemented: a rooted handle's `Trace` impl requires it, so a
     /// `#[derive(Trace)]` type holding a rooted handle fails to compile with
     /// this message.
@@ -103,20 +103,10 @@ pub(crate) use reject_trace;
 
 mod conversions;
 mod error;
-mod hooks;
-mod interop;
-mod intrinsics;
-mod iterator;
-mod job;
-mod loader;
-mod module;
 mod native_error;
-mod native_function;
 mod object;
 mod property;
-mod realm;
-mod record;
-mod script;
+pub(crate) mod record;
 mod traced;
 mod value;
 mod value_handle;
@@ -127,22 +117,8 @@ pub(crate) use crate::{
     error::TryNativeError, job::NativeAsyncJob, native_function::NativeFunction,
 };
 pub use error::{JsError, JsResult};
-pub use hooks::{DefaultHooks, HostHooks};
-pub use interop::{
-    IntoJsFunctionCopied, JsArgs, JsClass, JsRest, TryFromJsArgument, TryIntoJsArguments,
-    UnsafeIntoJsFunction,
-};
-pub use intrinsics::{IntrinsicObjects, Intrinsics, IteratorPrototypes, StandardConstructors};
-pub use iterator::{IteratorRecord, IteratorResult};
-pub use job::JobExecutor;
-pub use loader::{DynModuleLoader, IntoJsModule, ModuleLoader, Referrer};
-pub use module::{ActiveRunnable, Module};
 pub use native_error::JsNativeError;
-pub use native_function::NativeFunctionPointer;
-pub(crate) use native_function::call_rooted_fn;
 pub use object::{JsObject, Ref, RefMut};
-pub use realm::Realm;
-pub use script::Script;
 pub use traced::{Traced, TracedHandle};
 pub use value::JsValue;
 pub use value_handle::ValueHandle;
@@ -337,14 +313,14 @@ pass_as_itself!(
 #[cfg(feature = "float16")]
 pass_as_itself!(float16::f16);
 
-fn root_args(
+pub(crate) fn root_args(
     args: &[crate::value::internal::JsValue],
     context: &Context,
 ) -> SmallVec<[JsValue; 8]> {
     args.iter().map(|arg| arg.root(context)).collect()
 }
 
-fn unroot(
+pub(crate) fn unroot(
     result: JsResult<JsValue>,
     context: &Context,
 ) -> crate::error::internal::JsResult<crate::value::internal::JsValue> {
@@ -370,5 +346,5 @@ reject_trace!(
     [] PromiseState,
     [] JsFuture,
     [T: NativeObject] JsClass<T>,
-    [A: TryIntoJsArguments, R: TryFromJs] TypedJsFunction<A, R>,
+    [A: TryIntoJsArguments, R: crate::value::TryFromJs] TypedJsFunction<A, R>,
 );

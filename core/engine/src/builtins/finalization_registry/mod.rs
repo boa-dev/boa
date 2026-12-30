@@ -145,6 +145,7 @@ impl BuiltInConstructor for FinalizationRegistry {
 
         // 4. Let fn be the active function object.
         // 5. Set finalizationRegistry.[[Realm]] to fn.[[Realm]].
+        // Read after the host hook above, which can run JS.
         let realm = context.vm.frame().realm.clone();
 
         // 7. Set finalizationRegistry.[[Cells]] to a new empty List.
@@ -166,6 +167,9 @@ impl BuiltInConstructor for FinalizationRegistry {
         let weak_registry = context.mc().downgrade(*registry.inner());
 
         {
+            /// Waits for the registry's cleanup signal, runs its cleanup and
+            /// re-enqueues itself. Reads the registry through `weak_registry`
+            /// only after the await.
             async fn inner_cleanup(
                 weak_registry: Gc<'_, WeakRegistry>,
                 receiver: async_channel::Receiver<()>,

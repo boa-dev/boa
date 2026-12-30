@@ -62,7 +62,7 @@ impl JsObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-isextensible-o
     #[inline]
-    pub fn is_extensible(&self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn is_extensible(&self, context: &mut Context) -> JsResult<bool> {
         // 1. Return ? O.[[IsExtensible]]().
         self.__is_extensible__(context)
     }
@@ -73,7 +73,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-o-p
-    pub fn get<K>(&self, key: K, context: &mut Context) -> JsResult<JsValue>
+    pub(crate) fn get<K>(&self, key: K, context: &mut Context) -> JsResult<JsValue>
     where
         K: Into<PropertyKey>,
     {
@@ -131,7 +131,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createdataproperty
-    pub fn create_data_property<K, V>(
+    pub(crate) fn create_data_property<K, V>(
         &self,
         key: K,
         value: V,
@@ -227,7 +227,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createdatapropertyorthrow
-    pub fn create_data_property_or_throw<K, V>(
+    pub(crate) fn create_data_property_or_throw<K, V>(
         &self,
         key: K,
         value: V,
@@ -295,7 +295,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-definepropertyorthrow
-    pub fn define_property_or_throw<K, P>(
+    pub(crate) fn define_property_or_throw<K, P>(
         &self,
         key: K,
         desc: P,
@@ -359,7 +359,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-hasproperty
-    pub fn has_property<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
+    pub(crate) fn has_property<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
     where
         K: Into<PropertyKey>,
     {
@@ -401,7 +401,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-hasownproperty
-    pub fn has_own_property<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
+    pub(crate) fn has_own_property<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
     where
         K: Into<PropertyKey>,
     {
@@ -422,7 +422,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-ownpropertykeys
-    pub fn own_property_keys(&self, context: &mut Context) -> JsResult<Vec<PropertyKey>> {
+    pub(crate) fn own_property_keys(&self, context: &mut Context) -> JsResult<Vec<PropertyKey>> {
         self.__own_property_keys__(context)
     }
 
@@ -438,7 +438,7 @@ impl JsObject {
     /// [spec]: https://tc39.es/ecma262/#sec-call
     #[track_caller]
     #[inline]
-    pub fn call(
+    pub(crate) fn call(
         &self,
         this: &JsValue,
         args: &[JsValue],
@@ -487,7 +487,7 @@ impl JsObject {
     /// [spec]: https://tc39.es/ecma262/#sec-construct
     #[track_caller]
     #[inline]
-    pub fn construct(
+    pub(crate) fn construct(
         &self,
         args: &[JsValue],
         new_target: Option<&Self>,
@@ -536,7 +536,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-setintegritylevel
-    pub fn set_integrity_level(
+    pub(crate) fn set_integrity_level(
         &self,
         level: IntegrityLevel,
         context: &mut Context,
@@ -609,7 +609,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-testintegritylevel
-    pub fn test_integrity_level(
+    pub(crate) fn test_integrity_level(
         &self,
         level: IntegrityLevel,
         context: &mut Context,
@@ -808,7 +808,7 @@ impl JsObject {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-getmethod
-    pub fn get_method<K>(&self, key: K, context: &mut Context) -> JsResult<Option<Self>>
+    pub(crate) fn get_method<K>(&self, key: K, context: &mut Context) -> JsResult<Option<Self>>
     where
         K: Into<PropertyKey>,
     {
@@ -902,7 +902,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-copydataproperties
-    pub fn copy_data_properties<K>(
+    pub(crate) fn copy_data_properties<K>(
         &self,
         source: &JsValue,
         excluded_keys: Vec<K>,
@@ -1509,7 +1509,7 @@ impl JsValue {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-ordinaryhasinstance
-    pub fn ordinary_has_instance(
+    pub(crate) fn ordinary_has_instance(
         function: &Self,
         object: &Self,
         context: &mut Context,

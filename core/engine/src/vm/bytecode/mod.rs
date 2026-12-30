@@ -500,8 +500,11 @@ macro_rules! for_each_opcode {
             ///   - Output: dst
             StoreRegexp { dst: RegisterOperand, pattern_index: IndexOperand, flags_index: IndexOperand },
 
-            /// Store empty object `{}` in dst.
+            /// Store empty object `{}` in dst, with storage for `capacity` named
+            /// property values: the slots an object literal is about to define.
             ///
+            /// - Operands:
+            ///   - capacity: `u32`
             /// - Registers:
             ///   - Output: dst
             StoreEmptyObject { dst: RegisterOperand, capacity: u32 },

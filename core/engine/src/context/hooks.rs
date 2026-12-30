@@ -2,7 +2,6 @@ use crate::handles::{IntoRooted, root_args, unroot};
 use crate::{
     Context, JsFunction, JsObject, JsResult, JsString, JsValue, Realm,
     builtins::{Promise, promise::OperationType},
-    context::intrinsics::Intrinsics,
     job::JobCallback,
     object::{self, NativeObject},
     realm, value,
@@ -76,12 +75,14 @@ pub trait HostHooks {
 
     /// [`HostCallJobCallback ( jobCallback, V, argumentsList )`][spec]
     ///
+    /// `callback` and `host_defined` are the fields of the job callback
+    /// [`make_job_callback`](Self::make_job_callback) made.
+    ///
     /// # Requirements
     ///
     /// - It must perform and return the result of `Call(jobCallback.[[Callback]], V, argumentsList)`.
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-hostcalljobcallback
-    #[cfg_attr(feature = "native-backtrace", track_caller)]
     fn call_job_callback(
         &self,
         callback: &JsFunction,
@@ -160,39 +161,6 @@ pub trait HostHooks {
         _context: &mut Context,
     ) -> JsResult<()> {
         Ok(())
-    }
-
-    /// Creates the global object of a new [`Context`] from the initial intrinsics.
-    ///
-    /// Equivalent to the step 7 of [`InitializeHostDefinedRealm ( )`][ihdr].
-    ///
-    /// [ihdr]: https://tc39.es/ecma262/#sec-initializehostdefinedrealm
-    fn create_global_object(&self, intrinsics: &Intrinsics) -> JsObject {
-        JsObject::with_object_proto(intrinsics)
-    }
-
-    /// Creates the global `this` of a new [`Context`] from the initial intrinsics.
-    ///
-    /// Equivalent to the step 8 of [`InitializeHostDefinedRealm ( )`][ihdr].
-    ///
-    /// [ihdr]: https://tc39.es/ecma262/#sec-initializehostdefinedrealm
-    fn create_global_this(&self, _intrinsics: &Intrinsics) -> Option<JsObject> {
-        None
-    }
-
-    /// Gets the current UTC time of the host, in milliseconds since epoch.
-    ///
-    /// Defaults to using [`OffsetDateTime::now_utc`] on all targets,
-    /// which can cause panics if the target doesn't support [`SystemTime::now`][time].
-    ///
-    /// [time]: std::time::SystemTime::now
-    #[deprecated(
-        since = "0.21.0",
-        note = "Use `context.clock().now().millis_since_epoch()` instead"
-    )]
-    fn utc_now(&self) -> i64 {
-        let now = OffsetDateTime::now_utc();
-        now.unix_timestamp() * 1000 + i64::from(now.millisecond())
     }
 
     /// Returns the offset of the local timezone to the `utc` timezone in seconds.

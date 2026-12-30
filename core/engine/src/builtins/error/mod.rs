@@ -139,10 +139,10 @@ pub enum ErrorKind {
 
 /// A built-in `Error` object, per the [ECMAScript spec][spec].
 ///
-/// This is used internally to convert between [`JsObject`] and
-/// [`JsNativeError`] correctly, but it can also be used to manually create `Error`
+/// This is used internally to convert between [`JsObject`](crate::JsObject) and
+/// [`JsNativeError`](crate::JsNativeError) correctly, but it can also be used to manually create `Error`
 /// objects. However, the recommended way to create them is to construct a
-/// `JsNativeError` first, then call [`JsNativeError::into_opaque`],
+/// `JsNativeError` first, then call [`JsNativeError::into_opaque`](crate::JsNativeError::into_opaque),
 /// which will assign its prototype, properties and kind automatically.
 ///
 /// For a description of every error kind and its usage, see

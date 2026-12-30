@@ -23,7 +23,7 @@ impl JsValue {
     ///
     /// If the value is an object/array, also compare the key-values.
     /// It uses `strict_equals()` for non-object values.
-    pub fn deep_strict_equals(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn deep_strict_equals(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
         self.deep_strict_equals_inner(other, &mut HashSet::new(), context)
     }
 
@@ -32,7 +32,7 @@ impl JsValue {
     /// This method is executed when doing strict equality comparisons with the `===` operator.
     /// For more information, check <https://tc39.es/ecma262/#sec-strict-equality-comparison>.
     #[must_use]
-    pub fn strict_equals(&self, other: &Self) -> bool {
+    pub(crate) fn strict_equals(&self, other: &Self) -> bool {
         // 1. If Type(x) is different from Type(y), return false.
         if self.get_type() != other.get_type() {
             return false;
@@ -63,7 +63,7 @@ impl JsValue {
     /// This method is executed when doing abstract equality comparisons with the `==` operator.
     ///  For more information, check <https://tc39.es/ecma262/#sec-abstract-equality-comparison>
     #[allow(clippy::float_cmp)]
-    pub fn equals(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn equals(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
         // 1. If Type(x) is the same as Type(y), then
         //     a. Return the result of performing Strict Equality Comparison x === y.
         if self.get_type() == other.get_type() {
@@ -173,7 +173,7 @@ impl JsValue {
     ///
     /// This method is executed when doing abstract equality comparisons with the `!=` operator.
     /// It uses [`Self::equals`] to perform the comparison and negates the result.
-    pub fn not_equals(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn not_equals(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
         Ok(!self.equals(other, context)?)
     }
 
@@ -185,7 +185,7 @@ impl JsValue {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-samevalue
     #[must_use]
-    pub fn same_value(x: &Self, y: &Self) -> bool {
+    pub(crate) fn same_value(x: &Self, y: &Self) -> bool {
         // 1. If Type(x) is different from Type(y), return false.
         if x.get_type() != y.get_type() {
             return false;
@@ -215,7 +215,7 @@ impl JsValue {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-samevaluezero
     #[must_use]
-    pub fn same_value_zero(x: &Self, y: &Self) -> bool {
+    pub(crate) fn same_value_zero(x: &Self, y: &Self) -> bool {
         if x.get_type() != y.get_type() {
             return false;
         }

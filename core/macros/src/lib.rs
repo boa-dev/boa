@@ -26,13 +26,16 @@ mod module;
 mod utils;
 mod value;
 
-/// The `js_value!` macro creates a `JsValue` instance based on a JSON-like DSL.
+/// The `js_value!` macro creates a `boa_engine::JsValue` based on a JSON-like
+/// DSL. Objects and arrays need a context identifier as the last argument,
+/// e.g. `js_value!({ a: 1 }, context)`.
 #[proc_macro]
 pub fn js_value(input: TokenStream) -> TokenStream {
     value::js_value_impl(proc_macro2::TokenStream::from(input)).into()
 }
 
-/// Create a `JsObject` object from a simpler DSL that resembles JSON.
+/// Create a `boa_engine::JsObject` from a simpler DSL that resembles JSON,
+/// e.g. `js_object!({ a: 1 }, context)`.
 #[proc_macro]
 pub fn js_object(input: TokenStream) -> TokenStream {
     value::js_object_impl(proc_macro2::TokenStream::from(input)).into()
@@ -50,7 +53,12 @@ pub fn embed_module_inner(input: TokenStream) -> TokenStream {
 }
 
 /// `boa_class` proc macro attribute that applies to an `impl XYZ` block and
-/// add a `[boa_engine::JsClass]` implementation for it.
+/// adds a `boa_engine::class::Class` implementation for it.
+///
+/// Arguments, `this` and results are rooted handles (`boa_engine::JsValue`,
+/// `boa_engine::JsObject`, …), so the generated functions may run anything,
+/// collections included. Handles held in the class's data must be stored as
+/// `boa_engine::Traced<T>` fields.
 ///
 /// It will transform functions in the `impl ...` block as follow (by default, see
 /// below):
@@ -102,8 +110,9 @@ pub fn boa_class(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// This macro exports two functions out of the existing module (and those
 /// functions must not exist in the declared module):
 ///
-/// ## `boa_module(realm: Option<Realm>, context: &mut Context) -> JsResult<Module>`
-/// Create a JavaScript module from the rust module's content.
+/// ## `boa_module(realm: Option<Realm>, context: &mut Context) -> Module`
+/// Create a JavaScript module from the rust module's content. `Realm` is
+/// `boa_engine::realm::Realm` and `Module` is `boa_engine::Module`.
 ///
 /// ## `boa_register(realm: Option<Realm>, context: &mut Context) -> JsResult<()>`
 /// Register the constants, classes and functions from the module in the global
@@ -593,8 +602,8 @@ pub fn derive_try_from_js(input: TokenStream) -> TokenStream {
     // Build the output, possibly using quasi-quotation
     let expanded = quote! {
         impl ::boa_engine::value::TryFromJs for #type_name {
-            fn try_from_js(value: &boa_engine::JsValue, context: &mut boa_engine::Context)
-                -> boa_engine::JsResult<Self> {
+            fn try_from_js(value: &::boa_engine::JsValue, context: &mut ::boa_engine::Context)
+                -> ::boa_engine::JsResult<Self> {
                 let o = value.as_object().ok_or_else(|| ::boa_engine::JsError::from(
                     ::boa_engine::JsNativeError::typ()
                         .with_message("value is not an object")
@@ -728,7 +737,7 @@ pub fn derive_try_into_js(input: TokenStream) -> TokenStream {
                 -> ::boa_engine::JsResult<::boa_engine::JsValue> {
                 let obj = ::boa_engine::JsObject::with_object_proto(context);
                 #props
-                boa_engine::JsResult::Ok(obj.into())
+                ::boa_engine::JsResult::Ok(obj.into())
             }
         }
     };

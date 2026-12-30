@@ -235,7 +235,7 @@ pub(super) fn log_plain_object_compact(
 impl JsValue {
     /// A helper function for specifically printing object values
     #[must_use]
-    pub fn display_obj(&self, print_internals: bool) -> String {
+    pub(crate) fn display_obj(&self, print_internals: bool) -> String {
         struct DisplayObj<'a>(&'a JsValue, bool);
         impl Display for DisplayObj<'_> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

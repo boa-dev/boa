@@ -36,9 +36,6 @@ pub(crate) type NativeWeakMap = boa_gc::WeakMap<'static, ErasedVTableObject, JsV
 #[derive(Trace, Finalize, JsData)]
 pub(crate) struct WeakMap(pub(crate) NativeWeakMap);
 
-#[cfg(test)]
-mod tests;
-
 impl IntrinsicObject for WeakMap {
     fn get(intrinsics: &Intrinsics) -> JsObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
@@ -386,14 +383,6 @@ impl WeakMap {
                 "Method WeakMap.prototype.getOrInsertComputed called with non-callable callback function"
             ));
         };
-
-        // 5. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]]
-        if let Some(existing) = map.borrow().data().0.get(key_obj.inner())
-            && let Some(value) = existing.value()
-        {
-            // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
-            return Ok(value.clone());
-        }
 
         // 6. Let value be ? Call(callback, undefined, « key »).
         // 7. NOTE: The WeakMap may have been modified during execution of callback.

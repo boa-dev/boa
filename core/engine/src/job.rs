@@ -18,17 +18,21 @@
 //! - [`SimpleJobExecutor`], which is a simple FIFO queue that runs all jobs to completion, bailing
 //!   on the first error encountered. This simple executor will block on any async job queued.
 //!
-//! ## [`Trace`]?
+//! ## Jobs and the garbage collector
 //!
-//! Most of the types defined in this module don't implement `Trace`. This is because most jobs can only
-//! be run once, and putting a `JobExecutor` on a garbage collected object is not allowed.
+//! Jobs live outside the GC heap, in whatever storage an executor chooses, so the collector cannot
+//! trace them. Instead a job roots what it holds in the context's root table, for exactly as long
+//! as it exists -- queued, running, or in flight as a future -- whatever the executor does with it:
+//! its realm, and the captures of a closure built with a `new_with_captures` constructor (for
+//! example `GenericJob::new_with_captures`). Root entries follow compaction. The captures are
+//! pinned while the closure runs (for an async job, for its future's whole life), and the closure
+//! receives a handle branded by that pin, so it cannot keep the handle past it.
 //!
-//! In addition to that, not implementing `Trace` makes it so that the garbage collector can consider
-//! any captured variables inside jobs as roots, since you cannot store jobs within a [`Gc`].
+//! A job built with a plain constructor (for example [`NativeJob::new`]) is opaque, so its closure
+//! must hold only rooted handles.
 //!
 //! [Job]: https://tc39.es/ecma262/#sec-jobs
 //! [JobCallback]: https://tc39.es/ecma262/#sec-jobcallback-records
-//! [`Gc`]: boa_gc::Gc
 
 use crate::context::time::{JsDuration, JsInstant};
 use crate::handles::{IntoRooted, unroot};
@@ -634,7 +638,7 @@ impl GenericJob {
 }
 
 /// The [`Future`] job returned by a [`NativeAsyncJob`] operation.
-pub type BoxedFuture<'a> = Pin<Box<dyn Future<Output = JsResult<JsValue>> + 'a>>;
+pub(crate) type BoxedFuture<'a> = Pin<Box<dyn Future<Output = JsResult<JsValue>> + 'a>>;
 
 /// An ECMAScript [Job] that can be run asynchronously.
 ///
@@ -700,7 +704,6 @@ impl NativeAsyncJob {
         F: AsyncFnOnce(&RefCell<&mut Context>) -> JsResult<JsValue> + 'static,
     {
         Self {
-            f: Box::new(move |ctx| Box::pin(async move { f(ctx).await })),
             realm: Some(realm),
             ..Self::internal_new(f)
         }
@@ -948,11 +951,16 @@ impl PromiseJob {
 
 /// [`JobCallback`][spec] records.
 ///
+/// `F` is the function handle: [`HostHooks::make_job_callback`](crate::context::HostHooks::make_job_callback) makes a
+/// `JobCallback<JsFunction>`, whose host-defined data is traced
+/// once the record is in the engine: a handle in it must be a
+/// [`Traced`](crate::Traced).
+///
 /// [spec]: https://tc39.es/ecma262/#sec-jobcallback-records
 #[derive(Trace, Finalize)]
 pub struct JobCallback<F = crate::JsFunction> {
     pub(crate) callback: F,
-    host_defined: Box<dyn NativeObject>,
+    pub(crate) host_defined: Box<dyn NativeObject>,
 }
 
 impl<F: Debug> Debug for JobCallback<F> {
@@ -1105,9 +1113,50 @@ impl From<GenericJob> for Job {
     }
 }
 
-/// An executor of `ECMAscript` [Jobs].
+/// An executor of `ECMAScript` [Jobs].
 ///
-/// This is the main API that allows creating custom event loops.
+/// This is the main API that allows creating custom event loops. Install one
+/// with [`ContextBuilder::job_executor`](crate::context::ContextBuilder::job_executor).
+///
+/// ```
+/// # use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+/// # use boa_engine::{Context, JsResult, JsValue, Source, context::ContextBuilder};
+/// # use boa_engine::job::{Job, JobExecutor};
+/// #[derive(Default)]
+/// struct Queue(RefCell<VecDeque<Job>>);
+///
+/// impl JobExecutor for Queue {
+///     fn enqueue_job(self: Rc<Self>, job: Job, _: &mut Context) {
+///         self.0.borrow_mut().push_back(job);
+///     }
+///
+///     fn run_jobs(self: Rc<Self>, context: &mut Context) -> JsResult<()> {
+///         loop {
+///             let job = self.0.borrow_mut().pop_front();
+///             match job {
+///                 Some(Job::PromiseJob(job)) => {
+///                     job.call(context)?;
+///                 }
+///                 Some(_) => {}
+///                 None => return Ok(()),
+///             }
+///         }
+///     }
+/// }
+///
+/// # fn main() -> JsResult<()> {
+/// let context = &mut ContextBuilder::new()
+///     .job_executor(Rc::new(Queue::default()))
+///     .build()
+///     .unwrap();
+/// context.eval(Source::from_bytes(
+///     "var ran = false; Promise.resolve(1).then(() => { ran = true; })",
+/// ))?;
+/// context.run_jobs()?;
+/// assert_eq!(context.eval(Source::from_bytes("ran"))?, JsValue::from(true));
+/// # Ok(())
+/// # }
+/// ```
 ///
 /// [Jobs]: https://tc39.es/ecma262/#sec-jobs
 pub trait JobExecutor: std::any::Any {
@@ -1230,13 +1279,12 @@ impl SimpleJobExecutor {
 }
 
 impl JobQueues {
-    pub(crate) fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.promise_jobs.borrow().is_empty()
             && self.async_jobs.borrow().is_empty()
             && self.generic_jobs.borrow().is_empty()
             && self.clock_jobs.borrow().is_empty()
     }
-}
 
     fn enqueue_job(self: Rc<Self>, job: Job, context: &mut Context) {
         match job {

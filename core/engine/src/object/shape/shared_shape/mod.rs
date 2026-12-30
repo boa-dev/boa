@@ -179,7 +179,7 @@ impl SharedShape {
 
     /// Check if the shape has the given prototype.
     #[must_use]
-    pub fn has_prototype(&self, prototype: &JsObject) -> bool {
+    pub(crate) fn has_prototype(&self, prototype: &JsObject) -> bool {
         self.inner.prototype.as_ref() == Some(prototype)
     }
 

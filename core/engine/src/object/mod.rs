@@ -6,7 +6,7 @@ use datatypes::ObjectData;
 pub use jsobject::RecursionLimiter;
 pub use operations::IntegrityLevel;
 pub use property_map::IndexedStorageKind;
-pub use property_map::*;
+pub(crate) use property_map::*;
 use thin_vec::ThinVec;
 
 use self::{internal_methods::ORDINARY_INTERNAL_METHODS, shape::Shape};
@@ -17,7 +17,6 @@ use crate::{
     js_string,
     native_function::{NativeFunction, NativeFunctionObject},
     property::{Attribute, CompletePropertyDescriptor, PropertyKey},
-    realm::Realm,
     string::StaticJsStrings,
     value::internal::JsValue,
 };
@@ -131,6 +130,16 @@ unsafe impl Trace for Box<dyn NativeObject> {
 // TODO: Use super trait casting in Rust 1.75
 impl dyn NativeObject {
     /// Returns `true` if the inner type is the same as `T`.
+    ///
+    /// # Type identity
+    ///
+    /// 1. **`dyn NativeObject::is::<T>()`** (this method) uses [`std::any::TypeId::of::<T>()`].
+    ///    This is sound because `NativeObject: Any` requires `T: 'static`
+    /// 2. **`JsObject::is::<T>()`** uses `typeid::of::<VTableObject<T>>()`
+    ///    (via [`boa_gc::type_id_of`]), which supports non-`'static` branded lifetimes
+    ///
+    /// Do not replace the `std::any::TypeId` call below with `typeid::of`.
+    /// `std::any::TypeId` is authoritative for `Any` bounded types.
     #[inline]
     pub fn is<T: NativeObject>(&self) -> bool {
         // Get `TypeId` of the type this function is instantiated with.
@@ -246,7 +255,7 @@ impl PrivateName {
 
 /// The representation of private object elements.
 #[derive(Clone, Debug, Trace, Finalize)]
-pub enum PrivateElement {
+pub(crate) enum PrivateElement {
     /// A private field.
     Field(JsValue),
 
@@ -288,7 +297,7 @@ impl<T: ?Sized> Object<T> {
     #[inline]
     #[must_use]
     pub(crate) fn prototype(&self) -> JsPrototype<internal::JsObject> {
-        self.properties.shape.prototype()
+        self.properties.shape().prototype()
     }
 
     /// Sets the prototype instance of the object.
@@ -323,7 +332,7 @@ impl<T: ?Sized> Object<T> {
     /// Returns the properties of the object.
     #[inline]
     #[must_use]
-    pub const fn properties(&self) -> &PropertyMap {
+    pub(crate) const fn properties(&self) -> &PropertyMap {
         &self.properties
     }
 
@@ -527,9 +536,11 @@ impl FunctionObjectBuilder {
     }
 }
 
-/// Builder for creating objects with properties.
+/// Builds an object property by property.
 ///
-/// # Examples
+/// The object exists from the start and is rooted, so the builder may be
+/// held across anything that runs a collection, such as a call through
+/// [`context`](Self::context).
 ///
 /// ```
 /// # use boa_engine::{
@@ -672,7 +683,7 @@ impl<'ctx> ObjectInitializer<'ctx> {
         self.object.clone()
     }
 
-    #[cfg(feature = "intl")]
+    #[cfg(any(feature = "intl", test))]
     pub(crate) fn internal_property<K, V>(
         &mut self,
         key: K,
@@ -695,7 +706,7 @@ impl<'ctx> ObjectInitializer<'ctx> {
         self
     }
 
-    #[cfg(feature = "intl")]
+    #[cfg(any(feature = "intl", test))]
     pub(crate) fn internal_build(&mut self) -> internal::JsObject {
         self.object.raw_in(self.context)
     }
@@ -707,7 +718,11 @@ impl<'ctx> ObjectInitializer<'ctx> {
     }
 }
 
-/// Builder for creating constructors objects, like `Array`.
+/// Builds a constructor and its prototype, like `Array` and
+/// `Array.prototype`.
+///
+/// Members are held rooted until [`build`](Self::build), so the builder may
+/// be held across anything that runs a collection.
 #[derive(Debug)]
 pub struct ConstructorBuilder<'ctx> {
     context: &'ctx mut Context,
@@ -724,6 +739,7 @@ pub struct ConstructorBuilder<'ctx> {
 
 impl<'ctx> ConstructorBuilder<'ctx> {
     /// Create a new `ConstructorBuilder`.
+    #[inline]
     pub fn new(context: &'ctx mut Context, function: NativeFunction) -> Self {
         Self {
             context,
@@ -843,6 +859,7 @@ impl<'ctx> ConstructorBuilder<'ctx> {
     /// Specify how many arguments the constructor function takes.
     ///
     /// Default is `0`.
+    #[inline]
     pub const fn length(&mut self, length: usize) -> &mut Self {
         self.length = length;
         self
@@ -859,6 +876,7 @@ impl<'ctx> ConstructorBuilder<'ctx> {
     /// Specify whether the constructor function can be called.
     ///
     /// Default is `true`
+    #[inline]
     pub const fn callable(&mut self, callable: bool) -> &mut Self {
         self.callable = callable;
         self
@@ -867,6 +885,7 @@ impl<'ctx> ConstructorBuilder<'ctx> {
     /// Specify whether the constructor function can be called with `new` keyword.
     ///
     /// Default is `true`
+    #[inline]
     pub const fn constructor(&mut self, constructor: bool) -> &mut Self {
         self.constructor = constructor;
         self
@@ -894,12 +913,14 @@ impl<'ctx> ConstructorBuilder<'ctx> {
     /// Specify whether the constructor function has a 'prototype' property.
     ///
     /// Default is `true`
+    #[inline]
     pub const fn has_prototype_property(&mut self, has_prototype_property: bool) -> &mut Self {
         self.has_prototype_property = has_prototype_property;
         self
     }
 
     /// Return the current context.
+    #[inline]
     pub fn context(&mut self) -> &mut Context {
         self.context
     }
@@ -1296,26 +1317,7 @@ impl<'ctx> ConstructorAssembly<'ctx> {
         self.insert(placement, key, property)
     }
 
-    /// Add new static data property to the constructor object itself.
-    pub fn static_property<K, V>(&mut self, key: K, value: V, attribute: Attribute) -> &mut Self
-    where
-        K: Into<PropertyKey>,
-        V: Into<JsValue>,
-    {
-        self.constructor_object.insert(
-            key,
-            CompletePropertyDescriptor::Data {
-                value: value.into(),
-                writable: attribute.writable(),
-                enumerable: attribute.enumerable(),
-                configurable: attribute.configurable(),
-            },
-        );
-        self
-    }
-
-    /// Add new accessor property to the constructor's prototype.
-    pub fn accessor<K>(
+    pub(crate) fn accessor<K>(
         &mut self,
         placement: Placement,
         key: K,
@@ -1336,23 +1338,6 @@ impl<'ctx> ConstructorAssembly<'ctx> {
     ) -> &mut Self
     where
         K: Into<PropertyKey>,
-    {
-        self.constructor_object.insert(
-            key,
-            CompletePropertyDescriptor::Accessor {
-                get,
-                set,
-                enumerable: attribute.enumerable(),
-                configurable: attribute.configurable(),
-            },
-        );
-        self
-    }
-
-    /// Add new property to the constructor's prototype.
-    pub fn property_descriptor<K, P>(&mut self, key: K, property: P) -> &mut Self
-    where
-        K: Into<PropertyKey>,
         P: Into<CompletePropertyDescriptor>,
     {
         self.insert(placement, key, property.into())
@@ -1362,7 +1347,7 @@ impl<'ctx> ConstructorAssembly<'ctx> {
     ///
     /// Default is `0`.
     #[inline]
-    pub fn length(&mut self, length: usize) -> &mut Self {
+    pub(crate) fn length(&mut self, length: usize) -> &mut Self {
         self.length = length;
         self
     }
@@ -1370,7 +1355,7 @@ impl<'ctx> ConstructorAssembly<'ctx> {
     /// Specify the name of the constructor function.
     ///
     /// Default is `"[object]"`
-    pub fn name<N>(&mut self, name: N) -> &mut Self
+    pub(crate) fn name<N>(&mut self, name: N) -> &mut Self
     where
         N: AsRef<str>,
     {
@@ -1382,7 +1367,7 @@ impl<'ctx> ConstructorAssembly<'ctx> {
     ///
     /// Default is `true`
     #[inline]
-    pub fn callable(&mut self, callable: bool) -> &mut Self {
+    pub(crate) fn callable(&mut self, callable: bool) -> &mut Self {
         self.callable = callable;
         self
     }
@@ -1391,7 +1376,7 @@ impl<'ctx> ConstructorAssembly<'ctx> {
     ///
     /// Default is `true`
     #[inline]
-    pub fn constructor(&mut self, constructor: bool) -> &mut Self {
+    pub(crate) fn constructor(&mut self, constructor: bool) -> &mut Self {
         self.kind = constructor.then_some(ConstructorKind::Base);
         self
     }
@@ -1420,14 +1405,14 @@ impl<'ctx> ConstructorAssembly<'ctx> {
     ///
     /// Default is `true`
     #[inline]
-    pub fn has_prototype_property(&mut self, has_prototype_property: bool) -> &mut Self {
+    pub(crate) fn has_prototype_property(&mut self, has_prototype_property: bool) -> &mut Self {
         self.has_prototype_property = has_prototype_property;
         self
     }
 
     /// Return the current context.
     #[inline]
-    pub fn context(&mut self) -> &mut Context {
+    pub(crate) fn context(&mut self) -> &mut Context {
         self.context
     }
 

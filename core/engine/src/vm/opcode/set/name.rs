@@ -50,7 +50,6 @@ impl SetName {
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let value = context.vm.get_register(value.into()).clone();
         let code_block = context.vm.frame().code_block();
         let mut binding_locator = code_block.bindings[usize::from(index)].clone();
         let strict = code_block.strict();
@@ -88,7 +87,6 @@ impl SetNameByLocator {
             .binding_stack
             .pop()
             .js_expect("locator should have been popped before")?;
-        let value = context.vm.get_register(value.into()).clone();
 
         if context.is_deleted_binding(&binding_locator) {
             context.find_runtime_binding(&mut binding_locator)?;

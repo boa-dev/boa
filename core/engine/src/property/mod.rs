@@ -53,8 +53,8 @@ pub use {attribute::Attribute, nonmaxu32::NonMaxU32};
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/defineProperty
 #[derive(Default, Clone, Trace, Finalize)]
 pub struct PropertyDescriptor<V = crate::JsValue> {
-    enumerable: Option<bool>,
-    configurable: Option<bool>,
+    pub(crate) enumerable: Option<bool>,
+    pub(crate) configurable: Option<bool>,
     pub(crate) kind: DescriptorKind<V>,
 }
 
@@ -403,7 +403,7 @@ impl PropertyDescriptor<JsValue> {
     /// Creates an generic property descriptor with default values.
     #[inline]
     #[must_use]
-    pub fn complete_property_descriptor(self) -> CompletePropertyDescriptor {
+    pub(crate) fn complete_property_descriptor(self) -> CompletePropertyDescriptor {
         match self.kind {
             DescriptorKind::Generic => CompletePropertyDescriptor::Data {
                 value: JsValue::undefined(),
@@ -612,48 +612,6 @@ impl<V> PropertyDescriptorBuilder<V> {
         self
     }
 
-    /// Fill any missing fields in the property descriptor.
-    #[must_use]
-    pub fn complete_with_defaults(mut self) -> Self {
-        match self.inner.kind {
-            DescriptorKind::Generic => {
-                self.inner.kind = DescriptorKind::Data {
-                    value: Some(JsValue::undefined()),
-                    writable: Some(false),
-                }
-            }
-            DescriptorKind::Data {
-                ref mut value,
-                ref mut writable,
-            } => {
-                if value.is_none() {
-                    *value = Some(JsValue::undefined());
-                }
-                if writable.is_none() {
-                    *writable = Some(false);
-                }
-            }
-            DescriptorKind::Accessor {
-                ref mut set,
-                ref mut get,
-            } => {
-                if set.is_none() {
-                    *set = Some(JsValue::undefined());
-                }
-                if get.is_none() {
-                    *get = Some(JsValue::undefined());
-                }
-            }
-        }
-        if self.inner.configurable.is_none() {
-            self.inner.configurable = Some(false);
-        }
-        if self.inner.enumerable.is_none() {
-            self.inner.enumerable = Some(false);
-        }
-        self
-    }
-
     /// Returns a reference to the currently built [`PropertyDescriptor`].
     #[must_use]
     pub const fn inner(&self) -> &PropertyDescriptor<V> {
@@ -674,10 +632,9 @@ impl<V> From<PropertyDescriptorBuilder<V>> for PropertyDescriptor<V> {
     }
 }
 
-/// A completed [`PropertyDescriptor`].
 #[derive(Debug, Clone, Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
-pub enum CompletePropertyDescriptor {
+pub(crate) enum CompletePropertyDescriptor {
     /// A data property descriptor.
     Data {
         /// The value of the property.
@@ -734,7 +691,7 @@ impl From<CompletePropertyDescriptor> for PropertyDescriptor<JsValue> {
 impl CompletePropertyDescriptor {
     /// Return the value of the property.
     #[must_use]
-    pub fn value(&self) -> Option<&JsValue> {
+    pub(crate) fn value(&self) -> Option<&JsValue> {
         if let Self::Data { value, .. } = self {
             return Some(value);
         }
@@ -743,7 +700,7 @@ impl CompletePropertyDescriptor {
 
     /// Returns if the property descriptor is writable.
     #[must_use]
-    pub fn writable(&self) -> Option<bool> {
+    pub(crate) fn writable(&self) -> Option<bool> {
         match self {
             Self::Data { writable, .. } => Some(*writable),
             Self::Accessor { .. } => None,
@@ -752,7 +709,7 @@ impl CompletePropertyDescriptor {
 
     /// Returns if the property descriptor is enumerable.
     #[must_use]
-    pub fn enumerable(&self) -> bool {
+    pub(crate) fn enumerable(&self) -> bool {
         match self {
             Self::Data { enumerable, .. } | Self::Accessor { enumerable, .. } => *enumerable,
         }
@@ -760,7 +717,7 @@ impl CompletePropertyDescriptor {
 
     /// Returns if the property descriptor is configurable.
     #[must_use]
-    pub fn configurable(&self) -> bool {
+    pub(crate) fn configurable(&self) -> bool {
         match self {
             Self::Data { configurable, .. } | Self::Accessor { configurable, .. } => *configurable,
         }
@@ -768,7 +725,7 @@ impl CompletePropertyDescriptor {
 
     /// Returns the getter of the property descriptor.
     #[must_use]
-    pub fn get(&self) -> Option<&JsFunction> {
+    pub(crate) fn get(&self) -> Option<&JsFunction> {
         if let Self::Accessor { get, .. } = self {
             return get.as_ref();
         }
@@ -777,22 +734,16 @@ impl CompletePropertyDescriptor {
 
     /// Returns the setter of the property descriptor.
     #[must_use]
-    pub fn set(&self) -> Option<&JsFunction> {
+    pub(crate) fn set(&self) -> Option<&JsFunction> {
         if let Self::Accessor { set, .. } = self {
             return set.as_ref();
         }
         None
     }
 
-    /// Returns `true` if this property descriptor is a data descriptor.
-    #[must_use]
-    pub fn is_data_descriptor(&self) -> bool {
-        matches!(self, Self::Data { .. })
-    }
-
     /// Returns `true` if this property descriptor is a accessor descriptor.
     #[must_use]
-    pub fn is_accessor_descriptor(&self) -> bool {
+    pub(crate) fn is_accessor_descriptor(&self) -> bool {
         matches!(self, Self::Accessor { .. })
     }
 
@@ -826,7 +777,7 @@ impl CompletePropertyDescriptor {
     /// Creates an accessor property descriptor with default values.
     #[inline]
     #[must_use]
-    pub fn into_accessor_defaulted(self) -> Self {
+    pub(crate) fn into_accessor_defaulted(self) -> Self {
         match self {
             Self::Data {
                 enumerable,
@@ -844,7 +795,7 @@ impl CompletePropertyDescriptor {
 
     /// Creates a data property descriptor with default values.
     #[must_use]
-    pub fn into_data_defaulted(self) -> Self {
+    pub(crate) fn into_data_defaulted(self) -> Self {
         match self {
             Self::Data { .. } => self,
             Self::Accessor {
@@ -948,7 +899,7 @@ pub enum PropertyKey {
 }
 
 /// Utility function for parsing [`PropertyKey`].
-fn parse_u32_index<I, T>(mut input: I) -> Option<NonMaxU32>
+pub(crate) fn parse_u32_index<I, T>(mut input: I) -> Option<NonMaxU32>
 where
     I: Iterator<Item = T> + ExactSizeIterator + FusedIterator,
     T: Into<u16>,
@@ -1154,8 +1105,11 @@ impl PartialEq<[u16]> for PropertyKey {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-enumerableownproperties
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PropertyNameKind {
+pub enum PropertyNameKind {
+    /// The property's key.
     Key,
+    /// The property's value.
     Value,
+    /// A `[key, value]` array.
     KeyAndValue,
 }

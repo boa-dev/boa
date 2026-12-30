@@ -228,6 +228,9 @@ impl CodeBlock {
         self.flags.get().contains(CodeBlockFlags::TRACEABLE)
     }
     /// Enable or disable instruction tracing to `stdout`.
+    ///
+    /// Takes effect only while
+    /// [`Context::set_trace_marked`](crate::Context::set_trace_marked) is on.
     #[cfg(feature = "trace")]
     #[inline]
     pub fn set_traceable(&self, value: bool) {

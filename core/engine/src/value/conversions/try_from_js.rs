@@ -13,7 +13,9 @@ use num_traits::AsPrimitive;
 mod collections;
 mod tuples;
 
-/// This trait adds a fallible and efficient conversions from a [`JsValue`] to Rust types.
+/// This trait adds a fallible and efficient conversions from a [`JsValue`](crate::JsValue) to Rust types.
+///
+/// `V` is the value handle and defaults to [`JsValue`](crate::JsValue).
 ///
 /// # Floating-point types
 ///
@@ -114,7 +116,7 @@ where
         let length = object.get(StaticJsStrings::LENGTH, context)?;
         // If there's no length, return an error.
         if length.is_null_or_undefined() {
-            return Err(js_error!(TypeError: "Not an array"));
+            return Err(crate::js_error!(TypeError: "Not an array"));
         }
         let length = length.to_length(context)?;
 

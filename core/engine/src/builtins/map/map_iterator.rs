@@ -21,22 +21,6 @@ use crate::{
 };
 use boa_gc::{Finalize, Trace};
 
-#[derive(Debug, Trace)]
-struct MapIteratorLock(JsObject<Map>);
-
-impl MapIteratorLock {
-    fn new(js_object: JsObject<Map>) -> Self {
-        js_object.borrow_mut().data_mut().0.lock();
-        Self(js_object)
-    }
-}
-
-impl Finalize for MapIteratorLock {
-    fn finalize(&self) {
-        self.0.borrow_mut().data_mut().0.unlock();
-    }
-}
-
 /// The Map Iterator object represents an iteration over a map. It implements the iterator protocol.
 ///
 /// More information:

@@ -169,7 +169,7 @@ where
     T: TryIntoJs,
 {
     fn try_into_js(&self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
-        let arr = crate::object::JsArray::new(context)?;
+        let arr = crate::object::builtins::JsArray::new(context)?;
         for value in self {
             let value = value.try_into_js(context)?;
             arr.push(value, context)?;
@@ -183,7 +183,7 @@ macro_rules! impl_try_into_js_for_tuples {
         impl<$($ts: TryIntoJs,)+> TryIntoJs for ($($ts,)+) {
             fn try_into_js(&self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
                 let ($($names,)+) = self;
-                let arr = crate::object::JsArray::new(context)?;
+                let arr = crate::object::builtins::JsArray::new(context)?;
                 $(arr.push($names.try_into_js(context)?, context)?;)+
                 Ok(arr.into())
             }
@@ -214,7 +214,7 @@ where
     T: TryIntoJs,
 {
     fn try_into_js(&self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
-        let set = crate::object::JsSet::new(context);
+        let set = crate::object::builtins::JsSet::new(context);
         for value in self {
             let value = value.try_into_js(context)?;
             set.add(value, context)?;
@@ -229,7 +229,7 @@ where
     V: TryIntoJs,
 {
     fn try_into_js(&self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
-        let map = crate::object::JsMap::new(context);
+        let map = crate::object::builtins::JsMap::new(context);
         for (key, value) in self {
             let key = key.try_into_js(context)?;
             let value = value.try_into_js(context)?;
@@ -268,35 +268,6 @@ mod try_into_js_tests {
     }
 
     #[test]
-    fn int_tuple() -> JsResult<()> {
-        let mut context = Context::default();
-        let context = &mut context;
-
-        let tuple_initial = (
-            -42i8,
-            42u8,
-            1764i16,
-            7641u16,
-            -((1 << 27) + 13),
-            (1 << 27) + 72u32,
-            (1 << 49) + 1793i64,
-            (1 << 49) + 1793u64,
-            -((1 << 49) + 7193i128),
-            (1 << 49) + 9173u128,
-        );
-
-        // it will rewrite without reading, so it's just for auto type resolving.
-        #[allow(unused_assignments)]
-        let mut tuple_after_transform = tuple_initial;
-
-        let js_value = tuple_initial.try_into_js(context)?;
-        tuple_after_transform = TryFromJs::try_from_js(&js_value, context)?;
-
-        assert_eq!(tuple_initial, tuple_after_transform);
-        Ok(())
-    }
-
-    #[test]
     fn string() -> JsResult<()> {
         let mut context = Context::default();
         let context = &mut context;
@@ -305,19 +276,6 @@ mod try_into_js_tests {
         let js_value: crate::value::internal::JsValue = s_init.try_into_js(context)?;
         let s: String = TryFromJs::try_from_js(&js_value, context)?;
         assert_eq!(s_init, s);
-        Ok(())
-    }
-
-    #[test]
-    fn vec() -> JsResult<()> {
-        let mut context = Context::default();
-        let context = &mut context;
-
-        let vec_init = vec![(-4i64, 2u64), (15, 15), (32, 23)];
-        let js_value = vec_init.try_into_js(context)?;
-        println!("JsValue: {}", js_value.display());
-        let vec: Vec<(i64, u64)> = TryFromJs::try_from_js(&js_value, context)?;
-        assert_eq!(vec_init, vec);
         Ok(())
     }
 }

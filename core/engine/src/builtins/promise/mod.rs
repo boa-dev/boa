@@ -118,6 +118,9 @@ pub enum OperationType {
 /// the resolution value.
 ///
 /// [`Promise()`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/Promise
+///
+/// `F` is the function handle: `JsPromise::new_pending`
+/// returns `ResolvingFunctions<JsFunction>`.
 #[derive(Debug, Clone, Finalize)]
 pub struct ResolvingFunctions<F = crate::JsFunction> {
     /// The `resolveFunc` parameter of the executor passed to `Promise()`.
@@ -2282,9 +2285,6 @@ impl Promise {
                         context,
                     );
                 }
-
-                //   d. Let rejectJob be NewPromiseReactionJob(rejectReaction, reason).
-                let reject_job = new_promise_reaction_job(reject_reaction, reason.clone(), context);
 
                 //   e. Perform HostEnqueuePromiseJob(rejectJob.[[Job]], rejectJob.[[Realm]]).
                 context

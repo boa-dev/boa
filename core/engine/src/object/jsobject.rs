@@ -34,16 +34,13 @@ use std::{
 use thin_vec::ThinVec;
 
 #[cfg(not(feature = "jsvalue-enum"))]
-use boa_gc::GcBox;
-
-#[cfg(not(feature = "jsvalue-enum"))]
 use std::ptr::NonNull;
 
 /// A wrapper type for an immutably borrowed type T.
-pub type Ref<'a, T> = GcRef<'a, T>;
+pub(crate) type Ref<'a, T> = GcRef<'a, T>;
 
 /// A wrapper type for a mutably borrowed type T.
-pub type RefMut<'a, T> = GcRefMut<'a, T>;
+pub(crate) type RefMut<'a, T> = GcRefMut<'a, T>;
 
 pub(crate) type ErasedVTableObject = VTableObject<ErasedObjectData>;
 
@@ -66,7 +63,7 @@ impl JsData for ErasedObjectData {
 /// Garbage collected `Object`.
 #[derive(Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
-pub struct JsObject<T: NativeObject = ErasedObjectData> {
+pub(crate) struct JsObject<T: NativeObject = ErasedObjectData> {
     inner: Gc<'static, VTableObject<T>>,
 }
 
@@ -110,26 +107,8 @@ impl JsObject {
         JsObject { inner }
     }
 
-    /// Creates a new ordinary object with its prototype set to the `Object` prototype.
-    ///
-    /// This is an alias for [`Self::with_object_proto`].
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{Context, JsObject};
-    /// let context = &mut Context::default();
-    /// let obj = JsObject::default(context.intrinsics());
-    ///
-    /// assert!(obj.is_ordinary());
-    /// ```
-    #[inline]
-    #[must_use]
-    pub fn default(intrinsics: &Intrinsics) -> Self {
-        Self::with_object_proto(intrinsics)
-    }
-
     /// Creates a new `JsObject` from its inner object and its vtable.
+    #[inline]
     pub(crate) fn from_object_and_vtable<T: NativeObject>(
         mc: &boa_gc::MutationContext<'static>,
         object: Object<T>,
@@ -149,17 +128,6 @@ impl JsObject {
     /// [`OrdinaryObjectCreate(%Object.prototype%)`][call].
     ///
     /// [call]: https://tc39.es/ecma262/#sec-ordinaryobjectcreate
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{Context, JsObject};
-    /// let context = &mut Context::default();
-    /// let obj = JsObject::with_object_proto(context.intrinsics());
-    ///
-    /// assert!(obj.is_ordinary());
-    /// assert!(obj.prototype().is_some());
-    /// ```
     #[inline]
     #[must_use]
     pub(crate) fn with_object_proto(
@@ -179,48 +147,14 @@ impl JsObject {
     /// [`OrdinaryObjectCreate(null)`][call].
     ///
     /// [call]: https://tc39.es/ecma262/#sec-ordinaryobjectcreate
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::JsObject;
-    /// let obj = JsObject::with_null_proto();
-    /// assert!(obj.prototype().is_none());
-    /// assert!(obj.is_ordinary());
-    /// ```
     #[inline]
     #[must_use]
     pub(crate) fn with_null_proto(mc: &boa_gc::MutationContext<'static>) -> Self {
         Self::from_proto_and_data(mc, None, OrdinaryObject)
     }
 
-    /// Creates a new object with the provided prototype and object data.
-    ///
-    /// This is equivalent to calling the specification's abstract operation [`OrdinaryObjectCreate`],
-    /// with the difference that the `additionalInternalSlotsList` parameter is determined by
-    /// the provided `data`.
-    ///
-    /// [`OrdinaryObjectCreate`]: https://tc39.es/ecma262/#sec-ordinaryobjectcreate
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{Context, JsObject};
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// let context = &mut Context::default();
-    /// let obj = JsObject::from_proto_and_data(
-    ///     context.intrinsics().constructors().object().prototype(),
-    ///     OrdinaryObject,
-    /// );
-    ///
-    /// assert!(obj.is_ordinary());
-    /// assert!(obj.prototype().is_some());
-    ///
-    /// // Create an object with no prototype.
-    /// let null_obj = JsObject::from_proto_and_data(None, OrdinaryObject);
-    /// assert!(null_obj.prototype().is_none());
-    /// ```
-    pub fn from_proto_and_data<O: Into<Option<Self>>, T: NativeObject>(
+    /// Creates a new object with the provided prototype and object data, using the given context.
+    pub(crate) fn from_proto_and_data<O: Into<Option<Self>>, T: NativeObject>(
         mc: &boa_gc::MutationContext<'static>,
         prototype: O,
         data: T,
@@ -276,56 +210,21 @@ impl JsObject {
     /// # Panics
     ///
     /// Panics if the object is currently mutably borrowed.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{JsObject, JsData, Trace, Finalize};
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// #[derive(Debug, Trace, Finalize, JsData)]
-    /// struct CustomStruct;
-    ///
-    /// let obj = JsObject::from_proto_and_data(None, OrdinaryObject);
-    ///
-    /// // Downcast consumes the object on success.
-    /// let typed = obj.downcast::<OrdinaryObject>();
-    /// assert!(typed.is_ok());
-    ///
-    /// // Downcast fails for a wrong type, returning the original object.
-    /// let obj = JsObject::from_proto_and_data(None, OrdinaryObject);
-    /// let result = obj.downcast::<CustomStruct>();
-    /// assert!(result.is_err());
-    /// ```
-    pub fn downcast<T: NativeObject>(self) -> Result<JsObject<T>, Self> {
+    pub(crate) fn downcast<T: NativeObject>(self) -> Result<JsObject<T>, Self> {
         if self.is::<T>() {
             // SAFETY: We have verified that the object is of type `T`, so we can safely cast it.
-            let object = unsafe { self.downcast_unchecked::<T>() };
+            // `VTableObject<ErasedObjectData>` and `VTableObject<T>` have the same size and alignment.
+            let inner = unsafe { Gc::cast_unchecked::<VTableObject<T>>(self.inner) };
 
-            Ok(object)
+            Ok(JsObject { inner })
         } else {
             Err(self)
         }
     }
 
-    /// Downcasts the object's inner data to `T` without verifying the inner type of `T`.
-    ///
-    /// # Safety
-    ///
-    /// For this cast to be sound, `self` must contain an instance of `T` inside its inner data.
-    #[must_use]
-    pub unsafe fn downcast_unchecked<T: NativeObject>(self) -> JsObject<T> {
-        // SAFETY: The caller guarantees `T` is the original inner data type of the underlying
-        // object.
-        // The pointer is guaranteed to be valid because we just created it.
-        // `VTableObject<ErasedObjectData>` and `VTableObject<T>` have the same size and alignment.
-        let inner = unsafe { Gc::cast_unchecked::<VTableObject<T>>(self.inner) };
-
-        JsObject { inner }
-    }
-
     /// Downcasts `self` to a `JsObject<T>`, returning a
     /// `TypeError` if the cast fails.
-    pub fn require_internal_slot<T: NativeObject>(self) -> JsResult<JsObject<T>> {
+    pub(crate) fn require_internal_slot<T: NativeObject>(self) -> JsResult<JsObject<T>> {
         self.downcast::<T>()
             .map_err(|_| internal_js_error!(TypeError: "object does not contain required internal slot `{}`", T::type_name()))
     }
@@ -336,26 +235,9 @@ impl JsObject {
     /// # Panics
     ///
     /// Panics if the object is currently mutably borrowed.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{JsObject, JsData, Trace, Finalize};
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// #[derive(Debug, Trace, Finalize, JsData)]
-    /// struct CustomStruct;
-    ///
-    /// let obj = JsObject::from_proto_and_data(None, OrdinaryObject);
-    ///
-    /// // Downcast ref succeeds for the correct type.
-    /// assert!(obj.downcast_ref::<OrdinaryObject>().is_some());
-    ///
-    /// // Returns `None` for a wrong type.
-    /// assert!(obj.downcast_ref::<CustomStruct>().is_none());
-    /// ```
     #[must_use]
     #[track_caller]
-    pub fn downcast_ref<T: NativeObject>(&self) -> Option<Ref<'_, T>> {
+    pub(crate) fn downcast_ref<T: NativeObject>(&self) -> Option<Ref<'_, T>> {
         if self.is::<T>() {
             let obj = self.borrow();
 
@@ -373,26 +255,9 @@ impl JsObject {
     /// # Panics
     ///
     /// Panics if the object is currently borrowed.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{JsObject, JsData, Trace, Finalize};
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// #[derive(Debug, Trace, Finalize, JsData)]
-    /// struct CustomStruct;
-    ///
-    /// let obj = JsObject::from_proto_and_data(None, OrdinaryObject);
-    ///
-    /// // Downcast mut succeeds for the correct type.
-    /// assert!(obj.downcast_mut::<OrdinaryObject>().is_some());
-    ///
-    /// // Returns `None` for a wrong type.
-    /// assert!(obj.downcast_mut::<CustomStruct>().is_none());
-    /// ```
     #[must_use]
     #[track_caller]
-    pub fn downcast_mut<T: NativeObject>(&self) -> Option<RefMut<'_, T>> {
+    pub(crate) fn downcast_mut<T: NativeObject>(&self) -> Option<RefMut<'_, T>> {
         if self.is::<T>() {
             let obj = self.borrow_mut();
 
@@ -409,51 +274,18 @@ impl JsObject {
     /// # Panics
     ///
     /// Panics if the object is currently mutably borrowed.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{JsObject, JsData, Trace, Finalize};
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// #[derive(Debug, Trace, Finalize, JsData)]
-    /// struct CustomStruct;
-    ///
-    /// let obj = JsObject::from_proto_and_data(None, OrdinaryObject);
-    ///
-    /// assert!(obj.is::<OrdinaryObject>());
-    /// assert!(!obj.is::<CustomStruct>());
-    /// ```
     #[inline]
     #[must_use]
     #[track_caller]
-    pub fn is<T: NativeObject>(&self) -> bool {
+    pub(crate) fn is<T: NativeObject>(&self) -> bool {
         Gc::is::<VTableObject<T>>(self.inner)
     }
 
     /// Checks if it's an `Array` object.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{Context, JsObject, JsValue ,JsResult};
-    /// # use boa_engine::object::builtins::JsArray;
-    /// # fn main() -> JsResult<()> {
-    /// let context = &mut Context::default();
-    ///
-    /// let array = JsArray::new(context)?;
-    /// // A JsArray's inner JsObject is an array.
-    /// assert!(JsObject::from(array).is_array());
-    ///
-    /// // An ordinary object is not an array.
-    /// let obj = JsObject::with_object_proto(context.intrinsics());
-    /// assert!(!obj.is_array());
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline]
     #[must_use]
     #[track_caller]
-    pub fn is_array(&self) -> bool {
+    pub(crate) fn is_array(&self) -> bool {
         std::ptr::eq(self.vtable(), &raw const ARRAY_EXOTIC_INTERNAL_METHODS)
     }
 
@@ -528,24 +360,6 @@ impl JsObject {
     }
 
     /// Checks that all own property keys and values are equal (recursively).
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{Context, JsObject, JsResult, js_string};
-    /// # fn main() -> JsResult<()> {
-    /// let context = &mut Context::default();
-    ///
-    /// let obj1 = JsObject::with_object_proto(context.intrinsics());
-    /// obj1.set(js_string!("key"), 42, false, context)?;
-    ///
-    /// let obj2 = JsObject::with_object_proto(context.intrinsics());
-    /// obj2.set(js_string!("key"), 42, false, context)?;
-    ///
-    /// assert!(JsObject::deep_strict_equals(&obj1, &obj2, context)?);
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline]
     pub(crate) fn deep_strict_equals(
         lhs: &Self,
@@ -559,7 +373,7 @@ impl JsObject {
     /// `PreferredType`.
     ///
     /// <https://tc39.es/ecma262/#sec-toprimitive>
-    pub fn to_primitive(
+    pub(crate) fn to_primitive(
         &self,
         context: &mut Context,
         preferred_type: PreferredType,
@@ -809,22 +623,10 @@ impl<T: NativeObject> JsObject<T> {
     /// # Panics
     ///
     /// Panics if the object is currently mutably borrowed.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::JsObject;
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// let obj = JsObject::from_proto_and_data(None, OrdinaryObject);
-    ///
-    /// // Multiple immutable borrows are allowed.
-    /// let borrowed = obj.borrow();
-    /// assert!(borrowed.prototype().is_none());
-    /// ```
     #[inline]
     #[must_use]
     #[track_caller]
-    pub fn borrow(&self) -> Ref<'_, Object<T>> {
+    pub(crate) fn borrow(&self) -> Ref<'_, Object<T>> {
         self.try_borrow().expect("Object already mutably borrowed")
     }
 
@@ -835,26 +637,10 @@ impl<T: NativeObject> JsObject<T> {
     ///
     /// # Panics
     /// Panics if the object is currently borrowed.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{Context, JsObject};
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// let context = &mut Context::default();
-    /// let obj = JsObject::from_proto_and_data(
-    ///     context.intrinsics().constructors().object().prototype(),
-    ///     OrdinaryObject,
-    /// );
-    ///
-    /// // Set the prototype to `None` via a mutable borrow.
-    /// obj.borrow_mut().set_prototype(None);
-    /// assert!(obj.prototype().is_none());
-    /// ```
     #[inline]
     #[must_use]
     #[track_caller]
-    pub fn borrow_mut(&self) -> RefMut<'_, Object<T>> {
+    pub(crate) fn borrow_mut(&self) -> RefMut<'_, Object<T>> {
         self.try_borrow_mut().expect("Object already borrowed")
     }
 
@@ -864,20 +650,8 @@ impl<T: NativeObject> JsObject<T> {
     /// Multiple immutable borrows can be taken out at the same time.
     ///
     /// This is the non-panicking variant of [`borrow`](#method.borrow).
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::JsObject;
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// let obj = JsObject::from_proto_and_data(None, OrdinaryObject);
-    ///
-    /// // Non-panicking immutable borrow.
-    /// let result = obj.try_borrow();
-    /// assert!(result.is_ok());
-    /// ```
     #[inline]
-    pub fn try_borrow(&self) -> StdResult<Ref<'_, Object<T>>, BorrowError> {
+    pub(crate) fn try_borrow(&self) -> StdResult<Ref<'_, Object<T>>, BorrowError> {
         self.inner.object.try_borrow().map_err(|_| BorrowError)
     }
 
@@ -887,20 +661,8 @@ impl<T: NativeObject> JsObject<T> {
     /// The object be borrowed while this borrow is active.
     ///
     /// This is the non-panicking variant of [`borrow_mut`](#method.borrow_mut).
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::JsObject;
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// let obj = JsObject::from_proto_and_data(None, OrdinaryObject);
-    ///
-    /// // Non-panicking mutable borrow.
-    /// let result = obj.try_borrow_mut();
-    /// assert!(result.is_ok());
-    /// ```
     #[inline]
-    pub fn try_borrow_mut(&self) -> StdResult<RefMut<'_, Object<T>>, BorrowMutError> {
+    pub(crate) fn try_borrow_mut(&self) -> StdResult<RefMut<'_, Object<T>>, BorrowMutError> {
         field!(self.inner.write(), VTableObject, object)
             .try_borrow_mut()
             .map_err(|_| BorrowMutError)
@@ -920,25 +682,9 @@ impl<T: NativeObject> JsObject<T> {
     }
 
     /// Checks if the garbage collected memory is the same.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::JsObject;
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// let obj = JsObject::from_proto_and_data(None, OrdinaryObject);
-    /// let clone = obj.clone();
-    ///
-    /// // A clone points to the same GC allocation.
-    /// assert!(JsObject::equals(&obj, &clone));
-    ///
-    /// // A separate object is different, even with identical data.
-    /// let other = JsObject::from_proto_and_data(None, OrdinaryObject);
-    /// assert!(!JsObject::equals(&obj, &other));
-    /// ```
     #[must_use]
     #[inline]
-    pub fn equals(lhs: &Self, rhs: &Self) -> bool {
+    pub(crate) fn equals(lhs: &Self, rhs: &Self) -> bool {
         Gc::ptr_eq(lhs.inner(), rhs.inner())
     }
 
@@ -947,19 +693,6 @@ impl<T: NativeObject> JsObject<T> {
     /// # Panics
     ///
     /// Panics if the object is currently mutably borrowed.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{Context, JsObject};
-    /// let context = &mut Context::default();
-    ///
-    /// let obj = JsObject::with_object_proto(context.intrinsics());
-    /// assert!(obj.prototype().is_some());
-    ///
-    /// let null_obj = JsObject::with_null_proto();
-    /// assert!(null_obj.prototype().is_none());
-    /// ```
     #[inline]
     #[must_use]
     #[track_caller]
@@ -981,20 +714,6 @@ impl<T: NativeObject> JsObject<T> {
     /// # Panics
     ///
     /// Panics if the object is currently mutably borrowed
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{Context, JsObject};
-    /// let context = &mut Context::default();
-    /// let obj = JsObject::with_object_proto(context.intrinsics());
-    ///
-    /// assert!(obj.prototype().is_some());
-    ///
-    /// // Set the prototype to `None`.
-    /// obj.set_prototype(None);
-    /// assert!(obj.prototype().is_none());
-    /// ```
     #[inline]
     #[track_caller]
     #[allow(clippy::must_use_candidate)]
@@ -1046,7 +765,7 @@ impl<T: NativeObject> JsObject<T> {
     /// [spec]: https://tc39.es/ecma262/#sec-iscallable
     #[inline]
     #[must_use]
-    pub fn is_callable(&self) -> bool {
+    pub(crate) fn is_callable(&self) -> bool {
         !fn_addr_eq(
             self.inner.vtable.__call__,
             ORDINARY_INTERNAL_METHODS.__call__,
@@ -1061,7 +780,7 @@ impl<T: NativeObject> JsObject<T> {
     /// [spec]: https://tc39.es/ecma262/#sec-isconstructor
     #[inline]
     #[must_use]
-    pub fn is_constructor(&self) -> bool {
+    pub(crate) fn is_constructor(&self) -> bool {
         !fn_addr_eq(
             self.inner.vtable.__construct__,
             ORDINARY_INTERNAL_METHODS.__construct__,
@@ -1169,49 +888,10 @@ impl<T: NativeObject> JsObject<T> {
     /// `JsValue`. To erase the pointer, call [`JsObject::upcast`].
     ///
     /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::JsObject;
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// let typed_obj = JsObject::new_unique(None, OrdinaryObject);
-    ///
-    /// // Upcast to an erased JsObject.
-    /// let obj = typed_obj.upcast();
-    /// assert!(obj.is_ordinary());
-    /// assert!(obj.prototype().is_none());
-    /// ```
-    pub fn new_unique<O: Into<Option<JsObject>>>(prototype: O, data: T) -> Self {
-        let internal_methods = data.internal_methods();
-        let inner = Gc::new(VTableObject {
-            object: GcRefCell::new(Object {
-                data: ObjectData::new(data),
-                properties: PropertyMap::from_prototype_unique_shape(prototype.into()),
-                extensible: true,
-                private_elements: ThinVec::new(),
-            }),
-            vtable: internal_methods,
-        });
-
-        Self { inner }
-    }
-
     /// Upcasts this object's inner data from a specific type `T` to an erased type
     /// `dyn NativeObject`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::JsObject;
-    /// # use boa_engine::builtins::object::OrdinaryObject;
-    /// // Create a typed JsObject<OrdinaryObject>.
-    /// let typed_obj = JsObject::new_unique(None, OrdinaryObject);
-    ///
-    /// // Upcast erases the type, producing an untyped JsObject.
-    /// let obj: JsObject = typed_obj.upcast();
-    /// assert!(obj.is_ordinary());
-    /// ```
     #[must_use]
-    pub fn upcast(self) -> JsObject {
+    pub(crate) fn upcast(self) -> JsObject {
         // SAFETY: The pointer is guaranteed to be valid.
         // `VTableObject<ErasedObjectData>` and `VTableObject<T>` have the same size and alignment.
         let inner = unsafe { Gc::cast_unchecked::<ErasedVTableObject>(self.inner) };
@@ -1241,7 +921,7 @@ impl<T: NativeObject> Hash for JsObject<T> {
     }
 }
 
-/// An error returned by [`JsObject::try_borrow`](struct.JsObject.html#method.try_borrow).
+/// An error returned by [`JsObject::try_borrow`](crate::JsObject::try_borrow).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BorrowError;
 
@@ -1254,7 +934,7 @@ impl Display for BorrowError {
 
 impl Error for BorrowError {}
 
-/// An error returned by [`JsObject::try_borrow_mut`](struct.JsObject.html#method.try_borrow_mut).
+/// An error returned by [`JsObject::try_borrow_mut`](crate::JsObject::try_borrow_mut).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BorrowMutError;
 

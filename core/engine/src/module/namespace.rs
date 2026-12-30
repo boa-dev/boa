@@ -23,7 +23,7 @@ use super::{BindingName, ResolvedBinding};
 
 /// Module namespace exotic object.
 ///
-/// Exposes the bindings exported by a [`Module`] to be accessed from ECMAScript code.
+/// Exposes the bindings exported by a [`Module`](crate::Module) to be accessed from ECMAScript code.
 #[derive(Debug, Trace, Finalize)]
 pub struct ModuleNamespace {
     module: Module,
@@ -32,14 +32,10 @@ pub struct ModuleNamespace {
     /// Cached binding resolutions for each export name.
     /// Populated once during namespace creation; bindings are immutable after linking.
     ///
-    /// SAFETY: Every `Module` inside a `ResolvedBinding` is a transitive dependency
-    /// of the parent `module` field (which IS traced). Those modules are reachable
-    /// through `SourceTextModule::loaded_modules` / `SyntheticModule`, so tracing
-    /// them again here would be redundant. Skipping the trace avoids walking the
-    /// entire hashmap on every GC cycle. This is a performance optimization:
-    /// our GC already ignores pointers that were already traced, but this avoids
-    /// a lookup to check if the pointer is alive. The logic is correct either way.
-    #[unsafe_ignore_trace]
+    /// Traced even though every `Module` inside is also reachable through
+    /// the parent `module` field: a compacting collection rewrites only the
+    /// references it visits, so an untraced copy would be left pointing at
+    /// a module's old address.
     resolved_bindings: FxHashMap<JsString, ResolvedBinding>,
 }
 

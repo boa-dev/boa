@@ -1065,8 +1065,6 @@ impl<'ctx> ByteCompiler<'ctx> {
         value: &Register,
         ident: Sym,
     ) {
-        let ic_index = self.ic.len() as u32;
-
         let name_index = self.get_or_insert_name(ident);
         let Constant::String(name) = self.constants[name_index as usize].clone() else {
             unreachable!("there should be a string at index")
@@ -1103,8 +1101,6 @@ impl<'ctx> ByteCompiler<'ctx> {
         object: &Register,
         ident: Sym,
     ) {
-        let ic_index = self.ic.len() as u32;
-
         let name_index = self.get_or_insert_name(ident);
         let Constant::String(name) = self.constants[name_index as usize].clone() else {
             unreachable!("there should be a string at index")

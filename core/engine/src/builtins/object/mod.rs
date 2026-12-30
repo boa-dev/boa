@@ -212,7 +212,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-object.prototype.__proto__
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/proto
-    pub fn legacy_proto_getter(
+    pub(crate) fn legacy_proto_getter(
         this: &JsValue,
         _: &[JsValue],
         context: &mut Context,
@@ -237,7 +237,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-set-object.prototype.__proto__
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/proto
-    pub fn legacy_proto_setter(
+    pub(crate) fn legacy_proto_setter(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -280,7 +280,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.__defineGetter__
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/__defineGetter__
-    pub fn legacy_define_getter(
+    pub(crate) fn legacy_define_getter(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -323,7 +323,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.__defineSetter__
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/__defineSetter__
-    pub fn legacy_define_setter(
+    pub(crate) fn legacy_define_setter(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -366,7 +366,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.__lookupGetter__
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/__lookupGetter__
-    pub fn legacy_lookup_getter(
+    pub(crate) fn legacy_lookup_getter(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -412,7 +412,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.__lookupSetter__
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/__lookupSetter__
-    pub fn legacy_lookup_setter(
+    pub(crate) fn legacy_lookup_setter(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -503,7 +503,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.getownpropertydescriptor
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/getOwnPropertyDescriptor
-    pub fn get_own_property_descriptor(
+    pub(crate) fn get_own_property_descriptor(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -533,7 +533,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.getownpropertydescriptors
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/getOwnPropertyDescriptors
-    pub fn get_own_property_descriptors(
+    pub(crate) fn get_own_property_descriptors(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -638,7 +638,7 @@ impl OrdinaryObject {
 
     /// Uses the `SameValue` algorithm to check equality of objects
     #[allow(clippy::unnecessary_wraps)]
-    pub fn is(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn is(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
         let x = args.get_or_undefined(0);
         let y = args.get_or_undefined(1);
 
@@ -650,7 +650,7 @@ impl OrdinaryObject {
     /// [More information][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.setprototypeof
-    pub fn get_prototype_of(
+    pub(crate) fn get_prototype_of(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -675,7 +675,7 @@ impl OrdinaryObject {
     /// [More information][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.setprototypeof
-    pub fn set_prototype_of(
+    pub(crate) fn set_prototype_of(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -734,7 +734,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.isprototypeof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/isPrototypeOf
-    pub fn is_prototype_of(
+    pub(crate) fn is_prototype_of(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -757,7 +757,7 @@ impl OrdinaryObject {
     }
 
     /// Define a property in an object
-    pub fn define_property(
+    pub(crate) fn define_property(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -792,7 +792,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.defineproperties
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/defineProperties
-    pub fn define_properties(
+    pub(crate) fn define_properties(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -908,7 +908,7 @@ impl OrdinaryObject {
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/toLocaleString
     #[allow(clippy::wrong_self_convention)]
-    pub fn to_locale_string(
+    pub(crate) fn to_locale_string(
         this: &JsValue,
         _: &[JsValue],
         context: &mut Context,
@@ -929,7 +929,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.hasownproperty
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/hasOwnProperty
-    pub fn has_own_property(
+    pub(crate) fn has_own_property(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -955,7 +955,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.propertyisenumerable
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/propertyIsEnumerable
-    pub fn property_is_enumerable(
+    pub(crate) fn property_is_enumerable(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -1046,7 +1046,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.keys
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/keys
-    pub fn keys(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn keys(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let obj be ? ToObject(target).
         let obj = args
             .first()
@@ -1134,7 +1134,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.seal
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/seal
-    pub fn seal(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn seal(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         let o = args.get_or_undefined(0);
 
         if let Some(o) = o.as_object() {
@@ -1236,7 +1236,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.preventextensions
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/preventExtensions
-    pub fn prevent_extensions(
+    pub(crate) fn prevent_extensions(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -1265,7 +1265,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.isextensible
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/isExtensible
-    pub fn is_extensible(
+    pub(crate) fn is_extensible(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -1288,7 +1288,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.getownpropertynames
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/getOwnPropertyNames
-    pub fn get_own_property_names(
+    pub(crate) fn get_own_property_names(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -1306,7 +1306,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.getownpropertysymbols
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/getOwnPropertySymbols
-    pub fn get_own_property_symbols(
+    pub(crate) fn get_own_property_symbols(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,

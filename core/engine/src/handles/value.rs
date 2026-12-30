@@ -1111,8 +1111,6 @@ impl JsValue {
         fn to_f32() -> JsResult<f32> => ();
         /// `ToNumeric`, then a number from a `BigInt`.
         fn to_numeric_number() -> JsResult<f64> => ();
-        /// The unary `-` operator.
-        fn neg() -> JsResult<JsValue> => ();
         /// The loose equality operator (`==`).
         fn equals(other: &JsValue) -> JsResult<bool>
             => (&other);

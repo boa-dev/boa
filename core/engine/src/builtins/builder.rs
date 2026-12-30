@@ -146,7 +146,6 @@ impl ApplyToObject for OrdinaryObject {
 ///
 /// The marker `ObjectType` restricts the methods that can be called depending on the
 /// type of object that is being constructed.
-#[derive(Debug)]
 #[must_use = "You need to call the `build` method in order for this to correctly assign the inner data"]
 pub(crate) struct BuiltInBuilder<'ctx, Kind> {
     realm: &'ctx Realm,

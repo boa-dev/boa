@@ -237,15 +237,6 @@ impl DeclarativeEnvironmentKind {
         }
     }
 
-    /// Unwraps the inner global environment if possible. Returns `None` otherwise.
-    pub(crate) const fn as_global(&self) -> Option<&GlobalEnvironment> {
-        if let Self::Global(fun) = &self {
-            Some(fun)
-        } else {
-            None
-        }
-    }
-
     /// Unwraps the inner module environment if possible. Returns `None` otherwise.
     pub(crate) const fn as_module(&self) -> Option<&ModuleEnvironment> {
         if let Self::Module(module) = &self {
@@ -267,29 +258,6 @@ impl DeclarativeEnvironmentKind {
             Self::Global(inner) => inner.get(index),
             Self::Function(inner) => inner.get(index),
             Self::Module(inner) => inner.get(index),
-        }
-    }
-
-    /// Sets the binding value from the environment by index.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the binding value is out of range.
-    #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
-        match self {
-            Self::Lexical(inner) => inner.set(index, value),
-            Self::Global(inner) => inner.set(index, value),
-            Self::Function(inner) => inner.set(index, value),
-            Self::Module(inner) => inner.set(index, value),
-        }
-    }
-
-    #[track_caller]
-    pub(crate) fn delete_binding(&self, index: u32) -> bool {
-        match self {
-            Self::Function(inner) => inner.delete_binding(index),
-            Self::Lexical(_) | Self::Global(_) | Self::Module(_) => false,
         }
     }
 

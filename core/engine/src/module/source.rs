@@ -2,9 +2,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
     hash::BuildHasherDefault,
-    mem::MaybeUninit,
     path::PathBuf,
-    rc::Rc,
 };
 
 use boa_ast::{
@@ -21,7 +19,6 @@ use boa_ast::{
 use boa_gc::{Finalize, Gc, GcRefCell, Trace, field};
 use boa_interner::Interner;
 use boa_macros::js_str;
-use dynify::Dynify;
 use indexmap::IndexSet;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
@@ -253,9 +250,9 @@ impl std::fmt::Debug for SourceTextContext {
 #[derive(Trace, Finalize)]
 pub(crate) struct SourceTextModule {
     status: GcRefCell<ModuleStatus>,
-    loaded_modules: GcRefCell<FxHashMap<super::ModuleRequest, Module>>,
+    pub(crate) loaded_modules: GcRefCell<FxHashMap<super::ModuleRequest, Module>>,
     async_parent_modules: GcRefCell<Vec<Module>>,
-    import_meta: GcRefCell<Option<JsObject>>,
+    pub(crate) import_meta: GcRefCell<Option<JsObject>>,
     #[unsafe_ignore_trace]
     code: ModuleCode,
 }
@@ -509,6 +506,11 @@ impl SourceTextModule {
         /// [load]: https://tc39.es/ecma262/#sec-HostLoadImportedModule
         /// [finish]: https://tc39.es/ecma262/#sec-FinishLoadingImportedModule
         /// [continue]: https://tc39.es/ecma262/#sec-ContinueModuleLoading
+        ///
+        /// `captures` holds the request, the referrer and the loading state.
+        /// The job keeps it pinned and the collector rewrites its fields in
+        /// place, so they are read through it, never held across the
+        /// loader's await.
         async fn finish_loading_imported_module(
             captures: Gc<'_, LoadCaptures>,
             context: &RefCell<&mut Context>,
@@ -1254,6 +1256,9 @@ impl SourceTextModule {
             ),
         }
 
+        // Evaluation runs JS, which may collect, so each write below takes a
+        // fresh view.
+
         // 5. Set module.[[Status]] to evaluating.
         // 6. Set moduleIndex to index.
         // 7. Set module.[[DFSAncestorIndex]] to index.
@@ -1351,10 +1356,6 @@ impl SourceTextModule {
                     _ => unreachable!(
                         "i. Assert: requiredModule.[[Status]] is one of evaluating, evaluating-async, or evaluated."
                     ),
-                };
-
-                let ModuleKind::SourceText(required_module) = required_module.kind() else {
-                    unreachable!("required_module must be a source text module");
                 };
 
                 if let Some(req_ancestor) = req_ancestor {
@@ -2093,17 +2094,6 @@ impl SourceTextModule {
             // 11. Return unused.
             Ok(())
         }
-    }
-
-    /// Gets the loaded modules of this module.
-    pub(crate) fn loaded_modules(&self) -> &GcRefCell<FxHashMap<super::ModuleRequest, Module>> {
-        &self.loaded_modules
-    }
-
-    /// Gets the import meta object of this module, or initializes
-    /// it using the provided callback.
-    pub(crate) fn import_meta(&self) -> &GcRefCell<Option<JsObject>> {
-        &self.import_meta
     }
 
     /// Gets the declarative environment of this module.

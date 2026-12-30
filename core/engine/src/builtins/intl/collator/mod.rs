@@ -374,12 +374,6 @@ impl Collator {
                 NativeFunction::internal_from_copy_closure_with_captures(
                     context.mc(),
                     |_, args, collator, context| {
-                        // 1. Let collator be F.[[Collator]].
-                        // 2. Assert: Type(collator) is Object and collator has an [[InitializedCollator]] internal slot.
-                        let collator = collator
-                            .downcast_ref::<Self>()
-                            .js_expect("checked above that the object was a collator object")?;
-
                         // 3. If x is not provided, let x be undefined.
                         // 5. Let X be ? ToString(x).
                         let x = args

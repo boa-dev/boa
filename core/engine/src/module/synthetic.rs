@@ -365,8 +365,6 @@ impl SyntheticModule {
         Ok(())
     }
 
-    }
-
     /// Sets or changes the exported value for `export_name` in the synthetic module
     /// to the Class's constructor.
     pub fn export_named_class<C: Class>(

@@ -9,6 +9,10 @@ use crate::{Context, error::internal::JsResult, vm::opcode::Operation};
 pub(crate) struct IncrementLoopIteration;
 
 impl IncrementLoopIteration {
+    /// Counts a loop iteration against the runtime limit.
+    ///
+    /// Native code calls this too (`String.prototype.repeat`), so it must
+    /// not collect; the safepoint is in the VM's handler.
     #[inline(always)]
     pub(crate) fn operation((): (), context: &mut Context) -> JsResult<()> {
         let max = context.vm.runtime_limits.loop_iteration_limit();

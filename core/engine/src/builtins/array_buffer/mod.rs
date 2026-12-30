@@ -269,7 +269,7 @@ impl ArrayBuffer {
     }
 
     /// Resizes the buffer to the new size, clamped to the maximum byte length if present.
-    pub fn resize(&mut self, new_byte_length: u64) -> JsResult<()> {
+    pub(crate) fn resize(&mut self, new_byte_length: u64) -> JsResult<()> {
         let Some(max_byte_len) = self.max_byte_len else {
             return Err(JsNativeError::typ()
                 .with_message("ArrayBuffer.resize: cannot resize a fixed-length buffer")
@@ -300,7 +300,7 @@ impl ArrayBuffer {
     /// # Errors
     ///
     /// Throws an error if the provided detach key is invalid.
-    pub fn detach(&mut self, key: &JsValue) -> JsResult<Option<AlignedVec<u8>>> {
+    pub(crate) fn detach(&mut self, key: &JsValue) -> JsResult<Option<AlignedVec<u8>>> {
         if !JsValue::same_value(&self.detach_key, key) {
             return Err(JsNativeError::typ()
                 .with_message("Cannot detach array buffer with different key")

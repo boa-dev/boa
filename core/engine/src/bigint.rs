@@ -197,6 +197,10 @@ impl JsBigInt {
     }
 
     /// Returns `x` to the power `y`.
+    ///
+    /// # Errors
+    ///
+    /// A `RangeError` if `y` is negative or the result is too large.
     #[inline]
     pub fn pow(x: &Self, y: &Self) -> crate::JsResult<Self> {
         Self::internal_pow(x, y).map_err(crate::JsError::from_handle_free)

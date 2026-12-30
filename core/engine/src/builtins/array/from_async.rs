@@ -15,7 +15,6 @@ use crate::{
     object::internal::JsObject,
     value::internal::JsValue,
 };
-use std::cell::Cell;
 
 impl Array {
     /// [`Array.fromAsync ( asyncItems [ , mapfn [ , thisArg ] ] )`][spec]

@@ -117,8 +117,6 @@ pub(crate) struct PushIteratorToArray;
 impl PushIteratorToArray {
     #[inline(always)]
     pub(crate) fn operation(array: RegisterOperand, context: &mut Context) -> JsResult<()> {
-        let array = context.vm.get_register(array.into()).clone();
-        let array = array.as_object().js_expect("should always be an object")?;
         let mut iterator = context
             .vm
             .frame_mut()

@@ -91,12 +91,7 @@ pub struct Vm {
     pub(crate) pending_exception: Option<JsError>,
     pub(crate) runtime_limits: RuntimeLimits,
 
-    /// Number of nested host calls that re-enter the VM via `Context::run()`.
-    ///
-    /// This is incremented by high-level host entry points such as
-    /// [`JsObject::call`](crate::object::JsObject::call) and
-    /// [`JsObject::construct`](crate::object::JsObject::construct).
-    pub(crate) host_call_depth: usize,
+    host_call_depth: usize,
 
     run_depth: usize,
 
@@ -845,6 +840,8 @@ impl Vm {
         self.push_frame(frame);
     }
 
+    /// Pops a bytecode frame. Native frames are popped by the native call
+    /// that pushed them, together with their native frame entry.
     pub(crate) fn pop_frame(&mut self) -> Option<CallFrame> {
         // Don't pop the dummy frame (index 0).
         if self.frames.len() <= 1 {
@@ -1120,7 +1117,6 @@ impl Context {
             let backtrace = self.vm.native_frames.take_and_push(
                 &self.vm.frames,
                 self.vm.runtime_limits.backtrace_limit(),
-                self.vm.frame().pc,
                 position.clone(),
             );
             native.stack.0 = ErrorStack::Backtrace(backtrace);
@@ -1173,7 +1169,6 @@ impl Context {
             .as_ref()
             .is_some_and(|err| err.backtrace.is_none())
         {
-            let pc = self.vm.frames.last().expect("frame must exist").pc;
             let limit = self.vm.runtime_limits.backtrace_limit();
             let backtrace = self.vm.native_frames.take(&self.vm.frames, limit);
             self.vm
@@ -1196,10 +1191,7 @@ impl Context {
         let mut frame = self.vm.pop_frame().expect("frame must exist");
 
         loop {
-            env_fp = self.vm.frame().env_fp;
             let pc = self.vm.frame().pc;
-            let exit_early = self.vm.frame().exit_early();
-
             if self.vm.handle_exception_at(pc) {
                 return ControlFlow::Continue(());
             }

@@ -37,7 +37,7 @@ impl JsValue {
     /// Check [`JsValue::type_of`] if you need to call the `typeof` operator.
     #[must_use]
     #[inline]
-    pub fn get_type(&self) -> Type {
+    pub(crate) fn get_type(&self) -> Type {
         self.0.get_type()
     }
 }

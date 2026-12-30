@@ -8,7 +8,7 @@ use crate::{
 /// `StoreEmptyObject` implements the Opcode Operation for `Opcode::StoreEmptyObject`
 ///
 /// Operation:
-///  - Store empty object `{}` in dst.
+///  - Store empty object `{}` in dst, with storage for `capacity` property values.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StoreEmptyObject;
 

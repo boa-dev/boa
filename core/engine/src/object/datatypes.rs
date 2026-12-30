@@ -18,14 +18,14 @@ use boa_gc::{Ephemeron, Finalize, Gc, GcRefCell, Trace, WeakGc, WeakMap};
 
 use super::internal_methods::{InternalObjectMethods, ORDINARY_INTERNAL_METHODS};
 
-/// Represents a type that can be stored inside a `JsObject`.
+/// Represents a type that can be stored inside a [`JsObject`](crate::JsObject).
 ///
 /// This can be automatically derived using a macro.
 ///
 /// # Example
 ///
 /// ```
-/// use boa_engine::{Finalize, JsData, JsObject, Trace};
+/// use boa_engine::{Context, Finalize, JsData, JsObject, Trace};
 ///
 /// #[derive(Trace, Finalize, JsData)]
 /// struct CustomStruct {
@@ -33,8 +33,8 @@ use super::internal_methods::{InternalObjectMethods, ORDINARY_INTERNAL_METHODS};
 ///     counter: usize,
 /// }
 ///
-/// let object =
-///     JsObject::from_proto_and_data(None, CustomStruct { counter: 5 });
+/// let context = &mut Context::default();
+/// let object = JsObject::from_proto_and_data(context, None, CustomStruct { counter: 5 });
 ///
 /// assert_eq!(object.downcast_ref::<CustomStruct>().unwrap().counter, 5);
 /// ```

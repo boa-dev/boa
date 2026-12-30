@@ -1,5 +1,4 @@
 use crate::JsExpect;
-use crate::JsValue;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::JsVariant;
 use crate::value::internal::JsValue;
@@ -60,12 +59,8 @@ fn set_by_name(
                     .js_expect("should contain setter")?
                     .call(receiver, std::slice::from_ref(&value), context)?;
             }
-        } else if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
-            let prototype = shape.prototype().expect("prototype should have value");
-            let mut prototype = prototype.borrow_mut();
-
-            prototype.properties_mut().storage[slot_index] = value.clone();
         } else {
+            // Only own data slots are cached for stores; see below.
             drop(object_borrowed);
             object.borrow_mut().properties_mut().storage[slot_index] = value;
         }
@@ -84,7 +79,9 @@ fn set_by_name(
             .into());
     }
 
-    // Cache the property.
+    // Cache the property. A store to a data property found on the prototype
+    // defines an own property instead, so only own data slots and accessors
+    // are cached, and a data slot only when the receiver holds it.
     let slot = *context.slot();
     let cacheable = slot.attributes.is_accessor_descriptor()
         || (receiver_is_object && !slot.attributes.contains(SlotAttributes::PROTOTYPE));
@@ -168,9 +165,7 @@ impl SetPropertyByValue {
         ),
         context: &mut Context,
     ) -> JsResult<()> {
-        let value = context.vm.get_register(value.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
-        let receiver = context.vm.get_register(receiver.into()).clone();
         let object = context.vm.get_register(object.into()).clone();
         let object = object.to_object(context)?;
 
@@ -284,10 +279,8 @@ impl SetPropertyGetterByValue {
         let key = context.vm.get_register(key.into()).clone();
         let name = key.to_property_key(context)?;
         let value = context.vm.get_register(value.into()).clone();
-        let key = context.vm.get_register(key.into()).clone();
         let object = context.vm.get_register(object.into()).clone();
         let object = object.to_object(context)?;
-        let name = key.to_property_key(context)?;
 
         let set = object
             .__get_own_property__(&name, &mut InternalMethodPropertyContext::new(context))?
@@ -377,11 +370,9 @@ impl SetPropertySetterByValue {
         let key = context.vm.get_register(key.into()).clone();
         let name = key.to_property_key(context)?;
         let value = context.vm.get_register(value.into()).clone();
-        let key = context.vm.get_register(key.into()).clone();
         let object = context.vm.get_register(object.into()).clone();
 
         let object = object.to_object(context)?;
-        let name = key.to_property_key(context)?;
 
         let get = object
             .__get_own_property__(&name, &mut InternalMethodPropertyContext::new(context))?

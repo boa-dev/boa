@@ -137,10 +137,8 @@ impl DefineClassStaticGetterByValue {
         let key = context.vm.get_register(key.into()).clone();
         let key = key.to_property_key(context)?;
         let function = context.vm.get_register(function.into()).clone();
-        let key = context.vm.get_register(key.into()).clone();
         let class = context.vm.get_register(class.into()).clone();
         let class = class.as_object().js_expect("class must be object")?;
-        let key = key.to_property_key(context)?;
         {
             let function_object = function
                 .as_object()
@@ -192,10 +190,8 @@ impl DefineClassGetterByValue {
         let key = context.vm.get_register(key.into()).clone();
         let key = key.to_property_key(context)?;
         let function = context.vm.get_register(function.into()).clone();
-        let key = context.vm.get_register(key.into()).clone();
         let class_proto = context.vm.get_register(class_proto.into()).clone();
         let class_proto = class_proto.as_object().js_expect("class must be object")?;
-        let key = key.to_property_key(context)?;
         {
             let function_object = function
                 .as_object()

@@ -92,6 +92,26 @@ pub struct CallFrame {
 /// ---- `CallFrame` public API ----
 impl CallFrame {
     /// Retrieves the [`CodeBlock`] of this call frame.
+    ///
+    /// The code block is borrowed from the frame: a native function cannot
+    /// keep it past its return, when the function it belongs to may be
+    /// collected.
+    ///
+    /// ```compile_fail,E0507
+    /// # use std::{cell::Cell, rc::Rc};
+    /// # use boa_engine::{Context, JsValue, NativeFunction, vm::CodeBlock};
+    /// let context = &mut Context::default();
+    /// let stash: Rc<Cell<Option<CodeBlock>>> = Rc::default();
+    /// let inner = stash.clone();
+    /// // SAFETY: the closure captures only an `Rc`.
+    /// let _stash = unsafe {
+    ///     NativeFunction::from_closure(context, move |_, _, context| {
+    ///         let frame = context.stack_trace().next().unwrap();
+    ///         inner.set(Some(*frame.code_block()));
+    ///         Ok(JsValue::undefined())
+    ///     })
+    /// };
+    /// ```
     #[inline]
     #[must_use]
     pub fn code_block(&self) -> &CodeBlock {

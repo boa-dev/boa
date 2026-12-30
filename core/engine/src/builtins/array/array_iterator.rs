@@ -151,7 +151,6 @@ impl ArrayIterator {
             }
         }
         if index >= len {
-            array_iterator.done = true;
             return Ok(create_iter_result_object(
                 JsValue::undefined(),
                 true,

@@ -137,7 +137,7 @@ impl ConstructorKind {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-classfielddefinition-record-specification-type
 #[derive(Clone, Debug, Finalize)]
-pub enum ClassFieldDefinition {
+pub(crate) enum ClassFieldDefinition {
     /// A class field definition with a `string` or `symbol` as a name.
     Public(PropertyKey, JsFunction, Option<PropertyKey>),
 
@@ -301,7 +301,7 @@ impl OrdinaryFunction {
 
     /// Gets the `Realm` from where this function originates.
     #[must_use]
-    pub const fn realm(&self) -> &Realm {
+    pub(crate) const fn realm(&self) -> &Realm {
         &self.realm
     }
 
@@ -1179,29 +1179,6 @@ fn function_construct(
     drop(function);
 
     let env_fp = environments.len() as u32;
-
-    let new_target = context.vm.stack.pop();
-
-    let this = if code.is_derived_constructor() {
-        None
-    } else {
-        // If the prototype of the constructor is not an object, then use the default object
-        // prototype as prototype for the new object
-        // see <https://tc39.es/ecma262/#sec-ordinarycreatefromconstructor>
-        // see <https://tc39.es/ecma262/#sec-getprototypefromconstructor>
-        let prototype =
-            get_prototype_from_constructor(&new_target, StandardConstructors::object, context)?;
-        let this = JsObject::from_proto_and_data_with_shared_shape(
-            context.root_shape(),
-            prototype,
-            OrdinaryObject,
-        )
-        .upcast();
-
-        this.initialize_instance_elements(this_function_object, context)?;
-
-        Some(this)
-    };
 
     let mut frame = CallFrame::new(code, script_or_module, environments, realm)
         .with_argument_count(argument_count as u32)

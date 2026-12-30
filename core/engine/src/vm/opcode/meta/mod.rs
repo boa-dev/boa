@@ -79,12 +79,12 @@ impl ImportMeta {
             // a. Set importMeta to OrdinaryObjectCreate(null).
             let import_meta = JsObject::with_null_proto(context.mc());
 
-                // b. Let importMetaValues be HostGetImportMetaProperties(module).
-                // c. For each Record { [[Key]], [[Value]] } p of importMetaValues, do
-                //     i. Perform ! CreateDataPropertyOrThrow(importMeta, p.[[Key]], p.[[Value]]).
-                // d. Perform HostFinalizeImportMeta(importMeta, module).
-                context
-                    .module_loader()
+            // b. Let importMetaValues be HostGetImportMetaProperties(module).
+            // c. For each Record { [[Key]], [[Value]] } p of importMetaValues, do
+            //     i. Perform ! CreateDataPropertyOrThrow(importMeta, p.[[Key]], p.[[Value]]).
+            // d. Perform HostFinalizeImportMeta(importMeta, module).
+            context
+                .module_loader()
                 .internal_init_import_meta(&import_meta, &module, context);
 
             // e. Set module.[[ImportMeta]] to importMeta. The host hook above

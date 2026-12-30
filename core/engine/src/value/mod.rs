@@ -38,9 +38,8 @@ use crate::{
     property::{PropertyDescriptor, PropertyKey},
     symbol::JsSymbol,
 };
-use crate::{NativeObject, js_error};
 
-mod conversions;
+pub(crate) mod conversions;
 pub(crate) mod display;
 mod equality;
 mod hash;
@@ -126,24 +125,9 @@ impl internal::JsValue {
     }
 
     /// Create a new [`JsValue`].
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// let integer = JsValue::new(42);
-    /// assert_eq!(integer.as_number(), Some(42.0));
-    ///
-    /// let float = JsValue::new(3.14);
-    /// assert_eq!(float.as_number(), Some(3.14));
-    ///
-    /// let boolean = JsValue::new(true);
-    /// assert_eq!(boolean.as_boolean(), Some(true));
-    /// ```
     #[inline]
     #[must_use]
-    pub fn new<T>(value: T) -> Self
+    pub(crate) fn new<T>(value: T) -> Self
     where
         T: Into<Self>,
     {
@@ -153,21 +137,6 @@ impl internal::JsValue {
     /// Return the variant of this value.
     ///
     /// This can be used to match on the underlying type of the value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, value::JsVariant};
-    ///
-    /// let value = JsValue::new(42);
-    /// match value.variant() {
-    ///     JsVariant::Integer32(n) => assert_eq!(n, 42),
-    ///     _ => unreachable!(),
-    /// }
-    ///
-    /// let value = JsValue::undefined();
-    /// assert!(matches!(value.variant(), JsVariant::Undefined));
-    /// ```
     #[inline]
     #[must_use]
     pub(crate) fn variant(&self) -> JsVariant<JsObject> {
@@ -175,172 +144,65 @@ impl internal::JsValue {
     }
 
     /// Creates a new `undefined` value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// let value = JsValue::undefined();
-    /// assert!(value.is_undefined());
-    /// assert!(value.is_null_or_undefined());
-    /// assert_eq!(value.display().to_string(), "undefined");
-    /// ```
     #[inline]
     #[must_use]
-    pub const fn undefined() -> Self {
+    pub(crate) const fn undefined() -> Self {
         Self::from_inner(inner::InnerValue::undefined())
     }
 
     /// Creates a new `null` value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// let value = JsValue::null();
-    /// assert!(value.is_null());
-    /// assert!(value.is_null_or_undefined());
-    /// assert_eq!(value.display().to_string(), "null");
-    /// ```
     #[inline]
     #[must_use]
-    pub const fn null() -> Self {
+    pub(crate) const fn null() -> Self {
         Self::from_inner(inner::InnerValue::null())
     }
 
     /// Creates a new number with `NaN` value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// let value = JsValue::nan();
-    /// assert!(value.is_number());
-    /// // NaN is not equal to itself.
-    /// assert!(value.as_number().unwrap().is_nan());
-    /// assert_eq!(value.display().to_string(), "NaN");
-    /// ```
     #[inline]
     #[must_use]
-    pub const fn nan() -> Self {
+    pub(crate) const fn nan() -> Self {
         Self::from_inner(inner::InnerValue::float64(f64::NAN))
     }
 
     /// Creates a new number with `Infinity` value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// let value = JsValue::positive_infinity();
-    /// assert!(value.is_number());
-    /// assert_eq!(value.as_number(), Some(f64::INFINITY));
-    /// assert_eq!(value.display().to_string(), "Infinity");
-    /// ```
     #[inline]
     #[must_use]
-    pub const fn positive_infinity() -> Self {
+    pub(crate) const fn positive_infinity() -> Self {
         Self::from_inner(inner::InnerValue::float64(f64::INFINITY))
     }
 
     /// Creates a new number with `-Infinity` value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// let value = JsValue::negative_infinity();
-    /// assert!(value.is_number());
-    /// assert_eq!(value.as_number(), Some(f64::NEG_INFINITY));
-    /// assert_eq!(value.display().to_string(), "-Infinity");
-    /// ```
     #[inline]
     #[must_use]
-    pub const fn negative_infinity() -> Self {
+    pub(crate) const fn negative_infinity() -> Self {
         Self::from_inner(inner::InnerValue::float64(f64::NEG_INFINITY))
     }
 
     /// Creates a new number from a float.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// let value = JsValue::rational(3.14);
-    /// assert!(value.is_number());
-    /// assert_eq!(value.as_number(), Some(3.14));
-    ///
-    /// // Can also represent special float values.
-    /// let neg_zero = JsValue::rational(-0.0);
-    /// assert!(neg_zero.is_number());
-    /// ```
     // #[inline]
     #[must_use]
-    pub fn rational(rational: f64) -> Self {
+    pub(crate) fn rational(rational: f64) -> Self {
         Self::from_inner(inner::InnerValue::float64(rational))
     }
 
     /// Returns true if the value is an object.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, object::JsObject};
-    ///
-    /// let obj = JsValue::new(JsObject::with_null_proto());
-    /// assert!(obj.is_object());
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(!number.is_object());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn is_object(&self) -> bool {
+    pub(crate) fn is_object(&self) -> bool {
         self.0.is_object()
     }
 
     /// Returns the object if the value is object, otherwise `None`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, object::JsObject};
-    ///
-    /// let obj = JsValue::new(JsObject::with_null_proto());
-    /// assert!(obj.as_object().is_some());
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(number.as_object().is_none());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn as_object(&self) -> Option<JsObject> {
+    pub(crate) fn as_object(&self) -> Option<JsObject> {
         self.0.as_object()
     }
 
     /// Consumes the value and return the inner object if it was an object.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, object::JsObject};
-    ///
-    /// let obj = JsValue::new(JsObject::with_null_proto());
-    /// let inner = obj.into_object();
-    /// assert!(inner.is_some());
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(number.into_object().is_none());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn into_object(self) -> Option<JsObject> {
+    pub(crate) fn into_object(self) -> Option<JsObject> {
         self.0.as_object()
     }
 
@@ -350,107 +212,37 @@ impl internal::JsValue {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-iscallable
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue, NativeFunction};
-    ///
-    /// let context = &mut Context::default();
-    /// let native_fn = NativeFunction::from_copy_closure(|_, _, _| Ok(JsValue::undefined()));
-    /// let js_value = JsValue::from(native_fn.to_js_function(context.realm()));
-    /// assert!(js_value.is_callable());
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(!number.is_callable());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn is_callable(&self) -> bool {
+    pub(crate) fn is_callable(&self) -> bool {
         self.as_object().as_ref().is_some_and(JsObject::is_callable)
     }
 
     /// Returns the callable value if the value is callable, otherwise `None`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue, NativeFunction};
-    ///
-    /// let context = &mut Context::default();
-    /// let native_fn = NativeFunction::from_copy_closure(|_, _, _| Ok(JsValue::undefined()));
-    /// let js_value = JsValue::from(native_fn.to_js_function(context.realm()));
-    /// assert!(js_value.as_callable().is_some());
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(number.as_callable().is_none());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn as_callable(&self) -> Option<JsObject> {
+    pub(crate) fn as_callable(&self) -> Option<JsObject> {
         self.as_object().filter(JsObject::is_callable)
     }
 
     /// Returns a [`JsFunction`] if the value is callable, otherwise `None`.
-    /// This is equivalent to `JsFunction::from_object(value.as_callable()?)`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue, NativeFunction};
-    ///
-    /// let context = &mut Context::default();
-    /// let native_fn = NativeFunction::from_copy_closure(|_, _, _| Ok(JsValue::undefined()));
-    /// let js_value = JsValue::from(native_fn.to_js_function(context.realm()));
-    /// assert!(js_value.as_function().is_some());
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(number.as_function().is_none());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn as_function(&self) -> Option<JsFunction> {
+    pub(crate) fn as_function(&self) -> Option<JsFunction> {
         self.as_callable().map(JsFunction::from_object_unchecked)
     }
 
     /// Returns the constructor if the value is a constructor, otherwise `None`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue, Source};
-    ///
-    /// let mut context = Context::default();
-    /// let class = context.eval(Source::from_bytes(b"(class {})")).unwrap();
-    /// assert!(class.as_constructor().is_some());
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(number.as_constructor().is_none());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn as_constructor(&self) -> Option<JsObject> {
+    pub(crate) fn as_constructor(&self) -> Option<JsObject> {
         self.as_object().filter(JsObject::is_constructor)
     }
 
     /// Returns true if the value is a promise object.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue, object::builtins::JsPromise};
-    ///
-    /// let context = &mut Context::default();
-    /// let (promise, _) = JsPromise::new_pending(context);
-    /// let js_value = JsValue::from(promise);
-    /// assert!(js_value.is_promise());
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(!number.is_promise());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn is_promise(&self) -> bool {
+    pub(crate) fn is_promise(&self) -> bool {
         self.as_object().is_some_and(|obj| obj.is::<Promise>())
     }
 
@@ -462,158 +254,45 @@ impl internal::JsValue {
             .and_then(|obj| obj.downcast::<Promise>().ok())
     }
 
-    /// Returns the value as a promise if the value is a promise, otherwise `None`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue, object::builtins::JsPromise};
-    ///
-    /// let context = &mut Context::default();
-    /// let (promise, _) = JsPromise::new_pending(context);
-    /// let js_value = JsValue::from(promise);
-    /// assert!(js_value.as_promise().is_some());
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(number.as_promise().is_none());
-    /// ```
-    #[inline]
-    #[must_use]
-    pub fn as_promise(&self) -> Option<JsPromise> {
-        self.as_promise_object().map(JsPromise::from)
-    }
-
     /// Returns true if the value is a regular expression object.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue, js_string, object::builtins::JsRegExp};
-    ///
-    /// let context = &mut Context::default();
-    /// let regexp = JsRegExp::new(js_string!("abc"), js_string!("g"), context).unwrap();
-    /// let js_value = JsValue::from(regexp);
-    /// assert!(js_value.is_regexp());
-    ///
-    /// let string = JsValue::new(js_string!("abc"));
-    /// assert!(!string.is_regexp());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn is_regexp(&self) -> bool {
+    pub(crate) fn is_regexp(&self) -> bool {
         self.as_object().is_some_and(|obj| obj.is::<RegExp>())
     }
 
-    /// Returns the value as a regular expression if the value is a regexp, otherwise `None`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue, js_string, object::builtins::JsRegExp};
-    ///
-    /// let context = &mut Context::default();
-    /// let regexp = JsRegExp::new(js_string!("abc"), js_string!("g"), context).unwrap();
-    /// let js_value = JsValue::from(regexp);
-    /// assert!(js_value.as_regexp().is_some());
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(number.as_regexp().is_none());
-    /// ```
-    #[inline]
-    #[must_use]
-    pub fn as_regexp(&self) -> Option<JsRegExp> {
-        self.as_object()
-            .filter(|obj| obj.is::<RegExp>())
-            .and_then(|o| JsRegExp::from_object(o).ok())
-    }
-
     /// Returns true if the value is a symbol.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, JsSymbol};
-    ///
-    /// let sym = JsValue::new(JsSymbol::new(None).unwrap());
-    /// assert!(sym.is_symbol());
-    ///
-    /// let string = JsValue::new(boa_engine::js_string!("hello"));
-    /// assert!(!string.is_symbol());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn is_symbol(&self) -> bool {
+    pub(crate) fn is_symbol(&self) -> bool {
         self.0.is_symbol()
     }
 
     /// Returns the symbol if the value is a symbol, otherwise `None`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, JsSymbol};
-    ///
-    /// let sym = JsValue::new(JsSymbol::new(None).unwrap());
-    /// assert!(sym.as_symbol().is_some());
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(number.as_symbol().is_none());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn as_symbol(&self) -> Option<JsSymbol> {
+    pub(crate) fn as_symbol(&self) -> Option<JsSymbol> {
         self.0.as_symbol()
     }
 
     /// Returns true if the value is undefined.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// assert!(JsValue::undefined().is_undefined());
-    /// assert!(!JsValue::null().is_undefined());
-    /// assert!(!JsValue::new(0).is_undefined());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn is_undefined(&self) -> bool {
+    pub(crate) fn is_undefined(&self) -> bool {
         self.0.is_undefined()
     }
 
     /// Returns true if the value is null.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// assert!(JsValue::null().is_null());
-    /// assert!(!JsValue::undefined().is_null());
-    /// assert!(!JsValue::new(0).is_null());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn is_null(&self) -> bool {
+    pub(crate) fn is_null(&self) -> bool {
         self.0.is_null()
     }
 
     /// Returns true if the value is null or undefined.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// assert!(JsValue::null().is_null_or_undefined());
-    /// assert!(JsValue::undefined().is_null_or_undefined());
-    /// assert!(!JsValue::new(0).is_null_or_undefined());
-    /// assert!(!JsValue::new(false).is_null_or_undefined());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn is_null_or_undefined(&self) -> bool {
+    pub(crate) fn is_null_or_undefined(&self) -> bool {
         self.0.is_null_or_undefined()
     }
 
@@ -623,28 +302,10 @@ impl internal::JsValue {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-isintegralnumber
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// // Integers are returned directly.
-    /// assert_eq!(JsValue::new(42).as_i32(), Some(42));
-    ///
-    /// // Floats that are whole numbers also succeed.
-    /// assert_eq!(JsValue::new(5.0).as_i32(), Some(5));
-    ///
-    /// // Non-integral floats return None.
-    /// assert_eq!(JsValue::new(3.14).as_i32(), None);
-    ///
-    /// // Non-number types return None.
-    /// assert_eq!(JsValue::new(true).as_i32(), None);
-    /// ```
     #[inline]
     #[must_use]
     #[allow(clippy::float_cmp)]
-    pub fn as_i32(&self) -> Option<i32> {
+    pub(crate) fn as_i32(&self) -> Option<i32> {
         if let Some(integer) = self.0.as_integer32() {
             return Some(integer);
         }
@@ -660,22 +321,9 @@ impl internal::JsValue {
     }
 
     /// Returns true if the value is a number.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// assert!(JsValue::new(42).is_number());
-    /// assert!(JsValue::new(3.14).is_number());
-    /// assert!(JsValue::nan().is_number());
-    ///
-    /// assert!(!JsValue::new(true).is_number());
-    /// assert!(!JsValue::undefined().is_number());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn is_number(&self) -> bool {
+    pub(crate) fn is_number(&self) -> bool {
         self.0.is_integer32() || self.0.is_float64()
     }
 
@@ -687,22 +335,9 @@ impl internal::JsValue {
     }
 
     /// Returns the number if the value is a number, otherwise `None`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// assert_eq!(JsValue::new(42).as_number(), Some(42.0));
-    /// assert_eq!(JsValue::new(3.14).as_number(), Some(3.14));
-    ///
-    /// // Non-number types return None.
-    /// assert_eq!(JsValue::null().as_number(), None);
-    /// assert_eq!(JsValue::new(true).as_number(), None);
-    /// ```
     #[inline]
     #[must_use]
-    pub fn as_number(&self) -> Option<f64> {
+    pub(crate) fn as_number(&self) -> Option<f64> {
         match self.variant() {
             JsVariant::Integer32(i) => Some(f64::from(i)),
             JsVariant::Float64(f) => Some(f),
@@ -711,118 +346,44 @@ impl internal::JsValue {
     }
 
     /// Returns true if the value is a string.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, js_string};
-    ///
-    /// let s = JsValue::new(js_string!("hello"));
-    /// assert!(s.is_string());
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(!number.is_string());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn is_string(&self) -> bool {
+    pub(crate) fn is_string(&self) -> bool {
         self.0.is_string()
     }
 
     /// Returns the string if the value is a string, otherwise `None`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, js_string};
-    ///
-    /// let s = JsValue::new(js_string!("hello"));
-    /// assert_eq!(s.as_string().map(|s| s == js_string!("hello")), Some(true));
-    ///
-    /// let number = JsValue::new(42);
-    /// assert!(number.as_string().is_none());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn as_string(&self) -> Option<JsString> {
+    pub(crate) fn as_string(&self) -> Option<JsString> {
         self.0.as_string()
     }
 
     /// Returns true if the value is a boolean.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// assert!(JsValue::new(true).is_boolean());
-    /// assert!(JsValue::new(false).is_boolean());
-    ///
-    /// assert!(!JsValue::new(1).is_boolean());
-    /// assert!(!JsValue::null().is_boolean());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn is_boolean(&self) -> bool {
+    pub(crate) fn is_boolean(&self) -> bool {
         self.0.is_bool()
     }
 
     /// Returns the boolean if the value is a boolean, otherwise `None`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// assert_eq!(JsValue::new(true).as_boolean(), Some(true));
-    /// assert_eq!(JsValue::new(false).as_boolean(), Some(false));
-    ///
-    /// // Non-boolean types return None, even "truthy" or "falsy" ones.
-    /// assert_eq!(JsValue::new(1).as_boolean(), None);
-    /// assert_eq!(JsValue::new(0).as_boolean(), None);
-    /// ```
     #[inline]
     #[must_use]
-    pub fn as_boolean(&self) -> Option<bool> {
+    pub(crate) fn as_boolean(&self) -> Option<bool> {
         self.0.as_bool()
     }
 
     /// Returns true if the value is a bigint.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, JsBigInt};
-    ///
-    /// let big = JsValue::new(JsBigInt::from(42));
-    /// assert!(big.is_bigint());
-    ///
-    /// // Regular numbers are not bigints.
-    /// let number = JsValue::new(42);
-    /// assert!(!number.is_bigint());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn is_bigint(&self) -> bool {
+    pub(crate) fn is_bigint(&self) -> bool {
         self.0.is_bigint()
     }
 
     /// Returns a `BigInt` if the value is a `BigInt` primitive.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, JsBigInt};
-    ///
-    /// let big = JsValue::new(JsBigInt::from(100));
-    /// assert!(big.as_bigint().is_some());
-    ///
-    /// let number = JsValue::new(100);
-    /// assert!(number.as_bigint().is_none());
-    /// ```
     #[inline]
     #[must_use]
-    pub fn as_bigint(&self) -> Option<JsBigInt> {
+    pub(crate) fn as_bigint(&self) -> Option<JsBigInt> {
         self.0.as_bigint()
     }
 
@@ -832,33 +393,9 @@ impl internal::JsValue {
     ///  - [ECMAScript][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-toboolean
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, js_string};
-    ///
-    /// // Numbers: 0 and NaN are false, everything else is true.
-    /// assert!(!JsValue::new(0).to_boolean());
-    /// assert!(!JsValue::nan().to_boolean());
-    /// assert!(JsValue::new(1).to_boolean());
-    /// assert!(JsValue::new(-1).to_boolean());
-    ///
-    /// // Strings: empty string is false, non-empty is true.
-    /// assert!(!JsValue::new(js_string!("")).to_boolean());
-    /// assert!(JsValue::new(js_string!("hello")).to_boolean());
-    ///
-    /// // null and undefined are always false.
-    /// assert!(!JsValue::null().to_boolean());
-    /// assert!(!JsValue::undefined().to_boolean());
-    ///
-    /// // Booleans pass through.
-    /// assert!(JsValue::new(true).to_boolean());
-    /// assert!(!JsValue::new(false).to_boolean());
-    /// ```
     #[must_use]
     #[inline]
-    pub fn to_boolean(&self) -> bool {
+    pub(crate) fn to_boolean(&self) -> bool {
         self.0.to_boolean()
     }
 
@@ -867,7 +404,7 @@ impl internal::JsValue {
     ///
     /// <https://tc39.es/ecma262/#sec-toprimitive>
     #[inline]
-    pub fn to_primitive(
+    pub(crate) fn to_primitive(
         &self,
         context: &mut Context,
         preferred_type: PreferredType,
@@ -888,7 +425,7 @@ impl internal::JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-tobigint
-    pub fn to_bigint(&self, context: &mut Context) -> JsResult<JsBigInt> {
+    pub(crate) fn to_bigint(&self, context: &mut Context) -> JsResult<JsBigInt> {
         match self.variant() {
             JsVariant::Null => Err(JsNativeError::typ()
                 .with_message("cannot convert null to a BigInt")
@@ -926,16 +463,6 @@ impl internal::JsValue {
     ///
     /// By default, the internals are not shown, but they can be toggled
     /// with [`ValueDisplay::internals`] method.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// let value = JsValue::new(3);
-    ///
-    /// println!("{}", value.display());
-    /// ```
     #[must_use]
     #[inline]
     pub(crate) const fn display(&self) -> ValueDisplay<'_, internal::JsValue> {
@@ -948,7 +475,7 @@ impl internal::JsValue {
     /// Converts the value to a string.
     ///
     /// This function is equivalent to `String(value)` in JavaScript.
-    pub fn to_string(&self, context: &mut Context) -> JsResult<JsString> {
+    pub(crate) fn to_string(&self, context: &mut Context) -> JsResult<JsString> {
         match self.variant() {
             JsVariant::Null => Ok(js_string!("null")),
             JsVariant::Undefined => Ok(js_string!("undefined")),
@@ -972,7 +499,7 @@ impl internal::JsValue {
     /// This function is equivalent to `Object(value)` in JavaScript.
     ///
     /// See: <https://tc39.es/ecma262/#sec-toobject>
-    pub fn to_object(&self, context: &mut Context) -> JsResult<JsObject> {
+    pub(crate) fn to_object(&self, context: &mut Context) -> JsResult<JsObject> {
         match self.variant() {
             JsVariant::Undefined | JsVariant::Null => Err(JsNativeError::typ()
                 .with_message("cannot convert 'null' or 'undefined' to object")
@@ -1034,7 +561,7 @@ impl internal::JsValue {
     /// Converts the value to a `PropertyKey`, that can be used as a key for properties.
     ///
     /// See <https://tc39.es/ecma262/#sec-topropertykey>
-    pub fn to_property_key(&self, context: &mut Context) -> JsResult<PropertyKey> {
+    pub(crate) fn to_property_key(&self, context: &mut Context) -> JsResult<PropertyKey> {
         match self.variant() {
             // fast path
             //
@@ -1066,7 +593,7 @@ impl internal::JsValue {
     /// It returns value converted to a numeric value of type `Number` or `BigInt`.
     ///
     /// See: <https://tc39.es/ecma262/#sec-tonumeric>
-    pub fn to_numeric(&self, context: &mut Context) -> JsResult<Numeric> {
+    pub(crate) fn to_numeric(&self, context: &mut Context) -> JsResult<Numeric> {
         // 1. Let primValue be ? ToPrimitive(value, number).
         let primitive = self.to_primitive(context, PreferredType::Number)?;
 
@@ -1084,7 +611,7 @@ impl internal::JsValue {
     /// This function is equivalent to `value | 0` in JavaScript
     ///
     /// See: <https://tc39.es/ecma262/#sec-touint32>
-    pub fn to_u32(&self, context: &mut Context) -> JsResult<u32> {
+    pub(crate) fn to_u32(&self, context: &mut Context) -> JsResult<u32> {
         // This is the fast path, if the value is Integer we can just return it.
         if let Some(number) = self.0.as_integer32()
             && let Ok(number) = u32::try_from(number)
@@ -1099,7 +626,7 @@ impl internal::JsValue {
     /// Converts a value to an integral 32-bit signed integer.
     ///
     /// See: <https://tc39.es/ecma262/#sec-toint32>
-    pub fn to_i32(&self, context: &mut Context) -> JsResult<i32> {
+    pub(crate) fn to_i32(&self, context: &mut Context) -> JsResult<i32> {
         // This is the fast path, if the value is Integer we can just return it.
         if let Some(number) = self.0.as_integer32() {
             return Ok(number);
@@ -1115,7 +642,7 @@ impl internal::JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-toint8
-    pub fn to_int8(&self, context: &mut Context) -> JsResult<i8> {
+    pub(crate) fn to_int8(&self, context: &mut Context) -> JsResult<i8> {
         // 1. Let number be ? ToNumber(argument).
         let number = self.to_number(context)?;
 
@@ -1131,7 +658,7 @@ impl internal::JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-touint8
-    pub fn to_uint8(&self, context: &mut Context) -> JsResult<u8> {
+    pub(crate) fn to_uint8(&self, context: &mut Context) -> JsResult<u8> {
         // 1. Let number be ? ToNumber(argument).
         let number = self.to_number(context)?;
 
@@ -1146,7 +673,7 @@ impl internal::JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-touint8clamp
-    pub fn to_uint8_clamp(&self, context: &mut Context) -> JsResult<u8> {
+    pub(crate) fn to_uint8_clamp(&self, context: &mut Context) -> JsResult<u8> {
         // 1. Let number be ? ToNumber(argument).
         let number = self.to_number(context)?;
 
@@ -1193,7 +720,7 @@ impl internal::JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-toint16
-    pub fn to_int16(&self, context: &mut Context) -> JsResult<i16> {
+    pub(crate) fn to_int16(&self, context: &mut Context) -> JsResult<i16> {
         // 1. Let number be ? ToNumber(argument).
         let number = self.to_number(context)?;
 
@@ -1209,7 +736,7 @@ impl internal::JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-touint16
-    pub fn to_uint16(&self, context: &mut Context) -> JsResult<u16> {
+    pub(crate) fn to_uint16(&self, context: &mut Context) -> JsResult<u16> {
         // 1. Let number be ? ToNumber(argument).
         let number = self.to_number(context)?;
 
@@ -1224,7 +751,7 @@ impl internal::JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-tobigint64
-    pub fn to_big_int64(&self, context: &mut Context) -> JsResult<i64> {
+    pub(crate) fn to_big_int64(&self, context: &mut Context) -> JsResult<i64> {
         // 1. Let n be ? ToBigInt(argument).
         let n = self.to_bigint(context)?;
 
@@ -1249,7 +776,7 @@ impl internal::JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-tobiguint64
-    pub fn to_big_uint64(&self, context: &mut Context) -> JsResult<u64> {
+    pub(crate) fn to_big_uint64(&self, context: &mut Context) -> JsResult<u64> {
         // 1. Let n be ? ToBigInt(argument).
         let n = self.to_bigint(context)?;
 
@@ -1264,7 +791,7 @@ impl internal::JsValue {
     /// Converts a value to a non-negative integer if it is a valid integer index value.
     ///
     /// See: <https://tc39.es/ecma262/#sec-toindex>
-    pub fn to_index(&self, context: &mut Context) -> JsResult<u64> {
+    pub(crate) fn to_index(&self, context: &mut Context) -> JsResult<u64> {
         // 1. If value is undefined, then
         if self.is_undefined() {
             // a. Return 0.
@@ -1295,7 +822,7 @@ impl internal::JsValue {
     /// Converts argument to an integer suitable for use as the length of an array-like object.
     ///
     /// See: <https://tc39.es/ecma262/#sec-tolength>
-    pub fn to_length(&self, context: &mut Context) -> JsResult<u64> {
+    pub(crate) fn to_length(&self, context: &mut Context) -> JsResult<u64> {
         // 1. Let len be ? ToInteger(argument).
         // 2. If len ≤ +0, return +0.
         // 3. Return min(len, 2^53 - 1).
@@ -1329,7 +856,7 @@ impl internal::JsValue {
     /// This function is equivalent to the unary `+` operator (`+value`) in JavaScript
     ///
     /// See: <https://tc39.es/ecma262/#sec-tonumber>
-    pub fn to_number(&self, context: &mut Context) -> JsResult<f64> {
+    pub(crate) fn to_number(&self, context: &mut Context) -> JsResult<f64> {
         match self.variant() {
             JsVariant::Null => Ok(0.0),
             JsVariant::Undefined => Ok(f64::NAN),
@@ -1352,12 +879,12 @@ impl internal::JsValue {
 
     /// Converts a value to a 16-bit floating point.
     #[cfg(feature = "float16")]
-    pub fn to_f16(&self, context: &mut Context) -> JsResult<float16::f16> {
+    pub(crate) fn to_f16(&self, context: &mut Context) -> JsResult<float16::f16> {
         self.to_number(context).map(float16::f16::from_f64)
     }
 
     /// Converts a value to a 32 bit floating point.
-    pub fn to_f32(&self, context: &mut Context) -> JsResult<f32> {
+    pub(crate) fn to_f32(&self, context: &mut Context) -> JsResult<f32> {
         self.to_number(context).map(|n| n as f32)
     }
 
@@ -1366,7 +893,7 @@ impl internal::JsValue {
     /// This function is equivalent to `Number(value)` in JavaScript
     ///
     /// See: <https://tc39.es/ecma262/#sec-tonumeric>
-    pub fn to_numeric_number(&self, context: &mut Context) -> JsResult<f64> {
+    pub(crate) fn to_numeric_number(&self, context: &mut Context) -> JsResult<f64> {
         let primitive = self.to_primitive(context, PreferredType::Number)?;
         if let Some(bigint) = primitive.as_bigint() {
             return Ok(bigint.to_f64());
@@ -1385,22 +912,8 @@ impl internal::JsValue {
     ///
     /// [table]: https://tc39.es/ecma262/#table-14
     /// [spec]: https://tc39.es/ecma262/#sec-requireobjectcoercible
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::JsValue;
-    ///
-    /// // Most values are object-coercible.
-    /// assert!(JsValue::new(42).require_object_coercible().is_ok());
-    /// assert!(JsValue::new(true).require_object_coercible().is_ok());
-    ///
-    /// // null and undefined are not.
-    /// assert!(JsValue::null().require_object_coercible().is_err());
-    /// assert!(JsValue::undefined().require_object_coercible().is_err());
-    /// ```
     #[inline]
-    pub fn require_object_coercible(&self) -> JsResult<&Self> {
+    pub(crate) fn require_object_coercible(&self) -> JsResult<&Self> {
         if self.is_null_or_undefined() {
             Err(JsNativeError::typ()
                 .with_message("cannot convert null or undefined to Object")
@@ -1412,7 +925,7 @@ impl internal::JsValue {
 
     /// Downcasts `self` to a `JsObject<T>`, returning a
     /// `TypeError` if the cast fails.
-    pub fn require_internal_slot<T: NativeObject>(&self) -> JsResult<JsObject<T>> {
+    pub(crate) fn require_internal_slot<T: NativeObject>(&self) -> JsResult<JsObject<T>> {
         let Some(obj) = self.as_object() else {
             return Err(crate::internal_js_error!(
                 TypeError: "cannot downcast a value of type `{}` to an object with internal slot `{}`",
@@ -1452,37 +965,14 @@ impl internal::JsValue {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-typeof-operator
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, js_string, JsSymbol};
-    ///
-    /// assert_eq!(JsValue::undefined().type_of(), "undefined");
-    /// assert_eq!(JsValue::null().type_of(), "object");
-    /// assert_eq!(JsValue::new(true).type_of(), "boolean");
-    /// assert_eq!(JsValue::new(42).type_of(), "number");
-    /// assert_eq!(JsValue::new(js_string!("hi")).type_of(), "string");
-    /// assert_eq!(JsValue::new(JsSymbol::new(None).unwrap()).type_of(), "symbol");
-    /// ```
     #[must_use]
-    pub fn type_of(&self) -> &'static str {
+    pub(crate) fn type_of(&self) -> &'static str {
         self.variant().type_of()
     }
 
     /// Same as [`JsValue::type_of`], but returning a [`JsString`] instead.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{JsValue, js_string};
-    ///
-    /// assert_eq!(JsValue::new(42).js_type_of(), js_string!("number"));
-    /// assert_eq!(JsValue::new(true).js_type_of(), js_string!("boolean"));
-    /// assert_eq!(JsValue::undefined().js_type_of(), js_string!("undefined"));
-    /// ```
     #[must_use]
-    pub fn js_type_of(&self) -> JsString {
+    pub(crate) fn js_type_of(&self) -> JsString {
         self.variant().js_type_of()
     }
 
@@ -1492,7 +982,7 @@ impl internal::JsValue {
     #[cfg(any(feature = "temporal", feature = "experimental"))]
     #[inline]
     #[must_use]
-    pub fn map<T, F>(&self, f: F) -> Option<T>
+    pub(crate) fn map<T, F>(&self, f: F) -> Option<T>
     where
         F: FnOnce(&internal::JsValue) -> T,
     {
@@ -1505,34 +995,9 @@ impl internal::JsValue {
     /// Maps a `JsValue` into `T` where T is the result of an
     /// operation on a defined value. If the value is `JsValue::undefined`,
     /// then `JsValue::map` will return the provided default value.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue};
-    ///
-    /// let mut context = Context::default();
-    ///
-    /// let defined_value = JsValue::from(5);
-    /// let undefined = JsValue::undefined();
-    ///
-    /// let defined_result = defined_value
-    ///     .map_or(Ok(JsValue::new(true)), |v| {
-    ///         v.add(&JsValue::from(5), &mut context)
-    ///     })
-    ///     .unwrap();
-    /// let undefined_result = undefined
-    ///     .map_or(Ok(JsValue::new(true)), |v| {
-    ///         v.add(&JsValue::from(5), &mut context)
-    ///     })
-    ///     .unwrap();
-    ///
-    /// assert_eq!(defined_result, JsValue::new(10));
-    /// assert_eq!(undefined_result, JsValue::new(true));
-    /// ```
     #[inline]
     #[must_use]
-    pub fn map_or<T, F>(&self, default: T, f: F) -> T
+    pub(crate) fn map_or<T, F>(&self, default: T, f: F) -> T
     where
         F: FnOnce(&internal::JsValue) -> T,
     {

@@ -56,7 +56,7 @@ impl BoundFunction {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-boundfunctioncreate
-    pub fn create(
+    pub(crate) fn create(
         target_function: JsObject,
         this: JsValue,
         args: Vec<JsValue>,
@@ -90,19 +90,19 @@ impl BoundFunction {
 
     /// Get a reference to the bound function's this.
     #[must_use]
-    pub const fn this(&self) -> &JsValue {
+    pub(crate) const fn this(&self) -> &JsValue {
         &self.this
     }
 
     /// Get a reference to the bound function's target function.
     #[must_use]
-    pub const fn target_function(&self) -> &JsObject {
+    pub(crate) const fn target_function(&self) -> &JsObject {
         &self.target_function
     }
 
     /// Get a reference to the bound function's args.
     #[must_use]
-    pub fn args(&self) -> &[JsValue] {
+    pub(crate) fn args(&self) -> &[JsValue] {
         self.args.as_slice()
     }
 }

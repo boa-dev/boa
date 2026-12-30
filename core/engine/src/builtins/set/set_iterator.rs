@@ -21,22 +21,6 @@ use crate::{
 };
 use boa_gc::{Finalize, Trace};
 
-#[derive(Debug, Trace)]
-struct SetIteratorLock(JsObject<Set>);
-
-impl SetIteratorLock {
-    fn new(js_object: JsObject<Set>) -> Self {
-        js_object.borrow_mut().data_mut().0.lock();
-        Self(js_object)
-    }
-}
-
-impl Finalize for SetIteratorLock {
-    fn finalize(&self) {
-        self.0.borrow_mut().data_mut().0.unlock();
-    }
-}
-
 /// The Set Iterator object represents an iteration over a set. It implements the iterator protocol.
 ///
 /// More information:

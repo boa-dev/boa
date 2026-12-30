@@ -1,15 +1,11 @@
-use std::any::Any;
 use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use dynify::dynify;
 use rustc_hash::FxHashMap;
 
-use boa_gc::{Finalize, Trace};
 use boa_parser::Source;
 
-use crate::script::Script;
 use crate::{
     Context, JsString,
     error::internal::{JsError, JsNativeError, JsResult},
@@ -228,6 +224,40 @@ impl IntoRooted for crate::module::internal::Referrer {
 ///
 /// This trait allows to customize the behaviour of the engine on module load requests and
 /// `import.meta` requests.
+///
+/// ```
+/// # use std::{cell::RefCell, rc::Rc};
+/// # use boa_engine::{module::Referrer, Context, JsNativeError, JsResult, JsValue, Module, Source, context::ContextBuilder, js_string, module::{ModuleLoader, ModuleRequest}};
+/// struct Constant;
+///
+/// impl ModuleLoader for Constant {
+///     async fn load_imported_module(
+///         self: Rc<Self>,
+///         _: Referrer,
+///         request: ModuleRequest,
+///         context: &RefCell<&mut Context>,
+///     ) -> JsResult<Module> {
+///         if request.specifier() != &js_string!("answer") {
+///             return Err(JsNativeError::typ().with_message("not found").into());
+///         }
+///         Ok(Module::from_value_as_default(JsValue::from(42), &mut context.borrow_mut()))
+///     }
+/// }
+///
+/// # fn main() -> JsResult<()> {
+/// let context = &mut ContextBuilder::new().module_loader(Rc::new(Constant)).build().unwrap();
+/// let module = Module::parse(
+///     Source::from_bytes("import answer from 'answer'; export default answer + 1;"),
+///     None,
+///     context,
+/// )?;
+/// let promise = module.load_link_evaluate(context);
+/// context.run_jobs()?;
+/// promise.await_blocking(context)?;
+/// assert_eq!(module.get_value(js_string!("default"), context)?, 43.into());
+/// # Ok(())
+/// # }
+/// ```
 #[dynify]
 pub trait ModuleLoader: std::any::Any {
     /// Host hook [`HostLoadImportedModule ( referrer, specifier, hostDefined, payload )`][spec].
@@ -514,7 +544,6 @@ impl ModuleLoader for SimpleModuleLoader {
         context: &RefCell<&mut Context>,
     ) -> impl Future<Output = crate::JsResult<crate::Module>> {
         let result = (|| {
-            let short_path = request.specifier().to_std_string_escaped();
             let path = resolve_module_specifier(
                 Some(&self.root),
                 request.specifier(),

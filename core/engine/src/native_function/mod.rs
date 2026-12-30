@@ -66,7 +66,7 @@ pub(crate) fn call_rooted_fn(
 pub(crate) type InternalNativeFunctionPointer =
     fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
 
-trait TraceableClosure: Trace {
+pub(crate) trait TraceableClosure: Trace {
     fn call(&self, this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue>;
 }
 
@@ -147,26 +147,57 @@ impl JsData for NativeFunctionObject {
     }
 }
 
-/// A callable Rust function that can be invoked by the engine.
+/// A Rust function or closure callable from JavaScript, over rooted
+/// handles.
 ///
-/// `NativeFunction` functions are divided in two:
-/// - Function pointers a.k.a common functions (see [`NativeFunctionPointer`]).
-/// - Closure functions that can capture the current environment.
+/// The function receives `this` and its arguments as rooted [`JsValue`](crate::JsValue)s
+/// and returns a rooted result. A closure's captures live on the GC heap
+/// once the function is created: a handle among them must be a
+/// [`Traced`](super::Traced), which the closure roots with
+/// [`Traced::root`](super::Traced::root) to use it.
 ///
-/// # Caveats
+/// The `NativeFunction` itself is a root: holding one keeps its closure and
+/// captures alive and follows them when compaction moves them.
 ///
-/// By limitations of the Rust language, the garbage collector currently cannot inspect closures
-/// in order to trace their captured variables. This means that only [`Copy`] closures are 100% safe
-/// to use. All other closures can also be stored in a `NativeFunction`, albeit by using an `unsafe`
-/// API, but note that passing closures implicitly capturing traceable types could cause
-/// **Undefined Behaviour**.
+/// ```
+/// # use boa_engine::{
+/// #     Context, Finalize, JsArgs, JsObject, JsResult, JsValue, NativeFunction, Trace, Traced,
+/// #     js_string,
+/// # };
+/// #[derive(Trace, Finalize)]
+/// struct Captures {
+///     counter: Traced<JsObject>,
+/// }
+///
+/// # fn main() -> JsResult<()> {
+/// let context = &mut Context::default();
+/// let counter = JsObject::with_null_proto(context);
+/// counter.set(js_string!("n"), 0, true, context)?;
+///
+/// let add = NativeFunction::from_copy_closure_with_captures(
+///     context,
+///     |_, args, captures, context| {
+///         let counter = captures.counter.root(context);
+///         let n = counter.get(js_string!("n"), context)?.to_i32(context)?;
+///         let step = args.get_or_undefined(0).to_i32(context)?;
+///         counter.set(js_string!("n"), n + step, true, context)?;
+///         Ok(JsValue::undefined())
+///     },
+///     Captures { counter: Traced::new(&counter, context) },
+/// );
+///
+/// add.call(&JsValue::undefined(), &[JsValue::from(5)], context)?;
+/// assert_eq!(counter.get(js_string!("n"), context)?, 5.into());
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Clone, Finalize)]
 pub struct NativeFunction {
-    inner: Inner,
+    pub(crate) inner: Inner,
 }
 
 #[derive(Clone)]
-enum Inner {
+pub(crate) enum Inner {
     PointerFn(InternalNativeFunctionPointer),
     RootedFn(NativeFunctionPointer),
     Closure(Gc<'static, dyn TraceableClosure>),
@@ -489,6 +520,14 @@ impl NativeFunction {
         }
     }
 
+    /// Create a new `NativeFunction` from a closure and a list of traceable captures.
+    ///
+    /// # Safety
+    ///
+    /// Passing a closure that contains a captured variable that needs to be traced by the garbage
+    /// collector could cause an use after free, memory corruption or other kinds of **Undefined
+    /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
+    /// on why that is the case.
     pub(crate) unsafe fn internal_from_closure_with_captures<F, T>(
         mc: &boa_gc::MutationContext<'static>,
         closure: F,
@@ -593,10 +632,9 @@ pub(crate) fn native_function_call(
         realm,
     } = (*obj
         .downcast_ref::<NativeFunctionObject>()
-        .expect("the object should be a native function object")
-        .clone();
+        .expect("the object should be a native function object"))
+    .clone();
 
-    let pc = context.vm.frame().pc;
     let native_source_info = context.native_source_info();
     let realm = realm.unwrap_or_else(|| context.internal_realm().clone());
     let mut scope = restore_frame_depth_on_drop(context);
@@ -648,8 +686,8 @@ fn native_function_construct(
         realm,
     } = (*obj
         .downcast_ref::<NativeFunctionObject>()
-        .expect("the object should be a native function object")
-        .clone();
+        .expect("the object should be a native function object"))
+    .clone();
 
     let native_source_info = context.native_source_info();
     let realm = realm.unwrap_or_else(|| context.internal_realm().clone());
@@ -661,8 +699,6 @@ fn native_function_construct(
     let _func = context.vm.stack.pop();
     let _this = context.vm.stack.pop();
 
-    let pc = context.vm.frame().pc;
-    let native_source_info = context.native_source_info();
     let mut scope = restore_frame_depth_on_drop(context);
     scope.vm.push_native_frame(
         NativeEntry::new(this_function_object, name, native_source_info),

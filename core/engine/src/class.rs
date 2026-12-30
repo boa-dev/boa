@@ -116,9 +116,57 @@ use crate::{
     property::{Attribute, PropertyKey},
 };
 
-/// Native class.
+/// A native class over rooted handles.
 ///
-/// See the [module-level documentation][self] for more details.
+/// A handle in the class's data must be a [`Traced`](super::Traced):
+/// rooted handles are not `Trace`.
+///
+/// ```
+/// # use boa_engine::{
+/// #     Context, Finalize, JsArgs, JsData, JsResult, JsValue, NativeFunction, Source,
+/// #     Trace, Traced,
+/// #     class::{Class, ClassBuilder},
+/// #     js_string,
+/// # };
+/// #[derive(Trace, Finalize, JsData)]
+/// struct Labelled {
+///     label: Traced<JsValue>,
+/// }
+///
+/// impl Class for Labelled {
+///     const NAME: &'static str = "Labelled";
+///     const LENGTH: usize = 1;
+///
+///     fn data_constructor(
+///         _: &JsValue,
+///         args: &[JsValue],
+///         context: &mut Context,
+///     ) -> JsResult<Self> {
+///         Ok(Self { label: Traced::new(args.get_or_undefined(0), context) })
+///     }
+///
+///     fn init(class: &mut ClassBuilder<'_>) -> JsResult<()> {
+///         class.method(
+///             js_string!("label"),
+///             0,
+///             NativeFunction::from_fn_ptr(|this, _, context| {
+///                 let object = this.as_object().expect("an instance");
+///                 let data = object.downcast_ref::<Labelled>().expect("a Labelled");
+///                 Ok(data.label.root(context))
+///             }),
+///         );
+///         Ok(())
+///     }
+/// }
+///
+/// # fn main() -> JsResult<()> {
+/// let context = &mut Context::default();
+/// context.register_global_class::<Labelled>()?;
+/// let label = context.eval(Source::from_bytes("new Labelled('x').label()"))?;
+/// assert_eq!(label, js_string!("x").into());
+/// # Ok(())
+/// # }
+/// ```
 pub trait Class: NativeObject + Sized {
     /// The binding name of this class.
     const NAME: &'static str;
@@ -151,7 +199,7 @@ pub trait Class: NativeObject + Sized {
         Ok(())
     }
 
-    /// Creates a new [`JsObject`] with its internal data set to the result of calling
+    /// Creates a new [`JsObject`](crate::JsObject) with its internal data set to the result of calling
     /// [`Class::data_constructor`] and [`Class::object_constructor`].
     ///
     /// # Errors
@@ -200,8 +248,10 @@ pub trait Class: NativeObject + Sized {
         Ok(object.upcast())
     }
 }
-
-/// Class builder which allows adding methods and static methods to the class.
+/// Adds methods and properties to a [`Class`].
+///
+/// Members are held rooted until the class is built, so
+/// [`context`](Self::context) may run anything, collections included.
 #[derive(Debug)]
 pub struct ClassBuilder<'ctx> {
     builder: ConstructorBuilder<'ctx>,
@@ -260,7 +310,7 @@ impl<'ctx> ClassBuilder<'ctx> {
         Self { builder }
     }
 
-    /// Create the [`StandardConstructor`] from this class builder.
+    /// Create the [`StandardConstructor`](crate::context::intrinsics::StandardConstructor) from this class builder.
     #[must_use]
     pub fn build(self) -> crate::StandardConstructor {
         self.builder.build()

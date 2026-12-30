@@ -356,7 +356,9 @@ impl Finalize for NanBoxedValue {
     }
 }
 
-#[allow(unsafe_op_in_unsafe_fn)]
+// SAFETY: the only GC edge is the object pointer, which `trace` reports
+// through the `JsObject` it encodes and `relocate` rewrites in place,
+// keeping the tag and the pointer's provenance.
 unsafe impl Trace for NanBoxedValue {
     #[inline]
     fn trace(&self, tracer: &mut boa_gc::Tracer<'_>) {

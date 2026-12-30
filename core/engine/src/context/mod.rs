@@ -17,7 +17,6 @@ use timezone_provider::experimental_tzif::ZeroCompiledTzdbProvider;
 use crate::handles::{IntoRaw, IntoRooted};
 use crate::internal_js_error;
 use crate::job::Job;
-use crate::js_error;
 use crate::module::DynModuleLoader;
 use crate::property::CompletePropertyDescriptor;
 use crate::vm::{CodeBlock, RuntimeLimits, create_function_object_fast};
@@ -61,9 +60,8 @@ thread_local! {
 
 /// ECMAScript context. It is the primary way to interact with the runtime.
 ///
-/// `Context`s constructed in a thread share the same runtime, therefore it
-/// is possible to share objects from one context to another context, but they
-/// have to be in the same thread.
+/// Each `Context` owns its own heap, so objects cannot be shared between
+/// contexts: a method given a handle from another context panics.
 ///
 /// # Examples
 ///
@@ -684,11 +682,29 @@ impl Context {
     /// Get the [`RootShape`].
     #[inline]
     #[must_use]
-    pub const fn root_shape(&self) -> &RootShape {
+    pub(crate) const fn root_shape(&self) -> &RootShape {
         &self.root_shape
     }
 
     /// Gets the host hooks.
+    ///
+    /// ```
+    /// # use std::rc::Rc;
+    /// # use boa_engine::context::{ContextBuilder, HostHooks};
+    /// struct OneHourAhead;
+    ///
+    /// impl HostHooks for OneHourAhead {
+    ///     fn local_timezone_offset_seconds(&self, _: i64) -> i32 {
+    ///         3600
+    ///     }
+    /// }
+    ///
+    /// let context = ContextBuilder::new()
+    ///     .host_hooks(Rc::new(OneHourAhead))
+    ///     .build()
+    ///     .unwrap();
+    /// assert_eq!(context.host_hooks().local_timezone_offset_seconds(0), 3600);
+    /// ```
     #[inline]
     #[must_use]
     pub fn host_hooks(&self) -> Rc<dyn HostHooks> {
@@ -1297,9 +1313,12 @@ impl ContextBuilder {
         self
     }
 
-    /// Initializes the [`ModuleLoader`] for the context.
+    /// Initializes the [`ModuleLoader`](crate::module::ModuleLoader) for the context.
     #[must_use]
-    pub fn module_loader<M: ModuleLoader + 'static>(mut self, module_loader: Rc<M>) -> Self {
+    pub fn module_loader<M: crate::module::ModuleLoader + 'static>(
+        mut self,
+        module_loader: Rc<M>,
+    ) -> Self {
         self.module_loader = Some(module_loader);
         self
     }

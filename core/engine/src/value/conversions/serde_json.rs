@@ -14,30 +14,7 @@ use std::collections::HashSet;
 
 impl JsValue {
     /// Converts a [`serde_json::Value`] to a `JsValue`.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue};
-    ///
-    /// let data = r#"
-    ///     {
-    ///         "name": "John Doe",
-    ///         "age": 43,
-    ///         "phones": [
-    ///             "+44 1234567",
-    ///             "+44 2345678"
-    ///         ]
-    ///      }"#;
-    ///
-    /// let json: serde_json::Value = serde_json::from_str(data).unwrap();
-    ///
-    /// let mut context = Context::default();
-    /// let value = JsValue::from_json(&json, &mut context).unwrap();
-    /// #
-    /// # assert_eq!(Some(json), value.to_json(&mut context).unwrap());
-    /// ```
-    pub fn from_json(json: &Value, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn from_json(json: &Value, context: &mut Context) -> JsResult<Self> {
         /// Biggest possible integer, as i64.
         const MAX_INT: i64 = i32::MAX as i64;
 
@@ -89,32 +66,7 @@ impl JsValue {
     ///
     /// If the `JsValue` is `Undefined`, this method will return `None`.
     /// Otherwise it will return the corresponding `serde_json::Value`.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue};
-    ///
-    /// let data = r#"
-    ///     {
-    ///         "name": "John Doe",
-    ///         "age": 43,
-    ///         "phones": [
-    ///             "+44 1234567",
-    ///             "+44 2345678"
-    ///         ]
-    ///      }"#;
-    ///
-    /// let json: serde_json::Value = serde_json::from_str(data).unwrap();
-    ///
-    /// let mut context = Context::default();
-    /// let value = JsValue::from_json(&json, &mut context).unwrap();
-    ///
-    /// let back_to_json = value.to_json(&mut context).unwrap();
-    /// #
-    /// # assert_eq!(Some(json), back_to_json);
-    /// ```
-    pub fn to_json(&self, context: &mut Context) -> JsResult<Option<Value>> {
+    pub(crate) fn to_json(&self, context: &mut Context) -> JsResult<Option<Value>> {
         let mut seen_objects = HashSet::new();
         self.to_json_inner(context, &mut seen_objects)
     }

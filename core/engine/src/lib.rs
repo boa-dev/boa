@@ -83,7 +83,7 @@ compile_error!("Boa requires a lock free `AtomicUsize` in order to work properly
 
 pub use boa_ast as ast;
 /// What an embedder needs from the garbage collector: the traits and macros
-/// for implementing [`Trace`](gc::Trace) on data stored in the heap, the
+/// for implementing [`Trace`] on data stored in the heap, the
 /// cells for mutable heap data, and the collector's config.
 pub mod gc {
     pub use boa_gc::{
@@ -136,7 +136,8 @@ pub mod prelude {
         handles::{JsError, JsNativeError, JsObject, JsValue},
         host_defined::HostDefined,
         interop::{IntoJsFunctionCopied, UnsafeIntoJsFunction},
-        module::{IntoJsModule, Module},
+        module::IntoJsModule,
+        module::Module,
         native_function::NativeFunction,
         object::{JsData, NativeObject},
         script::Script,
