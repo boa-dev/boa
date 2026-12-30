@@ -1,4 +1,8 @@
-use crate::{JsValue, Source, TestAction, object::builtins::JsPromise, run_test_actions};
+use super::{DisposableResource, DisposeHint, dispose_resources_async};
+use crate::{
+    JsValue, Source, TestAction, builtins::promise::PromiseState, object::builtins::JsPromise,
+    run_test_actions,
+};
 use boa_macros::js_str;
 use indoc::indoc;
 
@@ -114,23 +118,38 @@ fn use_requires_a_dispose_method() {
 }
 
 #[test]
-fn use_getter_reentry_does_not_panic() {
+fn disposal_during_use_does_not_retain_the_resource() {
     run_test_actions([
         TestAction::run(indoc! {r#"
             var disposedDuringGetter;
             var stack = new DisposableStack();
             var log = [];
             stack.defer(() => log.push('first'));
-            stack.use({
+            var resource = new WeakRef(stack.use({
                 get [Symbol.dispose]() {
                     disposedDuringGetter = stack.disposed;
                     stack.dispose();
                     return () => log.push('second');
                 },
-            });
+            }));
+            var asyncStack = new AsyncDisposableStack();
+            var asyncResource = new WeakRef(asyncStack.use({
+                get [Symbol.asyncDispose]() {
+                    asyncStack.disposeAsync();
+                    return () => log.push('async');
+                },
+            }));
         "#}),
+        TestAction::inspect_context(|context| {
+            context.run_jobs().unwrap();
+            context.clear_kept_objects();
+            boa_gc::force_collect();
+        }),
         TestAction::assert_eq("disposedDuringGetter", false),
         TestAction::assert_eq("stack.disposed", true),
+        TestAction::assert_eq("asyncStack.disposed", true),
+        TestAction::assert_eq("resource.deref()", JsValue::undefined()),
+        TestAction::assert_eq("asyncResource.deref()", JsValue::undefined()),
         TestAction::assert_eq("log.join(',')", js_str!("first")),
     ]);
 }
@@ -189,36 +208,83 @@ fn multiple_errors_are_wrapped_in_suppressed_errors() {
 }
 
 #[test]
-fn move_transfers_resources() {
+fn move_during_use_transfers_existing_and_incoming_resources() {
     run_test_actions([
         TestAction::run(indoc! {r#"
             var log = [];
             var original = new DisposableStack();
             original.defer(() => log.push(1));
-            var moved = original.move();
+            var moved;
+            original.use({
+                get [Symbol.dispose]() {
+                    moved = original.move();
+                    return () => log.push(2);
+                },
+            });
         "#}),
         TestAction::assert_eq("original.disposed", true),
         TestAction::assert_eq("moved.disposed", false),
         TestAction::assert_eq("log.length", 0),
         TestAction::assert("moved instanceof DisposableStack"),
         TestAction::run("moved.dispose();"),
-        TestAction::assert_eq("log.join(',')", js_str!("1")),
+        TestAction::assert_eq("log.join(',')", js_str!("2,1")),
     ]);
 }
 
 fn settle_promise(context: &mut crate::Context) {
-    let value = context
+    let promise = context
         .eval(Source::from_bytes("disposePromise"))
-        .expect("`disposePromise` should be defined");
-    let object = value
-        .as_object()
-        .expect("`disposePromise` should be a promise")
-        .clone();
-    let promise = JsPromise::from_object(object).expect("`disposePromise` should be a promise");
+        .expect("`disposePromise` should be defined")
+        .as_promise()
+        .expect("`disposePromise` should be a promise");
 
-    promise
-        .await_blocking(context)
-        .expect("disposal should not reject");
+    context.run_jobs().unwrap();
+    let state = promise.state();
+    assert!(
+        matches!(state, PromiseState::Fulfilled(_)),
+        "unexpected disposal state: {state:?}"
+    );
+}
+
+#[test]
+fn nullish_resources_await_before_each_sync_disposer() {
+    // Only the internal disposal algorithm can currently receive mixed disposal hints.
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var log = [];
+            function dispose() {
+                log.push('dispose');
+                Promise.resolve().then(() => log.push('job'));
+            }
+        "#}),
+        TestAction::inspect_context(|context| {
+            let method = context
+                .eval(Source::from_bytes("dispose"))
+                .unwrap()
+                .as_callable()
+                .unwrap();
+            let sync = || DisposableResource {
+                value: JsValue::undefined(),
+                hint: DisposeHint::Sync,
+                method: Some(method.clone()),
+            };
+            let nullish = || DisposableResource {
+                value: JsValue::undefined(),
+                hint: DisposeHint::Async,
+                method: None,
+            };
+            let (promise, resolvers) = JsPromise::new_pending(context);
+            dispose_resources_async(
+                vec![sync(), nullish(), sync(), nullish()],
+                resolvers,
+                context,
+            )
+            .unwrap();
+            context.run_jobs().unwrap();
+            assert!(matches!(promise.state(), PromiseState::Fulfilled(_)));
+        }),
+        TestAction::assert_eq("log.join(',')", js_str!("dispose,job,dispose,job")),
+    ]);
 }
 
 #[test]

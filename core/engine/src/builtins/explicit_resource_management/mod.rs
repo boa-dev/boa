@@ -48,26 +48,32 @@ pub(crate) struct DisposableResource {
 }
 
 /// A `DisposeCapability` Record.
-#[derive(Debug, Default, Trace, Finalize)]
+#[derive(Debug, Trace, Finalize)]
 pub(crate) struct DisposeCapability {
-    /// `[[DisposableResourceStack]]`
-    stack: Vec<DisposableResource>,
+    /// `[[DisposableResourceStack]]`, or `None` once disposal starts.
+    stack: Option<Vec<DisposableResource>>,
 }
 
 impl DisposeCapability {
     /// `NewDisposeCapability ( )`
     pub(crate) fn new() -> Self {
-        Self::default()
+        Self {
+            stack: Some(Vec::new()),
+        }
     }
 
-    /// Takes the `[[DisposableResourceStack]]` of this capability, leaving it empty.
+    /// Takes the resources and closes this capability to further additions.
     pub(crate) fn take(&mut self) -> Vec<DisposableResource> {
-        std::mem::take(&mut self.stack)
+        self.stack.take().unwrap_or_default()
     }
 
     /// Appends a resource to the `[[DisposableResourceStack]]` of this capability.
     pub(crate) fn push(&mut self, resource: DisposableResource) {
-        self.stack.push(resource);
+        // A getter in `use` can dispose the stack during method lookup.
+        // Calling `move` transfers the open capability to the new stack.
+        if let Some(stack) = &mut self.stack {
+            stack.push(resource);
+        }
     }
 }
 
@@ -274,36 +280,17 @@ pub(crate) fn dispose_resources_sync(
     }
 }
 
-/// The phase of the asynchronous disposal of a `DisposeCapability`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Trace, Finalize)]
-// Safety: this enum does not contain any traceable types.
-#[boa_gc(unsafe_empty_trace)]
-enum DisposePhase {
-    /// The next resource of the stack must be processed.
-    Loop,
-    /// Resumed from `Await(undefined)`; `pending` must be disposed before continuing.
-    DisposingPending,
-    /// Resumed from awaiting the result of an asynchronous dispose method.
-    AwaitingResult,
-    /// Every resource of the stack has been disposed.
-    Done,
-}
-
 /// The state of the asynchronous disposal of a `DisposeCapability`.
 #[derive(Debug, Trace, Finalize)]
 struct AsyncDisposeState {
     /// The resources that still have to be disposed.
     stack: Vec<DisposableResource>,
-    /// The resource that has to be disposed after an `Await(undefined)`.
-    pending: Option<DisposableResource>,
     /// The completion of the disposal, if it is a throw completion.
     completion: Option<JsValue>,
     /// `needsAwait`
     needs_await: bool,
     /// `hasAwaited`
     has_awaited: bool,
-    /// The phase of the disposal.
-    phase: DisposePhase,
     /// The resolving functions of the promise returned by `disposeAsync`.
     resolvers: ResolvingFunctions,
 }
@@ -325,11 +312,9 @@ pub(crate) fn dispose_resources_async(
 ) -> JsResult<()> {
     let state = Gc::new(GcRefCell::new(AsyncDisposeState {
         stack: resources,
-        pending: None,
         completion: None,
         needs_await: false,
         has_awaited: false,
-        phase: DisposePhase::Loop,
         resolvers,
     }));
 
@@ -428,95 +413,33 @@ fn advance(
     completion: CompletionRecord,
     context: &mut Context,
 ) -> JsResult<Option<JsPromise>> {
-    let mut completion = Some(completion);
+    if let CompletionRecord::Throw(err) = completion {
+        let err = err.into_opaque(context)?;
+        merge_error(state, err, context);
+    }
 
     loop {
-        let phase = state.borrow().phase;
+        // Await a nullish resource before the next sync disposer or at the end.
+        // Leave the next resource on the stack until the await resumes.
+        let await_undefined = {
+            let state = state.borrow();
+            state.needs_await
+                && !state.has_awaited
+                && state
+                    .stack
+                    .last()
+                    .is_none_or(|resource| resource.hint == DisposeHint::Sync)
+        };
+        if await_undefined {
+            state.borrow_mut().needs_await = false;
+            return resolved_undefined_promise(context).map(Some);
+        }
 
-        match phase {
-            DisposePhase::Loop => {
-                let Some(resource) = state.borrow_mut().stack.pop() else {
-                    // 4. If needsAwait is true and hasAwaited is false, then
-                    //    a. Perform ! Await(undefined).
-                    let needs_await = {
-                        let mut state = state.borrow_mut();
-                        let needs_await = state.needs_await && !state.has_awaited;
-                        state.needs_await = false;
-                        needs_await
-                    };
-
-                    if needs_await {
-                        state.borrow_mut().phase = DisposePhase::Done;
-
-                        return resolved_undefined_promise(context).map(Some);
-                    }
-
-                    return finish(state, context).map(|()| None);
-                };
-
-                // If hint is ~sync-dispose~ and needsAwait is true and hasAwaited is false, then
-                //   a. Perform ! Await(undefined).
-                //   b. Set needsAwait to false.
-                //   c. Set hasAwaited to true.
-                let mut resource = Some(resource);
-                let await_before_dispose = {
-                    let mut state = state.borrow_mut();
-
-                    let is_sync = resource
-                        .as_ref()
-                        .is_some_and(|resource| resource.hint == DisposeHint::Sync);
-
-                    if is_sync && state.needs_await && !state.has_awaited {
-                        state.needs_await = false;
-                        state.pending = resource.take();
-                        state.phase = DisposePhase::DisposingPending;
-                        true
-                    } else {
-                        false
-                    }
-                };
-
-                if await_before_dispose {
-                    return resolved_undefined_promise(context).map(Some);
-                }
-
-                let resource = resource.expect("resource should still be present");
-
-                if let Some(promise) = dispose_resource(&resource, state, context)? {
-                    return Ok(Some(promise));
-                }
-            }
-            DisposePhase::DisposingPending => {
-                let resource = {
-                    let mut state = state.borrow_mut();
-                    state.phase = DisposePhase::Loop;
-                    state.has_awaited = true;
-                    state.pending.take()
-                };
-
-                if let Some(resource) = resource
-                    && let Some(promise) = dispose_resource(&resource, state, context)?
-                {
-                    return Ok(Some(promise));
-                }
-            }
-            DisposePhase::AwaitingResult => {
-                let awaited = completion
-                    .take()
-                    .unwrap_or(CompletionRecord::Normal(JsValue::undefined()));
-
-                {
-                    let mut state = state.borrow_mut();
-                    state.phase = DisposePhase::Loop;
-                    state.has_awaited = true;
-                }
-
-                if let CompletionRecord::Throw(err) = awaited {
-                    let err = err.into_opaque(context)?;
-                    merge_error(state, err, context);
-                }
-            }
-            DisposePhase::Done => return finish(state, context).map(|()| None),
+        let Some(resource) = state.borrow_mut().stack.pop() else {
+            return finish(state, context).map(|()| None);
+        };
+        if let Some(promise) = dispose_resource(&resource, state, context)? {
+            return Ok(Some(promise));
         }
     }
 }
@@ -529,8 +452,7 @@ fn dispose_resource(
 ) -> JsResult<Option<JsPromise>> {
     // 1. If method is undefined, let result be undefined.
     let Some(ref method) = resource.method else {
-        // NOTE: This can only indicate a case where either `null` or `undefined` was the
-        //       initialized value of an `await using` declaration.
+        // A nullish async resource still requires an await.
         state.borrow_mut().needs_await = true;
 
         return Ok(None);
@@ -543,6 +465,8 @@ fn dispose_resource(
             //    a. Set result to Completion(Await(result)).
             //    b. Set hasAwaited to true.
             if resource.hint == DisposeHint::Async {
+                // Only awaiting a method result counts, even when PromiseResolve throws.
+                state.borrow_mut().has_awaited = true;
                 let promise = match Promise::promise_resolve(
                     &context.intrinsics().constructors().promise().constructor(),
                     value,
@@ -552,14 +476,11 @@ fn dispose_resource(
                         .require_internal_slot::<Promise>()
                         .js_expect("%Promise% constructor must return a `Promise` object")?,
                     Err(err) => {
-                        state.borrow_mut().has_awaited = true;
                         let err = err.into_opaque(context)?;
                         merge_error(state, err, context);
                         return Ok(None);
                     }
                 };
-
-                state.borrow_mut().phase = DisposePhase::AwaitingResult;
 
                 Ok(Some(promise.into()))
             } else {
@@ -580,7 +501,6 @@ fn dispose_resource(
 fn finish(state: &GcRefCell<AsyncDisposeState>, context: &mut Context) -> JsResult<()> {
     let (completion, resolvers) = {
         let mut state = state.borrow_mut();
-        state.phase = DisposePhase::Done;
         (state.completion.take(), state.resolvers.clone())
     };
 
