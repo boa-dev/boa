@@ -645,9 +645,9 @@ impl NumberFormat {
         args: &[JsValue],
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        const UNKNOWN: Part = Part {
-            category: "unknown",
-            value: "unknown",
+        const LITERAL: Part = Part {
+            category: "literal",
+            value: "literal",
         };
 
         #[derive(Debug, Clone)]
@@ -671,7 +671,7 @@ impl NumberFormat {
 
         impl fmt::Write for PartsCollector {
             fn write_str(&mut self, s: &str) -> fmt::Result {
-                self.push(UNKNOWN, String::from(s));
+                self.push(LITERAL, String::from(s));
                 Ok(())
             }
         }
@@ -692,7 +692,7 @@ impl NumberFormat {
                 f(&mut nested)?;
                 for (nested_part, value) in nested.0 {
                     self.push(
-                        if nested_part == UNKNOWN {
+                        if nested_part == LITERAL {
                             part
                         } else {
                             nested_part
@@ -742,7 +742,7 @@ impl NumberFormat {
             part_obj
                 .create_data_property_or_throw(
                     js_string!("type"),
-                    JsString::from(if typ == UNKNOWN { "literal" } else { typ.value }),
+                    JsString::from(typ.value),
                     context,
                 )
                 .js_expect("cannot fail to create property on new ordinary object")?;
