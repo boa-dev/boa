@@ -297,9 +297,229 @@ decl_derive! {
     derive_trace
 }
 
+const OSCARS: bool = cfg!(all(
+    feature = "oscars_backend",
+    not(feature = "boa_gc_backend")
+));
+
 /// Derives the `Trace` trait.
+fn derive_trace(s: Structure<'_>) -> proc_macro2::TokenStream {
+    if OSCARS {
+        derive_trace_oscars(&s)
+    } else {
+        derive_trace_boa_gc(s)
+    }
+}
+
 #[allow(clippy::too_many_lines)]
-fn derive_trace(mut s: Structure<'_>) -> proc_macro2::TokenStream {
+fn derive_trace_oscars(s: &Structure<'_>) -> proc_macro2::TokenStream {
+    struct EmptyTrace {
+        copy: bool,
+        drop: bool,
+    }
+
+    impl Parse for EmptyTrace {
+        fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+            let i: Ident = input.parse()?;
+
+            if i != "empty_trace" && i != "unsafe_empty_trace" && i != "unsafe_no_drop" {
+                let msg = format!(
+                    "expected token \"empty_trace\", \"unsafe_empty_trace\" or \"unsafe_no_drop\", found {i:?}"
+                );
+                return Err(syn::Error::new_spanned(i.clone(), msg));
+            }
+
+            Ok(Self {
+                copy: i == "empty_trace",
+                drop: i == "empty_trace" || i != "unsafe_no_drop",
+            })
+        }
+    }
+
+    let mut drop = true;
+
+    for attr in &s.ast().attrs {
+        if attr.path().is_ident("boa_gc") {
+            let trace = match attr.parse_args::<EmptyTrace>() {
+                Ok(t) => t,
+                Err(e) => return e.into_compile_error(),
+            };
+
+            let mut s = s.clone();
+            if trace.copy {
+                s.add_where_predicate(syn::parse_quote!(Self: Copy));
+            }
+
+            if !trace.drop {
+                drop = false;
+                continue;
+            }
+
+            return s.unsafe_bound_impl(
+                quote!(::boa_gc::Trace),
+                quote! {
+                    #[inline(always)]
+                    fn trace(&self, _tracer: &mut ::boa_gc::Tracer<'_>) {}
+
+                    #[inline(always)]
+                    fn is_relocatable(&self) -> bool {
+                        true
+                    }
+
+                    #[inline(always)]
+                    fn needs_finalize() -> bool
+                    where
+                        Self: Sized,
+                    {
+                        <Self as ::boa_gc::Finalize>::custom()
+                    }
+                },
+            );
+        }
+    }
+
+    let mut s = s.clone();
+    s.filter(|bi| {
+        !bi.ast()
+            .attrs
+            .iter()
+            .any(|attr| attr.path().is_ident("unsafe_ignore_trace"))
+    });
+    s.add_bounds(AddBounds::Fields);
+
+    // `needs_finalize` names each field type, which needs `Sized`, and the
+    // collector's container impls (`GcRefCell<T>`, `Box<T>`) are sized-only.
+    // So the impl only covers instantiations with every `?Sized` parameter
+    // sized; the collector allocates sized values only.
+    for ty in unsized_params(s.ast()) {
+        s.add_where_predicate(syn::parse_quote!(#ty: ::core::marker::Sized));
+    }
+
+    let mut s_ref = s.clone();
+    s_ref.bind_with(|_| synstructure::BindStyle::Ref);
+    let trace_body = s_ref.each(|bi| quote!(::boa_gc::Tracer::trace_child(tracer, #bi)));
+
+    let mut s_mut = s.clone();
+    s_mut.bind_with(|_| synstructure::BindStyle::RefMut);
+    let relocate_body =
+        s_mut.each(|bi| quote!(::boa_gc::Relocator::relocate_child(relocator, #bi)));
+
+    let finalize_body = s_ref.each(|bi| quote!(::boa_gc::Trace::run_finalizer(#bi)));
+    // A field whose type mentions this type (e.g. an error's boxed source
+    // error) adds nothing to the answer, and asking it would recurse forever.
+    // It is still traced and finalized.
+    let own_ident = &s.ast().ident;
+    let field_types = s
+        .variants()
+        .iter()
+        .flat_map(|v| v.bindings().iter())
+        .map(|bi| &bi.ast().ty)
+        .filter(|ty| !mentions_type(ty.to_token_stream(), own_ident));
+
+    let trace_impl = s.unsafe_bound_impl(
+        quote!(::boa_gc::Trace),
+        quote! {
+            #[inline]
+            fn trace(&self, tracer: &mut ::boa_gc::Tracer<'_>) {
+                match *self { #trace_body }
+            }
+
+            #[inline]
+            fn is_relocatable(&self) -> bool {
+                true
+            }
+
+            #[inline]
+            #[allow(unused_variables)]
+            fn relocate(&mut self, relocator: &mut ::boa_gc::Relocator<'_>) {
+                match *self { #relocate_body }
+            }
+
+            #[inline]
+            fn run_finalizer(&self) {
+                ::boa_gc::Finalize::finalize(self);
+                ::boa_gc::Trace::finalize_fields(self);
+            }
+
+            #[inline]
+            fn finalize_fields(&self) {
+                match *self { #finalize_body }
+            }
+
+            #[inline]
+            fn needs_finalize() -> bool
+            where
+                Self: Sized,
+            {
+                <Self as ::boa_gc::Finalize>::custom()
+                    #( || <#field_types as ::boa_gc::Trace>::needs_finalize() )*
+            }
+        },
+    );
+
+    let drop_impl = if drop {
+        let ast = s.ast();
+        let name = &ast.ident;
+        let (impl_generics, ty_generics, where_clause) = ast.generics.split_for_impl();
+        quote! {
+            const _: () = {
+                trait DerivedTraceMustNotImplDropUseFinalize {}
+                #[allow(drop_bounds)]
+                impl<T: ::core::ops::Drop + ?::core::marker::Sized>
+                    DerivedTraceMustNotImplDropUseFinalize for T
+                {
+                }
+                impl #impl_generics DerivedTraceMustNotImplDropUseFinalize
+                    for #name #ty_generics #where_clause
+                {
+                }
+            };
+        }
+    } else {
+        quote!()
+    };
+
+    quote! {
+        #trace_impl
+
+        #drop_impl
+    }
+}
+
+fn unsized_params(ast: &DeriveInput) -> Vec<syn::Type> {
+    let is_maybe_sized = |bound: &syn::TypeParamBound| matches!(bound, syn::TypeParamBound::Trait(t) if t.maybe.is_some());
+    let in_params = ast
+        .generics
+        .type_params()
+        .filter(|p| p.bounds.iter().any(is_maybe_sized))
+        .map(|p| {
+            let ident = &p.ident;
+            syn::parse_quote!(#ident)
+        });
+    let in_where = ast
+        .generics
+        .where_clause
+        .iter()
+        .flat_map(|w| w.predicates.iter())
+        .filter_map(|p| match p {
+            syn::WherePredicate::Type(t) if t.bounds.iter().any(is_maybe_sized) => {
+                Some(t.bounded_ty.clone())
+            }
+            _ => None,
+        });
+    in_params.chain(in_where).collect()
+}
+
+fn mentions_type(tokens: proc_macro2::TokenStream, ident: &Ident) -> bool {
+    tokens.into_iter().any(|tree| match tree {
+        proc_macro2::TokenTree::Ident(i) => i == *ident || i == "Self",
+        proc_macro2::TokenTree::Group(g) => mentions_type(g.stream(), ident),
+        _ => false,
+    })
+}
+
+#[allow(clippy::too_many_lines)]
+fn derive_trace_boa_gc(mut s: Structure<'_>) -> proc_macro2::TokenStream {
     struct EmptyTrace {
         copy: bool,
         drop: bool,
@@ -441,7 +661,19 @@ decl_derive! {
 /// Derives the `Finalize` trait.
 #[allow(clippy::needless_pass_by_value)]
 fn derive_finalize(s: Structure<'_>) -> proc_macro2::TokenStream {
-    s.unbound_impl(quote!(::boa_gc::Finalize), quote!())
+    if OSCARS {
+        s.unbound_impl(
+            quote!(::boa_gc::Finalize),
+            quote!(
+                #[inline(always)]
+                fn custom() -> bool {
+                    false
+                }
+            ),
+        )
+    } else {
+        s.unbound_impl(quote!(::boa_gc::Finalize), quote!())
+    }
 }
 
 decl_derive! {

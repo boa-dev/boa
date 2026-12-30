@@ -12,17 +12,29 @@ rust-version.workspace = true
 
 [features]
 # Enable default implementations of trace and finalize for the thin-vec crate
-thin-vec = ["dep:thin-vec"]
+thin-vec = ["dep:thin-vec", "oscars?/thin-vec"]
 # Enable default implementations of trace and finalize for some `ICU4X` types
-icu = ["dep:icu_locale_core"]
+icu = ["dep:icu_locale_core", "oscars?/icu"]
 # Enable default implementations of trace and finalize for the `boa_string` crate
 boa_string = ["dep:boa_string"]
 # Enable default implementations of trace and finalize for the `either` crate
-either = ["dep:either"]
+either = ["dep:either", "oscars?/either"]
 # Enable default implementations of trace and finalize for the arrayvec crate
-arrayvec = ["dep:arrayvec"]
+arrayvec = ["dep:arrayvec", "oscars?/arrayvec"]
 # Enable collection of GC statistics (allocation/free counters and per-phase timings)
 gc-stats = []
+# Run on the `windowed` collector of oscars instead of `boa_gc`'s own collector.
+oscars_backend = [
+    "dep:oscars",
+    "dep:typeid",
+    "oscars?/std",
+    "boa_string?/oscars_backend",
+    "boa_macros/oscars_backend",
+]
+# Keeps `boa_gc`'s own collector even when `oscars_backend` is on, so that
+# `--all-features` builds stay on it.
+boa_gc_backend = ["boa_macros/boa_gc_backend"]
+default = []
 
 [dependencies]
 boa_macros.workspace = true
@@ -33,6 +45,11 @@ either = { workspace = true, optional = true }
 thin-vec = { workspace = true, optional = true }
 icu_locale_core = { workspace = true, optional = true }
 arrayvec = { workspace = true, optional = true }
+oscars = { workspace = true, optional = true }
+typeid = { workspace = true, optional = true }
+
+[dev-dependencies]
+trybuild.workspace = true
 
 [lints]
 workspace = true
