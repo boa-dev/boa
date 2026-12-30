@@ -988,9 +988,9 @@ where
                         let params =
                             UniqueFormalParameters::new(false, false).parse(cursor, interner)?;
 
-                        if params.has_rest_parameter() {
+                        if params.as_ref().len() != 1 || params.has_rest_parameter() {
                             return Err(Error::lex(LexError::Syntax(
-                                "setter parameter may not be a rest parameter".into(),
+                                "setter must have exactly one parameter".into(),
                                 start,
                             )));
                         }
@@ -1037,9 +1037,9 @@ where
                         let params =
                             UniqueFormalParameters::new(false, false).parse(cursor, interner)?;
 
-                        if params.has_rest_parameter() {
+                        if params.as_ref().len() != 1 || params.has_rest_parameter() {
                             return Err(Error::lex(LexError::Syntax(
-                                "setter parameter may not be a rest parameter".into(),
+                                "setter must have exactly one parameter".into(),
                                 start,
                             )));
                         }
