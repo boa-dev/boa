@@ -86,11 +86,23 @@ static CLI_HISTORY: &str = ".boa_history";
 
 /// Version of the CLI.
 ///
-/// Our CI sets `BOA_VERSION_SUFFIX` when building the published binaries, to add the release
-/// channel and commit. Any other build only has the package version.
+/// Our CI sets the `BOA_*` variables when building the published binaries. Any other build only
+/// has the package version.
 static VERSION: LazyLock<String> = LazyLock::new(|| {
-    let suffix = option_env!("BOA_VERSION_SUFFIX").unwrap_or_default();
-    format!("{}{suffix}", env!("CARGO_PKG_VERSION"))
+    let mut version = env!("CARGO_PKG_VERSION").to_owned();
+    if option_env!("BOA_NIGHTLY") == Some("true") {
+        version.push_str("-nightly");
+    }
+    if let (Some(hash), Some(timestamp)) = (
+        option_env!("BOA_COMMIT_HASH"),
+        option_env!("BOA_COMMIT_TIMESTAMP"),
+    ) {
+        // Only show the abbreviated hash and the date.
+        let hash = hash.get(..9).unwrap_or(hash);
+        let date = timestamp.get(..10).unwrap_or(timestamp);
+        version = format!("{version} ({hash} {date})");
+    }
+    version
 });
 
 // Added #[allow(clippy::option_option)] because to StructOpt an Option<Option<T>>
