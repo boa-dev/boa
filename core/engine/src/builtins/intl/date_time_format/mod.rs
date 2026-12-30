@@ -874,14 +874,13 @@ pub(crate) fn create_date_time_format(
     // a. Set dateTimeFormat.[[HourCycle]] to hc.
     // 34. Return dateTimeFormat.
     let mut formatter_preferences = DateTimeFormatterPreferences::from(&resolved_locale);
-    if hour_12.is_some() {
-        if let Some(requested_locale) = requested_locale_preferences
+    if hour_12.is_some()
+        && let Some(requested_locale) = requested_locale_preferences
             .iter()
             .find(|locale| locale.id.language == resolved_locale.id.language)
-        {
-            formatter_preferences.locale_preferences =
-                icu_locale::preferences::LocalePreferences::from(requested_locale);
-        }
+    {
+        formatter_preferences.locale_preferences =
+            icu_locale::preferences::LocalePreferences::from(requested_locale);
     }
     formatter_preferences.hour_cycle = intl_options.preferences.hour_cycle;
     let formatter = DateTimeFormatter::try_new_with_buffer_provider(
