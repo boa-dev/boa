@@ -973,6 +973,23 @@ mod cyclic_conversions {
     }
 
     #[test]
+    fn deep_reentrant_conversion() {
+        run_test_actions([
+            TestAction::run(indoc! {r#"
+                let n = 100;
+                const o = { valueOf() { return n-- > 0 ? 1 + +o : 0; } };
+            "#}),
+            TestAction::assert_eq("+o", 100),
+            // The depth must be restored, also after reaching the limit.
+            TestAction::assert_runtime_limit_error(
+                "n = Infinity; +o",
+                RuntimeLimitError::Recursion,
+            ),
+            TestAction::assert_eq("n = 100; +o", 100),
+        ]);
+    }
+
+    #[test]
     fn endless_conversion_hits_the_recursion_limit() {
         run_test_actions([
             TestAction::assert_runtime_limit_error(

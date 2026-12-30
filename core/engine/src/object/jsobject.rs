@@ -626,6 +626,34 @@ impl JsObject {
         // 2. Assert: Type(hint) is String and its value is either "string" or "number".
         debug_assert!(hint == PreferredType::String || hint == PreferredType::Number);
 
+        // The object is already being converted further up the stack, so this could go on forever.
+        // Built-in methods use a lot of native stack for a single frame, so count these calls
+        // like nested host calls to reach the recursion limit before the stack overflows.
+        let recursion_limiter = RecursionLimiter::new(self.as_ref());
+        if recursion_limiter.live {
+            context.vm.host_call_depth += Self::REENTRANT_CONVERSION_DEPTH;
+            let result = context
+                .check_runtime_limits()
+                .and_then(|()| self.call_conversion_methods(context, hint));
+            context.vm.host_call_depth = context
+                .vm
+                .host_call_depth
+                .saturating_sub(Self::REENTRANT_CONVERSION_DEPTH);
+            return result;
+        }
+
+        self.call_conversion_methods(context, hint)
+    }
+
+    /// How much a reentrant [`JsObject::ordinary_to_primitive`] adds to the recursion depth.
+    const REENTRANT_CONVERSION_DEPTH: usize = 2;
+
+    /// Steps 3 to 6 of [`JsObject::ordinary_to_primitive`].
+    fn call_conversion_methods(
+        &self,
+        context: &mut Context,
+        hint: PreferredType,
+    ) -> JsResult<JsValue> {
         // 3. If hint is "string", then
         //    a. Let methodNames be « "toString", "valueOf" ».
         // 4. Else,
