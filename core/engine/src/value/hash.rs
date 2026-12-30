@@ -1,6 +1,6 @@
 use super::JsValue;
 use crate::JsVariant;
-use crate::builtins::Number;
+use ordered_float::OrderedFloat;
 use std::hash::{Hash, Hasher};
 
 impl PartialEq for JsValue {
@@ -17,33 +17,8 @@ struct UndefinedHashable;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct NullHashable;
 
-#[derive(Debug, Clone, Copy)]
-struct RationalHashable(f64);
-
-impl PartialEq for RationalHashable {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        Number::same_value_zero(self.0, other.0)
-    }
-}
-
-impl Eq for RationalHashable {}
-
-impl Hash for RationalHashable {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        let bits = if self.0 == 0.0 {
-            0.0_f64.to_bits()
-        } else if self.0.is_nan() {
-            // NaN values are canonicalized during construction, but normalize here
-            // as well to preserve the Eq/Hash contract.
-            f64::NAN.to_bits()
-        } else {
-            self.0.to_bits()
-        };
-
-        bits.hash(state);
-    }
-}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct RationalHashable(OrderedFloat<f64>);
 
 impl Hash for JsValue {
     fn hash<H: Hasher>(&self, state: &mut H) {
@@ -52,9 +27,12 @@ impl Hash for JsValue {
             JsVariant::Null => NullHashable.hash(state),
             JsVariant::String(string) => string.hash(state),
             JsVariant::Boolean(boolean) => boolean.hash(state),
-            JsVariant::Integer32(integer) => RationalHashable(f64::from(integer)).hash(state),
+            // Promote to f64 so Integer32 and equal Float64 values hash identically.
+            JsVariant::Integer32(integer) => {
+                RationalHashable(OrderedFloat(f64::from(integer))).hash(state);
+            }
             JsVariant::BigInt(bigint) => bigint.hash(state),
-            JsVariant::Float64(rational) => RationalHashable(rational).hash(state),
+            JsVariant::Float64(rational) => RationalHashable(OrderedFloat(rational)).hash(state),
             JsVariant::Symbol(symbol) => Hash::hash(&symbol, state),
             JsVariant::Object(object) => object.hash(state),
         }

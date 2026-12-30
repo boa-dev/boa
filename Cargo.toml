@@ -73,6 +73,7 @@ mimalloc-safe = "0.2.1"
 lz4_flex = "0.14.2"
 num-bigint = "0.5.1"
 num-traits = "0.2.19"
+ordered-float = { version = "2.10.1", default-features = false }
 once_cell = { version = "1.21.4", default-features = false }
 oneshot = "0.2.1"
 phf = { version = "0.14.0", default-features = false }

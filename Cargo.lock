@@ -487,6 +487,7 @@ dependencies = [
  "num-traits",
  "num_enum",
  "oneshot",
+ "ordered-float",
  "pastey",
  "portable-atomic",
  "rand",
