@@ -87,7 +87,7 @@ static CLI_HISTORY: &str = ".boa_history";
 // is an optional argument that optionally takes a value ([--opt=[val]]).
 // https://docs.rs/structopt/0.3.11/structopt/#type-magic
 #[derive(Debug, Parser)]
-#[command(author, version, about, name = "boa")]
+#[command(author, version = env!("BOA_CLI_VERSION"), about, name = "boa")]
 #[allow(clippy::struct_excessive_bools)] // NOTE: Allow having more than 3 bools in struct
 struct Opt {
     /// The JavaScript file(s) to be evaluated.
