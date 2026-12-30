@@ -985,6 +985,25 @@ mod cyclic_conversions {
             ),
         ]);
     }
+
+    /// Only built-in functions are on the stack here, so nothing goes through `Context::run`.
+    #[test]
+    fn endless_native_conversion_hits_the_recursion_limit() {
+        run_test_actions([
+            TestAction::assert_runtime_limit_error(
+                "String({ toString: String.prototype.trim })",
+                RuntimeLimitError::Recursion,
+            ),
+            TestAction::assert_runtime_limit_error(
+                "var o = {}; o.valueOf = Number.bind(null, o); +o",
+                RuntimeLimitError::Recursion,
+            ),
+            TestAction::assert_runtime_limit_error(
+                "var o = { toString: RegExp.prototype.toString }; o.source = o; String(o)",
+                RuntimeLimitError::Recursion,
+            ),
+        ]);
+    }
 }
 
 mod abstract_relational_comparison {
