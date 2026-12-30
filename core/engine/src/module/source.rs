@@ -514,15 +514,17 @@ impl SourceTextModule {
             state: Rc<GraphLoadingState>,
             context: &RefCell<&mut Context>,
         ) -> JsResult<()> {
-            let loader = context.borrow().module_loader();
-            let fut = loader.load_imported_module(
-                Referrer::Module(src.clone()),
-                request.clone(),
-                context,
-            );
-            let mut stack = [MaybeUninit::<u8>::uninit(); 16];
-            let mut heap = Vec::<MaybeUninit<u8>>::new();
-            let completion = fut.init2(&mut stack, &mut heap).await;
+            let completion = {
+                let (request, src, _) = &*captures;
+                let loader = context.borrow().module_loader();
+                loader.internal_load_imported_module(
+                    Referrer::Module(src.clone()),
+                    request.clone(),
+                    context,
+                )
+            }
+            .await;
+            let (request, src, state) = &*captures;
 
             // FinishLoadingImportedModule ( referrer, specifier, payload, result )
             // https://tc39.es/ecma262/#sec-FinishLoadingImportedModule

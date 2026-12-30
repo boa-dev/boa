@@ -747,3 +747,74 @@ fn test_module_request_attribute_sorting() {
     assert_eq!(request1.attributes()[1].key(), &js_string!("key2"));
 }
 
+/// A module graph loads through a loader that yields and allocates before
+/// each module, so collections run while the loading state's job captures
+/// are live and before the freshly parsed module is added to `visited`.
+#[test]
+fn graph_loading_survives_collections_between_loads() {
+    use boa_engine::{
+        Context, JsResult, Module, Referrer, Source, context::CollectKind, js_string,
+    };
+    use futures_lite::future;
+    use std::{cell::RefCell, rc::Rc};
+
+    struct AllocatingLoader;
+
+    impl ModuleLoader for AllocatingLoader {
+        async fn load_imported_module(
+            self: Rc<Self>,
+            _referrer: Referrer,
+            request: ModuleRequest,
+            context: &RefCell<&mut Context>,
+        ) -> JsResult<Module> {
+            future::yield_now().await;
+            context.borrow_mut().request_collect(CollectKind::Any);
+            context.borrow_mut().eval(Source::from_bytes(
+                "{
+                     let keep = [];
+                     for (let i = 0; i < 5000; i++) {
+                         keep.push({ i });
+                         if (keep.length > 100) keep = [];
+                     }
+                 }",
+            ))?;
+            future::yield_now().await;
+            let source = match request.specifier().to_std_string_escaped().as_str() {
+                "a" => "import { b } from 'b'; export const a = b + 1;",
+                "b" => "import { c } from 'c'; export const b = c + 1;",
+                "c" => "import { d } from 'd'; export const c = d + 1;",
+                "d" => "export const d = 1;",
+                other => panic!("unexpected specifier {other}"),
+            };
+            Module::parse(Source::from_bytes(source), None, &mut context.borrow_mut())
+        }
+    }
+
+    let context = &mut Context::builder()
+        .module_loader(Rc::new(AllocatingLoader))
+        .build()
+        .unwrap();
+    let collections = context.gc.collection_count();
+    let root = Module::parse(
+        Source::from_bytes("import { a } from 'a'; globalThis.result = a;"),
+        None,
+        context,
+    )
+    .unwrap();
+    let promise = root.load_link_evaluate(context);
+    context.run_jobs().unwrap();
+    assert!(
+        context.gc.collection_count() > collections + 3,
+        "the loader must collect between loads"
+    );
+    assert!(
+        promise.state().as_fulfilled().is_some(),
+        "{:?}",
+        promise.state()
+    );
+    let result = context
+        .global_object()
+        .get(js_string!("result"), context)
+        .unwrap();
+    assert_eq!(result.as_number(), Some(4.0));
+}

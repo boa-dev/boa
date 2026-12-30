@@ -81,7 +81,7 @@ impl ImportMeta {
                 // d. Perform HostFinalizeImportMeta(importMeta, module).
                 context
                     .module_loader()
-                    .init_import_meta(&import_meta, &module, context);
+                .internal_init_import_meta(&import_meta, &module, context);
 
             // e. Set module.[[ImportMeta]] to importMeta. The host hook above
             //    may run code, so the barrier goes right before the store.

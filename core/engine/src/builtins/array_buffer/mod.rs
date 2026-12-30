@@ -903,7 +903,7 @@ fn reserve_for_transfer(
     new_len: u64,
     context: &mut Context,
 ) -> JsResult<()> {
-    if new_len > context.host_hooks().max_buffer_size(context) {
+    if new_len > context.host_hooks().internal_max_buffer_size(context) {
         return Err(JsNativeError::range()
             .with_message("cannot allocate a buffer that exceeds the maximum buffer size")
             .into());
@@ -934,7 +934,7 @@ pub(crate) fn create_byte_data_block(
 
     assert!(size <= alloc_size);
 
-    if alloc_size > context.host_hooks().max_buffer_size(context) {
+    if alloc_size > context.host_hooks().internal_max_buffer_size(context) {
         return Err(JsNativeError::range()
             .with_message("cannot allocate a buffer that exceeds the maximum buffer size")
             .into());

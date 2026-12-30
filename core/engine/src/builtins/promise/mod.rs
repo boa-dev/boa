@@ -2212,15 +2212,17 @@ impl Promise {
         let on_fulfilled_job_callback = on_fulfilled
             // 4. Else,
             //   a. Let onFulfilledJobCallback be HostMakeJobCallback(onFulfilled).
-            .map(|f| context.host_hooks().make_job_callback(f, context));
+            .map(|f| context.host_hooks().internal_make_job_callback(f, context));
 
         // 5. If IsCallable(onRejected) is false, then
         //   a. Let onRejectedJobCallback be empty.
         // Argument already asserts this.
-        let on_rejected_job_callback = on_rejected
-            // 6. Else,
-            //   a. Let onRejectedJobCallback be HostMakeJobCallback(onRejected).
-            .map(|f| context.host_hooks().make_job_callback(f, context));
+        let on_rejected_job_callback = {
+            on_rejected
+                // 6. Else,
+                //   a. Let onRejectedJobCallback be HostMakeJobCallback(onRejected).
+                .map(|f| context.host_hooks().internal_make_job_callback(f, context))
+        };
 
         // 7. Let fulfillReaction be the PromiseReaction { [[Capability]]: resultCapability, [[Type]]: Fulfill, [[Handler]]: onFulfilledJobCallback }.
         let fulfill_reaction = ReactionRecord {
@@ -2273,7 +2275,7 @@ impl Promise {
             PromiseState::Rejected(ref reason) => {
                 //   c. If promise.[[PromiseIsHandled]] is false, perform HostPromiseRejectionTracker(promise, "handle").
                 if !handled {
-                    context.host_hooks().promise_rejection_tracker(
+                    context.host_hooks().internal_promise_rejection_tracker(
                         promise,
                         OperationType::Handle,
                         context,
@@ -2451,7 +2453,7 @@ impl Promise {
 
             // 7. If promise.[[PromiseIsHandled]] is false, perform HostPromiseRejectionTracker(promise, "reject").
             if !handled {
-                context.host_hooks().promise_rejection_tracker(
+                context.host_hooks().internal_promise_rejection_tracker(
                     promise,
                     OperationType::Reject,
                     context,
@@ -2538,8 +2540,9 @@ impl Promise {
                     };
 
                     // 13. Let thenJobCallback be HostMakeJobCallback(thenAction).
-                    let then_job_callback =
-                        context.host_hooks().make_job_callback(then_action, context);
+                    let then_job_callback = context
+                        .host_hooks()
+                        .internal_make_job_callback(then_action, context);
 
                     // 14. Let job be NewPromiseResolveThenableJob(promise, resolution, thenJobCallback).
                     let job = new_promise_resolve_thenable_job(
@@ -2651,7 +2654,7 @@ fn new_promise_reaction_job(
                 }
             },
             //   e. Else, let handlerResult be Completion(HostCallJobCallback(handler, undefined, « argument »)).
-            Some(handler) => match context.host_hooks().call_job_callback(
+            Some(handler) => match context.host_hooks().internal_call_job_callback(
                 &handler,
                 &JsValue::undefined(),
                 std::slice::from_ref(&argument),
@@ -2729,7 +2732,7 @@ fn new_promise_resolve_thenable_job(
         let resolving_functions = Promise::create_resolving_functions(&promise_to_resolve, context);
 
         //    b. Let thenCallResult be Completion(HostCallJobCallback(then, thenable, « resolvingFunctions.[[Resolve]], resolvingFunctions.[[Reject]] »)).
-        let then_call_result = context.host_hooks().call_job_callback(
+        let then_call_result = context.host_hooks().internal_call_job_callback(
             &then,
             &thenable,
             &[

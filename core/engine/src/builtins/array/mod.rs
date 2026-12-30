@@ -32,7 +32,8 @@ use crate::{
     realm::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::{IntegerOrInfinity, JsValue},
+    value::{IntegerOrInfinity, internal::JsValue},
+    vm::count_host_call_until_drop,
 };
 use std::cmp::{Ordering, min};
 
@@ -1955,13 +1956,9 @@ impl Array {
                     // OS stack. Account for each native level like a nested host call and
                     // enforce the configured runtime recursion limit, mirroring what the
                     // VM does on entry into `Context::run()`.
-                    context.vm.host_call_depth += 1;
-                    if let Err(err) = context.check_runtime_limits() {
-                        context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
-                        return Err(err);
-                    }
-
-                    let result = Self::flatten_into_array(
+                    let context = &mut count_host_call_until_drop(context);
+                    context.check_runtime_limits()?;
+                    target_index = Self::flatten_into_array(
                         target,
                         &element,
                         element_len,

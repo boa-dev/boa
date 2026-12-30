@@ -549,15 +549,18 @@ unsafe impl Trace for internal::ActiveRunnable {
     });
 }
 
-impl ActiveRunnable {
-    /// Gets the path of the runnable, if it has one.
-    #[must_use]
-    pub fn path(&self) -> Option<&Path> {
-        match self {
-            Self::Script(script) => script.path(),
-            Self::Module(module) => module.path(),
-        }
-    }
+pub(crate) fn count_host_call_until_drop<'a>(
+    context: &'a mut Context,
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    context.vm.host_call_depth += 1;
+    DropGuard::new(context, |context| context.vm.host_call_depth -= 1)
+}
+
+fn count_run_until_drop<'a>(
+    context: &'a mut Context,
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    context.vm.run_depth += 1;
+    DropGuard::new(context, |context| context.vm.run_depth -= 1)
 }
 
 pub(crate) fn restore_frame_depth_on_drop<'a>(

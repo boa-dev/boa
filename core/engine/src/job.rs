@@ -908,16 +908,12 @@ enum ClockJob {
     Interval(IntervalJob),
 }
 
-impl<F> Future for RootedOutput<'_, '_, F>
-where
-    F: Future<Output = JsResult<JsValue>> + Unpin,
-{
-    type Output = crate::JsResult<crate::JsValue>;
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
-        Pin::new(&mut self.future)
-            .poll(cx)
-            .map(|output| output.into_rooted(&self.context.borrow()))
+impl ClockJob {
+    fn cancelled(&self) -> bool {
+        match self {
+            ClockJob::Timeout(t) => t.cancelled(),
+            ClockJob::Interval(i) => i.cancelled(),
+        }
     }
 }
 
@@ -928,7 +924,10 @@ where
 ///
 /// To disable running promise jobs on the engine, see [`IdleJobExecutor`].
 #[derive(Default)]
-pub struct SimpleJobExecutor {
+pub struct SimpleJobExecutor(Rc<JobQueues>);
+
+#[derive(Default)]
+struct JobQueues {
     promise_jobs: RefCell<VecDeque<PromiseJob>>,
     async_jobs: RefCell<VecDeque<NativeAsyncJob>>,
     finalization_registry_jobs: RefCell<VecDeque<NativeAsyncJob>>,
@@ -937,7 +936,7 @@ pub struct SimpleJobExecutor {
     stop: Arc<AtomicBool>,
 }
 
-impl SimpleJobExecutor {
+impl JobQueues {
     fn clear(&self) {
         self.promise_jobs.borrow_mut().clear();
         self.async_jobs.borrow_mut().clear();
@@ -967,6 +966,7 @@ impl SimpleJobExecutor {
         Arc::clone(&self.stop)
     }
 
+impl JobQueues {
     pub(crate) fn is_empty(&self) -> bool {
         self.promise_jobs.borrow().is_empty()
             && self.async_jobs.borrow().is_empty()
@@ -975,7 +975,6 @@ impl SimpleJobExecutor {
     }
 }
 
-impl JobExecutor for SimpleJobExecutor {
     fn enqueue_job(self: Rc<Self>, job: Job, context: &mut Context) {
         match job {
             Job::PromiseJob(p) => self.promise_jobs.borrow_mut().push_back(p),
@@ -1106,5 +1105,45 @@ impl JobExecutor for SimpleJobExecutor {
         }
 
         Ok(())
+    }
+}
+impl JobExecutor for SimpleJobExecutor {
+    fn enqueue_job(self: Rc<Self>, job: Job, context: &mut Context) {
+        Rc::clone(&self.0).enqueue_job(job, context);
+    }
+
+    fn run_jobs(self: Rc<Self>, context: &mut Context) -> crate::JsResult<()> {
+        Rc::clone(&self.0).run_jobs(context).into_rooted(context)
+    }
+
+    async fn run_jobs_async(self: Rc<Self>, context: &RefCell<&mut Context>) -> crate::JsResult<()>
+    where
+        Self: Sized,
+    {
+        let result = Rc::clone(&self.0).run_jobs_async(context).await;
+        result.into_rooted(&context.borrow())
+    }
+}
+
+impl dyn JobExecutor {
+    pub(crate) fn internal_enqueue_job(self: Rc<Self>, job: Job, context: &mut Context) {
+        self.enqueue_job(job, context);
+    }
+
+    pub(crate) fn internal_run_jobs(self: Rc<Self>, context: &mut Context) -> JsResult<()> {
+        self.run_jobs(context).map_err(|err| err.raw_in(context))
+    }
+}
+
+impl<F> Future for RootedOutput<'_, '_, F>
+where
+    F: Future<Output = JsResult<JsValue>> + Unpin,
+{
+    type Output = crate::JsResult<crate::JsValue>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        Pin::new(&mut self.future)
+            .poll(cx)
+            .map(|output| output.into_rooted(&self.context.borrow()))
     }
 }

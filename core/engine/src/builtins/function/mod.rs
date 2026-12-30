@@ -477,7 +477,7 @@ impl BuiltInFunctionObject {
         };
         let current_realm = context.realm().clone();
 
-        context.host_hooks().ensure_can_compile_strings(
+        context.host_hooks().internal_ensure_can_compile_strings(
             current_realm,
             &param_list,
             &body,

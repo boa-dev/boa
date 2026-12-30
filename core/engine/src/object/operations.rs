@@ -455,9 +455,7 @@ impl JsObject {
             context.vm.frames[frame_index + 1].set_exit_early(true);
         }
 
-        context.vm.host_call_depth += 1;
-        let result = context.run().consume();
-        context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
+        let result = count_host_call_until_drop(context).run().consume();
 
         context.vm.pop_frame().js_expect("frame must exist")?;
 
@@ -511,9 +509,7 @@ impl JsObject {
             context.vm.frames[frame_index + 1].set_exit_early(true);
         }
 
-        context.vm.host_call_depth += 1;
-        let result = context.run().consume();
-        context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
+        let result = count_host_call_until_drop(context).run().consume();
 
         context.vm.pop_frame().js_expect("frame must exist")?;
 
@@ -1002,7 +998,7 @@ impl JsObject {
         //    a. Perform ? HostEnsureCanAddPrivateElement(O).
         context
             .host_hooks()
-            .ensure_can_add_private_element(self, context)?;
+            .internal_ensure_can_add_private_element(self, context)?;
 
         // 2. If ? IsExtensible(O) is false, throw a TypeError exception.
         // NOTE: From <https://tc39.es/proposal-nonextensible-applies-to-private/#sec-privatefieldadd>
@@ -1059,7 +1055,7 @@ impl JsObject {
         // a. Perform ? HostEnsureCanAddPrivateElement(O).
         context
             .host_hooks()
-            .ensure_can_add_private_element(self, context)?;
+            .internal_ensure_can_add_private_element(self, context)?;
 
         // 3. If ? IsExtensible(O) is false, throw a TypeError exception.
         // NOTE: From <https://tc39.es/proposal-nonextensible-applies-to-private/#sec-privatemethodoraccessoradd>

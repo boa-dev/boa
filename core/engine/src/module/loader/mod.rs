@@ -269,7 +269,38 @@ pub trait ModuleLoader: Any {
     #[allow(unused_variables, reason = "this should be overridden by implementors")]
     fn init_import_meta(
         self: Rc<Self>,
-        import_meta: &JsObject,
+        import_meta: &crate::JsObject,
+        module: &crate::Module,
+        context: &mut Context,
+    ) {
+    }
+}
+
+impl dyn DynModuleLoader {
+    pub(crate) fn internal_load_imported_module(
+        self: Rc<Self>,
+        referrer: crate::module::internal::Referrer,
+        request: ModuleRequest,
+        context: &RefCell<&mut Context>,
+    ) -> impl Future<Output = JsResult<Module>> {
+        let referrer = referrer.into_rooted(&context.borrow());
+        async move {
+            let mut stack = [MaybeUninit::<u8>::uninit(); 16];
+            let mut heap = Vec::<MaybeUninit<u8>>::new();
+            let module = self
+                .load_imported_module(referrer, request, context)
+                .init2(&mut stack, &mut heap)
+                .await;
+            let context = context.borrow();
+            module
+                .map(|module| module.raw_in(&context))
+                .map_err(|err| err.raw_in(&context))
+        }
+    }
+
+    pub(crate) fn internal_init_import_meta(
+        self: Rc<Self>,
+        import_meta: &crate::object::internal::JsObject,
         module: &Module,
         context: &mut Context,
     ) {

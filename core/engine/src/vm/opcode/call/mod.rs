@@ -352,11 +352,13 @@ async fn load_dyn_import(
     phase: u32,
     context: &RefCell<&mut Context>,
 ) -> JsResult<()> {
-    let loader = context.borrow().module_loader();
-    let fut = loader.load_imported_module(referrer.clone(), request.clone(), context);
-    let mut stack = [MaybeUninit::<u8>::uninit(); 16];
-    let mut heap = Vec::<MaybeUninit<u8>>::new();
-    let completion = fut.init2(&mut stack, &mut heap).await;
+    let completion = {
+        let (referrer, request, _) = &*captures;
+        let loader = context.borrow().module_loader();
+        loader.internal_load_imported_module(referrer.clone(), request.clone(), context)
+    }
+    .await;
+    let (referrer, request, cap) = &*captures;
 
     // `ContinueDynamicImport ( promiseCapability, moduleCompletion )`
     // https://tc39.es/ecma262/#sec-ContinueDynamicImport

@@ -6,7 +6,6 @@ use std::{cell::Cell, path::Path, rc::Rc};
 use boa_ast::StatementList;
 use boa_interner::Interner;
 use boa_parser::source::ReadChar;
-pub use hooks::{DefaultHooks, HostHooks};
 #[cfg(feature = "intl")]
 pub use icu::IcuError;
 use intrinsics::Intrinsics;
@@ -21,11 +20,12 @@ use crate::module::DynModuleLoader;
 use crate::property::CompletePropertyDescriptor;
 use crate::vm::{CodeBlock, RuntimeLimits, create_function_object_fast};
 use crate::{
-    HostDefined, JsNativeError, JsResult, JsString, JsValue, Source, builtins,
+    HostDefined, JsString, Source, builtins,
+    class::internal_init_class,
     class::{Class, ClassBuilder},
     job::{JobExecutor, SimpleJobExecutor},
     js_string,
-    module::{IdleModuleLoader, ModuleLoader, SimpleModuleLoader},
+    module::{IdleModuleLoader, SimpleModuleLoader},
     native_function::NativeFunction,
     object::{FunctionObjectBuilder, JsObject, shape::RootShape},
     optimizer::{Optimizer, OptimizerOptions, OptimizerStatistics},
@@ -42,6 +42,9 @@ use crate::context::time::StdClock;
 pub use time::Clock;
 
 mod hooks;
+
+pub use hooks::{DefaultHooks, HostHooks};
+
 mod gc;
 pub use gc::{CollectKind, Collected};
 #[cfg(feature = "intl")]
@@ -369,15 +372,19 @@ impl Context {
     ///
     /// context.register_global_class::<MyClass>()?;
     /// ```
-    pub fn register_global_class<C: Class>(&mut self) -> JsResult<()> {
-        if self.realm().has_class::<C>() {
+    pub fn register_global_class<C: Class>(&mut self) -> crate::JsResult<()> {
+        self.internal_register_global_class::<C>().into_rooted(self)
+    }
+
+    pub(crate) fn internal_register_global_class<C: Class>(&mut self) -> JsResult<()> {
+        if self.internal_realm().has_class::<C>() {
             return Err(JsNativeError::typ()
                 .with_message("cannot register a class twice")
                 .into());
         }
 
         let mut class_builder = ClassBuilder::new::<C>(self);
-        C::init(&mut class_builder)?;
+        internal_init_class::<C>(&mut class_builder)?;
 
         let class = class_builder.build();
         let property = PropertyDescriptor::builder()
@@ -416,8 +423,17 @@ impl Context {
     /// // ... code
     /// context.unregister_global_class::<MyClass>()?;
     /// ```
-    pub fn unregister_global_class<C: Class>(&mut self) -> JsResult<Option<StandardConstructor>> {
-        self.global_object()
+    pub fn unregister_global_class<C: Class>(
+        &mut self,
+    ) -> crate::JsResult<Option<crate::StandardConstructor>> {
+        self.internal_unregister_global_class::<C>()
+            .into_rooted(self)
+    }
+
+    pub(crate) fn internal_unregister_global_class<C: Class>(
+        &mut self,
+    ) -> JsResult<Option<StandardConstructor>> {
+        self.internal_global_object()
             .delete_property_or_throw(js_string!(C::NAME), self)?;
         Ok(self.realm().unregister_class::<C>())
     }
@@ -431,8 +447,13 @@ impl Context {
     /// Gets the constructor and prototype of the global class `C` if the currently active realm has
     /// that class registered.
     #[must_use]
-    pub fn get_global_class<C: Class>(&self) -> Option<StandardConstructor> {
-        self.realm().get_class::<C>()
+    pub fn get_global_class<C: Class>(&self) -> Option<crate::StandardConstructor> {
+        self.internal_get_global_class::<C>().into_rooted(self)
+    }
+
+    #[must_use]
+    pub(crate) fn internal_get_global_class<C: Class>(&self) -> Option<StandardConstructor> {
+        self.internal_realm().get_class::<C>()
     }
 
     /// Gets the string interner.
@@ -562,8 +583,9 @@ impl Context {
     }
 
     /// Create a new Realm with the default global bindings.
-    pub fn create_realm(&mut self) -> JsResult<Realm> {
-        let realm = Realm::create(self.host_hooks.as_ref(), &self.root_shape)?;
+    pub fn create_realm(&mut self) -> crate::JsResult<crate::Realm> {
+        self.internal_create_realm().into_rooted(self)
+    }
 
         let old_realm = self.enter_realm(realm);
 
@@ -1262,7 +1284,7 @@ impl ContextBuilder {
 
         let host_hooks = self.host_hooks.unwrap_or(Rc::new(DefaultHooks));
         let clock = self.clock.unwrap_or_else(|| Rc::new(StdClock::new()));
-        let realm = Realm::create(host_hooks.as_ref(), &root_shape)?;
+        let realm = Realm::create(&root_shape, mc)?;
         let vm = Vm::new(realm, mc);
 
         let module_loader: Rc<dyn DynModuleLoader> = if let Some(loader) = self.module_loader {

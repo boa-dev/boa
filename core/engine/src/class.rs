@@ -251,7 +251,9 @@ impl<'ctx> ClassBuilder<'ctx> {
     {
         let mut builder = ConstructorBuilder::new(
             context,
-            NativeFunction::from_fn_ptr(|t, a, c| T::construct(t, a, c).map(JsValue::from)),
+            NativeFunction::internal_from_fn_ptr(|this, args, context| {
+                internal_construct_class::<T>(this, args, context).map(JsValue::from)
+            }),
         );
         builder.name(T::NAME);
         builder.length(T::LENGTH);
@@ -378,4 +380,65 @@ impl<'ctx> ClassBuilder<'ctx> {
     pub fn context(&mut self) -> &mut Context {
         self.builder.context()
     }
+}
+pub(crate) fn internal_init_class<C: Class>(class: &mut ClassBuilder<'_>) -> JsResult<()> {
+    let result = C::init(class);
+    result.map_err(|err| err.raw_in(class.context()))
+}
+fn internal_construct_class<C: Class>(
+    new_target: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsObject> {
+    let new_target = new_target.root(context);
+    let args = root_args(args, context);
+    C::construct(&new_target, &args, context)
+        .map(|object| object.raw_in(context))
+        .map_err(|err| err.raw_in(context))
+}
+
+pub(crate) fn check_new_target<C: Class>(new_target: &JsValue) -> JsResult<()> {
+    if new_target.is_undefined() {
+        return Err(JsNativeError::typ()
+            .with_message(format!(
+                "cannot call constructor of native class `{}` without new",
+                C::NAME
+            ))
+            .into());
+    }
+    Ok(())
+}
+
+pub(crate) fn class_prototype<C: Class>(
+    new_target: &JsValue,
+    context: &mut Context,
+) -> JsResult<JsObject> {
+    let realm = if let Some(constructor) = new_target.as_object() {
+        if let Some(proto) = constructor.get(PROTOTYPE, context)?.as_object() {
+            return Ok(proto.clone());
+        }
+        constructor.get_function_realm(context)?
+    } else {
+        context.internal_realm().clone()
+    };
+    realm
+        .get_class::<C>()
+        .map(|class| class.prototype())
+        .ok_or_else(|| unregistered::<C>())
+}
+
+pub(crate) fn global_class_prototype<C: Class>(context: &Context) -> JsResult<JsObject> {
+    context
+        .internal_get_global_class::<C>()
+        .map(|class| class.prototype())
+        .ok_or_else(|| unregistered::<C>())
+}
+
+fn unregistered<C: Class>() -> crate::error::internal::JsError {
+    JsNativeError::typ()
+        .with_message(format!(
+            "could not find native class `{}` in the map of registered classes",
+            C::NAME
+        ))
+        .into()
 }

@@ -9,6 +9,7 @@ use crate::{
     Context, JsExpect, JsNativeError, JsResult, JsString, JsValue, Module, SpannedSourceText,
     builtins::promise::ResolvingFunctions,
     bytecompiler::ByteCompiler,
+    class::internal_init_class,
     class::{Class, ClassBuilder},
     environments::{DeclarativeEnvironment, EnvironmentStack},
     js_string,
@@ -318,10 +319,6 @@ impl SyntheticModule {
         Ok(())
     }
 
-    /// Sets or changes the exported value for `C::NAME` in the synthetic module
-    /// to the Class's constructor.
-    pub fn export_class<C: Class>(&self, context: &mut Context) -> JsResult<()> {
-        self.export_named_class::<C>(&JsString::from(C::NAME), context)
     }
 
     /// Sets or changes the exported value for `export_name` in the synthetic module
@@ -330,10 +327,16 @@ impl SyntheticModule {
         &self,
         export_name: &JsString,
         context: &mut Context,
+    /// Sets or changes the exported value for `export_name` in the synthetic module
+    /// to the Class's constructor.
+    pub(crate) fn internal_export_named_class<C: Class>(
+        &self,
+        export_name: &JsString,
+        context: &mut Context,
     ) -> JsResult<()> {
         let _window = *context.mc();
         let mut class_builder = ClassBuilder::new::<C>(context);
-        C::init(&mut class_builder)?;
+        internal_init_class::<C>(&mut class_builder)?;
 
         let class = class_builder.build();
 
@@ -563,5 +566,10 @@ impl SyntheticModule {
             ModuleStatus::Linked { environment, .. }
             | ModuleStatus::Evaluated { environment, .. } => Some(environment.clone()),
         }
+    }
+    /// Sets or changes the exported value for `C::NAME` in the synthetic module
+    /// to the Class's constructor.
+    pub fn export_class<C: Class>(&self, context: &mut Context) -> crate::JsResult<()> {
+        self.export_named_class::<C>(&JsString::from(C::NAME), context)
     }
 }

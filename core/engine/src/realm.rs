@@ -12,15 +12,8 @@ pub(crate) use internal::*;
 
 use crate::handles::{IntoRaw, IntoRooted, Ref, RefMut, record::RecordRoot};
 use crate::{
-    Context, HostDefined, JsNativeError, JsObject, JsResult, JsString,
-    class::Class,
-    context::{
-        HostHooks,
-        intrinsics::{Intrinsics, StandardConstructor},
-    },
-    environments::DeclarativeEnvironment,
-    module::Module,
-    object::shape::RootShape,
+    Context, HostDefined, Intrinsics, JsResult, JsValue, StandardConstructor,
+    property::{Attribute, PropertyKey},
 };
 use boa_ast::scope::Scope;
 use std::fmt;
@@ -60,34 +53,8 @@ impl Realm {
     }
 
     /// Create a new [`Realm`].
-    #[inline]
-    pub fn create(hooks: &dyn HostHooks, root_shape: &RootShape) -> JsResult<Self> {
-        let intrinsics = Intrinsics::uninit(root_shape).ok_or_else(|| {
-            JsNativeError::typ().with_message("failed to create the realm intrinsics")
-        })?;
-
-        let global_object = JsObject::with_object_proto(mc, &intrinsics);
-        let global_this = global_object.clone();
-        let environment = mc.alloc(DeclarativeEnvironment::global());
-        let scope = Scope::new_global();
-
-        let realm = Self {
-            inner: mc.alloc(Inner {
-                intrinsics,
-                environment,
-                scope,
-                global_object,
-                global_this,
-                template_map: GcRefCell::default(),
-                loaded_modules: GcRefCell::default(),
-                host_classes: GcRefCell::default(),
-                host_defined: GcRefCell::default(),
-            }),
-        };
-
-        realm.initialize(mc);
-
-        Ok(realm)
+    pub fn create(context: &Context) -> JsResult<Self> {
+        internal::Realm::create(context.root_shape(), context.mc()).into_rooted(context)
     }
 
     /// Gets the intrinsics of this `Realm`.
