@@ -18,7 +18,7 @@
 //!
 //! [script]: https://tc39.es/ecma262/#sec-runtime-semantics-scriptevaluation
 //! [module]: https://tc39.es/ecma262/#sec-moduleevaluation
-//! [evaluation]: https://tc39.es/ecma262/#sec-runtime-semantics-evaluation
+//! [evaluation]: https://tc39.es/ecma262/#sec-evaluation
 
 mod class;
 mod declaration;
