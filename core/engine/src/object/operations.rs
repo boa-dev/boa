@@ -250,7 +250,7 @@ impl JsObject {
     /// More information:
     ///  - [ECMAScript reference][spec]
     ///
-    /// [spec]: https://tc39.es/ecma262/#sec-createnonenumerabledatapropertyinfallibly
+    /// [spec]: https://tc39.es/ecma262/#sec-createnonenumerabledatapropertyorthrow
     pub(crate) fn create_non_enumerable_data_property_or_throw<K, V>(
         &self,
         key: K,

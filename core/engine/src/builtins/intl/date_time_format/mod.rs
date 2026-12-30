@@ -99,7 +99,6 @@ pub(crate) struct DateTimeFormat {
     // TODO: feature request for ICU4X to expose the inner DateTimeFormatter
     range_formatter: DateRangeFormatter<CompositeFieldSet>,
     bound_format: Option<JsFunction>,
-    resolved_options: Option<JsObject>,
 }
 
 impl Service for DateTimeFormat {
@@ -403,9 +402,6 @@ impl DateTimeFormat {
         //       a. Set dtf to ? UnwrapDateTimeFormat(dtf).
         // 3. Perform ? RequireInternalSlot(dtf, [[InitializedDateTimeFormat]]).
         let dtf_object = unwrap_date_time_format(this, context)?;
-        if let Some(cached) = dtf_object.borrow().data().resolved_options.clone() {
-            return Ok(cached.into());
-        }
 
         // 4. Let options be OrdinaryObjectCreate(%Object.prototype%).
         // 5. For each row of Table 15, except the header row, in table order, do
@@ -511,7 +507,6 @@ impl DateTimeFormat {
         };
 
         // 6. Return options.
-        dtf_object.borrow_mut().data_mut().resolved_options = Some(result.clone());
         Ok(result.into())
     }
 }
@@ -899,7 +894,6 @@ pub(crate) fn create_date_time_format(
         formatter,
         range_formatter,
         bound_format: None,
-        resolved_options: None,
     })
 }
 
@@ -1164,6 +1158,7 @@ fn best_fit_date_time_format(format_options: &FormatOptions) -> JsResult<Composi
     let mut builder = FieldSetBuilder::default();
     builder.length = format_options.to_length();
     builder.date_fields = format_options.to_date_fields();
+    builder.year_style = format_options.to_year_style();
     builder.time_precision = format_options.to_time_fields();
     builder.zone_style = format_options.to_zone_style();
     builder

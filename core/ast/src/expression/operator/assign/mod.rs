@@ -21,7 +21,7 @@ use boa_interner::{Interner, Sym, ToInternedString};
 
 use crate::{
     Span, Spanned,
-    expression::{Expression, access::PropertyAccess, identifier::Identifier},
+    expression::{Call, Expression, access::PropertyAccess, identifier::Identifier},
     pattern::Pattern,
     visitor::{VisitWith, Visitor, VisitorMut},
 };
@@ -130,6 +130,12 @@ pub enum AssignTarget {
     Access(PropertyAccess),
     /// A pattern assignment, such as `{a, b, ...c}`.
     Pattern(Pattern),
+    /// A function call, such as `f()`, which throws a `ReferenceError` when evaluated.
+    ///
+    /// Only valid in sloppy code with [Annex B][spec] support.
+    ///
+    /// [spec]: https://tc39.es/ecma262/#sec-runtime-errors-for-function-call-assignment-targets
+    Call(Call),
 }
 
 impl AssignTarget {
@@ -145,6 +151,23 @@ impl AssignTarget {
             Expression::ArrayLiteral(array) => {
                 let pattern = array.to_pattern(strict)?;
                 Some(Self::Pattern(pattern.into()))
+            }
+            e => Self::from_expression_web_compat(e, strict),
+        }
+    }
+
+    /// Converts the left-hand-side Expression of an assignment expression into an [`AssignTarget`].
+    /// Returns `None` if the given Expression is an invalid left-hand-side for a assignment expression.
+    ///
+    /// The `AssignmentTargetType` of the expression must be `simple` or `web-compat`.
+    #[must_use]
+    pub fn from_expression_web_compat(expression: &Expression, strict: bool) -> Option<Self> {
+        match expression {
+            Expression::Call(call) if cfg!(feature = "annex-b") && !strict => {
+                Some(Self::Call(call.clone()))
+            }
+            Expression::Parenthesized(p) => {
+                Self::from_expression_web_compat(p.expression(), strict)
             }
             e => Self::from_expression_simple(e, strict),
         }
@@ -177,6 +200,7 @@ impl Spanned for AssignTarget {
             AssignTarget::Identifier(identifier) => identifier.span(),
             AssignTarget::Access(property_access) => property_access.span(),
             AssignTarget::Pattern(pattern) => pattern.span(),
+            AssignTarget::Call(call) => call.span(),
         }
     }
 }
@@ -188,6 +212,7 @@ impl ToInternedString for AssignTarget {
             Self::Identifier(id) => id.to_interned_string(interner),
             Self::Access(access) => access.to_interned_string(interner),
             Self::Pattern(pattern) => pattern.to_interned_string(interner),
+            Self::Call(call) => call.to_interned_string(interner),
         }
     }
 }
@@ -208,6 +233,7 @@ impl VisitWith for AssignTarget {
             Self::Identifier(id) => visitor.visit_identifier(id),
             Self::Access(pa) => visitor.visit_property_access(pa),
             Self::Pattern(pat) => visitor.visit_pattern(pat),
+            Self::Call(call) => visitor.visit_call(call),
         }
     }
 
@@ -219,6 +245,7 @@ impl VisitWith for AssignTarget {
             Self::Identifier(id) => visitor.visit_identifier_mut(id),
             Self::Access(pa) => visitor.visit_property_access_mut(pa),
             Self::Pattern(pat) => visitor.visit_pattern_mut(pat),
+            Self::Call(call) => visitor.visit_call_mut(call),
         }
     }
 }

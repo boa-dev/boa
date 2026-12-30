@@ -195,6 +195,55 @@ fn date_ctor_parse_call() {
 }
 
 #[test]
+fn date_parse_fractional_seconds() {
+    run_test_actions([
+        // Fractions shorter than three digits should be padded with zeros.
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.5Z')",
+            1_784_415_913_500_i64,
+        ),
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.12Z')",
+            1_784_415_913_120_i64,
+        ),
+        // Exactly three digits should continue working.
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.123Z')",
+            1_784_415_913_123_i64,
+        ),
+        // Extra digits should be consumed, but only the first three used.
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.1234Z')",
+            1_784_415_913_123_i64,
+        ),
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.266456Z')",
+            1_784_415_913_266_i64,
+        ),
+        // A decimal point without fractional digits is invalid.
+        TestAction::assert_eq("Date.parse('2026-07-18T23:05:13.Z')", f64::NAN),
+        // Fractional seconds with timezone offsets.
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.5+02:30')",
+            1_784_406_913_500_i64,
+        ),
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.5-07:30')",
+            1_784_442_913_500_i64,
+        ),
+        // Local date-time without an explicit timezone.
+        TestAction::assert_eq(
+            "Date.parse('2026-07-18T23:05:13.5') - Date.parse('2026-07-18T23:05:13')",
+            500_i64,
+        ),
+        // ISO output should reflect millisecond precision.
+        TestAction::assert(
+            "new Date('2026-07-18T23:05:13.266456Z').toISOString() === '2026-07-18T23:05:13.266Z'",
+        ),
+    ]);
+}
+
+#[test]
 fn date_ctor_utc_call() {
     run_test_actions([TestAction::assert_eq(
         "Date.UTC(2020, 6, 8, 9, 16, 15, 779)",
@@ -990,5 +1039,26 @@ fn date_proto_to_locale_string_intl() {
         TestAction::assert(
             "new Date(0).toLocaleDateString('en-US', { dateStyle: 'short' }).length > 0",
         ),
+    ]);
+}
+
+#[test]
+fn local_time_at_the_start_of_the_range_uses_the_local_offset() {
+    // Local time -8.64e15 is the first time value that is in range. In a timezone east of UTC the
+    // matching UTC time is before it, so the date has to be invalid. In other timezones the date
+    // is just inside the range.
+    run_test_actions([
+        TestAction::run(
+            r#"
+            const offset = -new Date(0).getTimezoneOffset();
+            const start = new Date(1970, 0, -99999999, 0, 0, 0, 0);
+            const inside = new Date(1970, 0, -99999999, 0, offset + 60, 0, 0);
+            "#,
+        ),
+        TestAction::assert(
+            "offset > 0 ? Number.isNaN(start.getTime()) : !Number.isNaN(start.getTime())",
+        ),
+        TestAction::assert("!Number.isNaN(inside.getTime())"),
+        TestAction::assert("inside.toISOString().endsWith('Z')"),
     ]);
 }

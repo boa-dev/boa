@@ -751,7 +751,7 @@ impl Set {
     /// - [MDN documentation][mdn]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-set.prototype.symmetricdifference
-    /// [mdn]: https://developer.mozilla.org/en-USSet/docs/Web/JavaScript/Reference/Global_Objects/Set/symmetricDifference
+    /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set/symmetricDifference
     pub(crate) fn symmetric_difference(
         this: &JsValue,
         args: &[JsValue],

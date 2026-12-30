@@ -298,10 +298,9 @@ where
         let mut elements = Vec::new();
         let mut private_elements_names = FxHashMap::default();
 
-        // The identifier "static" is forbidden in strict mode but used as a keyword in classes.
-        // Because of this, strict mode has to temporarily be disabled while parsing class field names.
+        // All parts of a class are strict mode code, including computed element names.
         let strict = cursor.strict();
-        cursor.set_strict(false);
+        cursor.set_strict(true);
         loop {
             let token = cursor.peek(0, interner).or_abrupt()?;
             let position = token.span().start();
@@ -585,7 +584,10 @@ where
 
         let position = token.span().start();
         let element = match token.kind() {
-            TokenKind::IdentifierName((Sym::CONSTRUCTOR, _)) if !r#static => {
+            TokenKind::IdentifierName((Sym::CONSTRUCTOR, _))
+            | TokenKind::StringLiteral((Sym::CONSTRUCTOR, _))
+                if !r#static =>
+            {
                 cursor.advance(interner);
                 let strict = cursor.strict();
                 cursor.set_strict(true);
@@ -706,7 +708,9 @@ where
             TokenKind::Punctuator(Punctuator::Mul) => {
                 let token = cursor.peek(1, interner).or_abrupt()?;
                 let name_position = token.span().start();
-                if !r#static && let TokenKind::IdentifierName((Sym::CONSTRUCTOR, _)) = token.kind()
+                if !r#static
+                    && let TokenKind::IdentifierName((Sym::CONSTRUCTOR, _))
+                    | TokenKind::StringLiteral((Sym::CONSTRUCTOR, _)) = token.kind()
                 {
                     return Err(Error::general(
                         "class constructor may not be a generator method",
@@ -770,7 +774,10 @@ where
                                     token.span().start(),
                                 ));
                             }
-                            TokenKind::IdentifierName((Sym::CONSTRUCTOR, _)) if !r#static => {
+                            TokenKind::IdentifierName((Sym::CONSTRUCTOR, _))
+                            | TokenKind::StringLiteral((Sym::CONSTRUCTOR, _))
+                                if !r#static =>
+                            {
                                 return Err(Error::general(
                                     "class constructor may not be a generator method",
                                     token.span().start(),
@@ -811,7 +818,10 @@ where
                             start_linear_pos,
                         ))
                     }
-                    TokenKind::IdentifierName((Sym::CONSTRUCTOR, _)) if !r#static => {
+                    TokenKind::IdentifierName((Sym::CONSTRUCTOR, _))
+                    | TokenKind::StringLiteral((Sym::CONSTRUCTOR, _))
+                        if !r#static =>
+                    {
                         return Err(Error::general(
                             "class constructor may not be an async method",
                             token.span().start(),
@@ -908,7 +918,10 @@ where
                             start_linear_pos,
                         ))
                     }
-                    TokenKind::IdentifierName((Sym::CONSTRUCTOR, _)) if !r#static => {
+                    TokenKind::IdentifierName((Sym::CONSTRUCTOR, _))
+                    | TokenKind::StringLiteral((Sym::CONSTRUCTOR, _))
+                        if !r#static =>
+                    {
                         return Err(Error::general(
                             "class constructor may not be a getter method",
                             token.span().start(),
@@ -1011,7 +1024,10 @@ where
                             start_linear_pos,
                         ))
                     }
-                    TokenKind::IdentifierName((Sym::CONSTRUCTOR, _)) if !r#static => {
+                    TokenKind::IdentifierName((Sym::CONSTRUCTOR, _))
+                    | TokenKind::StringLiteral((Sym::CONSTRUCTOR, _))
+                        if !r#static =>
+                    {
                         return Err(Error::general(
                             "class constructor may not be a setter method",
                             start,

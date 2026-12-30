@@ -248,6 +248,13 @@ impl error::Error for JsError {
     }
 }
 
+/// The maximum length of the `errors` property of an `AggregateError` that
+/// [`JsError::try_native`] converts.
+///
+/// A script can set the length of a sparse array to `2^32 - 1` at almost no cost, so the
+/// length has to be checked before allocating memory for the converted errors.
+const MAX_AGGREGATE_ERRORS: u64 = 65_536;
+
 /// The error type returned by the [`JsError::try_native`] method.
 #[derive(Debug, Clone, Error)]
 pub enum TryNativeError {
@@ -281,6 +288,16 @@ pub enum TryNativeError {
 
         /// The source error.
         source: JsError,
+    },
+
+    /// The `errors` property of an aggregate error has too many elements.
+    #[error("length `{length}` of property `errors` exceeds the maximum of `{max}`")]
+    TooManyErrors {
+        /// The length of the `errors` property.
+        length: u64,
+
+        /// The maximum length that can be converted.
+        max: u64,
     },
 
     /// The error value is not an error object.
@@ -527,7 +544,8 @@ impl JsError {
     /// This method won't try to make any conversions between JS types.
     /// In other words, for this conversion to succeed:
     /// - `message` **MUST** be a `JsString` value.
-    /// - `errors` (in the case of `AggregateError`s) **MUST** be an `Array` object.
+    /// - `errors` (in the case of `AggregateError`s) **MUST** be an `Array` object
+    ///   with at most 65,536 elements.
     ///
     /// # Note 2
     ///
@@ -622,6 +640,12 @@ impl JsError {
                                         source: e,
                                     }
                                 })?;
+                                if length > MAX_AGGREGATE_ERRORS {
+                                    return Err(TryNativeError::TooManyErrors {
+                                        length,
+                                        max: MAX_AGGREGATE_ERRORS,
+                                    });
+                                }
                                 error_list.reserve(length as usize);
                                 for i in 0..length {
                                     error_list.push(Self::from_opaque(

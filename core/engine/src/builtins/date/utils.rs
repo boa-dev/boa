@@ -905,6 +905,35 @@ impl<'a> DateParser<'a> {
         }
     }
 
+    fn parse_fractional_seconds(&mut self) -> Option<u32> {
+        let mut millisecond = 0;
+        let mut digits = 0;
+
+        while let Some(&digit) = self.input.peek() {
+            if !digit.is_ascii_digit() {
+                break;
+            }
+
+            let digit = *self.input.next()?;
+
+            if digits < 3 {
+                millisecond = millisecond * 10 + u32::from(digit - b'0');
+                digits += 1;
+            }
+        }
+
+        if digits == 0 {
+            return None;
+        }
+
+        while digits < 3 {
+            millisecond *= 10;
+            digits += 1;
+        }
+
+        Some(millisecond)
+    }
+
     fn finish(&mut self) -> Option<i64> {
         if self.input.peek().is_some() {
             return None;
@@ -1033,7 +1062,7 @@ impl<'a> DateParser<'a> {
                 return self.finish();
             }
         };
-        self.millisecond = self.parse_n_ascii_digits::<3>()? as u32;
+        self.millisecond = self.parse_fractional_seconds()?;
         if self.input.peek().is_some() {
             self.parse_timezone()?;
             self.finish()

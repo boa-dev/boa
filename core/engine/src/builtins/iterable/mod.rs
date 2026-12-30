@@ -12,6 +12,16 @@ use crate::{
     symbol::JsSymbol,
     vm::CompletionRecord,
 };
+#[cfg(feature = "experimental")]
+use crate::{
+    JsExpect,
+    builtins::{
+        Promise,
+        promise::{PromiseCapability, if_abrupt_reject_promise},
+    },
+    native_function::NativeFunction,
+    object::FunctionObjectBuilder,
+};
 use boa_gc::{Finalize, Trace};
 
 mod async_from_sync_iterator;
@@ -191,13 +201,104 @@ pub(crate) struct AsyncIterator;
 
 impl IntrinsicObject for AsyncIterator {
     fn init(realm: &Realm) {
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
-            .static_method(|v, _, _| Ok(v.clone()), JsSymbol::async_iterator(), 0)
-            .build();
+        let builder = BuiltInBuilder::with_intrinsic::<Self>(realm).static_method(
+            |v, _, _| Ok(v.clone()),
+            JsSymbol::async_iterator(),
+            0,
+        );
+
+        #[cfg(feature = "experimental")]
+        let builder = builder.static_method(Self::async_dispose, JsSymbol::async_dispose(), 0);
+
+        builder.build();
     }
 
     fn get(intrinsics: &Intrinsics) -> JsObject {
         intrinsics.objects().iterator_prototypes().async_iterator()
+    }
+}
+
+#[cfg(feature = "experimental")]
+impl AsyncIterator {
+    /// `%AsyncIteratorPrototype% [ @@asyncDispose ] ( )`
+    ///
+    /// More information:
+    ///  - [ECMAScript reference][spec]
+    ///
+    /// [spec]: https://tc39.es/proposal-explicit-resource-management/#sec-%asynciteratorprototype%-@@asyncdispose
+    fn async_dispose(
+        this: &JsValue,
+        _args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
+        // 1. Let O be the this value.
+        // 2. Let promiseCapability be ! NewPromiseCapability(%Promise%).
+        let promise_capability = PromiseCapability::new(
+            &context.intrinsics().constructors().promise().constructor(),
+            context,
+        )
+        .js_expect("cannot fail with promise constructor")?;
+
+        // 3. Let return be Completion(GetMethod(O, "return")).
+        let return_method = this.get_method(js_string!("return"), context);
+
+        // 4. IfAbruptRejectPromise(return, promiseCapability).
+        let return_method = if_abrupt_reject_promise!(return_method, promise_capability, context);
+
+        // 5. If return is undefined, then
+        let Some(return_method) = return_method else {
+            // a. Perform ! Call(promiseCapability.[[Resolve]], undefined, « undefined »).
+            promise_capability
+                .resolve()
+                .call(&JsValue::undefined(), &[JsValue::undefined()], context)
+                .js_expect("default resolve function cannot throw")?;
+
+            // 7. Return promiseCapability.[[Promise]].
+            return Ok(promise_capability.promise().clone().into());
+        };
+
+        // 6. Else,
+        // a. Let result be Completion(Call(return, O, « »)).
+        let result = return_method.call(this, &[], context);
+
+        // b. IfAbruptRejectPromise(result, promiseCapability).
+        let result = if_abrupt_reject_promise!(result, promise_capability, context);
+
+        // c. Let resultWrapper be Completion(PromiseResolve(%Promise%, result)).
+        let result_wrapper = Promise::promise_resolve(
+            &context.intrinsics().constructors().promise().constructor(),
+            result,
+            context,
+        );
+
+        // d. IfAbruptRejectPromise(resultWrapper, promiseCapability).
+        let result_wrapper = if_abrupt_reject_promise!(result_wrapper, promise_capability, context);
+        let result_wrapper = result_wrapper
+            .require_internal_slot::<Promise>()
+            .js_expect("%Promise% constructor must return a `Promise` object")?;
+
+        // e. Let unwrap be a new Abstract Closure that performs the following steps when called:
+        //    i. Return undefined.
+        // f. Let onFulfilled be CreateBuiltinFunction(unwrap, 1, "", « »).
+        let on_fulfilled = FunctionObjectBuilder::new(
+            context.realm(),
+            NativeFunction::from_fn_ptr(|_, _, _| Ok(JsValue::undefined())),
+        )
+        .name(js_string!())
+        .length(1)
+        .build();
+
+        // g. Perform PerformPromiseThen(resultWrapper, onFulfilled, undefined, promiseCapability).
+        Promise::perform_promise_then(
+            &result_wrapper,
+            Some(on_fulfilled),
+            None,
+            Some(promise_capability.clone()),
+            context,
+        );
+
+        // 7. Return promiseCapability.[[Promise]].
+        Ok(promise_capability.promise().clone().into())
     }
 }
 

@@ -1,30 +1,41 @@
 //! All methods for serializing a [`JsValue`] into a [`JsValueStore`].
 
-use crate::store::{JsValueStore, StringStore, ValueStoreInner, unsupported_type};
+use crate::store::{
+    ErrorStore, JsValueStore, MAX_CLONE_DEPTH, StringStore, ValueStoreInner, depth_limit_exceeded,
+    unsupported_type,
+};
 use boa_engine::builtins::array_buffer::{AlignedVec, ArrayBuffer};
-use boa_engine::builtins::error::Error;
+use boa_engine::builtins::error::{Error, ErrorKind};
 use boa_engine::object::builtins::{
     JsArray, JsArrayBuffer, JsDataView, JsDate, JsMap, JsRegExp, JsSet, JsSharedArrayBuffer,
     JsTypedArray,
 };
 use boa_engine::property::PropertyKey;
-use boa_engine::{Context, JsError, JsObject, JsResult, JsString, JsValue, JsVariant, js_error};
+use boa_engine::{
+    Context, JsError, JsObject, JsResult, JsString, JsValue, JsVariant, js_error, js_string,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A Map of seen objects when walking through the value. We use the address
 /// of the inner object as it is unique per JavaScript value.
+///
+/// It also tracks the current recursion depth so that both conversions can
+/// reject overly deep object graphs before exhausting the native stack.
 #[derive(Default)]
-pub(super) struct SeenMap(FxHashMap<usize, JsValueStore>);
+pub(super) struct SeenMap {
+    values: FxHashMap<usize, JsValueStore>,
+    depth: usize,
+}
 
 impl SeenMap {
     fn get(&self, object: &JsObject) -> Option<JsValueStore> {
         let addr = std::ptr::from_ref(object.as_ref()).addr();
-        self.0.get(&addr).cloned()
+        self.values.get(&addr).cloned()
     }
 
     fn insert(&mut self, original: &JsObject, object: JsValueStore) {
         let addr = std::ptr::from_ref(original.as_ref()).addr();
-        self.0.insert(addr, object);
+        self.values.insert(addr, object);
     }
 }
 
@@ -86,7 +97,7 @@ fn try_from_array_clone(
     // Create an empty clone, we will replace its inner values after we gather them.
     // To stop the recursion, we need to add the right value to the seen map prior,
     // though.
-    let mut dolly = JsValueStore::empty();
+    let dolly = JsValueStore::empty();
     seen.insert(&JsObject::from(array.clone()), dolly.clone());
 
     let length = array.length(context)?;
@@ -106,10 +117,7 @@ fn try_from_array_clone(
         }
     }
 
-    // SAFETY: This is safe as this function is the sole owner of the store.
-    unsafe {
-        dolly.replace(ValueStoreInner::Array(inner));
-    }
+    dolly.replace(ValueStoreInner::Array(inner));
     Ok(dolly)
 }
 
@@ -167,6 +175,65 @@ fn clone_date(
     Ok(stored)
 }
 
+/// Get the value of an own data property. Accessors are ignored.
+fn own_data_property(object: &JsObject, key: JsString) -> Option<JsValue> {
+    object
+        .borrow()
+        .properties()
+        .get(&key.into())
+        .and_then(|desc| desc.value().cloned())
+}
+
+/// Clone an `Error` object, as described in [`StructuredSerializeInternal`][spec].
+///
+/// The specification only requires the type and the message, and recommends attaching other
+/// interesting data. The stack and the cause are attached, like other engines do.
+///
+/// [spec]: https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializeinternal
+fn clone_error(
+    original: &JsObject,
+    transfer: &FxHashSet<JsObject>,
+    seen: &mut SeenMap,
+    context: &mut Context,
+) -> JsResult<JsValueStore> {
+    // The cause can refer back to the error, so the store has to be seen before cloning it.
+    let store = JsValueStore::empty();
+    seen.insert(original, store.clone());
+
+    let name = original.get(js_string!("name"), context)?;
+    let name = name.as_string().map(|name| name.to_std_string_lossy());
+    let kind = match name.as_deref() {
+        Some("EvalError") => ErrorKind::Eval,
+        Some("RangeError") => ErrorKind::Range,
+        Some("ReferenceError") => ErrorKind::Reference,
+        Some("SyntaxError") => ErrorKind::Syntax,
+        Some("TypeError") => ErrorKind::Type,
+        Some("URIError") => ErrorKind::Uri,
+        _ => ErrorKind::Error,
+    };
+
+    let message = own_data_property(original, js_string!("message"))
+        .map(|message| message.to_string(context))
+        .transpose()?
+        .map(StringStore::from);
+    let stack = original
+        .get(js_string!("stack"), context)?
+        .as_string()
+        .map(StringStore::from);
+    let cause = own_data_property(original, js_string!("cause"))
+        .map(|cause| try_from_js_value(&cause, transfer, seen, context))
+        .transpose()?;
+
+    store.replace(ValueStoreInner::Error(ErrorStore {
+        kind,
+        message,
+        stack,
+        cause,
+    }));
+
+    Ok(store)
+}
+
 fn clone_regexp(
     original: &JsObject,
     regexp: &JsRegExp,
@@ -189,7 +256,7 @@ fn try_from_map(
     context: &mut Context,
 ) -> JsResult<JsValueStore> {
     let mut new_map = Vec::new();
-    let mut store = JsValueStore::new(ValueStoreInner::Empty);
+    let store = JsValueStore::empty();
     seen.insert(original, store.clone());
 
     map.for_each_native(|k, v| {
@@ -200,10 +267,7 @@ fn try_from_map(
         Ok(())
     })?;
 
-    // SAFETY: This is safe as this function is the sole owner of the store.
-    unsafe {
-        store.replace(ValueStoreInner::Map(new_map));
-    }
+    store.replace(ValueStoreInner::Map(new_map));
 
     Ok(store)
 }
@@ -216,7 +280,7 @@ fn try_from_set(
     context: &mut Context,
 ) -> JsResult<JsValueStore> {
     let mut new_set = Vec::new();
-    let mut store = JsValueStore::new(ValueStoreInner::Empty);
+    let store = JsValueStore::empty();
     seen.insert(original, store.clone());
 
     set.for_each_native(|v| {
@@ -226,10 +290,7 @@ fn try_from_set(
         Ok(())
     })?;
 
-    // SAFETY: This is safe as this function is the sole owner of the store.
-    unsafe {
-        store.replace(ValueStoreInner::Set(new_set));
-    }
+    store.replace(ValueStoreInner::Set(new_set));
 
     Ok(store)
 }
@@ -258,8 +319,8 @@ fn try_from_js_object_clone(
         return clone_typed_array(object, typed_array, transfer, seen, context);
     } else if let Ok(ref date) = JsDate::from_object(object.clone()) {
         return clone_date(object, date, seen, context);
-    } else if let Ok(_error) = object.clone().downcast::<Error>() {
-        return Err(js_error!(TypeError: "Errors are not supported yet."));
+    } else if object.is::<Error>() {
+        return clone_error(object, transfer, seen, context);
     } else if let Ok(ref regexp) = JsRegExp::from_object(object.clone()) {
         return clone_regexp(object, regexp, seen, context);
     } else if let Ok(_dataview) = JsDataView::from_object(object.clone()) {
@@ -271,7 +332,7 @@ fn try_from_js_object_clone(
 
     // Create a new object and add own properties to it. This does not preserve
     // the prototype (nor do we want to).
-    let mut dolly = JsValueStore::empty();
+    let dolly = JsValueStore::empty();
     seen.insert(object, dolly.clone());
 
     let keys = object.own_property_keys(context)?;
@@ -288,14 +349,27 @@ fn try_from_js_object_clone(
         fields.push((key, v));
     }
 
-    // SAFETY: This is safe as this function is the sole owner of the store.
-    unsafe {
-        dolly.replace(ValueStoreInner::Object(fields));
-    }
+    dolly.replace(ValueStoreInner::Object(fields));
     Ok(dolly)
 }
 
 pub(super) fn try_from_js_value(
+    value: &JsValue,
+    transfer: &FxHashSet<JsObject>,
+    seen: &mut SeenMap,
+    context: &mut Context,
+) -> JsResult<JsValueStore> {
+    if seen.depth >= MAX_CLONE_DEPTH {
+        return Err(depth_limit_exceeded());
+    }
+
+    seen.depth += 1;
+    let result = try_from_js_value_inner(value, transfer, seen, context);
+    seen.depth -= 1;
+    result
+}
+
+fn try_from_js_value_inner(
     value: &JsValue,
     transfer: &FxHashSet<JsObject>,
     seen: &mut SeenMap,
