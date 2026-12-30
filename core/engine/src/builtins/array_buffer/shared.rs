@@ -274,7 +274,7 @@ impl SharedArrayBuffer {
 
     /// [`SharedArrayBuffer.prototype.grow ( newLength )`][spec].
     ///
-    /// [spec]: https://tc39.es/ecma262/sec-sharedarraybuffer.prototype.grow
+    /// [spec]: https://tc39.es/ecma262/#sec-sharedarraybuffer.prototype.grow
     pub(crate) fn grow(
         this: &JsValue,
         args: &[JsValue],

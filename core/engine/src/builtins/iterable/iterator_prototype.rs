@@ -149,7 +149,7 @@ impl Iterator {
     /// More information:
     ///  - [ECMAScript reference][spec]
     ///
-    /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype-%40%40tostringtag
+    /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype-%25symbol.tostringtag%25
     #[allow(clippy::unnecessary_wraps)]
     fn get_to_string_tag(
         _this: &JsValue,
@@ -166,7 +166,7 @@ impl Iterator {
     /// More information:
     ///  - [ECMAScript reference][spec]
     ///
-    /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype-%40%40tostringtag
+    /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype-%25symbol.tostringtag%25
     fn set_to_string_tag(
         this: &JsValue,
         args: &[JsValue],
