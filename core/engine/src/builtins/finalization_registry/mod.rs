@@ -198,7 +198,7 @@ impl BuiltInConstructor for FinalizationRegistry {
 impl FinalizationRegistry {
     /// [`FinalizationRegistry.prototype.register ( target, heldValue [ , unregisterToken ] )`][spec]
     ///
-    /// [spec]: https://tc39.es/ecma262/sec-finalization-registry.prototype.register
+    /// [spec]: https://tc39.es/ecma262/#sec-finalization-registry.prototype.register
     fn register(this: &JsValue, args: &[JsValue], _context: &mut Context) -> JsResult<JsValue> {
         // 1. Let finalizationRegistry be the this value.
         // 2. Perform ? RequireInternalSlot(finalizationRegistry, [[Cells]]).
