@@ -1050,13 +1050,13 @@ impl Array {
         context: &mut Context,
         join: impl FnOnce(&mut Context) -> JsResult<JsString>,
     ) -> JsResult<JsValue> {
-        if context.vm.join_stack.contains(array) {
+        if context.join_stack.contains(array) {
             return Ok(js_string!().into());
         }
 
-        context.vm.join_stack.push(array.clone());
+        context.join_stack.push(array.clone());
         let result = join(context);
-        context.vm.join_stack.pop();
+        context.join_stack.pop();
 
         result.map(JsValue::from)
     }

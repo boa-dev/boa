@@ -108,6 +108,10 @@ pub struct Context {
 
     pub(crate) kept_alive: Vec<JsObject>,
 
+    /// Objects that `Array.prototype.join` or `Array.prototype.toLocaleString` are currently
+    /// converting to a string, used to detect cyclic arrays.
+    pub(crate) join_stack: Vec<JsObject>,
+
     can_block: bool,
 
     #[cfg(any(feature = "temporal", feature = "intl"))]
@@ -1255,6 +1259,7 @@ impl ContextBuilder {
             #[cfg(feature = "fuzz")]
             instructions_remaining: self.instructions_remaining,
             kept_alive: Vec::new(),
+            join_stack: Vec::new(),
             host_hooks,
             clock,
             job_executor,
