@@ -738,7 +738,6 @@ dependencies = [
  "base64",
  "boa_engine",
  "boa_gc",
- "bytemuck",
  "comfy-table",
  "futures-lite",
  "indoc",

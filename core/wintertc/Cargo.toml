@@ -14,7 +14,6 @@ rust-version.workspace = true
 boa_engine.workspace = true
 boa_gc.workspace = true
 base64.workspace = true
-bytemuck.workspace = true
 comfy-table.workspace = true
 rustc-hash = { workspace = true, features = ["std"] }
 url = { workspace = true, optional = true }
