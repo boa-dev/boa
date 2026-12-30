@@ -535,3 +535,166 @@ fn module_namespace_exotic_own_property_keys(
         .chain(symbol_keys)
         .collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use boa_gc::force_collect;
+
+    use crate::module::MapModuleLoader;
+    use crate::object::WeakJsObject;
+    use crate::{Context, JsValue, Module, Source};
+
+    /// Loads the module graph `iterations` times, keeps only weak references to
+    /// its namespaces, drops everything else and checks that all namespaces are
+    /// collected.
+    fn assert_namespaces_collected(
+        label: &str,
+        sources: &[(&str, &str)],
+        root: &str,
+        iterations: usize,
+    ) {
+        let mut weak_namespaces = Vec::new();
+
+        for _ in 0..iterations {
+            let namespaces = {
+                let loader = Rc::new(MapModuleLoader::default());
+                let mut context = Context::builder()
+                    .module_loader(loader.clone())
+                    .build()
+                    .unwrap();
+
+                let modules: Vec<(String, Module)> = sources
+                    .iter()
+                    .map(|(name, source)| {
+                        let module =
+                            Module::parse(Source::from_bytes(source), None, &mut context).unwrap();
+                        loader.insert(name, module.clone());
+                        ((*name).to_owned(), module)
+                    })
+                    .collect();
+
+                let root_module = modules
+                    .iter()
+                    .find(|(name, _)| name == root)
+                    .unwrap()
+                    .1
+                    .clone();
+                let promise = root_module.load_link_evaluate(&mut context);
+                context.run_jobs().unwrap();
+                assert!(
+                    promise.state().as_fulfilled().is_some(),
+                    "`{label}` failed to evaluate: {:?}",
+                    promise.state()
+                );
+
+                modules
+                    .iter()
+                    .map(|(_, module)| module.namespace(&mut context))
+                    .collect::<Vec<_>>()
+            };
+
+            weak_namespaces.extend(namespaces.iter().map(WeakJsObject::new));
+        }
+
+        force_collect();
+
+        let alive = weak_namespaces
+            .iter()
+            .filter(|namespace| namespace.is_upgradable())
+            .count();
+        assert_eq!(
+            alive,
+            0,
+            "`{label}`: {alive} of {} module namespaces survived collection",
+            weak_namespaces.len()
+        );
+    }
+
+    #[test]
+    fn module_namespaces_do_not_leak_modules() {
+        // A test needs an export: a module without exports has no namespace
+        // cycle and would pass even without tracing the namespace fields.
+        assert_namespaces_collected("no exports", &[("m", "")], "m", 20);
+        assert_namespaces_collected("export const", &[("m", "export const x = 1;")], "m", 20);
+        assert_namespaces_collected("export let", &[("m", "export let x = 1;")], "m", 20);
+        assert_namespaces_collected(
+            "export function",
+            &[("m", "export function f() {}")],
+            "m",
+            20,
+        );
+        assert_namespaces_collected(
+            "export default class",
+            &[("m", "export default class {}")],
+            "m",
+            20,
+        );
+        assert_namespaces_collected(
+            "top-level await",
+            &[("m", "export const x = await 1;")],
+            "m",
+            20,
+        );
+
+        let dep = [("b", "export const x = 1;")];
+        assert_namespaces_collected(
+            "export named re-export",
+            &[("a", "export { x } from 'b';"), dep[0]],
+            "a",
+            20,
+        );
+        assert_namespaces_collected(
+            "export star re-export",
+            &[("a", "export * from 'b';"), dep[0]],
+            "a",
+            20,
+        );
+        assert_namespaces_collected(
+            "export namespace re-export",
+            &[("a", "export * as ns from 'b';"), dep[0]],
+            "a",
+            20,
+        );
+
+        assert_namespaces_collected(
+            "mutual imports",
+            &[
+                ("a", "import 'b'; export const a = 1;"),
+                ("b", "import 'a'; export const b = 2;"),
+            ],
+            "a",
+            10,
+        );
+        assert_namespaces_collected(
+            "self import exporting namespace",
+            &[("a", "import * as self from 'a'; export { self };")],
+            "a",
+            10,
+        );
+
+        let mut weak_synthetic = Vec::new();
+        for _ in 0..20 {
+            let namespace = {
+                let mut context = Context::default();
+                let module = Module::from_value_as_default(JsValue::undefined(), &mut context);
+                module.namespace(&mut context)
+            };
+            weak_synthetic.push(WeakJsObject::new(&namespace));
+        }
+
+        force_collect();
+
+        let alive = weak_synthetic
+            .iter()
+            .filter(|namespace| namespace.is_upgradable())
+            .count();
+        assert_eq!(
+            alive,
+            0,
+            "`synthetic module`: {alive} of {} module namespaces survived collection",
+            weak_synthetic.len()
+        );
+    }
+}
