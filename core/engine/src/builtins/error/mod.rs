@@ -13,15 +13,19 @@
 use std::fmt::Write;
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsString,
     builtins::BuiltInObject,
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::{IgnoreEq, JsNativeError},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::{
+        IgnoreEq,
+        internal::{JsNativeError, JsResult},
+    },
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
     vm::{
         NativeSourceInfo,
         native_frames::{ErrorStack, ShadowEntry},
@@ -251,7 +255,13 @@ impl BuiltInConstructor for Error {
         let new_target = &if new_target.is_undefined() {
             context
                 .active_function_object()
-                .unwrap_or_else(|| context.intrinsics().constructors().error().constructor())
+                .unwrap_or_else(|| {
+                    context
+                        .internal_intrinsics()
+                        .constructors()
+                        .error()
+                        .constructor()
+                })
                 .into()
         } else {
             new_target.clone()
@@ -473,7 +483,7 @@ impl Error {
             context
                 .active_function_object()
                 .unwrap_or_else(|| {
-                    constructor_fn(context.intrinsics().constructors()).constructor()
+                    constructor_fn(context.internal_intrinsics().constructors()).constructor()
                 })
                 .into()
         } else {

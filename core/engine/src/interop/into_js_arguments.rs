@@ -1,4 +1,5 @@
-use crate::handles::{Ref, RefMut, TryFromJs};
+use crate::handles::{Ref, RefMut};
+use crate::value::TryFromJs;
 use crate::{
     Context, JsNativeError, JsObject, JsResult, JsValue,
     object::{NativeObject, Object},

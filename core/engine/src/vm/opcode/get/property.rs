@@ -1,9 +1,12 @@
 use boa_string::StaticJsStrings;
 
 use crate::{
-    Context, JsExpect, JsResult, JsValue, js_string,
+    Context, JsExpect,
+    error::internal::JsResult,
+    js_string,
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::PropertyKey,
+    value::internal::JsValue,
     vm::{
         CodeBlock, InlineCache,
         inline_cache::LookupStart,
@@ -74,7 +77,7 @@ fn get_by_name<const LENGTH: bool>(
     // Cache the property.
     let slot = *context.slot();
     if slot.is_cacheable() {
-        let ic = &context.vm.frame().code_block.ic[usize::from(index)];
+        let ic = CodeBlock::write_ic(&context.vm.frame().code_block, index);
         let object_borrowed = object.borrow();
         let shape = object_borrowed.shape();
         InlineCache::set(ic, context.mc(), shape, slot, &start);

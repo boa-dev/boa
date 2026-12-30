@@ -5,29 +5,29 @@ mod tests;
 
 use super::{
     BuiltInBuilder, BuiltInConstructor, IntrinsicObject,
-    iterable::{IteratorHint, IteratorRecord},
+    iterable::{IteratorHint, internal::IteratorRecord},
 };
 #[cfg(feature = "experimental")]
 use crate::object::internal_methods::InternalMethodPropertyContext;
 #[cfg(feature = "experimental")]
 use crate::property::PropertyKey;
 use crate::{
-    Context, JsArgs, JsError, JsExpect, JsResult, JsString,
+    Context, JsArgs, JsExpect, JsString,
     builtins::{Array, BuiltInObject},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsError, JsNativeError, JsResult},
     job::{JobCallback, PromiseJob},
     js_string,
     native_function::NativeFunction,
     object::{
-        CONSTRUCTOR, FunctionObjectBuilder, JsFunction, JsObject,
+        CONSTRUCTOR, FunctionObjectBuilder, JsFunction, internal::JsObject,
         internal_methods::get_prototype_from_constructor,
     },
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Gc, GcCell, GcRefCell, Trace, custom_trace};
 use boa_macros::JsData;
@@ -39,16 +39,16 @@ use std::{cell::Cell, rc::Rc};
 
 /// The current state of a [`Promise`].
 #[derive(Debug, Clone, Finalize, PartialEq, Eq)]
-pub enum PromiseState {
+pub enum PromiseState<V = crate::JsValue> {
     /// The promise hasn't been resolved.
     Pending,
     /// The promise was fulfilled with a success value.
-    Fulfilled(JsValue),
+    Fulfilled(V),
     /// The promise was rejected with a failure reason.
-    Rejected(JsValue),
+    Rejected(V),
 }
 
-unsafe impl Trace for PromiseState {
+unsafe impl Trace for PromiseState<JsValue> {
     custom_trace!(this, mark, needs_finalize: <JsValue as Trace>::needs_finalize(), {
         match this {
             Self::Fulfilled(v) | Self::Rejected(v) => mark(v),
@@ -57,11 +57,11 @@ unsafe impl Trace for PromiseState {
     });
 }
 
-impl PromiseState {
+impl<V> PromiseState<V> {
     /// Gets the inner `JsValue` of a fulfilled promise state, or returns `None` if
     /// the state is not `Fulfilled`.
     #[must_use]
-    pub const fn as_fulfilled(&self) -> Option<&JsValue> {
+    pub const fn as_fulfilled(&self) -> Option<&V> {
         match self {
             Self::Fulfilled(v) => Some(v),
             _ => None,
@@ -71,7 +71,7 @@ impl PromiseState {
     /// Gets the inner `JsValue` of a rejected promise state, or returns `None` if
     /// the state is not `Rejected`.
     #[must_use]
-    pub const fn as_rejected(&self) -> Option<&JsValue> {
+    pub const fn as_rejected(&self) -> Option<&V> {
         match self {
             Self::Rejected(v) => Some(v),
             _ => None,
@@ -82,7 +82,7 @@ impl PromiseState {
 /// The internal representation of a `Promise` object.
 #[derive(Debug, Trace, Finalize, JsData)]
 pub struct Promise {
-    state: PromiseState,
+    state: PromiseState<JsValue>,
     fulfill_reactions: Vec<ReactionRecord>,
     reject_reactions: Vec<ReactionRecord>,
     handled: bool,
@@ -119,15 +119,15 @@ pub enum OperationType {
 ///
 /// [`Promise()`]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/Promise
 #[derive(Debug, Clone, Finalize)]
-pub struct ResolvingFunctions {
+pub struct ResolvingFunctions<F = crate::JsFunction> {
     /// The `resolveFunc` parameter of the executor passed to `Promise()`.
-    pub resolve: JsFunction,
+    pub resolve: F,
     /// The `rejectFunc` parameter of the executor passed to `Promise()`.
-    pub reject: JsFunction,
+    pub reject: F,
 }
 
 // Manually implementing `Trace` to allow destructuring.
-unsafe impl Trace for ResolvingFunctions {
+unsafe impl Trace for ResolvingFunctions<JsFunction> {
     custom_trace!(this, mark, needs_finalize: <JsFunction as Trace>::needs_finalize(), {
         mark(&this.resolve);
         mark(&this.reject);
@@ -151,9 +151,11 @@ macro_rules! if_abrupt_reject_promise {
             Err(err) => {
                 let err = err.into_opaque($context)?;
                 // a. Perform ? Call(capability.[[Reject]], undefined, « value.[[Value]] »).
-                $capability
-                    .reject()
-                    .call(&JsValue::undefined(), &[err], $context)?;
+                $capability.reject().call(
+                    &$crate::value::internal::JsValue::undefined(),
+                    &[err],
+                    $context,
+                )?;
 
                 // b. Return capability.[[Promise]].
                 return Ok($capability.promise().clone().into());
@@ -178,13 +180,13 @@ pub(crate) struct PromiseCapability {
     pub(crate) promise: JsObject,
 
     /// The resolving functions,
-    pub(crate) functions: ResolvingFunctions,
+    pub(crate) functions: ResolvingFunctions<JsFunction>,
 }
 
 // SAFETY: manually implementing `Trace` to allow destructuring.
 unsafe impl Trace for PromiseCapability {
     custom_trace!(this, mark, needs_finalize: <JsObject as Trace>::needs_finalize()
-        || <ResolvingFunctions as Trace>::needs_finalize(), {
+        || <ResolvingFunctions<JsFunction> as Trace>::needs_finalize(), {
         mark(&this.promise);
         mark(&this.functions);
     });
@@ -206,7 +208,7 @@ pub(crate) struct ReactionRecord {
     reaction_type: ReactionType,
 
     /// The `[[Handler]]` field.
-    handler: Option<JobCallback>,
+    handler: Option<JobCallback<JsFunction>>,
 }
 
 /// The `[[Type]]` field values of a `PromiseReaction` record.
@@ -289,7 +291,7 @@ impl PromiseCapability {
         )
         .name("")
         .length(2)
-        .build()
+        .internal_build(context)
         .into();
 
         // 6. Let promise be ? Construct(C, « executor »).
@@ -301,20 +303,14 @@ impl PromiseCapability {
         let reject = promise_capability.reject.clone();
 
         // 7. If IsCallable(promiseCapability.[[Resolve]]) is false, throw a TypeError exception.
-        let resolve = resolve
-            .as_object()
-            .and_then(JsFunction::from_object)
-            .ok_or_else(|| {
-                JsNativeError::typ().with_message("promiseCapability.[[Resolve]] is not callable")
-            })?;
+        let resolve = resolve.as_function().ok_or_else(|| {
+            JsNativeError::typ().with_message("promiseCapability.[[Resolve]] is not callable")
+        })?;
 
         // 8. If IsCallable(promiseCapability.[[Reject]]) is false, throw a TypeError exception.
-        let reject = reject
-            .as_object()
-            .and_then(JsFunction::from_object)
-            .ok_or_else(|| {
-                JsNativeError::typ().with_message("promiseCapability.[[Reject]] is not callable")
-            })?;
+        let reject = reject.as_function().ok_or_else(|| {
+            JsNativeError::typ().with_message("promiseCapability.[[Reject]] is not callable")
+        })?;
 
         // 9. Set promiseCapability.[[Promise]] to promise.
         // 10. Return promiseCapability.
@@ -474,7 +470,7 @@ impl Promise {
     }
 
     /// Gets the current state of the promise.
-    pub(crate) const fn state(&self) -> &PromiseState {
+    pub(crate) const fn state(&self) -> &PromiseState<JsValue> {
         &self.state
     }
 
@@ -731,7 +727,7 @@ impl Promise {
             .name("")
             .length(1)
             .constructor(false)
-            .build();
+            .internal_build(context);
 
             // m. Set remainingElementsCount.[[Value]] to remainingElementsCount.[[Value]] + 1.
             remaining_elements_count.set(remaining_elements_count.get() + 1);
@@ -974,7 +970,7 @@ impl Promise {
             .name("")
             .length(1)
             .constructor(false)
-            .build();
+            .internal_build(context);
 
             // n. Let stepsRejected be the algorithm steps defined in Promise.allSettled Reject Element Functions.
             // o. Let lengthRejected be the number of non-optional parameters of the function definition in Promise.allSettled Reject Element Functions.
@@ -1069,7 +1065,7 @@ impl Promise {
             .name("")
             .length(1)
             .constructor(false)
-            .build();
+            .internal_build(context);
 
             // v. Set remainingElementsCount.[[Value]] to remainingElementsCount.[[Value]] + 1.
             remaining_elements_count.set(remaining_elements_count.get() + 1);
@@ -1352,7 +1348,7 @@ impl Promise {
                 .name("")
                 .length(1)
                 .constructor(false)
-                .build();
+                .internal_build(context);
 
                 // vii-viii. Build onRejected
                 let on_rejected = if variant == KeyedVariant::All {
@@ -1430,7 +1426,7 @@ impl Promise {
                     .name("")
                     .length(1)
                     .constructor(false)
-                    .build();
+                    .internal_build(context);
 
                     on_rejected_fn.into()
                 };
@@ -1654,7 +1650,7 @@ impl Promise {
             .name("")
             .length(1)
             .constructor(false)
-            .build();
+            .internal_build(context);
 
             // m. Set remainingElementsCount.[[Value]] to remainingElementsCount.[[Value]] + 1.
             remaining_elements_count.set(remaining_elements_count.get() + 1);
@@ -1989,7 +1985,7 @@ impl Promise {
 
         let on_finally = args.get_or_undefined(0);
 
-        let Some(on_finally) = on_finally.as_object().and_then(JsFunction::from_object) else {
+        let Some(on_finally) = on_finally.as_function() else {
             // 5. If IsCallable(onFinally) is false, then
             //    a. Let thenFinally be onFinally.
             //    b. Let catchFinally be onFinally.
@@ -2058,7 +2054,7 @@ impl Promise {
                     );
 
                     // iv. Let valueThunk be CreateBuiltinFunction(returnValue, 0, "", « »).
-                    let value_thunk = return_value.length(0).name("").build();
+                    let value_thunk = return_value.length(0).name("").internal_build(context);
 
                     // v. Return ? Invoke(promise, "then", « valueThunk »).
                     promise.invoke(js_string!("then"), &[value_thunk.into()], context)
@@ -2071,7 +2067,10 @@ impl Promise {
         );
 
         // b. Let thenFinally be CreateBuiltinFunction(thenFinallyClosure, 1, "", « »).
-        let then_finally = then_finally_closure.length(1).name("").build();
+        let then_finally = then_finally_closure
+            .length(1)
+            .name("")
+            .internal_build(context);
 
         // c. Let catchFinallyClosure be a new Abstract Closure with parameters (reason) that captures onFinally and C and performs the following steps when called:
         let catch_finally_closure = FunctionObjectBuilder::internal_new(
@@ -2113,7 +2112,7 @@ impl Promise {
                     );
 
                     // iv. Let thrower be CreateBuiltinFunction(throwReason, 0, "", « »).
-                    let thrower = throw_reason.length(0).name("").build();
+                    let thrower = throw_reason.length(0).name("").internal_build(context);
 
                     // v. Return ? Invoke(promise, "then", « thrower »).
                     promise.invoke(js_string!("then"), &[thrower.into()], context)
@@ -2123,7 +2122,10 @@ impl Promise {
         );
 
         // d. Let catchFinally be CreateBuiltinFunction(catchFinallyClosure, 1, "", « »).
-        let catch_finally = catch_finally_closure.length(1).name("").build();
+        let catch_finally = catch_finally_closure
+            .length(1)
+            .name("")
+            .internal_build(context);
 
         (then_finally, catch_finally)
     }
@@ -2145,14 +2147,8 @@ impl Promise {
         // 2. If IsPromise(promise) is false, throw a TypeError exception.
         let promise = this.require_internal_slot::<Promise>()?;
 
-        let on_fulfilled = args
-            .get_or_undefined(0)
-            .as_object()
-            .and_then(JsFunction::from_object);
-        let on_rejected = args
-            .get_or_undefined(1)
-            .as_object()
-            .and_then(JsFunction::from_object);
+        let on_fulfilled = args.get_or_undefined(0).as_function();
+        let on_rejected = args.get_or_undefined(1).as_function();
 
         // continues in `Promise::inner_then`
         Self::inner_then(&promise, on_fulfilled, on_rejected, context).map(JsValue::from)
@@ -2266,13 +2262,18 @@ impl Promise {
                 //   c. Perform HostEnqueuePromiseJob(fulfillJob.[[Job]], fulfillJob.[[Realm]]).
                 context
                     .job_executor()
-                    .enqueue_job(fulfill_job.into(), context);
+                    .internal_enqueue_job(fulfill_job.into(), context);
             }
 
             // 11. Else,
             //   a. Assert: The value of promise.[[PromiseState]] is rejected.
             //   b. Let reason be promise.[[PromiseResult]].
             PromiseState::Rejected(ref reason) => {
+                //   d. Let rejectJob be NewPromiseReactionJob(rejectReaction, reason).
+                // Made before step c: the job's captures root the reaction and
+                // `reason` while the host's tracker runs.
+                let reject_job = new_promise_reaction_job(reject_reaction, reason.clone(), context);
+
                 //   c. If promise.[[PromiseIsHandled]] is false, perform HostPromiseRejectionTracker(promise, "handle").
                 if !handled {
                     context.host_hooks().internal_promise_rejection_tracker(
@@ -2288,7 +2289,7 @@ impl Promise {
                 //   e. Perform HostEnqueuePromiseJob(rejectJob.[[Job]], rejectJob.[[Realm]]).
                 context
                     .job_executor()
-                    .enqueue_job(reject_job.into(), context);
+                    .internal_enqueue_job(reject_job.into(), context);
             }
         }
 
@@ -2336,7 +2337,7 @@ impl Promise {
     pub(crate) fn create_resolving_functions(
         promise: &JsObject<Promise>,
         context: &mut Context,
-    ) -> ResolvingFunctions {
+    ) -> ResolvingFunctions<JsFunction> {
         /// `TriggerPromiseReactions ( reactions, argument )`
         ///
         /// The abstract operation `TriggerPromiseReactions` takes arguments `reactions` (a `List` of
@@ -2361,7 +2362,9 @@ impl Promise {
                 let job = new_promise_reaction_job(reaction, argument.clone(), context);
 
                 // b. Perform HostEnqueuePromiseJob(job.[[Job]], job.[[Realm]]).
-                context.job_executor().enqueue_job(job.into(), context);
+                context
+                    .job_executor()
+                    .internal_enqueue_job(job.into(), context);
             }
             // 2. Return unused.
         }
@@ -2529,9 +2532,7 @@ impl Promise {
                     };
 
                     // 12. If IsCallable(thenAction) is false, then
-                    let Some(then_action) =
-                        then_action.as_object().and_then(JsFunction::from_object)
-                    else {
+                    let Some(then_action) = then_action.as_function() else {
                         // a. Perform FulfillPromise(promise, resolution).
                         fulfill_promise(&promise, resolution.clone(), context);
 
@@ -2553,7 +2554,9 @@ impl Promise {
                     );
 
                     // 15. Perform HostEnqueuePromiseJob(job.[[Job]], job.[[Realm]]).
-                    context.job_executor().enqueue_job(job.into(), context);
+                    context
+                        .job_executor()
+                        .internal_enqueue_job(job.into(), context);
 
                     // 16. Return undefined.
                     Ok(JsValue::undefined())
@@ -2564,7 +2567,7 @@ impl Promise {
         .name("")
         .length(1)
         .constructor(false)
-        .build();
+        .internal_build(context);
 
         // 10. Set reject.[[Promise]] to promise.
         // 11. Set reject.[[AlreadyResolved]] to alreadyResolved.
@@ -2601,7 +2604,7 @@ impl Promise {
         .name("")
         .length(1)
         .constructor(false)
-        .build();
+        .internal_build(context);
 
         // 12. Return the Record { [[Resolve]]: resolve, [[Reject]]: reject }.
         ResolvingFunctions { resolve, reject }
@@ -2613,7 +2616,7 @@ impl Promise {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-newpromisereactionjob
 fn new_promise_reaction_job(
-    mut reaction: ReactionRecord,
+    reaction: ReactionRecord,
     argument: JsValue,
     context: &mut Context,
 ) -> PromiseJob {
@@ -2630,16 +2633,21 @@ fn new_promise_reaction_job(
         .handler
         .as_ref()
         .and_then(|handler| handler.callback().get_function_realm(context).ok())
-        .unwrap_or_else(|| context.realm().clone());
+        .unwrap_or_else(|| context.internal_realm().clone());
 
     // 1. Let job be a new Job Abstract Closure with no parameters that captures reaction and argument and performs the following steps when called:
-    let job = move |context: &mut Context| {
+    //
+    // `reaction` and `argument` hold GC handles, so they are job captures.
+    // They are read in place, never moved out or mutably borrowed: the
+    // captures stay traced while the handler runs, and tracing borrows them.
+    let job = move |context: &mut Context, captures: Gc<'_, (ReactionRecord, JsValue)>| {
+        let (reaction, argument) = &*captures;
         //   a. Let promiseCapability be reaction.[[Capability]].
-        let promise_capability = reaction.promise_capability.take();
+        let promise_capability = reaction.promise_capability.as_ref();
         //   b. Let type be reaction.[[Type]].
         let reaction_type = reaction.reaction_type;
         //   c. Let handler be reaction.[[Handler]].
-        let handler = reaction.handler.take();
+        let handler = reaction.handler.as_ref();
 
         let handler_result = match handler {
             // d. If handler is empty, then
@@ -2655,9 +2663,9 @@ fn new_promise_reaction_job(
             },
             //   e. Else, let handlerResult be Completion(HostCallJobCallback(handler, undefined, « argument »)).
             Some(handler) => match context.host_hooks().internal_call_job_callback(
-                &handler,
+                handler,
                 &JsValue::undefined(),
-                std::slice::from_ref(&argument),
+                std::slice::from_ref(argument),
                 context,
             ) {
                 Ok(v) => Ok(v),
@@ -2682,7 +2690,7 @@ fn new_promise_reaction_job(
                 let PromiseCapability {
                     promise: _,
                     functions: ResolvingFunctions { resolve, reject },
-                } = &promise_capability_record;
+                } = promise_capability_record;
 
                 match handler_result {
                     // h. If handlerResult is an abrupt completion, then
@@ -2702,7 +2710,7 @@ fn new_promise_reaction_job(
     };
 
     // 4. Return the Record { [[Job]]: job, [[Realm]]: handlerRealm }.
-    PromiseJob::with_realm(job, realm)
+    PromiseJob::with_realm_and_captures(context, (reaction, argument), job, &realm)
 }
 
 /// More information:
@@ -2712,9 +2720,11 @@ fn new_promise_reaction_job(
 fn new_promise_resolve_thenable_job(
     promise_to_resolve: JsObject<Promise>,
     thenable: JsValue,
-    then: JobCallback,
+    then: JobCallback<JsFunction>,
     context: &mut Context,
 ) -> PromiseJob {
+    type Captures = (JsObject<Promise>, JsValue, JobCallback<JsFunction>);
+
     // Inverting order since `job` captures variables by value.
 
     // 2. Let getThenRealmResult be Completion(GetFunctionRealm(then.[[Callback]])).
@@ -2724,17 +2734,19 @@ fn new_promise_resolve_thenable_job(
     let realm = then
         .callback()
         .get_function_realm(context)
-        .unwrap_or_else(|_| context.realm().clone());
+        .unwrap_or_else(|_| context.internal_realm().clone());
 
     // 1. Let job be a new Job Abstract Closure with no parameters that captures promiseToResolve, thenable, and then and performs the following steps when called:
-    let job = move |context: &mut Context| {
+    let job = move |context: &mut Context, captures: Gc<'_, Captures>| {
+        let (promise_to_resolve, thenable, then) = &*captures;
+
         //    a. Let resolvingFunctions be CreateResolvingFunctions(promiseToResolve).
-        let resolving_functions = Promise::create_resolving_functions(&promise_to_resolve, context);
+        let resolving_functions = Promise::create_resolving_functions(promise_to_resolve, context);
 
         //    b. Let thenCallResult be Completion(HostCallJobCallback(then, thenable, « resolvingFunctions.[[Resolve]], resolvingFunctions.[[Reject]] »)).
         let then_call_result = context.host_hooks().internal_call_job_callback(
-            &then,
-            &thenable,
+            then,
+            thenable,
             &[
                 resolving_functions.resolve.clone().into(),
                 resolving_functions.reject.clone().into(),
@@ -2756,7 +2768,7 @@ fn new_promise_resolve_thenable_job(
     };
 
     // 6. Return the Record { [[Job]]: job, [[Realm]]: thenRealm }.
-    PromiseJob::with_realm(job, realm)
+    PromiseJob::with_realm_and_captures(context, (promise_to_resolve, thenable, then), job, &realm)
 }
 
 #[cfg(feature = "experimental")]

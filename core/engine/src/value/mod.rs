@@ -17,23 +17,24 @@ pub use conversions::convert::Convert;
 pub use conversions::nullable::Nullable;
 
 pub(crate) use self::conversions::IntoOrUndefined;
+pub use self::display::ValueDisplay;
 #[doc(inline)]
 pub use self::{
     conversions::try_from_js::TryFromJs, conversions::try_into_js::TryIntoJs,
-    display::ValueDisplay, integer::IntegerOrInfinity, operations::*, r#type::Type,
-    variant::JsVariant,
+    integer::IntegerOrInfinity, operations::*, r#type::Type, variant::JsVariant,
 };
+use crate::NativeObject;
 use crate::builtins::RegExp;
-use crate::object::{JsFunction, JsPromise, JsRegExp};
+use crate::object::{JsFunction, ObjectStorage};
 use crate::{
-    Context, JsBigInt, JsResult, JsString,
+    Context, JsBigInt, JsString,
     builtins::{
         Number, Promise,
         number::{f64_to_int32, f64_to_uint32},
     },
-    error::JsNativeError,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::JsObject,
+    object::internal::JsObject,
     property::{PropertyDescriptor, PropertyKey},
     symbol::JsSymbol,
 };
@@ -104,21 +105,20 @@ pub use boa_macros::js_object;
 /// ```
 pub use boa_macros::js_value;
 
-/// A generic JavaScript value. This can be any ECMAScript language valid value.
-///
-/// This is a wrapper around the actual value, which is stored in an opaque type.
-/// This allows for internal changes to the value without affecting the public API.
-///
-/// ```
-/// # use boa_engine::{js_string, Context, JsValue};
-/// let mut context = Context::default();
-/// let value = JsValue::new(3);
-/// assert_eq!(value.to_string(&mut context), Ok(js_string!("3")));
-/// ```
-#[derive(Finalize, Debug, Clone, Trace)]
-pub struct JsValue(inner::InnerValue);
+pub(crate) mod internal {
+    use super::{Finalize, Trace, inner};
 
-impl JsValue {
+    /// A generic JavaScript value. This can be any ECMAScript language valid value.
+    ///
+    /// This is a wrapper around the actual value, which is stored in an opaque type.
+    /// This allows for internal changes to the value without affecting the public API.
+    #[derive(Debug, Finalize, Clone, Trace)]
+    pub(crate) struct JsValue(pub(super) inner::InnerValue);
+}
+
+pub use crate::handles::JsValue;
+
+impl internal::JsValue {
     /// Create a new [`JsValue`] from an inner value.
     #[inline]
     const fn from_inner(inner: inner::InnerValue) -> Self {
@@ -170,7 +170,7 @@ impl JsValue {
     /// ```
     #[inline]
     #[must_use]
-    pub fn variant(&self) -> JsVariant {
+    pub(crate) fn variant(&self) -> JsVariant<JsObject> {
         self.0.as_variant()
     }
 
@@ -410,31 +410,7 @@ impl JsValue {
     #[inline]
     #[must_use]
     pub fn as_function(&self) -> Option<JsFunction> {
-        self.as_callable().and_then(JsFunction::from_object)
-    }
-
-    /// Returns true if the value is a constructor object.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue, Source};
-    ///
-    /// let mut context = Context::default();
-    /// // Classes and regular functions are constructors.
-    /// let class = context.eval(Source::from_bytes(b"(class {})")).unwrap();
-    /// assert!(class.is_constructor());
-    ///
-    /// // Arrow functions are not constructors.
-    /// let arrow = context.eval(Source::from_bytes(b"(() => {})")).unwrap();
-    /// assert!(!arrow.is_constructor());
-    /// ```
-    #[inline]
-    #[must_use]
-    pub fn is_constructor(&self) -> bool {
-        self.as_object()
-            .as_ref()
-            .is_some_and(JsObject::is_constructor)
+        self.as_callable().map(JsFunction::from_object_unchecked)
     }
 
     /// Returns the constructor if the value is a constructor, otherwise `None`.
@@ -962,7 +938,7 @@ impl JsValue {
     /// ```
     #[must_use]
     #[inline]
-    pub const fn display(&self) -> ValueDisplay<'_> {
+    pub(crate) const fn display(&self) -> ValueDisplay<'_, internal::JsValue> {
         ValueDisplay {
             value: self,
             internals: false,
@@ -1002,17 +978,17 @@ impl JsValue {
                 .with_message("cannot convert 'null' or 'undefined' to object")
                 .into()),
             JsVariant::Boolean(boolean) => Ok(context
-                .intrinsics()
+                .internal_intrinsics()
                 .templates()
                 .boolean()
                 .create(context.mc(), boolean, ObjectStorage::default())),
             JsVariant::Integer32(integer) => Ok(context
-                .intrinsics()
+                .internal_intrinsics()
                 .templates()
                 .number()
                 .create(context.mc(), f64::from(integer), ObjectStorage::default())),
             JsVariant::Float64(rational) => Ok(context
-                .intrinsics()
+                .internal_intrinsics()
                 .templates()
                 .number()
                 .create(context.mc(), rational, ObjectStorage::default())),
@@ -1021,16 +997,16 @@ impl JsValue {
                 Ok(context.internal_intrinsics().templates().string().create(
                     context.mc(),
                     string,
-                    [JsValue::from(len)].into(),
+                    [internal::JsValue::from(len)].into(),
                 ))
             }
             JsVariant::Symbol(symbol) => Ok(context
-                .intrinsics()
+                .internal_intrinsics()
                 .templates()
                 .symbol()
                 .create(context.mc(), symbol, ObjectStorage::default())),
             JsVariant::BigInt(bigint) => Ok(context
-                .intrinsics()
+                .internal_intrinsics()
                 .templates()
                 .bigint()
                 .create(context.mc(), bigint, ObjectStorage::default())),
@@ -1039,7 +1015,7 @@ impl JsValue {
     }
 
     pub(crate) fn base_class(&self, context: &Context) -> JsResult<JsObject> {
-        let constructors = context.intrinsics().constructors();
+        let constructors = context.internal_intrinsics().constructors();
         match self.variant() {
             JsVariant::Undefined | JsVariant::Null => Err(JsNativeError::typ()
                 .with_message("cannot convert 'null' or 'undefined' to object")
@@ -1337,7 +1313,10 @@ impl JsValue {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-tointegerorinfinity
-    pub fn to_integer_or_infinity(&self, context: &mut Context) -> JsResult<IntegerOrInfinity> {
+    pub(crate) fn to_integer_or_infinity(
+        &self,
+        context: &mut Context,
+    ) -> JsResult<IntegerOrInfinity> {
         // 1. Let number be ? ToNumber(argument).
         let number = self.to_number(context)?;
 
@@ -1435,7 +1414,7 @@ impl JsValue {
     /// `TypeError` if the cast fails.
     pub fn require_internal_slot<T: NativeObject>(&self) -> JsResult<JsObject<T>> {
         let Some(obj) = self.as_object() else {
-            return Err(js_error!(
+            return Err(crate::internal_js_error!(
                 TypeError: "cannot downcast a value of type `{}` to an object with internal slot `{}`",
                 self.type_of(),
                 T::type_name()
@@ -1452,7 +1431,10 @@ impl JsValue {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-topropertydescriptor
     #[inline]
-    pub fn to_property_descriptor(&self, context: &mut Context) -> JsResult<PropertyDescriptor> {
+    pub(crate) fn to_property_descriptor(
+        &self,
+        context: &mut Context,
+    ) -> JsResult<PropertyDescriptor<internal::JsValue>> {
         // 1. If Type(Obj) is not Object, throw a TypeError exception.
         self.as_object()
             .ok_or_else(|| {
@@ -1507,34 +1489,12 @@ impl JsValue {
     /// Maps a `JsValue` into `Option<T>` where T is the result of an
     /// operation on a defined value. If the value is `JsValue::undefined`,
     /// then `JsValue::map` will return None.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue};
-    ///
-    /// let mut context = Context::default();
-    ///
-    /// let defined_value = JsValue::from(5);
-    /// let undefined = JsValue::undefined();
-    ///
-    /// let defined_result = defined_value
-    ///     .map(|v| v.add(&JsValue::from(5), &mut context))
-    ///     .transpose()
-    ///     .unwrap();
-    /// let undefined_result = undefined
-    ///     .map(|v| v.add(&JsValue::from(5), &mut context))
-    ///     .transpose()
-    ///     .unwrap();
-    ///
-    /// assert_eq!(defined_result, Some(JsValue::from(10u8)));
-    /// assert_eq!(undefined_result, None);
-    /// ```
+    #[cfg(any(feature = "temporal", feature = "experimental"))]
     #[inline]
     #[must_use]
     pub fn map<T, F>(&self, f: F) -> Option<T>
     where
-        F: FnOnce(&JsValue) -> T,
+        F: FnOnce(&internal::JsValue) -> T,
     {
         if self.is_undefined() {
             return None;
@@ -1574,7 +1534,7 @@ impl JsValue {
     #[must_use]
     pub fn map_or<T, F>(&self, default: T, f: F) -> T
     where
-        F: FnOnce(&JsValue) -> T,
+        F: FnOnce(&internal::JsValue) -> T,
     {
         if self.is_undefined() {
             return default;
@@ -1601,7 +1561,7 @@ impl JsValue {
     }
 }
 
-impl Default for JsValue {
+impl Default for internal::JsValue {
     fn default() -> Self {
         Self::undefined()
     }
@@ -1706,7 +1666,7 @@ impl From<JsBigInt> for Numeric {
     }
 }
 
-impl From<Numeric> for JsValue {
+impl From<Numeric> for internal::JsValue {
     fn from(value: Numeric) -> Self {
         match value {
             Numeric::Number(number) => Self::new(number),

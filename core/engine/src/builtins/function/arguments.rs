@@ -1,9 +1,10 @@
 use crate::{
-    Context, JsData, JsExpect, JsResult, JsValue,
+    Context, JsData, JsExpect,
     bytecompiler::ToJsString,
     environments::DeclarativeEnvironment,
+    error::internal::JsResult,
     object::{
-        JsObject,
+        internal::JsObject,
         internal_methods::{
             InternalMethodPropertyContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
             ordinary_define_own_property, ordinary_delete, ordinary_get, ordinary_get_own_property,
@@ -11,6 +12,7 @@ use crate::{
         },
     },
     property::{CompletePropertyDescriptor, DescriptorKind, PropertyDescriptor, PropertyKey},
+    value::internal::JsValue,
 };
 use boa_ast::{function::FormalParameterList, operations::bound_names, scope::Scope};
 use boa_gc::{Finalize, Gc, Trace};
@@ -34,20 +36,23 @@ impl UnmappedArguments {
         // 1. Let len be the number of elements in argumentsList.
         let len = arguments_list.len();
 
-        let values_function = context.intrinsics().objects().array_prototype_values();
-        let throw_type_error = context.intrinsics().objects().throw_type_error();
+        let values_function = context
+            .internal_intrinsics()
+            .objects()
+            .array_prototype_values();
+        let throw_type_error = context.internal_intrinsics().objects().throw_type_error();
 
         // 2. Let obj be ! OrdinaryObjectCreate(%Object.prototype%, « [[ParameterMap]] »).
         // 3. Set obj.[[ParameterMap]] to undefined.
         // skipped because the `Arguments` enum ensures ordinary argument objects don't have a `[[ParameterMap]]`
         let obj = context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .unmapped_arguments()
             .create(
                 context.mc(),
                 Self,
-                vec![
+                [
                     // 4. Perform DefinePropertyOrThrow(obj, "length", PropertyDescriptor { [[Value]]: 𝔽(len),
                     // [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true }).
                     len.into(),
@@ -60,7 +65,8 @@ impl UnmappedArguments {
                     // [[Configurable]]: false }).
                     throw_type_error.clone().into(), // get
                     throw_type_error.into(),         // set
-                ],
+                ]
+                .into(),
             );
 
         // 5. Let index be 0.
@@ -132,7 +138,7 @@ impl MappedArguments {
             .get(index as usize)
             .copied()
             .flatten()?;
-        self.environment.get(binding_index)
+        (*self.environment).get(binding_index)
     }
 
     /// Set the value of the binding at the given index in the function environment.
@@ -145,7 +151,7 @@ impl MappedArguments {
     /// [spec]: https://tc39.es/ecma262/#sec-makeargsetter
     pub(crate) fn set(&self, index: u32, value: &JsValue) {
         if let Some(binding_index) = self.binding_indices.get(index as usize).copied().flatten() {
-            self.environment.set(binding_index, value.clone());
+            DeclarativeEnvironment::set(self.environment, binding_index, value.clone());
         }
     }
 }
@@ -223,7 +229,7 @@ impl MappedArguments {
         func: &JsObject,
         binding_indices: &[Option<u32>],
         arguments_list: &[JsValue],
-        env: &Gc<'static, DeclarativeEnvironment>,
+        env: Gc<'static, DeclarativeEnvironment>,
         context: &Context,
     ) -> JsObject {
         // 1. Assert: formals does not contain a rest parameter, any binding patterns, or any initializers.
@@ -246,7 +252,10 @@ impl MappedArguments {
         };
 
         // %Array.prototype.values%
-        let values_function = context.intrinsics().objects().array_prototype_values();
+        let values_function = context
+            .internal_intrinsics()
+            .objects()
+            .array_prototype_values();
 
         // 11. Set obj.[[ParameterMap]] to map.
         let obj = context
@@ -336,7 +345,7 @@ pub(crate) fn arguments_exotic_get_own_property(
 pub(crate) fn arguments_exotic_define_own_property(
     obj: &JsObject,
     key: &PropertyKey,
-    desc: PropertyDescriptor,
+    desc: PropertyDescriptor<JsValue>,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<bool> {
     // 2. Let isMapped be HasOwnProperty(map, P).

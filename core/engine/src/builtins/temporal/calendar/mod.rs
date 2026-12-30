@@ -3,7 +3,13 @@
 use std::str::FromStr;
 
 use super::extract_from_temporal_type;
-use crate::{Context, JsNativeError, JsObject, JsResult, JsValue, js_string};
+use crate::{
+    Context,
+    error::internal::{JsNativeError, JsResult},
+    js_string,
+    object::internal::JsObject,
+    value::internal::JsValue,
+};
 use temporal_rs::Calendar;
 
 // -- `Calendar` Abstract Operations --

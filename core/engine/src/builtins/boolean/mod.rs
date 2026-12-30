@@ -13,14 +13,15 @@
 mod tests;
 
 use crate::{
-    Context, JsResult, JsString, JsValue,
+    Context, JsString,
     builtins::BuiltInObject,
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
-    realm::Realm,
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
 use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};

@@ -5,16 +5,20 @@ use boa_gc::{Finalize, Gc, GcRefCell, Root, RootHandle, Trace, custom_trace, fie
 use rustc_hash::FxHashSet;
 
 use super::{BindingName, ResolveExportError, ResolvedBinding};
+use crate::handles::IntoRaw;
 use crate::{
-    Context, JsExpect, JsNativeError, JsResult, JsString, JsValue, Module, SpannedSourceText,
+    Context, JsExpect, JsString, SpannedSourceText,
     builtins::promise::ResolvingFunctions,
     bytecompiler::ByteCompiler,
     class::internal_init_class,
     class::{Class, ClassBuilder},
     environments::{DeclarativeEnvironment, EnvironmentStack},
+    error::internal::{JsNativeError, JsResult},
     js_string,
+    module::internal::Module,
     object::JsPromise,
-    vm::{ActiveRunnable, CallFrame, CodeBlock, source_info::SourcePath},
+    value::internal::JsValue,
+    vm::{CallFrame, CodeBlock, internal::ActiveRunnable, source_info::SourcePath},
 };
 
 trait TraceableCallback: Trace {
@@ -54,9 +58,29 @@ where
 /// to use. All other closures can also be stored in a `NativeFunction`, albeit by using an `unsafe`
 /// API, but note that passing closures implicitly capturing traceable types could cause
 /// **Undefined Behaviour**.
-#[derive(Clone, Trace, Finalize)]
+///
+/// The public constructors root the closure and its captures; the
+/// initializer stored in a module holds them on the heap.
+#[derive(Clone, Finalize)]
 pub struct SyntheticModuleInitializer {
-    inner: Gc<dyn TraceableCallback>,
+    inner: Inner,
+}
+
+#[derive(Clone)]
+enum Inner {
+    Heap(Gc<'static, dyn TraceableCallback>),
+    Rooted(Rc<dyn RootedCallback>),
+}
+
+// SAFETY: only the heap form holds a traced pointer; a rooted initializer is
+// converted to it before a module stores it.
+unsafe impl Trace for SyntheticModuleInitializer {
+    custom_trace!(this, mark,
+        needs_finalize: <Gc<'static, dyn TraceableCallback> as Trace>::needs_finalize(), {
+        if let Inner::Heap(callback) = &this.inner {
+            mark(callback);
+        }
+    });
 }
 
 impl std::fmt::Debug for SyntheticModuleInitializer {
@@ -68,12 +92,13 @@ impl std::fmt::Debug for SyntheticModuleInitializer {
 
 impl SyntheticModuleInitializer {
     /// Creates a `SyntheticModuleInitializer` from a [`Copy`] closure.
-    pub fn from_copy_closure<F>(closure: F) -> Self
+    pub fn from_copy_closure_with_captures<F, T>(context: &Context, closure: F, captures: T) -> Self
     where
-        F: Fn(&SyntheticModule, &mut Context) -> JsResult<()> + Copy + 'static,
+        F: Fn(&SyntheticModule, &T, &mut Context) -> crate::JsResult<()> + Copy + 'static,
+        T: Trace + 'static,
     {
-        // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
-        unsafe { Self::from_closure(closure) }
+        // SAFETY: as in `from_copy_closure`.
+        unsafe { Self::from_closure_with_captures(context, closure, captures) }
     }
 
     /// Creates a `SyntheticModuleInitializer` from a [`Copy`] closure and a list of traceable captures.
@@ -88,6 +113,8 @@ impl SyntheticModuleInitializer {
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
         unsafe { Self::internal_from_closure_with_captures(mc, closure, captures) }
+    }
+
     /// Create a new `SyntheticModuleInitializer` from a closure and a list of traceable captures.
     ///
     /// # Safety
@@ -139,11 +166,26 @@ impl SyntheticModuleInitializer {
         }
     }
 
-        // SAFETY: The pointer returned by `into_raw` is only used to coerce to a trait object,
-        // meaning this is safe.
-        unsafe {
-            Self {
-                inner: Gc::from_raw(ptr),
+    pub(crate) unsafe fn rooted_closure<F, T>(context: &Context, closure: F, captures: T) -> Self
+    where
+        F: Fn(&SyntheticModule, &T, &mut Context) -> JsResult<()> + 'static,
+        T: Trace + 'static,
+    {
+        let callback = context.mc().alloc(Callback {
+            f: closure,
+            captures,
+        });
+        Self {
+            inner: Inner::Rooted(Rc::new(context.mc().root(callback))),
+        }
+    }
+
+    pub(crate) fn raw_in(&self, context: &Context) -> Self {
+        match &self.inner {
+            Inner::Heap(_) => self.clone(),
+            Inner::Rooted(callback) => {
+                let _ = callback.handle().get_in(context.mc());
+                callback.initializer()
             }
         }
     }
@@ -295,7 +337,11 @@ impl SyntheticModule {
     /// be passed to the list of exported names in [`Module::synthetic`] beforehand.
     ///
     /// [spec]: https://tc39.es/proposal-json-modules/#sec-createsyntheticmodule
-    pub fn set_export(&self, export_name: &JsString, export_value: JsValue) -> JsResult<()> {
+    pub(crate) fn internal_set_export(
+        &self,
+        export_name: &JsString,
+        export_value: JsValue,
+    ) -> JsResult<()> {
         let env = self.environment().ok_or_else(|| {
             JsNativeError::typ().with_message(format!(
                 "cannot set name `{}` in an unlinked synthetic module",
@@ -314,7 +360,7 @@ impl SyntheticModule {
                     export_name.to_std_string_escaped()
                 ))
             })?;
-        env.set(locator.binding_index(), export_value);
+        DeclarativeEnvironment::set(env, locator.binding_index(), export_value);
 
         Ok(())
     }
@@ -327,6 +373,11 @@ impl SyntheticModule {
         &self,
         export_name: &JsString,
         context: &mut Context,
+    ) -> crate::JsResult<()> {
+        let result = self.internal_export_named_class::<C>(export_name, context);
+        result.map_err(|err| err.root(context))
+    }
+
     /// Sets or changes the exported value for `export_name` in the synthetic module
     /// to the Class's constructor.
     pub(crate) fn internal_export_named_class<C: Class>(
@@ -338,9 +389,9 @@ impl SyntheticModule {
         let mut class_builder = ClassBuilder::new::<C>(context);
         internal_init_class::<C>(&mut class_builder)?;
 
-        let class = class_builder.build();
+        let class = class_builder.internal_build();
 
-        self.set_export(export_name, class.constructor().into())?;
+        self.internal_set_export(export_name, class.constructor().into())?;
         Ok(())
     }
 
@@ -418,6 +469,7 @@ impl SyntheticModule {
             false,
             false,
             context.interner_mut(),
+            &window,
             false,
             // A synthetic module does not contain `SourceText`
             SpannedSourceText::new_empty(),
@@ -448,7 +500,7 @@ impl SyntheticModule {
                 locator.scope(),
                 locator.binding_index(),
                 JsValue::undefined(),
-                &global_env,
+                global_env,
             );
         }
 

@@ -1,7 +1,9 @@
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
+    Context, JsExpect,
     builtins::Array,
+    error::internal::JsResult,
     string::StaticJsStrings,
+    value::internal::JsValue,
     vm::opcode::{Operation, RegisterOperand},
 };
 
@@ -125,8 +127,10 @@ impl PushIteratorToArray {
             .js_expect("iterator stack should have at least an iterator")?;
         while let Some(next) = iterator.step_value(context)? {
             // Spec: ArrayAccumulation uses CreateDataPropertyOrThrow, not [[Set]].
-            let len = array.length_of_array_like(context)?;
-            array.create_data_property_or_throw(len, next, context)?;
+            let target = context.vm.get_register(array.into()).clone();
+            let target = target.as_object().js_expect("should always be an object")?;
+            let len = target.length_of_array_like(context)?;
+            target.create_data_property_or_throw(len, next, context)?;
         }
         Ok(())
     }

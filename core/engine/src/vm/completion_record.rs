@@ -2,7 +2,11 @@
 
 #![allow(clippy::inline_always)]
 
-use crate::{Context, JsError, JsResult, JsValue};
+use crate::{
+    Context,
+    error::internal::{JsError, JsResult},
+    value::internal::JsValue,
+};
 use boa_gc::{Finalize, Trace, custom_trace};
 use std::ops::ControlFlow;
 

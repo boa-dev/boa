@@ -5,7 +5,7 @@ use std::fmt::Debug;
 use boa_gc::{Finalize, Gc, GcRefCell, ObjectId, Trace, WeakGc, Write, field};
 use rustc_hash::FxHashMap;
 
-use crate::object::{JsObject, JsPrototype};
+use crate::object::internal::JsObject;
 
 use super::{Inner as SharedShapeInner, TransitionKey};
 
@@ -49,8 +49,8 @@ impl<T: Debug + Trace + Finalize> TransitionMap<T> {
 struct PrototypeKey(Option<ObjectId>);
 
 impl PrototypeKey {
-    fn of(prototype: &JsPrototype) -> Self {
-        Self(prototype.as_ref().map(JsObject::identity))
+    fn of(prototype: Option<&JsObject>) -> Self {
+        Self(prototype.map(JsObject::identity))
     }
 }
 
@@ -96,7 +96,7 @@ impl ForwardTransition {
     pub(super) fn insert_prototype(
         this: &Write<Self>,
         mc: &boa_gc::MutationContext<'static>,
-        prototype: &JsPrototype,
+        prototype: Option<&JsObject>,
         value: &Gc<'static, SharedShapeInner>,
     ) {
         let mut this = field!(this, ForwardTransition, inner).borrow_mut();
@@ -126,7 +126,7 @@ impl ForwardTransition {
     #[allow(clippy::cloned_instead_of_copied)]
     pub(super) fn get_prototype(
         &self,
-        prototype: &JsPrototype,
+        prototype: Option<&JsObject>,
     ) -> Option<WeakGc<'static, SharedShapeInner>> {
         let this = self.inner.borrow();
         let transitions = this.prototypes.as_ref()?;

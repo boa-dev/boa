@@ -26,6 +26,16 @@ use crate::{
     property::{Attribute, PropertyKey, PropertyNameKind},
     value::{AbstractRelation, IntegerOrInfinity, JsVariant, Numeric, PreferredType, Type},
 };
+use crate::{
+    builtins::iterable::{IteratorRecord, IteratorResult},
+    context::intrinsics::StandardConstructor,
+    interop::JsClass,
+    module::Module,
+    object::builtins::{JsFuture, TryIntoJsArguments, TypedJsFunction},
+    realm::Realm,
+    script::Script,
+    vm::ActiveRunnable,
+};
 use smallvec::SmallVec;
 
 macro_rules! forward {
@@ -89,10 +99,8 @@ macro_rules! reject_trace {
     };
 }
 
-mod builders;
-mod builtins;
-mod class;
-mod context;
+pub(crate) use reject_trace;
+
 mod conversions;
 mod error;
 mod hooks;
@@ -112,21 +120,12 @@ mod script;
 mod traced;
 mod value;
 mod value_handle;
-mod weak;
+mod wrapper;
 
 pub(crate) use crate::property::PropertyDescriptor;
 pub(crate) use crate::{
-    error::TryNativeError,
-    job::{Job, NativeAsyncJob},
-    native_function::NativeFunction,
+    error::TryNativeError, job::NativeAsyncJob, native_function::NativeFunction,
 };
-pub use builders::{
-    ConstructorBuilder, FunctionObjectBuilder, ObjectInitializer, StandardConstructor,
-};
-pub use builtins::*;
-pub(crate) use class::internal_init_class;
-pub use class::{Class, ClassBuilder};
-pub use conversions::{TryFromJs, TryIntoJs, TryIntoJsResult};
 pub use error::{JsError, JsResult};
 pub use hooks::{DefaultHooks, HostHooks};
 pub use interop::{
@@ -147,78 +146,7 @@ pub use script::Script;
 pub use traced::{Traced, TracedHandle};
 pub use value::JsValue;
 pub use value_handle::ValueHandle;
-pub use weak::WeakJsObject;
-
-/// Creates a [`JsError`] from a value or a string literal. Optionally the
-/// first argument of the macro can be a type of error (such as `TypeError` or
-/// `RangeError`).
-///
-/// Can be used with an expression that converts into [`JsValue`] or a format
-/// string with arguments.
-///
-/// # Native Errors
-///
-/// The only native error that is not buildable using this macro is
-/// `AggregateError`, which requires multiple error objects available at
-/// construction.
-///
-/// [`InternalError`][mdn] is non-standard and unsupported in Boa.
-///
-/// All other native error types can be created from the macro using their
-/// JavaScript name followed by a colon, as in the examples below.
-///
-/// # Examples
-///
-/// ```
-/// # use boa_engine::{Context, JsError, JsValue, js_error};
-/// let context = &mut Context::default();
-///
-/// let error: JsError = js_error!(TypeError: "bad {}", 1);
-/// assert_eq!(error.as_native().map(|err| err.message()), Some("bad 1"));
-///
-/// let error = js_error!("error: {}", 5);
-/// assert_eq!(
-///     error.as_opaque().unwrap().to_string(context).unwrap(),
-///     "error: 5"
-/// );
-///
-/// // Non-string literals must be used as an expression.
-/// let error = js_error!({ true });
-/// assert_eq!(error.as_opaque(), Some(JsValue::from(true)));
-/// ```
-///
-/// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/InternalError
-#[macro_export]
-macro_rules! js_error {
-    (Error: $($rest: tt)+) => { $crate::js_error!(@native error, $($rest)+) };
-    (TypeError: $($rest: tt)+) => { $crate::js_error!(@native typ, $($rest)+) };
-    (SyntaxError: $($rest: tt)+) => { $crate::js_error!(@native syntax, $($rest)+) };
-    (RangeError: $($rest: tt)+) => { $crate::js_error!(@native range, $($rest)+) };
-    (EvalError: $($rest: tt)+) => { $crate::js_error!(@native eval, $($rest)+) };
-    (ReferenceError: $($rest: tt)+) => { $crate::js_error!(@native reference, $($rest)+) };
-    (URIError: $($rest: tt)+) => { $crate::js_error!(@native uri, $($rest)+) };
-
-    (@native $kind: ident, $value: literal) => {
-        $crate::JsError::from($crate::JsNativeError::$kind().with_message($value))
-    };
-    (@native $kind: ident, $value: literal $(, $args: expr)* $(,)?) => {
-        $crate::JsError::from(
-            $crate::JsNativeError::$kind().with_message(format!($value $(, $args)*))
-        )
-    };
-
-    ($value: literal) => {
-        $crate::JsError::from_opaque($crate::JsValue::from($crate::js_string!($value)))
-    };
-    ($value: expr) => {
-        $crate::JsError::from_opaque($crate::JsValue::from($value))
-    };
-    ($value: literal $(, $args: expr)* $(,)?) => {
-        $crate::JsError::from_opaque($crate::JsValue::from(
-            $crate::JsString::from(format!($value $(, $args)*))
-        ))
-    };
-}
+pub(crate) use wrapper::{restore_error, wrapper};
 
 pub(crate) trait IntoRaw {
     type Raw;
@@ -226,6 +154,12 @@ pub(crate) trait IntoRaw {
     /// Valid until the next collection.
     #[allow(clippy::wrong_self_convention)]
     fn into_raw(&self, context: &Context) -> Self::Raw;
+    fn into_raw_owned(self, context: &Context) -> Self::Raw
+    where
+        Self: Sized,
+    {
+        self.into_raw(context)
+    }
 }
 
 impl<T: IntoRaw + ?Sized> IntoRaw for &T {

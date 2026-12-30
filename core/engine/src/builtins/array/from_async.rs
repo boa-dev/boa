@@ -2,15 +2,18 @@ use boa_gc::{Finalize, GcCell, Trace, Write, field};
 
 use super::Array;
 use crate::builtins::AsyncFromSyncIterator;
-use crate::builtins::iterable::IteratorRecord;
+use crate::builtins::iterable::internal::IteratorRecord;
 use crate::builtins::promise::ResolvingFunctions;
 use crate::error::PanicError;
 use crate::native_function::{CoroutineBranch, CoroutineState, NativeCoroutine};
 use crate::object::{JsFunction, JsPromise};
 use crate::vm::CompletionRecord;
 use crate::{
-    Context, JsArgs, JsError, JsExpect, JsNativeError, JsObject, JsResult, JsSymbol, JsValue,
+    Context, JsArgs, JsExpect, JsSymbol,
+    error::internal::{JsError, JsNativeError, JsResult},
     js_string,
+    object::internal::JsObject,
+    value::internal::JsValue,
 };
 use std::cell::Cell;
 
@@ -97,8 +100,8 @@ impl Array {
                     Array::array_create(len, None, context)?
                 };
 
-                let coroutine_state = (
-                    GlobalState {
+                let mut coroutine_state = CoroutineCaptures {
+                    global_state: GlobalState {
                         mapfn,
                         this_arg,
                         resolvers: resolvers.clone(),
@@ -110,7 +113,7 @@ impl Array {
                         // iii. Let k be 0.
                         k: 0,
                     })),
-                );
+                };
 
                 // Try to run the coroutine once to see if it finishes early.
                 // This avoids allocating a new coroutine that will immediately finish.
@@ -150,8 +153,8 @@ impl Array {
                 Array::array_create(0, None, context)?
             };
 
-            let coroutine_state = (
-                GlobalState {
+            let mut coroutine_state = CoroutineCaptures {
+                global_state: GlobalState {
                     mapfn,
                     this_arg,
                     resolvers: resolvers.clone(),
@@ -162,7 +165,7 @@ impl Array {
                     a,
                     iterator_record,
                 })),
-            );
+            };
 
             // Try to run the coroutine once to see if it finishes early.
             // This avoids allocating a new coroutine that will immediately finish.
@@ -206,6 +209,8 @@ impl Array {
         // 5. Return promiseCapability.[[Promise]].
         Ok(promise.into())
     }
+}
+
 #[derive(Trace, Finalize)]
 struct CoroutineCaptures<S: Trace + 'static> {
     global_state: GlobalState,
@@ -216,7 +221,7 @@ struct CoroutineCaptures<S: Trace + 'static> {
 struct GlobalState {
     mapfn: Option<JsFunction>,
     this_arg: JsValue,
-    resolvers: ResolvingFunctions,
+    resolvers: ResolvingFunctions<JsFunction>,
 }
 
 #[derive(Trace, Finalize)]

@@ -1,5 +1,9 @@
 use super::{IndexOperand, RegisterOperand};
-use crate::{Context, JsExpect, JsResult, error::JsNativeError, vm::opcode::Operation};
+use crate::{
+    Context, JsExpect,
+    error::internal::{JsNativeError, JsResult},
+    vm::opcode::Operation,
+};
 
 pub(crate) mod logical;
 pub(crate) mod macro_defined;
@@ -70,17 +74,22 @@ impl In {
         (dst, lhs, rhs): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let rhs = context.vm.get_register(rhs.into()).clone();
-        let Some(rhs) = rhs.as_object() else {
+        let rhs_value = context.vm.get_register(rhs.into());
+        if !rhs_value.is_object() {
             return Err(JsNativeError::typ()
                 .with_message(format!(
                     "right-hand side of 'in' should be an object, got `{}`",
-                    rhs.type_of()
+                    rhs_value.type_of()
                 ))
                 .into());
-        };
+        }
         let lhs = context.vm.get_register(lhs.into()).clone();
         let key = lhs.to_property_key(context)?;
+        let rhs = context
+            .vm
+            .get_register(rhs.into())
+            .as_object()
+            .js_expect("right-hand side of 'in' was checked to be an object")?;
         let value = rhs.has_property(key, context)?;
         context.vm.set_register(dst.into(), value.into());
         Ok(())

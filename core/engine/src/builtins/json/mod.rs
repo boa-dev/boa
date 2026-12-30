@@ -18,24 +18,24 @@ use std::{borrow::Cow, iter::once};
 use rustc_hash::FxHashSet;
 
 use boa_ast::scope::Scope;
-use boa_gc::{Finalize, Gc, Trace};
+use boa_gc::{Finalize, Trace};
 use boa_macros::utf16;
 use itertools::Itertools;
 
 use crate::JsExpect;
 use crate::{
-    Context, JsArgs, JsBigInt, JsData, JsResult, JsString, JsValue, SpannedSourceText,
+    Context, JsArgs, JsBigInt, JsData, JsString, SpannedSourceText,
     builtins::BuiltInObject,
     bytecompiler::ByteCompiler,
-    context::intrinsics::Intrinsics,
-    error::JsNativeError,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{IntegrityLevel, JsObject, internal_methods::InternalMethodPropertyContext},
+    object::{IntegrityLevel, internal::JsObject, internal_methods::InternalMethodPropertyContext},
     property::{Attribute, PropertyNameKind},
-    realm::Realm,
+    realm::internal::Realm,
     string::{CodePoint, StaticJsStrings},
     symbol::JsSymbol,
-    value::IntegerOrInfinity,
+    value::{IntegerOrInfinity, internal::JsValue},
     vm::{CallFrame, CallFrameFlags, source_info::SourcePath},
 };
 use boa_parser::{Parser, Source};
@@ -301,8 +301,8 @@ impl Json {
                 js_string!("<json>"),
                 script.strict(),
                 true,
-                context.realm().scope().clone(),
-                context.realm().scope().clone(),
+                context.internal_realm().scope().clone(),
+                context.internal_realm().scope().clone(),
                 false,
                 false,
                 context.interner_mut(),
@@ -316,7 +316,7 @@ impl Json {
             context.mc().alloc(finished)
         };
 
-        let realm = context.realm().clone();
+        let realm = context.internal_realm().clone();
 
         let env_fp = context.vm.frame().environments.len() as u32;
         context.vm.push_frame_with_stack(
@@ -332,7 +332,7 @@ impl Json {
             JsValue::null(),
         );
 
-        context.realm().resize_global_env();
+        context.internal_realm().resize_global_env();
         let record = context.run();
         context.vm.pop_frame();
 
@@ -817,7 +817,7 @@ impl Json {
             // d. Else if value has a [[BigIntData]] internal slot, then
             else if let Some(bigint) = obj.downcast_ref::<JsBigInt>() {
                 // i. Set value to value.[[BigIntData]].
-                value = bigint.clone().into();
+                value = (*bigint).clone().into();
             }
             // e. Else if value has a [[IsRawJSON]] internal slot, then
             else if obj.is::<RawJson>() {
@@ -1014,7 +1014,7 @@ impl Json {
                 Err(e) => {
                     let removed = state.stack_set.remove(value);
                     debug_assert!(removed);
-                    return Err(e.into());
+                    return Err(e);
                 }
             }
         };

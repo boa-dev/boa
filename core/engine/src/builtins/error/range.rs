@@ -10,14 +10,16 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RangeError
 
 use crate::{
-    Context, JsResult, JsString, JsValue,
+    Context, JsString,
     builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::JsResult,
     js_string,
-    object::JsObject,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
 use super::{Error, ErrorKind};

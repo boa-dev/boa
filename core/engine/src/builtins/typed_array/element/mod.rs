@@ -16,12 +16,13 @@ use portable_atomic::{
 };
 
 use crate::{
-    Context, JsResult, JsValue,
+    Context,
     builtins::{
         array_buffer::utils::{SliceRef, SliceRefMut},
         typed_array::TypedArrayElement,
     },
-    value::Numeric,
+    error::internal::JsResult,
+    value::{Numeric, internal::JsValue},
 };
 
 /// A reference to an element inside an array buffer.

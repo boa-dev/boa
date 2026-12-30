@@ -1,7 +1,8 @@
 use super::RegisterOperand;
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect,
     builtins::array::Array,
+    error::internal::JsResult,
     js_string,
     object::IntegrityLevel,
     property::PropertyDescriptor,
@@ -22,7 +23,7 @@ impl TemplateLookup {
         (jump, site, dst): (Address, u64, RegisterOperand),
         context: &mut Context,
     ) {
-        if let Some(template) = context.realm().lookup_template(site) {
+        if let Some(template) = context.internal_realm().lookup_template(site) {
             context.vm.set_register(dst.into(), template.into());
             context.vm.frame_mut().pc = u32::from(jump);
         }
@@ -106,7 +107,9 @@ impl TemplateCreate {
             .set_integrity_level(IntegrityLevel::Frozen, context)
             .js_expect("should never fail per spec")?;
 
-        context.realm().push_template(site, template.clone());
+        context
+            .internal_realm()
+            .push_template(site, template.clone());
 
         context.vm.set_register(dst.into(), template.into());
         Ok(())

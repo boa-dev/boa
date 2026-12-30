@@ -7,8 +7,9 @@ use super::{
         slot::{Slot, SlotAttributes},
     },
 };
-use crate::{JsValue, object::JsFunction};
-use crate::{property::CompletePropertyDescriptor, value::JsVariant};
+use crate::object::internal::JsObject;
+use crate::value::JsVariant;
+use crate::{object::JsFunction, property::CompletePropertyDescriptor, value::internal::JsValue};
 use boa_gc::{Finalize, Trace};
 use rustc_hash::FxHashMap;
 use std::{collections::hash_map, iter::FusedIterator};
@@ -90,7 +91,11 @@ impl IndexedProperties {
             Self::SparseProperty(map) => return map.get(&key).cloned(),
         };
 
-        Some(CompletePropertyDescriptor::Data {
+        Some(Self::element_descriptor(value))
+    }
+
+    fn element_descriptor(value: JsValue) -> CompletePropertyDescriptor {
+        CompletePropertyDescriptor::Data {
             value,
             writable: true,
             enumerable: true,
@@ -490,7 +495,7 @@ impl<'a> IntoIterator for &'a IndexedProperties {
 /// A [`PropertyMap`] contains all the properties of an object.
 ///
 /// The property values are stored in different data structures based on keys.
-#[derive(Default, Debug, Trace, Finalize)]
+#[derive(Debug, Trace, Finalize)]
 pub struct PropertyMap {
     /// Properties stored with integers as keys.
     pub(crate) indexed_properties: IndexedProperties,
@@ -511,7 +516,7 @@ impl PropertyMap {
         Self {
             indexed_properties,
             shape,
-            storage: Vec::default(),
+            storage: ObjectStorage::default(),
         }
     }
 
@@ -520,12 +525,12 @@ impl PropertyMap {
     #[inline]
     pub(crate) fn from_prototype_unique_shape(
         mc: &boa_gc::MutationContext<'static>,
-        prototype: JsPrototype,
+        prototype: JsPrototype<JsObject>,
     ) -> Self {
         Self {
             indexed_properties: IndexedProperties::default(),
             shape: UniqueShape::new(mc, prototype, PropertyTableInner::default()).into(),
-            storage: Vec::default(),
+            storage: ObjectStorage::default(),
         }
     }
 
@@ -535,7 +540,7 @@ impl PropertyMap {
     pub fn from_prototype_with_shared_shape(
         mc: &boa_gc::MutationContext<'static>,
         root_shape: &RootShape,
-        prototype: JsPrototype,
+        prototype: JsPrototype<JsObject>,
     ) -> Self {
         let shape = root_shape
             .shape()
@@ -543,12 +548,19 @@ impl PropertyMap {
         Self {
             indexed_properties: IndexedProperties::default(),
             shape: shape.into(),
-            storage: Vec::default(),
+            storage: ObjectStorage::default(),
         }
+    }
+
+    #[inline]
+    pub(crate) const fn shape(&self) -> &Shape {
+        &self.shape
+    }
+
     pub(super) fn change_prototype(
         &mut self,
         mc: &boa_gc::MutationContext<'static>,
-        prototype: JsPrototype,
+        prototype: JsPrototype<JsObject>,
     ) {
         self.shape = self.shape.change_prototype_transition(mc, prototype);
     }
@@ -866,11 +878,27 @@ impl PropertyMap {
     pub fn index_property_keys(&self) -> IndexPropertyKeys<'_> {
         self.indexed_properties.keys()
     }
+}
 
-    /// An iterator visiting all index values in arbitrary order. The iterator element type is `&'a Property`.
-    ///
-    /// This iterator does not recurse down the prototype chain.
-    #[inline]
+/// How an object stores its indexed properties; see
+/// [`Object::indexed_storage_kind`](super::Object::indexed_storage_kind).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum IndexedStorageKind {
+    /// Dense, `Vec` backed `i32` values.
+    DenseI32,
+    /// Dense, `Vec` backed `f64` values.
+    DenseF64,
+    /// Dense, `Vec` backed values of any type.
+    DenseElement,
+    /// Sparse, `HashMap` backed values.
+    SparseElement,
+    /// Sparse, `HashMap` backed property descriptors.
+    SparseProperty,
+}
+
+impl IndexedStorageKind {
+    /// The variant's name, such as `"DenseI32"`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -881,13 +909,16 @@ impl PropertyMap {
             Self::SparseProperty => "SparseProperty",
         }
     }
+}
 
-    /// Returns `true` if the given key is contained in the [`PropertyMap`].
-    #[inline]
-    #[must_use]
-    pub fn contains_key(&self, key: &PropertyKey) -> bool {
-        if let PropertyKey::Index(index) = key {
-            return self.indexed_properties.contains_key(index.get());
+impl IndexProperties<'_> {
+    pub(crate) const fn kind(&self) -> IndexedStorageKind {
+        match self {
+            Self::DenseI32(_) => IndexedStorageKind::DenseI32,
+            Self::DenseF64(_) => IndexedStorageKind::DenseF64,
+            Self::DenseElement(_) => IndexedStorageKind::DenseElement,
+            Self::SparseElement(_) => IndexedStorageKind::SparseElement,
+            Self::SparseProperty(_) => IndexedStorageKind::SparseProperty,
         }
         self.shape.lookup(key).is_some()
     }

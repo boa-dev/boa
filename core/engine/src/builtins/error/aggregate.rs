@@ -8,17 +8,19 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AggregateError
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsString, JsValue,
+    Context, JsArgs, JsExpect, JsString,
     builtins::{
         Array, BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         iterable::IteratorHint,
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::JsResult,
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::{Attribute, PropertyDescriptorBuilder},
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
 use super::{Error, ErrorKind};
@@ -70,7 +72,7 @@ impl BuiltInConstructor for AggregateError {
                 .active_function_object()
                 .unwrap_or_else(|| {
                     context
-                        .intrinsics()
+                        .internal_intrinsics()
                         .constructors()
                         .aggregate_error()
                         .constructor()

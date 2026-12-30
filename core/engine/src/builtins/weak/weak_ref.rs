@@ -2,15 +2,19 @@ use boa_gc::{Finalize, Trace, WeakGc};
 use boa_macros::JsData;
 
 use crate::{
-    Context, JsArgs, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString,
     builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{ErasedVTableObject, JsObject, internal_methods::get_prototype_from_constructor},
+    object::{
+        ErasedVTableObject, internal::JsObject, internal_methods::get_prototype_from_constructor,
+    },
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 
 /// Boa's implementation of ECMAScript's `WeakRef` builtin object.
@@ -137,29 +141,7 @@ impl WeakRef {
 mod tests {
     use indoc::indoc;
 
-    use crate::{JsNativeErrorKind, JsValue, TestAction, run_test_actions};
-
-    #[test]
-    fn weak_ref_collected() {
-        run_test_actions([
-            TestAction::assert_with_op(
-                indoc! {r#"
-                    var ptr;
-                    {
-                        let obj = {a: 5, b: 6};
-                        ptr = new WeakRef(obj);
-                    }
-                    ptr.deref()
-                "#},
-                |v, _| v.is_object(),
-            ),
-            TestAction::inspect_context(|context| {
-                context.clear_kept_objects();
-                boa_gc::force_collect();
-            }),
-            TestAction::assert_eq("ptr.deref()", JsValue::undefined()),
-        ]);
-    }
+    use crate::{JsNativeErrorKind, TestAction, run_test_actions, value::internal::JsValue};
 
     #[test]
     fn weak_ref_no_new() {
@@ -215,6 +197,25 @@ mod tests {
             "#}),
             TestAction::assert("ref.deref() === obj"),
             TestAction::assert("ref.deref() === ref.deref()"),
+        ]);
+    }
+
+    #[test]
+    fn weak_ref_collected() {
+        run_test_actions([
+            TestAction::assert_with_op(
+                indoc! {r#"
+                    var ptr;
+                    {
+                        let obj = {a: 5, b: 6};
+                        ptr = new WeakRef(obj);
+                    }
+                    ptr.deref()
+                "#},
+                |v, _| v.is_object(),
+            ),
+            TestAction::inspect_context(crate::collect_all),
+            TestAction::assert_eq("ptr.deref()", JsValue::undefined()),
         ]);
     }
 

@@ -1,6 +1,6 @@
 use temporal_rs::error::{ErrorKind, TemporalError};
 
-use crate::{JsError, JsNativeError};
+use crate::error::internal::{JsError, JsNativeError};
 
 impl From<TemporalError> for JsNativeError {
     #[cfg_attr(feature = "native-backtrace", track_caller)]
@@ -23,5 +23,18 @@ impl From<TemporalError> for JsError {
     fn from(value: TemporalError) -> Self {
         let native: JsNativeError = value.into();
         native.into()
+    }
+}
+impl From<TemporalError> for crate::JsNativeError {
+    #[cfg_attr(feature = "native-backtrace", track_caller)]
+    fn from(value: TemporalError) -> Self {
+        Self::from_handle_free(&value.into())
+    }
+}
+
+impl From<TemporalError> for crate::JsError {
+    #[cfg_attr(feature = "native-backtrace", track_caller)]
+    fn from(value: TemporalError) -> Self {
+        crate::JsNativeError::from(value).into()
     }
 }

@@ -1,13 +1,16 @@
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    Context, JsExpect, JsObject, JsResult, JsValue,
+    Context, JsExpect,
+    error::internal::JsResult,
     object::{
         JsData,
+        internal::JsObject,
         internal_methods::{
             CallValue, InternalMethodCallContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
         },
     },
+    value::internal::JsValue,
 };
 
 /// Binds a `Function Object` when `bind` is called.

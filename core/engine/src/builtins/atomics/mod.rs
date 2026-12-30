@@ -15,17 +15,18 @@ mod futex;
 use std::sync::atomic::Ordering;
 
 use crate::{
-    Context, JsArgs, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString,
     builtins::{BuiltInObject, OrdinaryObject},
-    context::intrinsics::Intrinsics,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, JsPromise},
+    object::{JsPromise, internal::JsObject},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
     sys::time::Duration,
-    value::IntegerOrInfinity,
+    value::{IntegerOrInfinity, internal::JsValue},
 };
 
 use super::{
@@ -491,7 +492,7 @@ impl Atomics {
             };
 
             Ok(context
-                .intrinsics()
+                .internal_intrinsics()
                 .templates()
                 .wait_async()
                 .create(

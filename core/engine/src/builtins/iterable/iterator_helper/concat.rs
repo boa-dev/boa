@@ -1,13 +1,12 @@
-use std::{cell::Cell, collections::VecDeque};
+use std::collections::VecDeque;
 
 use boa_gc::{Finalize, GcCell, Trace};
 
 use crate::{
-    JsObject,
-    builtins::iterable::IteratorRecord,
-    js_error,
+    builtins::iterable::internal::IteratorRecord,
+    internal_js_error,
     native_function::{CoroutineBranch, CoroutineState, NativeCoroutine},
-    object::JsFunction,
+    object::{JsFunction, internal::JsObject},
 };
 
 use super::super::get_iterator_direct;
@@ -87,7 +86,7 @@ impl Concat {
                             let Some(iter) = iter.as_object() else {
                                 // ii. If iter is not an Object, throw a TypeError exception.
                                 return CoroutineState::Break(Err(
-                                    js_error!(TypeError: "Iterator.concat: open method of iterable did not return an object"),
+                                    internal_js_error!(TypeError: "Iterator.concat: open method of iterable did not return an object"),
                                 ));
                             };
                             // iii. Let iteratorRecord be ? GetIteratorDirect(iter).

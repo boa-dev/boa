@@ -12,13 +12,14 @@ use super::{
     shape::slot::{Slot, SlotAttributes},
 };
 use crate::{
-    Context, JsNativeError, JsResult,
-    context::intrinsics::{StandardConstructor, StandardConstructors},
-    object::{JsFunction, JsObject},
+    Context,
+    context::intrinsics::internal::{StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
+    object::{JsFunction, internal::JsObject},
     property::{
         CompletePropertyDescriptor, DescriptorKind, NonMaxU32, PropertyDescriptor, PropertyKey,
     },
-    value::JsValue,
+    value::internal::JsValue,
     vm::source_info::NativeSourceInfo,
 };
 
@@ -45,6 +46,11 @@ impl<'ctx> InternalMethodPropertyContext<'ctx> {
     #[inline]
     pub(crate) fn slot(&mut self) -> &mut Slot {
         &mut self.slot
+    }
+
+    #[inline]
+    pub(crate) fn slot_and_mc(&mut self) -> (&mut Slot, &boa_gc::MutationContext<'static>) {
+        (&mut self.slot, self.context.mc())
     }
 }
 
@@ -145,7 +151,10 @@ impl JsObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-getprototypeof
     #[track_caller]
-    pub(crate) fn __get_prototype_of__(&self, context: &mut Context) -> JsResult<JsPrototype> {
+    pub(crate) fn __get_prototype_of__(
+        &self,
+        context: &mut Context,
+    ) -> JsResult<JsPrototype<JsObject>> {
         (self.vtable().__get_prototype_of__)(self, context)
     }
 
@@ -159,7 +168,7 @@ impl JsObject {
     /// [spec]: https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-setprototypeof-v
     pub(crate) fn __set_prototype_of__(
         &self,
-        val: JsPrototype,
+        val: JsPrototype<JsObject>,
         context: &mut Context,
     ) -> JsResult<bool> {
         (self.vtable().__set_prototype_of__)(self, val, context)
@@ -216,7 +225,7 @@ impl JsObject {
     pub(crate) fn __define_own_property__(
         &self,
         key: &PropertyKey,
-        desc: PropertyDescriptor,
+        desc: PropertyDescriptor<JsValue>,
         context: &mut InternalMethodPropertyContext<'_>,
     ) -> JsResult<bool> {
         (self.vtable().__define_own_property__)(self, key, desc, context)
@@ -403,8 +412,9 @@ pub(crate) const ORDINARY_INTERNAL_METHODS: InternalObjectMethods = InternalObje
 #[derive(Debug, Clone, Copy)]
 #[allow(clippy::type_complexity, clippy::struct_field_names)]
 pub struct InternalObjectMethods {
-    pub(crate) __get_prototype_of__: fn(&JsObject, &mut Context) -> JsResult<JsPrototype>,
-    pub(crate) __set_prototype_of__: fn(&JsObject, JsPrototype, &mut Context) -> JsResult<bool>,
+    pub(crate) __get_prototype_of__: fn(&JsObject, &mut Context) -> JsResult<JsPrototype<JsObject>>,
+    pub(crate) __set_prototype_of__:
+        fn(&JsObject, JsPrototype<JsObject>, &mut Context) -> JsResult<bool>,
     pub(crate) __is_extensible__: fn(&JsObject, &mut Context) -> JsResult<bool>,
     pub(crate) __prevent_extensions__: fn(&JsObject, &mut Context) -> JsResult<bool>,
     pub(crate) __get_own_property__: fn(
@@ -415,7 +425,7 @@ pub struct InternalObjectMethods {
     pub(crate) __define_own_property__: fn(
         &JsObject,
         &PropertyKey,
-        PropertyDescriptor,
+        PropertyDescriptor<JsValue>,
         &mut InternalMethodPropertyContext<'_>,
     ) -> JsResult<bool>,
     pub(crate) __has_property__:
@@ -519,7 +529,7 @@ impl CallValue {
 pub(crate) fn ordinary_get_prototype_of(
     obj: &JsObject,
     _context: &mut Context,
-) -> JsResult<JsPrototype> {
+) -> JsResult<JsPrototype<JsObject>> {
     // 1. Return O.[[Prototype]].
     Ok(obj.prototype().clone())
 }
@@ -533,8 +543,8 @@ pub(crate) fn ordinary_get_prototype_of(
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn ordinary_set_prototype_of(
     obj: &JsObject,
-    val: JsPrototype,
-    _: &mut Context,
+    val: JsPrototype<JsObject>,
+    context: &mut Context,
 ) -> JsResult<bool> {
     let mc = context.mc();
     // 1. Assert: Either Type(V) is Object or Type(V) is Null.
@@ -650,7 +660,7 @@ pub(crate) fn ordinary_get_own_property(
 pub(crate) fn ordinary_define_own_property(
     obj: &JsObject,
     key: &PropertyKey,
-    desc: PropertyDescriptor,
+    desc: PropertyDescriptor<JsValue>,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<bool> {
     // 1. Let current be ? O.[[GetOwnProperty]](P).
@@ -882,7 +892,8 @@ pub(crate) fn ordinary_set(
 
             // OPTIMIZATION: If obj and receiver are the same, there's no need to call [[GetOwnProperty]](P)
             //              again because it was already performed above.
-            let existing_descriptor = if has_own_desc && obj_is_receiver {
+            let reuse_own_desc = has_own_desc && obj_is_receiver;
+            let existing_descriptor = if reuse_own_desc {
                 Some(own_desc)
             } else {
                 // c. Let existingDescriptor be ? Receiver.[[GetOwnProperty]](P).
@@ -992,7 +1003,7 @@ pub(crate) fn ordinary_own_property_keys(
     //
     // 4. For each own property key P of O such that Type(P) is Symbol, in ascending chronological order of property creation, do
     //     a. Add P as the last element of keys.
-    keys.extend(obj.borrow().properties.shape.keys());
+    keys.extend(obj.borrow().shape().keys());
 
     // 5. Return keys.
     Ok(keys)
@@ -1007,7 +1018,7 @@ pub(crate) fn ordinary_own_property_keys(
 pub(crate) fn is_compatible_property_descriptor(
     obj: &JsObject,
     extensible: bool,
-    desc: PropertyDescriptor,
+    desc: PropertyDescriptor<JsValue>,
     current: Option<CompletePropertyDescriptor>,
     mc: &boa_gc::MutationContext<'static>,
 ) -> bool {
@@ -1031,7 +1042,7 @@ pub(crate) fn is_compatible_property_descriptor(
 pub(crate) fn validate_and_apply_property_descriptor<const APPLY: bool>(
     (obj, key): (&JsObject, &PropertyKey),
     extensible: bool,
-    desc: PropertyDescriptor,
+    desc: PropertyDescriptor<JsValue>,
     current: Option<CompletePropertyDescriptor>,
     slot: &mut Slot,
     mc: &boa_gc::MutationContext<'static>,
@@ -1351,7 +1362,7 @@ where
         // a. Let realm be ? GetFunctionRealm(constructor).
         constructor.get_function_realm(context)?
     } else {
-        context.realm().clone()
+        context.internal_realm().clone()
     };
     // b. Set proto to realm's intrinsic object named intrinsicDefaultProto.
     Ok(default(realm.intrinsics().constructors()).prototype())
@@ -1364,7 +1375,7 @@ fn non_existent_call(
 ) -> JsResult<CallValue> {
     Err(JsNativeError::typ()
         .with_message("not a callable function")
-        .with_realm(context.realm().clone())
+        .with_realm(context.internal_realm().clone())
         .into())
 }
 
@@ -1382,6 +1393,6 @@ fn non_existent_construct(
     };
     Err(JsNativeError::typ()
         .with_message(format!("{type_of} is not a constructor"))
-        .with_realm(context.realm().clone())
+        .with_realm(context.internal_realm().clone())
         .into())
 }

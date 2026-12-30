@@ -2,12 +2,12 @@
 //!
 //! This module will provides everything needed to implement the `CallFrame`
 
-use super::{ActiveRunnable, frame_layout};
+use super::{frame_layout, internal::ActiveRunnable};
 use crate::{
-    JsValue,
-    builtins::iterable::IteratorRecord,
+    builtins::iterable::internal::IteratorRecord,
     environments::EnvironmentStack,
-    realm::Realm,
+    realm::internal::Realm,
+    value::internal::JsValue,
     vm::{CodeBlock, SourcePath},
 };
 use boa_ast::Position;
@@ -94,7 +94,7 @@ impl CallFrame {
     /// Retrieves the [`CodeBlock`] of this call frame.
     #[inline]
     #[must_use]
-    pub const fn code_block(&self) -> &Gc<CodeBlock> {
+    pub fn code_block(&self) -> &CodeBlock {
         &self.code_block
     }
 

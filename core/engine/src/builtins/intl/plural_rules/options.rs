@@ -1,6 +1,11 @@
 use icu_plurals::PluralRuleType;
 
-use crate::{Context, JsNativeError, JsResult, JsValue, builtins::options::OptionType};
+use crate::{
+    Context,
+    builtins::options::OptionType,
+    error::internal::{JsNativeError, JsResult},
+    value::internal::JsValue,
+};
 
 impl OptionType for PluralRuleType {
     fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {

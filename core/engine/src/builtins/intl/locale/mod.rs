@@ -1,4 +1,4 @@
-use crate::{builtins::options::get_option, realm::Realm, string::StaticJsStrings};
+use crate::{builtins::options::get_option, realm::internal::Realm, string::StaticJsStrings};
 use icu_locale::{
     extensions::unicode::Value,
     extensions_unicode_key as key, extensions_unicode_value as value,
@@ -14,13 +14,15 @@ pub(crate) use utils::*;
 mod options;
 
 use crate::{
-    Context, JsArgs, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString,
     builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 
 use super::options::coerce_options_to_object;
@@ -359,8 +361,8 @@ impl Locale {
             .ok_or_else(|| {
                 JsNativeError::typ()
                     .with_message("`Locale.maximize` can only be called on a `Locale` object")
-            })?
-            .clone();
+            })
+            .map(|r| (*r).clone())?;
 
         // 3. Let maximal be the result of the Add Likely Subtags algorithm applied to loc.[[Locale]]. If an error is signaled, set maximal to loc.[[Locale]].
         context
@@ -380,6 +382,7 @@ impl Locale {
             prototype,
             loc,
         )
+        .into())
     }
 
     /// [`Intl.Locale.prototype.minimize ( )`][spec]
@@ -404,8 +407,8 @@ impl Locale {
                 JsNativeError::typ().with_message(
                     "`Locale.prototype.minimize` can only be called on a `Locale` object",
                 )
-            })?
-            .clone();
+            })
+            .map(|r| (*r).clone())?;
 
         // 3. Let minimal be the result of the Remove Likely Subtags algorithm applied to loc.[[Locale]]. If an error is signaled, set minimal to loc.[[Locale]].
         context
@@ -425,6 +428,7 @@ impl Locale {
             prototype,
             loc,
         )
+        .into())
     }
 
     /// [`Intl.Locale.prototype.toString ( )`][spec].

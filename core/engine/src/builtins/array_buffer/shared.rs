@@ -8,17 +8,19 @@ use portable_atomic::{AtomicU8, AtomicUsize};
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    Context, JsArgs, JsData, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsArgs, JsData, JsString, JsSymbol,
     builtins::{
         Array, BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         array_buffer::{AlignedBox, AlignedVec},
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::internal_methods::get_prototype_from_constructor,
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
 use super::{get_max_byte_len, utils::copy_shared_to_shared};

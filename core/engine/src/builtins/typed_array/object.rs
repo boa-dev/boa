@@ -3,10 +3,12 @@
 use std::sync::atomic::Ordering;
 
 use crate::{
-    Context, JsExpect, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsExpect, JsString,
     builtins::array_buffer::{BufferObject, BufferRef},
+    error::internal::{JsNativeError, JsResult},
     object::{
-        JsData, JsObject,
+        JsData,
+        internal::JsObject,
         internal_methods::{
             InternalMethodPropertyContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
             ordinary_define_own_property, ordinary_delete, ordinary_get, ordinary_get_own_property,
@@ -14,6 +16,7 @@ use crate::{
         },
     },
     property::{CompletePropertyDescriptor, PropertyDescriptor, PropertyKey},
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Trace};
 use boa_macros::js_str;
@@ -433,7 +436,7 @@ pub(crate) fn typed_array_exotic_has_property(
 pub(crate) fn typed_array_exotic_define_own_property(
     obj: &JsObject,
     key: &PropertyKey,
-    desc: PropertyDescriptor,
+    desc: PropertyDescriptor<JsValue>,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<bool> {
     let p = match key {
@@ -668,7 +671,7 @@ pub(crate) fn typed_array_exotic_own_property_keys(
     //     a. Append P to keys.
     // 5. For each own property key P of O such that P is a Symbol, in ascending chronological order of property creation, do
     //     a. Append P to keys.
-    keys.extend(obj.borrow().properties.shape.keys());
+    keys.extend(obj.borrow().shape().keys());
 
     // 6. Return keys.
     Ok(keys)

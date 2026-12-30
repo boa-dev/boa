@@ -1,6 +1,6 @@
 //! Conversions from JavaScript values into Rust values, and the other way around.
 
-use super::{JsBigInt, JsObject, JsString, JsSymbol, JsValue};
+use super::{JsBigInt, JsObject, JsString, JsSymbol, internal::JsValue};
 use crate::NativeObject;
 use crate::value::inner::InnerValue;
 use crate::{js_string, string::JsStr};

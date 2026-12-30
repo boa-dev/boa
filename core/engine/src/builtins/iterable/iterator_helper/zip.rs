@@ -1,16 +1,18 @@
-use std::{cell::Cell, ops::ControlFlow};
+use std::ops::ControlFlow;
 
 use boa_gc::{Finalize, GcCell, Trace};
 
 use crate::{
-    JsExpect, JsObject, JsValue,
+    JsExpect,
     builtins::{
         Array,
-        iterable::{IteratorRecord, iterator_close_all},
+        iterable::{internal::IteratorRecord, iterator_close_all},
     },
-    js_error,
+    internal_js_error,
     native_function::{CoroutineBranch, CoroutineState, NativeCoroutine},
+    object::internal::JsObject,
     property::PropertyKey,
+    value::internal::JsValue,
     vm::CompletionRecord,
 };
 
@@ -96,14 +98,14 @@ impl Zip {
                 match completion {
                     CompletionRecord::Return(v) => {
                         return ControlFlow::Break(iterator_close_all(
-                            iters.into_iter().flatten(),
+                            core::mem::take(&mut iters).into_iter().flatten(),
                             Ok(v),
                             context,
                         ));
                     }
                     CompletionRecord::Throw(e) => {
                         return ControlFlow::Break(iterator_close_all(
-                            iters.into_iter().flatten(),
+                            core::mem::take(&mut iters).into_iter().flatten(),
                             Err(e),
                             context,
                         ));
@@ -147,7 +149,7 @@ impl Zip {
                             // 3.b.iii.3.b.ii. Return ? IteratorCloseAll(openIters, result).
                             iter.take();
                             return ControlFlow::Break(iterator_close_all(
-                                iters.into_iter().flatten(),
+                                core::mem::take(&mut iters).into_iter().flatten(),
                                 Err(err),
                                 context,
                             ));
@@ -167,7 +169,7 @@ impl Zip {
                         ZipMode::Shortest => {
                             // 3.b.iii.3.d.ii.1. Return ? IteratorCloseAll(openIters, ReturnCompletion(undefined)).
                             return ControlFlow::Break(iterator_close_all(
-                                iters.into_iter().flatten(),
+                                core::mem::take(&mut iters).into_iter().flatten(),
                                 Ok(JsValue::undefined()),
                                 context,
                             ));
@@ -178,8 +180,8 @@ impl Zip {
                             if i != 0 {
                                 // 3.b.iii.3.d.iii.1.a. Return ?IteratorCloseAll(openIters, ThrowCompletion(a newly created TypeError object)).
                                 return ControlFlow::Break(iterator_close_all(
-                                    iters.into_iter().flatten(),
-                                    Err(js_error!(
+                                    core::mem::take(&mut iters).into_iter().flatten(),
+                                    Err(internal_js_error!(
                                         TypeError:
                                         r#"zip iterator on "strict" mode requires iterators with the same length"#
                                     )),
@@ -204,7 +206,7 @@ impl Zip {
                                         iter.take();
                                         // 3.b.iii.3.d.iii.2.c.ii. Return ? IteratorCloseAll(openIters, open).
                                         return ControlFlow::Break(iterator_close_all(
-                                            iters.into_iter().flatten(),
+                                            core::mem::take(&mut iters).into_iter().flatten(),
                                             Err(err),
                                             context,
                                         ));
@@ -220,8 +222,8 @@ impl Zip {
                                 else {
                                     // 3.b.iii.3.d.iii.2.f.i. Return ? IteratorCloseAll(openIters, ThrowCompletion(a newly created TypeError object)).
                                     return ControlFlow::Break(iterator_close_all(
-                                        iters.into_iter().flatten(),
-                                        Err(js_error!(
+                                        core::mem::take(&mut iters).into_iter().flatten(),
+                                        Err(internal_js_error!(
                                             TypeError:
                                             r#"zip iterator on "strict" mode requires iterators with the same length"#
                                         )),
@@ -276,6 +278,10 @@ impl Zip {
                         obj
                     }
                 };
+                // The guards must go before `iters`/`padding` are moved
+                // back into the cell, which from here on traces them again.
+                drop(iters_root);
+                drop(padding_root);
                 state.set(Self::Yielding {
                     iters,
                     mode,

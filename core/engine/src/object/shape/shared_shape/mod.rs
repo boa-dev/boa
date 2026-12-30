@@ -10,7 +10,10 @@ use bitflags::bitflags;
 use boa_gc::{Finalize, Gc, Trace, WeakGc, Write, empty_trace, field};
 use indexmap::IndexMap;
 
-use crate::{JsObject, object::JsPrototype, property::PropertyKey};
+use crate::{
+    object::{JsPrototype, internal::JsObject},
+    property::PropertyKey,
+};
 
 use self::forward_transition::ForwardTransition;
 
@@ -88,7 +91,7 @@ struct Inner {
     property_count: u32,
 
     /// Instance prototype `__proto__`.
-    prototype: JsPrototype,
+    prototype: JsPrototype<JsObject>,
 
     // SAFETY: This is safe because nothing in [`PropertyTable`]
     //         needs tracing
@@ -146,7 +149,7 @@ impl SharedShape {
 
     /// Get the prototype of the shape.
     #[must_use]
-    pub fn prototype(&self) -> JsPrototype {
+    pub(crate) fn prototype(&self) -> JsPrototype<JsObject> {
         self.inner.prototype.clone()
     }
 
@@ -209,9 +212,9 @@ impl SharedShape {
     pub(crate) fn change_prototype_transition(
         &self,
         mc: &boa_gc::MutationContext<'static>,
-        prototype: JsPrototype,
+        prototype: JsPrototype<JsObject>,
     ) -> Self {
-        if let Some(shape) = self.forward_transitions().get_prototype(&prototype) {
+        if let Some(shape) = self.forward_transitions().get_prototype(prototype.as_ref()) {
             if let Some(inner) = shape.upgrade(mc) {
                 return Self { inner };
             }
@@ -232,7 +235,7 @@ impl SharedShape {
         ForwardTransition::insert_prototype(
             self.write_forward_transitions(),
             mc,
-            &new_shape.inner.prototype,
+            new_shape.inner.prototype.as_ref(),
             &new_shape.inner,
         );
 
@@ -402,7 +405,7 @@ impl SharedShape {
         key: &PropertyKey,
     ) -> (
         Self,
-        Option<JsPrototype>,
+        Option<JsPrototype<JsObject>>,
         IndexMap<PropertyKey, SlotAttributes>,
     ) {
         let mut prototype = None;

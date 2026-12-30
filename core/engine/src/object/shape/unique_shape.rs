@@ -8,6 +8,7 @@ use super::{
     ChangeTransition, ChangeTransitionAction, JsPrototype, Shape, Slot,
     property_table::PropertyTableInner, shared_shape::TransitionKey,
 };
+use crate::object::internal::JsObject;
 
 /// The internal representation of [`UniqueShape`].
 #[derive(Default, Debug, Trace, Finalize)]
@@ -19,7 +20,7 @@ struct Inner {
     property_table: RefCell<PropertyTableInner>,
 
     /// The prototype of the shape.
-    prototype: GcRefCell<JsPrototype>,
+    prototype: GcRefCell<JsPrototype<JsObject>>,
 }
 
 /// Represents a [`Shape`] that is not shared with any other object.
@@ -41,7 +42,7 @@ impl UniqueShape {
     /// Create a new [`UniqueShape`].
     pub(crate) fn new(
         mc: &boa_gc::MutationContext<'static>,
-        prototype: JsPrototype,
+        prototype: JsPrototype<JsObject>,
         property_table: PropertyTableInner,
     ) -> Self {
         Self {
@@ -55,14 +56,14 @@ impl UniqueShape {
     pub(crate) fn override_internal(
         &self,
         property_table: PropertyTableInner,
-        prototype: JsPrototype,
+        prototype: JsPrototype<JsObject>,
     ) {
         *self.inner.property_table.borrow_mut() = property_table;
         *field!(self.inner.write(), Inner, prototype).borrow_mut() = prototype;
     }
 
     /// Get the prototype of the [`UniqueShape`].
-    pub(crate) fn prototype(&self) -> JsPrototype {
+    pub(crate) fn prototype(&self) -> JsPrototype<JsObject> {
         (*self.inner.prototype.borrow()).clone()
     }
 
@@ -245,7 +246,7 @@ impl UniqueShape {
     pub(crate) fn change_prototype_transition(
         &self,
         mc: &boa_gc::MutationContext<'static>,
-        prototype: JsPrototype,
+        prototype: JsPrototype<JsObject>,
     ) -> Self {
         let mut property_table = self.inner.property_table.borrow_mut();
 

@@ -21,17 +21,17 @@ mod tests;
 use std::{hash::BuildHasherDefault, sync::LazyLock};
 
 use crate::{
-    Context, JsArgs, JsResult, JsString,
+    Context, JsArgs, JsString,
     builtins::BuiltInObject,
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::JsObject,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::internal::JsValue,
 };
 use dashmap::DashMap;
 use rustc_hash::FxHasher;

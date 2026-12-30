@@ -1,9 +1,12 @@
 #[cfg(feature = "experimental")]
 use crate::JsError;
 use crate::{
-    Context, JsValue,
+    Context,
+    error::internal::JsResult,
     vm::opcode::{Operation, RegisterOperand},
 };
+#[cfg(feature = "experimental")]
+use crate::{error::internal::JsError, value::internal::JsValue};
 
 /// `PushDisposalScope` records the active frame's current disposal stack length.
 ///
@@ -20,7 +23,7 @@ impl PushDisposalScope {
         #[cfg(not(feature = "experimental"))]
         let len = 0_u32;
 
-        context.vm.set_register(dst.into(), JsValue::from(len));
+        context.vm.set_register(dst.into(), len.into());
     }
 }
 
@@ -46,7 +49,7 @@ impl DisposeResources {
     pub(crate) fn operation(
         (base, error, has_error): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
-    ) -> crate::JsResult<()> {
+    ) -> JsResult<()> {
         #[cfg(feature = "experimental")]
         {
             let base_len = context
@@ -107,7 +110,7 @@ fn create_suppressed_error(error: JsError, suppressed: &JsError, context: &mut C
     let args = [error_val, suppressed_val];
 
     let suppressed_error_constructor = context
-        .intrinsics()
+        .internal_intrinsics()
         .constructors()
         .suppressed_error()
         .constructor();

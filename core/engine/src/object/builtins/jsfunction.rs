@@ -1,7 +1,7 @@
 //! A Rust API wrapper for Boa's `Function` Builtin ECMAScript Object
 
 use crate::handles::wrapper;
-use crate::{Context, JsResult, JsValue, handles::TryFromJs, object::ErasedObjectData, value};
+use crate::{Context, JsResult, JsValue, object::ErasedObjectData, value, value::TryFromJs};
 use smallvec::SmallVec;
 use std::{fmt, marker::PhantomData};
 

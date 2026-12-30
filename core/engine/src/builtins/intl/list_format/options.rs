@@ -3,8 +3,10 @@ use std::str::FromStr;
 use icu_list::options::ListLength;
 
 use crate::{
-    Context, JsNativeError, JsResult, JsValue,
+    Context,
     builtins::options::{OptionType, ParsableOptionType},
+    error::internal::{JsNativeError, JsResult},
+    value::internal::JsValue,
 };
 
 #[derive(Debug, Clone, Copy, Default)]

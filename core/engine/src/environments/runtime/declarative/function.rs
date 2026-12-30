@@ -2,7 +2,12 @@ use boa_ast::scope::Scope;
 use boa_gc::{Finalize, GcRefCell, Trace, Write, custom_trace, field};
 use std::cell::RefCell;
 
-use crate::{JsNativeError, JsObject, JsResult, JsValue, builtins::function::OrdinaryFunction};
+use crate::{
+    builtins::function::OrdinaryFunction,
+    error::internal::{JsNativeError, JsResult},
+    object::internal::JsObject,
+    value::internal::JsValue,
+};
 
 #[derive(Debug, Trace, Finalize)]
 pub(crate) struct FunctionEnvironment {
@@ -61,7 +66,7 @@ impl FunctionEnvironment {
     }
 
     pub(super) fn extend_from_compile(env: &Write<Self>) {
-        let compile_bindings_len = self.scope.num_bindings() as usize;
+        let compile_bindings_len = env.scope.num_bindings() as usize;
         let mut bindings = field!(env, FunctionEnvironment, bindings).borrow_mut();
         let bindings_len = bindings.len();
 
@@ -71,11 +76,11 @@ impl FunctionEnvironment {
 
         bindings.resize(compile_bindings_len, None);
 
-        let mut deletable_bindings = self.deletable_bindings.borrow_mut();
+        let mut deletable_bindings = env.deletable_bindings.borrow_mut();
         deletable_bindings.resize(compile_bindings_len, false);
         deletable_bindings[bindings_len..].fill(true);
 
-        self.deleted_bindings
+        env.deleted_bindings
             .borrow_mut()
             .resize(compile_bindings_len, false);
     }
@@ -100,7 +105,7 @@ impl FunctionEnvironment {
     pub(super) fn delete_binding(env: &Write<Self>, index: u32) -> bool {
         let index = index as usize;
 
-        if self
+        if env
             .deleted_bindings
             .borrow()
             .get(index)
@@ -110,7 +115,7 @@ impl FunctionEnvironment {
             return true;
         }
 
-        if !self
+        if !env
             .deletable_bindings
             .borrow()
             .get(index)
@@ -121,7 +126,7 @@ impl FunctionEnvironment {
         }
 
         field!(env, FunctionEnvironment, bindings).borrow_mut()[index] = None;
-        self.deleted_bindings.borrow_mut()[index] = true;
+        env.deleted_bindings.borrow_mut()[index] = true;
         true
     }
 

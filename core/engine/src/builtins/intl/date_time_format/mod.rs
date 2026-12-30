@@ -10,7 +10,7 @@
 use std::fmt;
 
 use crate::{
-    Context, JsArgs, JsData, JsExpect, JsResult, JsString, JsValue, NativeFunction,
+    Context, JsArgs, JsData, JsExpect, JsString, NativeFunction,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject, OrdinaryObject,
         date::utils::{
@@ -27,16 +27,17 @@ use crate::{
         },
         options::get_option,
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
-    js_error, js_string,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
+    internal_js_error, js_string,
     object::{
-        FunctionObjectBuilder, JsArray, JsFunction, JsObject, ObjectInitializer,
-        internal_methods::get_prototype_from_constructor,
+        FunctionObjectBuilder, JsArray, JsFunction, ObjectInitializer, ObjectStorage,
+        internal::JsObject, internal_methods::get_prototype_from_constructor,
     },
     property::{Attribute, PropertyDescriptor},
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
 use boa_gc::{Finalize, Trace, custom_trace};
@@ -82,8 +83,7 @@ impl FormatTimeZone {
 }
 
 /// JavaScript `Intl.DateTimeFormat` object.
-#[derive(Debug, Trace, Finalize, JsData)]
-#[boa_gc(unsafe_empty_trace)] // Safety: No traceable types
+#[derive(Debug, Finalize, JsData)]
 #[allow(dead_code)]
 pub(crate) struct DateTimeFormat {
     locale: Locale,
@@ -183,7 +183,7 @@ impl BuiltInConstructor for DateTimeFormat {
                 .active_function_object()
                 .unwrap_or_else(|| {
                     context
-                        .intrinsics()
+                        .internal_intrinsics()
                         .constructors()
                         .date_time_format()
                         .constructor()
@@ -222,7 +222,7 @@ impl BuiltInConstructor for DateTimeFormat {
         };
 
         let constructor = context
-            .intrinsics()
+            .internal_intrinsics()
             .constructors()
             .date_time_format()
             .constructor();
@@ -232,7 +232,7 @@ impl BuiltInConstructor for DateTimeFormat {
             && JsValue::ordinary_has_instance(&constructor.into(), &this, context)?
         {
             let fallback_symbol = context
-                .intrinsics()
+                .internal_intrinsics()
                 .objects()
                 .intl()
                 .borrow()
@@ -305,7 +305,7 @@ impl DateTimeFormat {
                 ),
             )
             .length(1)
-            .build();
+            .internal_build(context);
 
             // b. Set F.[[DateTimeFormat]] to dtf.
             // c. Set dtf.[[BoundFormat]] to F.
@@ -360,10 +360,14 @@ impl DateTimeFormat {
 
         // 3. If startDate is undefined or endDate is undefined, throw a TypeError exception.
         if start_date.is_undefined() {
-            return Err(js_error!(TypeError: "start date for date range cannot be undefined"));
+            return Err(
+                internal_js_error!(TypeError: "start date for date range cannot be undefined"),
+            );
         }
         if end_date.is_undefined() {
-            return Err(js_error!(TypeError: "end date for date range cannot be undefined"));
+            return Err(
+                internal_js_error!(TypeError: "end date for date range cannot be undefined"),
+            );
         }
 
         // 4. Let x be ? ToNumber(startDate).
@@ -443,14 +447,14 @@ impl DateTimeFormat {
             let dtf = dtf.data();
 
             let mut options = ObjectInitializer::new(context);
-            options.property(
+            options.internal_property(
                 js_string!("locale"),
                 js_string!(dtf.locale.to_string()),
                 Attribute::all(),
             );
 
             if let Some(ca) = &dtf.calendar_algorithm {
-                options.property(
+                options.internal_property(
                     js_string!("calendar"),
                     js_string!(ca.as_str()),
                     Attribute::all(),
@@ -458,7 +462,7 @@ impl DateTimeFormat {
             }
 
             if let Some(nu) = &dtf.numbering_system {
-                options.property(
+                options.internal_property(
                     js_string!("numberingSystem"),
                     js_string!(nu.as_str()),
                     Attribute::all(),
@@ -478,24 +482,24 @@ impl DateTimeFormat {
                         .timezone_provider()
                         .identifier(*id)
                         .map_err(|_| {
-                            js_error!(
+                            internal_js_error!(
                                 TypeError:
                                 "could not fetch identifier for resolved timezone"
                             )
                         })?,
                 ),
             };
-            options.property(js_string!("timeZone"), time_zone_str, Attribute::all());
+            options.internal_property(js_string!("timeZone"), time_zone_str, Attribute::all());
 
             if let Some(hc) = &dtf.hour_cycle {
-                options.property(
+                options.internal_property(
                     js_string!("hourCycle"),
                     js_string!(hc.as_str()),
                     Attribute::all(),
                 );
                 //h11/h12 -> true, h23/h24 -> false , because its h12 conversion time
                 let hour12 = matches!(hc, IcuHourCycle::H11 | IcuHourCycle::H12);
-                options.property(js_string!("hour12"), hour12, Attribute::all());
+                options.internal_property(js_string!("hour12"), hour12, Attribute::all());
             }
 
             // Per Table 15, fractionalSecondDigits is only reported when neither
@@ -503,7 +507,7 @@ impl DateTimeFormat {
             // rejecting explicit component options alongside a style, so the value is
             // `None` whenever a style is present.
             if let Some(fsd) = dtf.fractional_second_digits {
-                options.property(
+                options.internal_property(
                     js_string!("fractionalSecondDigits"),
                     fsd.digits(),
                     Attribute::all(),
@@ -511,14 +515,22 @@ impl DateTimeFormat {
             }
 
             if let Some(ds) = dtf.date_style {
-                options.property(js_string!("dateStyle"), ds.to_js_string(), Attribute::all());
+                options.internal_property(
+                    js_string!("dateStyle"),
+                    ds.to_js_string(),
+                    Attribute::all(),
+                );
             }
 
             if let Some(ts) = dtf.time_style {
-                options.property(js_string!("timeStyle"), ts.to_js_string(), Attribute::all());
+                options.internal_property(
+                    js_string!("timeStyle"),
+                    ts.to_js_string(),
+                    Attribute::all(),
+                );
             }
 
-            options.build()
+            options.internal_build()
         };
 
         // 6. Return options.
@@ -646,7 +658,7 @@ pub(crate) fn create_date_time_format(
         get_option::<Value>(&options, js_string!("numberingSystem"), context)?
             .map(NumberingSystem::try_from)
             .transpose()
-            .map_err(|_icu4x_error| js_error!(RangeError: "unknown numbering system"))?;
+            .map_err(|_icu4x_error| internal_js_error!(RangeError: "unknown numbering system"))?;
 
     // { [[Key]]: "hour12", [[Property]]: "hour12", [[Type]]: boolean }
     let hour_12 = get_option::<bool>(&options, js_string!("hour12"), context)?;
@@ -810,7 +822,7 @@ pub(crate) fn create_date_time_format(
         if format_options.has_explicit_format_components() {
             // i. Throw a TypeError exception.
             return Err(
-                js_error!(TypeError: "cannot have explicit format components when timeStyle or dateStyle is defined"),
+                internal_js_error!(TypeError: "cannot have explicit format components when timeStyle or dateStyle is defined"),
             );
         }
 
@@ -821,7 +833,7 @@ pub(crate) fn create_date_time_format(
             {
                 // i. Throw a TypeError exception.
                 return Err(
-                    js_error!(TypeError: "timeStyle cannot be defined for a date DateTimeFormat"),
+                    internal_js_error!(TypeError: "timeStyle cannot be defined for a date DateTimeFormat"),
                 );
             }
             // c. If required is time and dateStyle is not undefined, then
@@ -830,7 +842,7 @@ pub(crate) fn create_date_time_format(
             {
                 // i. Throw a TypeError exception.
                 return Err(
-                    js_error!(TypeError: "dateStyle cannot be defined for a time DateTimeFormat"),
+                    internal_js_error!(TypeError: "dateStyle cannot be defined for a time DateTimeFormat"),
                 );
             }
             _ => {}
@@ -888,14 +900,14 @@ pub(crate) fn create_date_time_format(
         resolved_locale.clone().into(),
         fieldset,
     )
-    .map_err(|e| js_error!(RangeError: "failed to load formatter: {}", e))?;
+    .map_err(|e| internal_js_error!(RangeError: "failed to load formatter: {}", e))?;
 
     let range_formatter = DateRangeFormatter::try_new_with_buffer_provider(
         context.intl_provider().erased_provider(),
         resolved_locale.clone().into(),
         fieldset,
     )
-    .map_err(|e| js_error!(RangeError: "failed to load formatter: {}", e))?;
+    .map_err(|e| internal_js_error!(RangeError: "failed to load formatter: {}", e))?;
 
     Ok(DateTimeFormat {
         locale: resolved_locale,
@@ -984,7 +996,7 @@ pub(crate) fn format_date_time_to_parts(
     for (n, (typ, value)) in collector.0.into_iter().enumerate() {
         // a. Let partObj be OrdinaryObjectCreate(%Object.prototype%).
         let part_obj = context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .ordinary_object()
             .create(context.mc(), OrdinaryObject, ObjectStorage::default());
@@ -1019,7 +1031,7 @@ fn partition_date_time_pattern<'a>(
 
     // 2. If x is `NaN`, throw a `RangeError` exception.
     if x.is_nan() {
-        return Err(js_error!(RangeError: "formatted date cannot be NaN"));
+        return Err(internal_js_error!(RangeError: "formatted date cannot be NaN"));
     }
     // Let epochNanoseconds be ℤ(ℝ(x) × 10^6).
     let epoch_ns = x as i128 * 1_000_000;
@@ -1070,14 +1082,14 @@ fn partition_date_time_range_pattern<'a>(
     // 2. If x is `NaN`, throw a `RangeError` exception.
     let x = time_clip(x);
     if x.is_nan() {
-        return Err(js_error!(RangeError: "formatted start date cannot be NaN"));
+        return Err(internal_js_error!(RangeError: "formatted start date cannot be NaN"));
     }
 
     // 3. Set y to TimeClip(y).
     // 4. If y is `NaN`, throw a `RangeError` exception.
     let y = time_clip(y);
     if y.is_nan() {
-        return Err(js_error!(RangeError: "formatted end date cannot be NaN"));
+        return Err(internal_js_error!(RangeError: "formatted end date cannot be NaN"));
     }
 
     // 5. Let xEpochNanoseconds be ℤ(ℝ(x) × 10**6).
@@ -1113,7 +1125,7 @@ fn to_local_time(
                 .timezone_provider()
                 .transition_nanoseconds_for_utc_epoch_nanoseconds(*time_zone_id, epoch_ns)
                 .map_err(
-                    |_e| js_error!(RangeError: "unable to determine transition nanoseconds"),
+                    |_e| internal_js_error!(RangeError: "unable to determine transition nanoseconds"),
                 )?;
             offset_seconds.0 as i32
         }
@@ -1223,13 +1235,13 @@ fn unwrap_date_time_format(
     // 2. If dtf does not have an [[InitializedDateTimeFormat]] internal slot and
     //    ? OrdinaryHasInstance(%Intl.DateTimeFormat%, dtf) is true, then
     let constructor = context
-        .intrinsics()
+        .internal_intrinsics()
         .constructors()
         .date_time_format()
         .constructor();
     if JsValue::ordinary_has_instance(&constructor.into(), dtf, context)? {
         let fallback_symbol = context
-            .intrinsics()
+            .internal_intrinsics()
             .objects()
             .intl()
             .borrow()

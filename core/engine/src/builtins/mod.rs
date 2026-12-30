@@ -87,7 +87,7 @@ pub(crate) use self::{
 };
 
 use crate::{
-    Context, JsResult, JsString, JsValue,
+    Context, JsString,
     builtins::{
         array::ArrayIterator,
         array_buffer::{ArrayBuffer, SharedArrayBuffer},
@@ -111,11 +111,13 @@ use crate::{
         weak_map::WeakMap,
         weak_set::WeakSet,
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::JsResult,
     js_string,
-    object::JsObject,
+    object::internal::JsObject,
     property::{Attribute, PropertyDescriptor},
-    realm::Realm,
+    realm::internal::Realm,
+    value::internal::JsValue,
 };
 
 /// A [Well-Known Intrinsic Object].
@@ -204,8 +206,8 @@ pub(crate) trait BuiltInConstructor: BuiltInObject {
 fn global_binding<B: BuiltInObject>(context: &mut Context) -> JsResult<()> {
     let name = B::NAME;
     let attr = B::ATTRIBUTE;
-    let intrinsic = B::get(context.intrinsics());
-    let global_object = context.global_object();
+    let intrinsic = B::get(context.internal_intrinsics());
+    let global_object = context.internal_global_object();
 
     global_object.define_property_or_throw(
         name,
@@ -357,12 +359,12 @@ impl Realm {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-setdefaultglobalbindings
 pub(crate) fn set_default_global_bindings(context: &mut Context) -> JsResult<()> {
-    let global_object = context.global_object();
+    let global_object = context.internal_global_object();
 
     global_object.define_property_or_throw(
         js_string!("globalThis"),
         PropertyDescriptor::builder()
-            .value(context.realm().global_this().clone())
+            .value(context.internal_realm().global_this().clone())
             .writable(true)
             .enumerable(false)
             .configurable(true),

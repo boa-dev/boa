@@ -3,8 +3,8 @@ use thin_vec::ThinVec;
 
 use crate::{
     object::{
-        IndexedProperties, JsObject, NativeObject, Object, ObjectData, ObjectStorage, PropertyMap,
-        shape::slot::SlotAttributes,
+        IndexedProperties, NativeObject, Object, ObjectData, ObjectStorage, PropertyMap,
+        internal::JsObject, shape::slot::SlotAttributes,
     },
     property::{Attribute, PropertyKey},
 };

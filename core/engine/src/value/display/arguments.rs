@@ -1,7 +1,7 @@
 use crate::builtins::function::arguments::MappedArguments;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::display::value;
-use crate::{JsObject, JsValue, js_string};
+use crate::{js_string, object::internal::JsObject, value::internal::JsValue};
 use std::collections::HashSet;
 use std::fmt::{self, Write};
 

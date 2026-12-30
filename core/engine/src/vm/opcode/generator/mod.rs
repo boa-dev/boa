@@ -1,13 +1,13 @@
 pub(crate) mod yield_stm;
 
 use crate::{
-    Context, JsExpect, JsObject, JsResult,
+    Context, JsExpect,
     builtins::{
         async_generator::{AsyncGenerator as NativeAsyncGenerator, AsyncGeneratorState},
         generator::{Generator as NativeGenerator, GeneratorContext, GeneratorState},
     },
-    error::PanicError,
-    object::PROTOTYPE,
+    error::{PanicError, internal::JsResult},
+    object::{PROTOTYPE, internal::JsObject},
     vm::{CompletionRecord, opcode::Operation},
 };
 use std::{collections::VecDeque, ops::ControlFlow};
@@ -34,7 +34,7 @@ impl Generator {
             .get(PROTOTYPE, context)
             .ok()
             .and_then(|v| v.as_object())
-            .unwrap_or_else(|| context.intrinsics().objects().generator());
+            .unwrap_or_else(|| context.internal_intrinsics().objects().generator());
 
         let generator = JsObject::from_proto_and_data_with_shared_shape(
             context.mc(),
@@ -80,7 +80,7 @@ impl AsyncGenerator {
             .get(PROTOTYPE, context)
             .ok()
             .and_then(|v| v.as_object())
-            .unwrap_or_else(|| context.intrinsics().objects().async_generator());
+            .unwrap_or_else(|| context.internal_intrinsics().objects().async_generator());
 
         let generator = JsObject::from_proto_and_data_with_shared_shape(
             context.mc(),

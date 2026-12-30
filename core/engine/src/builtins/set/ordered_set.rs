@@ -1,6 +1,11 @@
 //! Implements a set type that preserves insertion order.
 
-use crate::{JsData, JsValue, NativeObject, builtins::map::ordered_map::MapKey, object::JsObject};
+use crate::{
+    JsData,
+    builtins::map::ordered_map::MapKey,
+    object::{NativeObject, internal::JsObject},
+    value::internal::JsValue,
+};
 use boa_gc::{Finalize, Trace, custom_trace};
 use indexmap::IndexSet;
 use std::fmt::Debug;

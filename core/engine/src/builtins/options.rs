@@ -7,7 +7,12 @@
 use std::{fmt, str::FromStr};
 
 use crate::value::JsVariant;
-use crate::{Context, JsNativeError, JsResult, JsString, JsValue, object::JsObject};
+use crate::{
+    Context, JsString,
+    error::internal::{JsNativeError, JsResult},
+    object::internal::JsObject,
+    value::internal::JsValue,
+};
 
 /// A type used as an option parameter for [`get_option`].
 pub(crate) trait OptionType: Sized {

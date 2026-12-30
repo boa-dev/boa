@@ -3,20 +3,20 @@
 use std::str::FromStr;
 
 use crate::{
-    Context, JsArgs, JsBigInt, JsData, JsError, JsNativeError, JsObject, JsResult, JsString,
-    JsSymbol, JsValue, JsVariant,
+    Context, JsArgs, JsBigInt, JsData, JsString, JsSymbol, JsVariant,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         options::{get_option, get_options_object},
         temporal::{calendar::to_temporal_calendar_identifier, options::get_digits_option},
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsError, JsNativeError, JsResult},
     js_string,
-    object::internal_methods::get_prototype_from_constructor,
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
-    value::{IntoOrUndefined, PreferredType},
+    value::{IntoOrUndefined, PreferredType, internal::JsValue},
 };
 use boa_gc::{Finalize, Trace};
 use cow_utils::CowUtils;
@@ -1630,7 +1630,7 @@ pub(crate) fn create_temporal_zoneddatetime(
     // 2. If newTarget is not present, set newTarget to %Temporal.ZonedDateTime%.
     let new_target = new_target.cloned().unwrap_or(
         context
-            .realm()
+            .internal_realm()
             .intrinsics()
             .constructors()
             .zoned_date_time()

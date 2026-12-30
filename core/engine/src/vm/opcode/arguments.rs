@@ -20,7 +20,7 @@ impl CreateMappedArgumentsObject {
             .stack
             .get_function(context.vm.frame())
             .expect("there should be a function object");
-        let code = frame.code_block().clone();
+        let code = frame.code_block;
         let args = context.vm.stack.get_arguments(context.vm.frame());
         let env = {
             let frame = context.vm.frame();
@@ -34,7 +34,7 @@ impl CreateMappedArgumentsObject {
             &function_object,
             &code.mapped_arguments_binding_indices,
             args,
-            &env,
+            env,
             context,
         );
         context.vm.set_register(value.into(), arguments.into());

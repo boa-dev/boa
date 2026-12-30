@@ -1,10 +1,10 @@
 use boa_gc::{Finalize, GcCell, Trace};
 
 use crate::{
-    JsValue,
-    builtins::iterable::{IteratorRecord, get_iterator_flattenable},
+    builtins::iterable::{get_iterator_flattenable, internal::IteratorRecord},
     native_function::{CoroutineBranch, CoroutineState, NativeCoroutine},
     object::JsFunction,
+    value::internal::JsValue,
     vm::CompletionRecord,
 };
 

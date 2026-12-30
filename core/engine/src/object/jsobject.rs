@@ -8,17 +8,17 @@ use super::{
     shape::RootShape,
 };
 use crate::{
-    Context, JsData, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsData, JsString, JsSymbol,
     builtins::{
         array::ARRAY_EXOTIC_INTERNAL_METHODS,
         array_buffer::{ArrayBuffer, BufferObject, SharedArrayBuffer},
         object::OrdinaryObject,
     },
-    context::intrinsics::Intrinsics,
-    error::JsNativeError,
-    js_error, js_string,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
+    internal_js_error, js_string,
     property::{CompletePropertyDescriptor, PropertyDescriptor, PropertyKey},
-    value::PreferredType,
+    value::{PreferredType, internal::JsValue},
 };
 use boa_gc::{self, Finalize, Gc, GcRef, GcRefCell, GcRefMut, Trace, Write, field};
 use core::ptr::fn_addr_eq;
@@ -51,7 +51,7 @@ pub(crate) type ErasedVTableObject = VTableObject<ErasedObjectData>;
 pub type ErasedObject = Object<ErasedObjectData>;
 
 /// A erased object data type that must never be used directly.
-#[derive(Debug, Trace, Finalize)]
+#[derive(Debug, Clone, Copy, Trace, Finalize)]
 pub struct ErasedObjectData {}
 
 impl JsData for ErasedObjectData {
@@ -84,7 +84,7 @@ impl<T: NativeObject> Clone for JsObject<T> {
 // so we have to force our users to debug the `JsObject` instead.
 #[allow(missing_debug_implementations)]
 #[derive(Trace, Finalize)]
-pub(crate) struct VTableObject<T: NativeObject + ?Sized> {
+pub(crate) struct VTableObject<T: NativeObject> {
     #[unsafe_ignore_trace]
     vtable: &'static InternalObjectMethods,
     object: GcRefCell<Object<T>>,
@@ -93,8 +93,8 @@ pub(crate) struct VTableObject<T: NativeObject + ?Sized> {
 impl JsObject {
     /// Converts the `JsObject` into a raw pointer to its inner `GcBox<ErasedVTableObject>`.
     #[cfg(not(feature = "jsvalue-enum"))]
-    pub(crate) fn into_raw(self) -> NonNull<GcBox<ErasedVTableObject>> {
-        Gc::into_raw(self.inner)
+    pub(crate) fn into_raw(self) -> NonNull<()> {
+        Gc::into_raw(self.inner).cast()
     }
 
     /// Creates a new `JsObject` from a raw pointer.
@@ -103,9 +103,9 @@ impl JsObject {
     /// The caller must ensure that the pointer is valid and points to a `GcBox<ErasedVTableObject>`.
     /// The pointer must not be null.
     #[cfg(not(feature = "jsvalue-enum"))]
-    pub(crate) unsafe fn from_raw(raw: NonNull<GcBox<ErasedVTableObject>>) -> Self {
+    pub(crate) unsafe fn from_raw(raw: NonNull<()>) -> Self {
         // SAFETY: The caller guaranteed the value to be a valid pointer to a `GcBox<ErasedVTableObject>`.
-        let inner = unsafe { Gc::from_raw(raw) };
+        let inner = unsafe { Gc::from_raw(raw.cast()) };
 
         JsObject { inner }
     }
@@ -253,7 +253,7 @@ impl JsObject {
         data: T,
     ) -> JsObject<T> {
         let internal_methods = data.internal_methods();
-        let inner = Gc::new(VTableObject {
+        let object = VTableObject {
             object: GcRefCell::new(Object {
                 data: ObjectData::new(data),
                 properties: PropertyMap::from_prototype_with_shared_shape(
@@ -327,7 +327,7 @@ impl JsObject {
     /// `TypeError` if the cast fails.
     pub fn require_internal_slot<T: NativeObject>(self) -> JsResult<JsObject<T>> {
         self.downcast::<T>()
-            .map_err(|_| js_error!(TypeError: "object does not contain required internal slot `{}`", T::type_name()))
+            .map_err(|_| internal_js_error!(TypeError: "object does not contain required internal slot `{}`", T::type_name()))
     }
 
     /// Downcasts a reference to the object,
@@ -427,29 +427,7 @@ impl JsObject {
     #[must_use]
     #[track_caller]
     pub fn is<T: NativeObject>(&self) -> bool {
-        Gc::is::<VTableObject<T>>(&self.inner)
-    }
-
-    /// Checks if it's an ordinary object.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the object is currently mutably borrowed.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use boa_engine::{Context, JsObject};
-    /// let context = &mut Context::default();
-    /// let obj = JsObject::with_object_proto(context.intrinsics());
-    ///
-    /// assert!(obj.is_ordinary());
-    /// ```
-    #[inline]
-    #[must_use]
-    #[track_caller]
-    pub fn is_ordinary(&self) -> bool {
-        self.is::<OrdinaryObject>()
+        Gc::is::<VTableObject<T>>(self.inner)
     }
 
     /// Checks if it's an `Array` object.
@@ -569,7 +547,11 @@ impl JsObject {
     /// # }
     /// ```
     #[inline]
-    pub fn deep_strict_equals(lhs: &Self, rhs: &Self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn deep_strict_equals(
+        lhs: &Self,
+        rhs: &Self,
+        context: &mut Context,
+    ) -> JsResult<bool> {
         Self::deep_strict_equals_inner(lhs, rhs, &mut HashSet::new(), context)
     }
 
@@ -611,7 +593,7 @@ impl JsObject {
         //    v. If Type(result) is not Object, return result.
         //    vi. Throw a TypeError exception.
         if result.is_object() {
-            Err(js_error!(
+            Err(internal_js_error!(
                 TypeError: "method `[Symbol.toPrimitive]` cannot return an object"
             ))
         } else {
@@ -651,7 +633,7 @@ impl JsObject {
         // a recursive structure
         // We can follow v8 & SpiderMonkey's lead and return a default value for the hint in this situation
         // (see https://repl.it/repls/IvoryCircularCertification#index.js)
-        let recursion_limiter = RecursionLimiter::new(self.as_ref());
+        let recursion_limiter = RecursionLimiter::new(&self.inner.object);
         if recursion_limiter.live {
             // we're in a recursive object, bail
             return Ok(match hint {
@@ -700,7 +682,10 @@ impl JsObject {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-topropertydescriptor
-    pub fn to_property_descriptor(&self, context: &mut Context) -> JsResult<PropertyDescriptor> {
+    pub(crate) fn to_property_descriptor(
+        &self,
+        context: &mut Context,
+    ) -> JsResult<PropertyDescriptor<JsValue>> {
         // 1 is implemented on the method `to_property_descriptor` of value
 
         // 2. Let desc be a new Property Descriptor that initially has no fields.
@@ -926,6 +911,14 @@ impl<T: NativeObject> JsObject<T> {
         field!(self.inner.write(), VTableObject, object)
     }
 
+    /// The address of the object's cell, which identifies the object while
+    /// it does not move.
+    #[inline]
+    #[must_use]
+    pub(crate) fn addr(&self) -> usize {
+        std::ptr::from_ref(&self.inner.object).addr()
+    }
+
     /// Checks if the garbage collected memory is the same.
     ///
     /// # Examples
@@ -970,7 +963,7 @@ impl<T: NativeObject> JsObject<T> {
     #[inline]
     #[must_use]
     #[track_caller]
-    pub fn prototype(&self) -> JsPrototype {
+    pub(crate) fn prototype(&self) -> JsPrototype<JsObject> {
         self.borrow().prototype()
     }
 
@@ -1008,7 +1001,7 @@ impl<T: NativeObject> JsObject<T> {
     pub(crate) fn set_prototype(
         &self,
         mc: &boa_gc::MutationContext<'static>,
-        prototype: JsPrototype,
+        prototype: JsPrototype<JsObject>,
     ) -> bool {
         self.borrow_mut().set_prototype(mc, prototype)
     }
@@ -1085,6 +1078,8 @@ impl<T: NativeObject> JsObject<T> {
 
     pub(crate) fn from_inner(inner: Gc<'static, VTableObject<T>>) -> Self {
         Self { inner }
+    }
+
     /// The object's stable identity: its allocation id, which a move keeps.
     pub(crate) fn identity(&self) -> boa_gc::ObjectId {
         self.inner.identity()
@@ -1112,8 +1107,7 @@ impl<T: NativeObject> JsObject<T> {
 
     /// Create a new private name with this object as the unique identifier.
     pub(crate) fn private_name(&self, description: JsString) -> PrivateName {
-        let ptr: *const _ = self.as_ref();
-        PrivateName::new(description, ptr.cast::<()>() as usize)
+        PrivateName::new(description, self.addr())
     }
 }
 
@@ -1243,7 +1237,7 @@ impl<T: NativeObject> Eq for JsObject<T> {}
 
 impl<T: NativeObject> Hash for JsObject<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::ptr::hash(self.as_ref(), state);
+        self.addr().hash(state);
     }
 }
 
@@ -1357,7 +1351,7 @@ impl RecursionLimiter {
 
 impl<T: NativeObject> Debug for JsObject<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let limiter = RecursionLimiter::new(self.as_ref());
+        let limiter = RecursionLimiter::new(&self.inner.object);
 
         // Typically, using `!limiter.live` would be good enough here.
         // However, the JS object hierarchy involves quite a bit of repetition, and the sheer amount of data makes
@@ -1366,8 +1360,7 @@ impl<T: NativeObject> Debug for JsObject<T> {
         // Instead, we check if the object has appeared before in the entire graph. This means that objects will appear
         // at most once, hopefully making things a bit clearer.
         if !limiter.visited && !limiter.live {
-            let ptr: *const _ = self.as_ref();
-            let ptr = ptr.cast::<()>();
+            let ptr = std::ptr::from_ref(&self.inner.object).cast::<()>();
             let obj = self.borrow();
             let kind = obj.data().type_name_of_value();
             if self.is_callable() {

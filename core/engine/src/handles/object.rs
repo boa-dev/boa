@@ -269,6 +269,7 @@ impl JsObject {
     }
 
     /// Whether the object is an ordinary object.
+    #[inline]
     #[must_use]
     #[track_caller]
     pub fn is_ordinary(&self) -> bool {

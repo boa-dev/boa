@@ -16,9 +16,12 @@ use super::{
     hex,
 };
 use crate::{
-    Context, JsArgs, JsNativeError, JsObject, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString,
     builtins::array_buffer::{ArrayBuffer, BufferObject, utils::SliceRefMut},
+    error::internal::{JsNativeError, JsResult},
     js_string,
+    object::internal::JsObject,
+    value::internal::JsValue,
 };
 
 /// Boa's implementation of `Uint8Array`-specific base64 and hex proposal methods.
@@ -63,7 +66,7 @@ impl BuiltinUint8Array {
         // Create Uint8Array from decoded data
         let buffer = ArrayBuffer::allocate(
             &context
-                .intrinsics()
+                .internal_intrinsics()
                 .constructors()
                 .array_buffer()
                 .constructor()
@@ -86,7 +89,7 @@ impl BuiltinUint8Array {
             context.mc(),
             context.root_shape(),
             context
-                .intrinsics()
+                .internal_intrinsics()
                 .constructors()
                 .typed_uint8_array()
                 .prototype(),
@@ -317,7 +320,7 @@ impl BuiltinUint8Array {
         // Create Uint8Array from decoded data
         let buffer = ArrayBuffer::allocate(
             &context
-                .intrinsics()
+                .internal_intrinsics()
                 .constructors()
                 .array_buffer()
                 .constructor()
@@ -340,7 +343,7 @@ impl BuiltinUint8Array {
             context.mc(),
             context.root_shape(),
             context
-                .intrinsics()
+                .internal_intrinsics()
                 .constructors()
                 .typed_uint8_array()
                 .prototype(),

@@ -10,20 +10,22 @@ use icu_locale::Locale;
 use writeable::adapters::CoreWriteAsPartsWrite;
 
 use crate::{
-    Context, JsArgs, JsData, JsExpect, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsExpect, JsString,
     builtins::{
         Array, BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject, OrdinaryObject,
         intl::options::EmptyPreferences,
         iterable::IteratorHint,
         options::{get_option, get_options_object},
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{ObjectStorage, internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 
 use super::{
@@ -333,7 +335,7 @@ impl ListFormat {
         for (n, (typ, value)) in parts.0.into_iter().enumerate() {
             // a. Let O be OrdinaryObjectCreate(%Object.prototype%).
             let o = context
-                .intrinsics()
+                .internal_intrinsics()
                 .templates()
                 .ordinary_object()
                 .create(context.mc(), OrdinaryObject, ObjectStorage::default());
@@ -382,7 +384,7 @@ impl ListFormat {
 
         // 3. Let options be OrdinaryObjectCreate(%Object.prototype%).
         let options = context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .ordinary_object()
             .create(context.mc(), OrdinaryObject, ObjectStorage::default());

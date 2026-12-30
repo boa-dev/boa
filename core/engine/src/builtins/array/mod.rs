@@ -13,13 +13,17 @@ use boa_gc::{Finalize, Trace};
 use thin_vec::ThinVec;
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsString,
+    Context, JsArgs, JsExpect, JsString,
     builtins::{BuiltInObject, Number, iterable::if_abrupt_close_iterator},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::{JsNativeError, PanicError},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::{
+        PanicError,
+        internal::{JsNativeError, JsResult},
+    },
     js_string,
     object::{
-        CONSTRUCTOR, IndexedProperties, JsData, JsObject,
+        CONSTRUCTOR, IndexedProperties, JsData, ObjectStorage,
+        internal::JsObject,
         internal_methods::{
             InternalMethodPropertyContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
             get_prototype_from_constructor, ordinary_define_own_property,
@@ -29,7 +33,7 @@ use crate::{
     property::{
         Attribute, CompletePropertyDescriptor, PropertyDescriptor, PropertyKey, PropertyNameKind,
     },
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
     value::{IntegerOrInfinity, internal::JsValue},
@@ -224,7 +228,13 @@ impl BuiltInConstructor for Array {
         let new_target = &if new_target.is_undefined() {
             context
                 .active_function_object()
-                .unwrap_or_else(|| context.intrinsics().constructors().array().constructor())
+                .unwrap_or_else(|| {
+                    context
+                        .internal_intrinsics()
+                        .constructors()
+                        .array()
+                        .constructor()
+                })
                 .into()
         } else {
             new_target.clone()
@@ -307,9 +317,9 @@ impl Array {
     fn set_length(o: &JsObject, len: u64, context: &mut Context) -> JsResult<()> {
         if o.is_array() && len < (2u64.pow(32) - 1) {
             let mut borrowed_object = o.borrow_mut();
-            if borrowed_object.properties().shape.to_addr_usize()
+            if borrowed_object.shape().to_addr_usize()
                 == context
-                    .intrinsics()
+                    .internal_intrinsics()
                     .templates()
                     .array()
                     .shape()
@@ -323,6 +333,8 @@ impl Array {
 
         o.set(StaticJsStrings::LENGTH, len, true, context)?;
         Ok(())
+    }
+
     pub(crate) fn array_create_with_named_capacity(
         length: u32,
         named: usize,
@@ -369,12 +381,17 @@ impl Array {
         // 3. Let A be ! MakeBasicObject(« [[Prototype]], [[Extensible]] »).
         // 4. Set A.[[Prototype]] to proto.
         // 5. Set A.[[DefineOwnProperty]] as specified in 10.4.2.1.
-        let prototype =
-            prototype.unwrap_or_else(|| context.intrinsics().constructors().array().prototype());
+        let prototype = prototype.unwrap_or_else(|| {
+            context
+                .internal_intrinsics()
+                .constructors()
+                .array()
+                .prototype()
+        });
 
         // Fast path:
         if context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .array()
             .has_prototype(&prototype)
@@ -432,13 +449,13 @@ impl Array {
         let length = elements.len();
 
         context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .array()
             .create_with_indexed_properties(
                 context.mc(),
                 Array,
-                vec![JsValue::new(length)],
+                [JsValue::new(length)].into(),
                 IndexedProperties::from_dense_js_value(elements),
             )
     }
@@ -502,7 +519,7 @@ impl Array {
         // 4. If IsConstructor(C) is true, then
         if let Some(c) = c.as_constructor() {
             // a. Let thisRealm be the current Realm Record.
-            let this_realm = context.realm().clone();
+            let this_realm = context.internal_realm().clone();
             // b. Let realmC be ? GetFunctionRealm(C).
             let realm_c = c.get_function_realm(context)?;
 
@@ -2591,7 +2608,8 @@ impl Array {
             // b. Let kPresent be ? HasProperty(O, Pk).
             // c. If kPresent is true, then
             // c.i. Let kValue be ? Get(O, Pk).
-            if let Some(element) = o.try_get(idx, context)? {
+            let element = o.try_get(idx, context)?;
+            if let Some(element) = element {
                 let args = [element.clone(), JsValue::new(idx), JsValue::new(o.clone())];
 
                 // ii. Let selected be ! ToBoolean(? Call(callbackfn, thisArg, « kValue, 𝔽(k), O »)).
@@ -2701,7 +2719,8 @@ impl Array {
             if read {
                 // i. Let kValue be ? Get(obj, Pk).
                 // ii. Append kValue to items.
-                items.push(obj.get(i, context)?);
+                let value = obj.get(i, context)?;
+                items.push(value);
             }
             // e. Set k to k + 1.
         }
@@ -3485,7 +3504,7 @@ pub(crate) fn find_via_predicate(
 fn array_exotic_define_own_property(
     obj: &JsObject,
     key: &PropertyKey,
-    desc: PropertyDescriptor,
+    desc: PropertyDescriptor<JsValue>,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<bool> {
     // 1. Assert: IsPropertyKey(P) is true.
@@ -3505,9 +3524,9 @@ fn array_exotic_define_own_property(
             // we know the position of the "length" property.
             if u64::from(new_len) < (2u64.pow(32) - 1) {
                 let borrowed_object = obj.borrow();
-                if borrowed_object.properties().shape.to_addr_usize()
+                if borrowed_object.shape().to_addr_usize()
                     == context
-                        .intrinsics()
+                        .internal_intrinsics()
                         .templates()
                         .array()
                         .shape()
@@ -3601,7 +3620,7 @@ fn array_exotic_define_own_property(
 /// [spec]: https://tc39.es/ecma262/#sec-arraysetlength
 fn array_set_length(
     obj: &JsObject,
-    desc: PropertyDescriptor,
+    desc: PropertyDescriptor<JsValue>,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<bool> {
     // 1. If Desc.[[Value]] is absent, then

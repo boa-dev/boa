@@ -26,25 +26,26 @@ use indexmap::IndexSet;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use crate::{
-    Context, JsArgs, JsError, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsValue,
-    NativeFunction, SpannedSourceText,
+    Context, JsArgs, JsExpect, JsString, NativeFunction, SpannedSourceText,
     builtins::{Promise, promise::PromiseCapability},
     bytecompiler::{BindingAccessOpcode, ByteCompiler, FunctionSpec, Register, ToJsString},
     environments::{DeclarativeEnvironment, EnvironmentStack},
+    error::internal::{JsError, JsNativeError, JsResult},
     job::NativeAsyncJob,
     js_string,
     module::ModuleKind,
-    object::{FunctionObjectBuilder, JsPromise},
-    realm::Realm,
+    object::{FunctionObjectBuilder, JsPromise, internal::JsObject},
+    realm::internal::Realm,
+    value::internal::JsValue,
     vm::{
-        ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock, CompletionRecord,
-        create_function_object_fast,
+        CallFrame, CallFrameFlags, CodeBlock, CompletionRecord, create_function_object_fast,
+        internal::ActiveRunnable,
     },
 };
 
 use super::{
-    BindingName, GraphLoadingState, Module, Referrer, ResolveExportError, ResolvedBinding,
-    SourceText,
+    BindingName, GraphLoadingState, ResolveExportError, ResolvedBinding, SourceText,
+    internal::Module, internal::Referrer,
 };
 
 /// Current status of a [`SourceTextModule`].
@@ -509,9 +510,7 @@ impl SourceTextModule {
         /// [finish]: https://tc39.es/ecma262/#sec-FinishLoadingImportedModule
         /// [continue]: https://tc39.es/ecma262/#sec-ContinueModuleLoading
         async fn finish_loading_imported_module(
-            request: super::ModuleRequest,
-            src: Module,
-            state: Rc<GraphLoadingState>,
+            captures: Gc<'_, LoadCaptures>,
             context: &RefCell<&mut Context>,
         ) -> JsResult<()> {
             let completion = {
@@ -531,15 +530,15 @@ impl SourceTextModule {
 
             // 1. If result is a normal completion, then
             if let Ok(loaded) = &completion {
-                let ModuleKind::SourceText(src) = src.kind() else {
-                    unreachable!("captured src must be a source text module");
-                };
+                let src = src
+                    .write_source_text()
+                    .js_expect("the referrer of a load is a source text module")?;
                 // a. If referrer.[[LoadedModules]] contains a Record whose [[Specifier]] is specifier, then
                 // b. Else,
                 //    i. Append the Record { [[Specifier]]: specifier, [[Module]]: result.[[Value]] } to referrer.[[LoadedModules]].
                 let mut loaded_modules = field!(src, SourceTextModule, loaded_modules).borrow_mut();
                 let entry = loaded_modules
-                    .entry(request)
+                    .entry(request.clone())
                     .or_insert_with(|| loaded.clone());
 
                 //    i. Assert: That Record's [[Module]] is result.[[Value]].
@@ -562,7 +561,7 @@ impl SourceTextModule {
             match completion {
                 Ok(m) => {
                     // a. Perform InnerModuleLoading(state, moduleCompletion.[[Value]]).
-                    m.inner_load(&state, &mut context.borrow_mut());
+                    m.inner_load(*state, &mut context.borrow_mut());
                 }
                 // 3. Else,
                 Err(err) => {
@@ -610,17 +609,20 @@ impl SourceTextModule {
                     //       1. Perform HostLoadImportedModule(module, required, state.[[HostDefined]], state).
                     //       2. NOTE: HostLoadImportedModule will call FinishLoadingImportedModule, which re-enters
                     //          the graph loading process through ContinueModuleLoading.
-                    let request = required.clone();
-                    let src = module_self.clone();
-                    let state = state.clone();
-                    let async_job = NativeAsyncJob::with_realm(
-                        async move |context| {
-                            finish_loading_imported_module(request, src, state, context).await?;
+                    // The referrer and the loading state hold GC handles the
+                    // future needs after the loader's await, so they are job
+                    // captures.
+                    let captures = (required.clone(), module_self.clone(), state);
+                    let async_job = NativeAsyncJob::with_realm_and_captures(
+                        context,
+                        captures,
+                        async move |context, captures| {
+                            finish_loading_imported_module(captures, context).await?;
                             Ok(JsValue::undefined())
                         },
-                        context.realm().clone(),
+                        context.internal_realm(),
                     );
-                    context.enqueue_job(async_job.into());
+                    context.internal_enqueue_job(async_job.into());
                 }
                 // iii. If state.[[IsLoading]] is false, return unused.
                 if !state.loading.get() {
@@ -843,7 +845,10 @@ impl SourceTextModule {
         // 4. If result is an abrupt completion, then
         if let Err(err) = self.inner_link(module_self, &mut stack, 0, context) {
             // a. For each Cyclic Module Record m of stack, do
-            for m in stack.iter().filter_map(|cmr| cmr.kind().as_source_text()) {
+            for cmr in &stack {
+                let Some(m) = cmr.write_source_text() else {
+                    continue;
+                };
                 // i. Assert: m.[[Status]] is linking.
                 // ii. Set m.[[Status]] to unlinked.
                 field!(m, SourceTextModule, status).borrow_mut().transition(
@@ -858,8 +863,7 @@ impl SourceTextModule {
                         },
                         _ => unreachable!("i. Assert: m.[[Status]] is linking."),
                     },
-                    _ => unreachable!("i. Assert: m.[[Status]] is linking."),
-                });
+                );
             }
             // b. Assert: module.[[Status]] is unlinked.
             debug_assert!(matches!(
@@ -906,6 +910,11 @@ impl SourceTextModule {
             // a. Return index.
             return Ok(index);
         }
+        // Linking runs no JS, so no collection ends this view before the
+        // last write.
+        let this = module_self
+            .write_source_text()
+            .js_expect("`module_self` is this source text module")?;
 
         // 4. Set module.[[Status]] to linking.
         // 5. Let moduleIndex be index.
@@ -1000,7 +1009,7 @@ impl SourceTextModule {
                 //    i. Let requiredModule be the last element of stack.
                 //    ii. Remove the last element of stack.
                 let last = stack.pop().js_expect("should have at least one element")?;
-                let ModuleKind::SourceText(last_src) = last.kind() else {
+                let Some(last_src) = last.write_source_text() else {
                     unreachable!("iii. Assert: requiredModule is a Cyclic Module Record.")
                 };
 
@@ -1066,17 +1075,19 @@ impl SourceTextModule {
                     cycle_root,
                     top_level_capability,
                     ..
-                } => (
-                    cycle_root.clone(),
-                    top_level_capability
-                        .as_ref()
-                        .map(|cap| {
-                            JsPromise::from_object(cap.promise().clone()).js_expect(
+                } => {
+                    (
+                        cycle_root.clone(),
+                        top_level_capability
+                            .as_ref()
+                            .map(|cap| {
+                                JsPromise::from_object(cap.promise().clone()).ok().js_expect(
                                 "promise created from the %Promise% intrinsic is always native",
                             )
-                        })
-                        .transpose()?,
-                ),
+                            })
+                            .transpose()?,
+                    )
+                }
             }
         };
 
@@ -1092,7 +1103,11 @@ impl SourceTextModule {
         // 6. Let capability be ! NewPromiseCapability(%Promise%).
         // 7. Set module.[[TopLevelCapability]] to capability.
         let capability = PromiseCapability::new(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             context,
         )
         .js_expect(
@@ -1180,6 +1195,7 @@ impl SourceTextModule {
 
         // 11. Return capability.[[Promise]].
         Ok(JsPromise::from_object(capability.promise().clone())
+            .ok()
             .js_expect("promise created from the %Promise% intrinsic is always native")?)
     }
 
@@ -1375,6 +1391,9 @@ impl SourceTextModule {
         // 12. If module.[[PendingAsyncDependencies]] > 0 or module.[[HasTLA]] is true, then
         if pending_async_dependencies > 0 || self.code.has_tla {
             {
+                let this = module_self
+                    .write_source_text()
+                    .js_expect("`module_self` is this source text module")?;
                 let ModuleStatus::Evaluating {
                     async_evaluation_order,
                     ..
@@ -1420,6 +1439,9 @@ impl SourceTextModule {
                     .pop()
                     .js_expect("should at least have `self` in the stack")?;
                 let is_self = module_self == &required_module;
+                let required_src = required_module
+                    .write_source_text()
+                    .js_expect("the evaluation stack holds source text modules")?;
 
                 field!(required_src, SourceTextModule, status).borrow_mut().transition(|current| match current {
                 ModuleStatus::Evaluating {
@@ -1488,7 +1510,11 @@ impl SourceTextModule {
 
         // 3. Let capability be ! NewPromiseCapability(%Promise%).
         let capability = PromiseCapability::new(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             context,
         )
         .expect("cannot fail for the %Promise% intrinsic");
@@ -1514,7 +1540,7 @@ impl SourceTextModule {
                 module_self.clone(),
             ),
         )
-        .build();
+        .internal_build(context);
 
         // 6. Let rejectedClosure be a new Abstract Closure with parameters (error) that captures module and performs the following steps when called:
         // 7. Let onRejected be CreateBuiltinFunction(rejectedClosure, 0, "", « »).
@@ -1533,7 +1559,7 @@ impl SourceTextModule {
                 module_self.clone(),
             ),
         )
-        .build();
+        .internal_build(context);
 
         // 8. Perform PerformPromiseThen(capability.[[Promise]], onFulfilled, onRejected).
         Promise::perform_promise_then(
@@ -1554,7 +1580,7 @@ impl SourceTextModule {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-gather-available-ancestors
     #[allow(clippy::mutable_key_type)]
-    fn gather_available_ancestors(&self, exec_list: &mut FxHashSet<Module>) {
+    fn gather_available_ancestors(module_self: &Module, exec_list: &mut FxHashSet<Module>) {
         // 1. For each Cyclic Module Record m of module.[[AsyncParentModules]], do
         let this = module_self
             .write_source_text()
@@ -1562,7 +1588,7 @@ impl SourceTextModule {
         let parents =
             std::mem::take(&mut *field!(this, SourceTextModule, async_parent_modules).borrow_mut());
         for m in parents {
-            let ModuleKind::SourceText(m_src) = m.kind() else {
+            let Some(m_src) = m.write_source_text() else {
                 continue;
             };
 
@@ -1611,7 +1637,7 @@ impl SourceTextModule {
                 exec_list.insert(m.clone());
                 // 2. If m.[[HasTLA]] is false, perform GatherAvailableAncestors(m, execList).
                 if !has_tla {
-                    m_src.gather_available_ancestors(exec_list);
+                    Self::gather_available_ancestors(&m, exec_list);
                 }
             }
         }
@@ -1904,7 +1930,7 @@ impl SourceTextModule {
                             locator.scope(),
                             locator.binding_index(),
                             namespace.into(),
-                            global,
+                            *global,
                         );
                     }
                 }
@@ -1914,18 +1940,19 @@ impl SourceTextModule {
                 } => match export_locator.binding_name() {
                     BindingName::Name(name) => {
                         let frame = context.vm.frame();
-                        frame
+                        let env = frame
                             .environments
                             .current_declarative_ref(frame.realm.environment())
-                            .js_expect("must be declarative")?
-                            .kind()
+                            .js_expect("must be declarative")?;
+                        env.kind()
                             .as_module()
-                            .js_expect("last environment should be the module env")?
-                            .set_indirect(
-                                locator.binding_index(),
-                                export_locator.module().clone(),
-                                name.clone(),
-                            );
+                            .js_expect("last environment should be the module env")?;
+                        DeclarativeEnvironment::set_indirect(
+                            *env,
+                            locator.binding_index(),
+                            export_locator.module().clone(),
+                            name.clone(),
+                        );
                     }
                     BindingName::Namespace => {
                         let namespace = export_locator.module.namespace(context);
@@ -1935,7 +1962,7 @@ impl SourceTextModule {
                             locator.scope(),
                             locator.binding_index(),
                             namespace.into(),
-                            global,
+                            *global,
                         );
                     }
                 },
@@ -1955,7 +1982,7 @@ impl SourceTextModule {
                     locator.scope(),
                     locator.binding_index(),
                     function.into(),
-                    global,
+                    *global,
                 );
             }
         }
@@ -2145,7 +2172,7 @@ fn async_module_execution_fulfilled(module: &Module, context: &mut Context) -> J
     let mut ancestors = FxHashSet::default();
 
     // 9. Perform GatherAvailableAncestors(module, execList).
-    module_src.gather_available_ancestors(&mut ancestors);
+    SourceTextModule::gather_available_ancestors(module, &mut ancestors);
 
     // 10. 10. Assert: All elements of execList have their
     // [[AsyncEvaluationOrder]] field set to an integer,
@@ -2173,7 +2200,7 @@ fn async_module_execution_fulfilled(module: &Module, context: &mut Context) -> J
     });
 
     // 12. For each Cyclic Module Record m of sortedExecList, do
-    for m in sorted_exec_list {
+    for m in &sorted_exec_list {
         let ModuleKind::SourceText(m_src) = m.kind() else {
             continue;
         };
@@ -2189,12 +2216,12 @@ fn async_module_execution_fulfilled(module: &Module, context: &mut Context) -> J
         let has_tla = m_src.code.has_tla;
         if has_tla {
             // i. Perform ExecuteAsyncModule(m).
-            m_src.execute_async(&m, context);
+            m_src.execute_async(m, context);
             continue;
         }
         // c. Else,
         // c.i. Let result be m.ExecuteModule().
-        let result = m_src.execute(&m, None, context);
+        let result = m_src.execute(m, None, context);
 
         // c.ii. If result is an abrupt completion, then
         if let Err(e) = result {
@@ -2237,7 +2264,7 @@ fn async_module_execution_fulfilled(module: &Module, context: &mut Context) -> J
         // 3. If m.[[TopLevelCapability]] is not empty, then
         if let Some(cap) = status.top_level_capability() {
             // a. Assert: m.[[CycleRoot]] and m are the same Module Record..
-            debug_assert_eq!(status.cycle_root(), Some(&m));
+            debug_assert_eq!(status.cycle_root(), Some(m));
 
             // b. Perform ! Call(m.[[TopLevelCapability]].[[Resolve]], undefined, « undefined »).
             cap.resolve()
@@ -2335,7 +2362,7 @@ fn async_module_execution_rejected(
     );
     for m in &parents {
         // a. Perform AsyncModuleExecutionRejected(m, error).
-        async_module_execution_rejected(&m, error, context)?;
+        async_module_execution_rejected(m, error, context)?;
     }
     // 11. Return unused.
     Ok(())

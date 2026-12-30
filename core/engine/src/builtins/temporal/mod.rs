@@ -29,16 +29,19 @@ pub use self::{
 };
 
 use crate::{
-    Context, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsString, JsSymbol,
     builtins::{
         BuiltInBuilder, BuiltInObject, IntrinsicObject,
         temporal::calendar::get_temporal_calendar_slot_value_with_default,
     },
-    context::intrinsics::Intrinsics,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 use temporal_rs::{
     PlainDate as TemporalDate, ZonedDateTime as TemporalZonedDateTime,

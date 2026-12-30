@@ -2,7 +2,12 @@ use std::ops::ControlFlow;
 
 use boa_gc::{Finalize, Gc, Trace, Write, unsize};
 
-use crate::{Context, JsError, JsResult, JsValue, vm::CompletionRecord};
+use crate::{
+    Context,
+    error::internal::{JsError, JsResult},
+    value::internal::JsValue,
+    vm::CompletionRecord,
+};
 
 /// Utility trait to make it easy to break from a coroutine using the `?` operator.
 pub(crate) trait CoroutineBranch<T> {
@@ -34,7 +39,12 @@ impl CoroutineBranch<JsValue> for CompletionRecord {
 pub(crate) type CoroutineState = ControlFlow<JsResult<()>, JsValue>;
 
 trait TraceableCoroutine: Trace {
-    fn call(&self, completion: CompletionRecord, context: &mut Context) -> CoroutineState;
+    /// # Safety
+    ///
+    /// The write barrier of the coroutine that stores `captures` inline ran,
+    /// and no collection runs during the step. A trait object has no
+    /// `Write<Self>` receiver to project the captures from.
+    unsafe fn call(&self, completion: CompletionRecord, context: &mut Context) -> CoroutineState;
 }
 
 #[derive(Trace, Finalize)]

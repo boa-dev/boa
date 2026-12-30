@@ -1,6 +1,8 @@
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
+    Context, JsExpect,
     builtins::function::OrdinaryFunction,
+    error::internal::JsResult,
+    value::internal::JsValue,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
 
@@ -60,7 +62,9 @@ impl GetHomeObject {
             .downcast_ref::<OrdinaryFunction>()
             .js_expect("must be function object")?
             .get_home_object()
-            .map_or_else(JsValue::null, |o| o.clone().into());
+            .map_or_else(JsValue::null, |o: &crate::object::internal::JsObject| {
+                o.clone().into()
+            });
 
         context.vm.set_register(function.into(), home_object);
         Ok(())

@@ -103,13 +103,17 @@
 //!
 //! [class-trait]: ./trait.Class.html
 
+use crate::handles::{IntoRooted, NativeFunction, PropertyDescriptor, root_args};
+use crate::object::ConstructorBuilder;
 use crate::{
-    Context, JsResult, JsValue,
-    context::intrinsics::StandardConstructor,
-    error::JsNativeError,
-    native_function::NativeFunction,
-    object::{ConstructorBuilder, FunctionBinding, JsFunction, JsObject, NativeObject, PROTOTYPE},
-    property::{Attribute, CompletePropertyDescriptor, PropertyKey},
+    Context,
+    error::internal::{JsNativeError, JsResult},
+    object::{PROTOTYPE, internal::JsObject},
+    value::internal::JsValue,
+};
+use crate::{
+    object::{FunctionBinding, NativeObject},
+    property::{Attribute, PropertyKey},
 };
 
 /// Native class.
@@ -125,14 +129,14 @@ pub trait Class: NativeObject + Sized {
     const ATTRIBUTES: Attribute = Attribute::all();
 
     /// Initializes the properties and methods of this class.
-    fn init(class: &mut ClassBuilder<'_>) -> JsResult<()>;
+    fn init(class: &mut ClassBuilder<'_>) -> crate::JsResult<()>;
 
     /// Creates the internal data for an instance of this class.
     fn data_constructor(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &crate::JsValue,
+        args: &[crate::JsValue],
         context: &mut Context,
-    ) -> JsResult<Self>;
+    ) -> crate::JsResult<Self>;
 
     /// Initializes the properties of the constructed object for an instance of this class.
     ///
@@ -140,10 +144,10 @@ pub trait Class: NativeObject + Sized {
     /// stored inside the native data.
     #[allow(unused_variables)] // Saves work when IDEs autocomplete trait impls.
     fn object_constructor(
-        instance: &JsObject<Self>,
-        args: &[JsValue],
+        instance: &crate::JsObject<Self>,
+        args: &[crate::JsValue],
         context: &mut Context,
-    ) -> JsResult<()> {
+    ) -> crate::JsResult<()> {
         Ok(())
     }
 
@@ -161,44 +165,15 @@ pub trait Class: NativeObject + Sized {
     /// could lead to weird errors like missing inherited methods or incorrect internal data.
     /// </div>
     fn construct(
-        new_target: &JsValue,
-        args: &[JsValue],
+        new_target: &crate::JsValue,
+        args: &[crate::JsValue],
         context: &mut Context,
-    ) -> JsResult<JsObject> {
-        if new_target.is_undefined() {
-            return Err(JsNativeError::typ()
-                .with_message(format!(
-                    "cannot call constructor of native class `{}` without new",
-                    Self::NAME
-                ))
-                .into());
-        }
-
-        let prototype = 'proto: {
-            let realm = if let Some(constructor) = new_target.as_object() {
-                if let Some(proto) = constructor.get(PROTOTYPE, context)?.as_object() {
-                    break 'proto proto.clone();
-                }
-                constructor.get_function_realm(context)?
-            } else {
-                context.realm().clone()
-            };
-            realm
-                .get_class::<Self>()
-                .ok_or_else(|| {
-                    JsNativeError::typ().with_message(format!(
-                        "could not find native class `{}` in the map of registered classes",
-                        Self::NAME
-                    ))
-                })?
-                .prototype()
-        };
-
+    ) -> crate::JsResult<crate::JsObject> {
+        let raw_target = new_target.raw_in(context);
+        check_new_target::<Self>(&raw_target).into_rooted(context)?;
+        let prototype = class_prototype::<Self>(&raw_target, context).into_rooted(context)?;
         let data = Self::data_constructor(new_target, args, context)?;
-
-        let object =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, data);
-
+        let object = crate::JsObject::<_>::new(context, prototype, data);
         Self::object_constructor(&object, args, context)?;
 
         Ok(object.upcast())
@@ -217,20 +192,9 @@ pub trait Class: NativeObject + Sized {
     /// Overriding this method could be useful for certain usages, but incorrectly implementing this
     /// could lead to weird errors like missing inherited methods or incorrect internal data.
     /// </div>
-    fn from_data(data: Self, context: &mut Context) -> JsResult<JsObject> {
-        let prototype = context
-            .get_global_class::<Self>()
-            .ok_or_else(|| {
-                JsNativeError::typ().with_message(format!(
-                    "could not find native class `{}` in the map of registered classes",
-                    Self::NAME
-                ))
-            })?
-            .prototype();
-
-        let object =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, data);
-
+    fn from_data(data: Self, context: &mut Context) -> crate::JsResult<crate::JsObject> {
+        let prototype = global_class_prototype::<Self>(context).into_rooted(context)?;
+        let object = crate::JsObject::<_>::new(context, prototype, data);
         Self::object_constructor(&object, &[], context)?;
 
         Ok(object.upcast())
@@ -245,34 +209,78 @@ pub struct ClassBuilder<'ctx> {
 
 impl<'ctx> ClassBuilder<'ctx> {
     /// Create a new `ClassBuilder` from a [`Class`] type.
-    pub fn new<T>(context: &'ctx mut Context) -> Self
-    where
-        T: Class,
-    {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use boa_engine::{
+    /// #     Context, Finalize, JsData, JsResult, JsValue, NativeFunction, Trace,
+    /// #     class::{Class, ClassBuilder},
+    /// #     js_string,
+    /// # };
+    /// #[derive(Trace, Finalize, JsData)]
+    /// struct Point;
+    ///
+    /// impl Class for Point {
+    ///     const NAME: &'static str = "Point";
+    ///
+    ///     fn init(_: &mut ClassBuilder<'_>) -> JsResult<()> {
+    ///         Ok(())
+    ///     }
+    ///
+    ///     fn data_constructor(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<Self> {
+    ///         Ok(Self)
+    ///     }
+    /// }
+    ///
+    /// # fn main() -> JsResult<()> {
+    /// let context = &mut Context::default();
+    /// let mut class = ClassBuilder::new::<Point>(context);
+    /// class.method(
+    ///     js_string!("x"),
+    ///     0,
+    ///     NativeFunction::from_fn_ptr(|_, _, _| Ok(JsValue::from(3))),
+    /// );
+    /// let point = class.build();
+    ///
+    /// let x = point.prototype().get(js_string!("x"), context)?;
+    /// assert!(x.is_callable());
+    /// assert!(!context.has_global_class::<Point>());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn new<T: Class>(context: &'ctx mut Context) -> Self {
         let mut builder = ConstructorBuilder::new(
             context,
             NativeFunction::internal_from_fn_ptr(|this, args, context| {
                 internal_construct_class::<T>(this, args, context).map(JsValue::from)
             }),
         );
-        builder.name(T::NAME);
-        builder.length(T::LENGTH);
+        builder.name(T::NAME).length(T::LENGTH);
         Self { builder }
     }
 
     /// Create the [`StandardConstructor`] from this class builder.
     #[must_use]
-    pub fn build(self) -> StandardConstructor {
+    pub fn build(self) -> crate::StandardConstructor {
         self.builder.build()
+    }
+
+    pub(crate) fn internal_build(
+        self,
+    ) -> crate::context::intrinsics::internal::StandardConstructor {
+        self.builder.internal_build()
     }
 
     /// Add a method to the class.
     ///
     /// It is added to `prototype`.
-    pub fn method<N>(&mut self, name: N, length: usize, function: NativeFunction) -> &mut Self
-    where
-        N: Into<FunctionBinding>,
-    {
+    pub fn method<N: Into<FunctionBinding>>(
+        &mut self,
+        name: N,
+        length: usize,
+        function: NativeFunction,
+    ) -> &mut Self {
         self.builder.method(function, name, length);
         self
     }
@@ -280,15 +288,12 @@ impl<'ctx> ClassBuilder<'ctx> {
     /// Add a static method to the class.
     ///
     /// It is added to class object itself.
-    pub fn static_method<N>(
+    pub fn static_method<N: Into<FunctionBinding>>(
         &mut self,
         name: N,
         length: usize,
         function: NativeFunction,
-    ) -> &mut Self
-    where
-        N: Into<FunctionBinding>,
-    {
+    ) -> &mut Self {
         self.builder.static_method(function, name, length);
         self
     }
@@ -299,7 +304,7 @@ impl<'ctx> ClassBuilder<'ctx> {
     pub fn property<K, V>(&mut self, key: K, value: V, attribute: Attribute) -> &mut Self
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<crate::JsValue>,
     {
         self.builder.property(key, value, attribute);
         self
@@ -311,7 +316,7 @@ impl<'ctx> ClassBuilder<'ctx> {
     pub fn static_property<K, V>(&mut self, key: K, value: V, attribute: Attribute) -> &mut Self
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<crate::JsValue>,
     {
         self.builder.static_property(key, value, attribute);
         self
@@ -320,16 +325,13 @@ impl<'ctx> ClassBuilder<'ctx> {
     /// Add an accessor property to the class, with the specified attribute.
     ///
     /// It is added to `prototype`.
-    pub fn accessor<K>(
+    pub fn accessor<K: Into<PropertyKey>>(
         &mut self,
         key: K,
-        get: Option<JsFunction>,
-        set: Option<JsFunction>,
+        get: Option<crate::JsFunction>,
+        set: Option<crate::JsFunction>,
         attribute: Attribute,
-    ) -> &mut Self
-    where
-        K: Into<PropertyKey>,
-    {
+    ) -> &mut Self {
         self.builder.accessor(key, get, set, attribute);
         self
     }
@@ -337,16 +339,13 @@ impl<'ctx> ClassBuilder<'ctx> {
     /// Add a static accessor property to the class, with the specified attribute.
     ///
     /// It is added to class object itself.
-    pub fn static_accessor<K>(
+    pub fn static_accessor<K: Into<PropertyKey>>(
         &mut self,
         key: K,
-        get: Option<JsFunction>,
-        set: Option<JsFunction>,
+        get: Option<crate::JsFunction>,
+        set: Option<crate::JsFunction>,
         attribute: Attribute,
-    ) -> &mut Self
-    where
-        K: Into<PropertyKey>,
-    {
+    ) -> &mut Self {
         self.builder.static_accessor(key, get, set, attribute);
         self
     }
@@ -357,7 +356,7 @@ impl<'ctx> ClassBuilder<'ctx> {
     pub fn property_descriptor<K, P>(&mut self, key: K, property: P) -> &mut Self
     where
         K: Into<PropertyKey>,
-        P: Into<CompletePropertyDescriptor>,
+        P: Into<PropertyDescriptor>,
     {
         self.builder.property_descriptor(key, property);
         self
@@ -369,7 +368,7 @@ impl<'ctx> ClassBuilder<'ctx> {
     pub fn static_property_descriptor<K, P>(&mut self, key: K, property: P) -> &mut Self
     where
         K: Into<PropertyKey>,
-        P: Into<CompletePropertyDescriptor>,
+        P: Into<PropertyDescriptor>,
     {
         self.builder.static_property_descriptor(key, property);
         self

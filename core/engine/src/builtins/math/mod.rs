@@ -12,9 +12,9 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Math
 
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue, builtins::BuiltInObject,
-    context::intrinsics::Intrinsics, js_string, object::JsObject, property::Attribute,
-    realm::Realm, string::StaticJsStrings, symbol::JsSymbol,
+    Context, JsArgs, JsString, builtins::BuiltInObject, context::intrinsics::internal::Intrinsics,
+    error::internal::JsResult, js_string, object::internal::JsObject, property::Attribute,
+    realm::internal::Realm, string::StaticJsStrings, symbol::JsSymbol, value::internal::JsValue,
 };
 
 use super::{BuiltInBuilder, IntrinsicObject};
@@ -972,7 +972,7 @@ impl Math {
         const ITERATION_MAX: u64 = 2u64.pow(53) - 1;
         use xsum::{Xsum, XsumLarge, XsumSmall, XsumVariant, constants::XSUM_THRESHOLD};
 
-        use crate::{builtins::iterable::IteratorHint, js_error};
+        use crate::{builtins::iterable::IteratorHint, internal_js_error};
 
         let items = args.get_or_undefined(0);
         // NOTE (nekevss): inline `RequireObjectCoercible`
@@ -980,7 +980,7 @@ impl Math {
         // RequireObjectCoercible, 1. If argument is either undefined or null, throw a TypeError exception.
         // RequireObjectCoercible, 2. Return argument.
         if items.is_null_or_undefined() {
-            return Err(js_error!(TypeError: "value must be object coercible."));
+            return Err(internal_js_error!(TypeError: "value must be object coercible."));
         }
 
         // 2. Let iteratorRecord be ? GetIterator(items, sync).
@@ -1017,14 +1017,17 @@ impl Math {
                 // included only so that implementations may rely on inputs being
                 // "reasonably sized" without violating this specification.
                 // 2. Let error be ThrowCompletion(a newly created RangeError object).
-                let err = Err(js_error!(RangeError: "Summation exceeded maximum iterations"));
+                let err =
+                    Err(internal_js_error!(RangeError: "Summation exceeded maximum iterations"));
                 // 3. Return ? IteratorClose(iteratorRecord, error).
                 return iterator_record.close(err, context);
             }
             // ii. If next is not a Number, then
             let Some(number) = next.as_number() else {
                 // 1. Let error be ThrowCompletion(a newly created TypeError object).
-                let err = Err(js_error!(TypeError: "sumPrecise can only be called on a number."));
+                let err = Err(
+                    internal_js_error!(TypeError: "sumPrecise can only be called on a number."),
+                );
                 // 2. Return ? IteratorClose(iteratorRecord, error).
                 return iterator_record.close(err, context);
             };

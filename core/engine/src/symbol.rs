@@ -15,11 +15,7 @@
 //! [spec]: https://tc39.es/ecma262/#sec-symbol-value
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol
 
-#![deny(
-    unsafe_op_in_unsafe_fn,
-    clippy::undocumented_unsafe_blocks,
-    clippy::missing_safety_doc
-)]
+#![deny(unsafe_op_in_unsafe_fn, clippy::missing_safety_doc)]
 
 use crate::{
     js_string,
@@ -399,8 +395,12 @@ mod tests {
     use boa_macros::js_str;
 
     use crate::{
-        Context, JsObject, JsValue, TestAction, builtins::Json, run_test_actions, string::JsString,
-        value::TryIntoJs,
+        Context, TestAction,
+        builtins::Json,
+        object::internal::JsObject,
+        run_test_actions,
+        string::JsString,
+        value::{TryIntoJs, internal::JsValue},
     };
 
     use super::JsSymbol;

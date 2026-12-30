@@ -2,11 +2,16 @@ use crate::JsExpect;
 use crate::JsValue;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::JsVariant;
+use crate::value::internal::JsValue;
 use crate::vm::opcode::{IndexOperand, RegisterOperand};
 use crate::{
-    Context, JsNativeError, JsObject, JsResult,
+    Context,
     builtins::function::set_function_name,
-    object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
+    error::internal::{JsNativeError, JsResult},
+    object::{
+        internal::JsObject, internal_methods::InternalMethodPropertyContext,
+        shape::slot::SlotAttributes,
+    },
     property::{PropertyDescriptor, PropertyKey},
     vm::{CodeBlock, InlineCache, inline_cache::LookupStart, opcode::Operation},
 };
@@ -40,7 +45,7 @@ fn set_by_name(
 
         if slot.attributes.is_accessor_descriptor() {
             let result = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
-                let prototype = shape.prototype().expect("prototype should have value");
+                let prototype = shape.prototype().js_expect("prototype should have value")?;
                 let prototype = prototype.borrow();
 
                 prototype.properties().storage[slot_index + 1].clone()
@@ -50,11 +55,10 @@ fn set_by_name(
 
             drop(object_borrowed);
             if slot.attributes.has_set() && result.is_object() {
-                result.as_object().expect("should contain getter").call(
-                    receiver,
-                    std::slice::from_ref(&value),
-                    context,
-                )?;
+                result
+                    .as_object()
+                    .js_expect("should contain setter")?
+                    .call(receiver, std::slice::from_ref(&value), context)?;
             }
         } else if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
             let prototype = shape.prototype().expect("prototype should have value");
@@ -63,8 +67,7 @@ fn set_by_name(
             prototype.properties_mut().storage[slot_index] = value.clone();
         } else {
             drop(object_borrowed);
-            let mut object_borrowed = object.borrow_mut();
-            object_borrowed.properties_mut().storage[slot_index] = value.clone();
+            object.borrow_mut().properties_mut().storage[slot_index] = value;
         }
         return Ok(());
     }
@@ -83,11 +86,10 @@ fn set_by_name(
 
     // Cache the property.
     let slot = *context.slot();
-    if succeeded
-        && slot.is_cacheable()
-        && (receiver_is_object || slot.attributes.is_accessor_descriptor())
-    {
-        let ic = &context.vm.frame().code_block.ic[usize::from(index)];
+    let cacheable = slot.attributes.is_accessor_descriptor()
+        || (receiver_is_object && !slot.attributes.contains(SlotAttributes::PROTOTYPE));
+    if succeeded && slot.is_cacheable() && cacheable {
+        let ic = CodeBlock::write_ic(&context.vm.frame().code_block, index);
         let object_borrowed = object.borrow();
         let shape = object_borrowed.shape();
         InlineCache::set(ic, context.mc(), shape, slot, &start);
@@ -173,6 +175,8 @@ impl SetPropertyByValue {
         let object = object.to_object(context)?;
 
         let key = key.to_property_key(context)?;
+        let value = context.vm.get_register(value.into()).clone();
+        let receiver = context.vm.get_register(receiver.into()).clone();
 
         // Fast Path:
         'fast_path: {
@@ -200,7 +204,7 @@ impl SetPropertyByValue {
             key.clone(),
             value.clone(),
             receiver.clone(),
-            &mut context.into(),
+            &mut InternalMethodPropertyContext::new(context),
         )?;
         if !succeeded && context.vm.frame().code_block.strict() {
             return Err(JsNativeError::typ()
@@ -277,6 +281,8 @@ impl SetPropertyGetterByValue {
         (value, key, object): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
     ) -> JsResult<()> {
+        let key = context.vm.get_register(key.into()).clone();
+        let name = key.to_property_key(context)?;
         let value = context.vm.get_register(value.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
         let object = context.vm.get_register(object.into()).clone();
@@ -368,6 +374,8 @@ impl SetPropertySetterByValue {
         (value, key, object): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
     ) -> JsResult<()> {
+        let key = context.vm.get_register(key.into()).clone();
+        let name = key.to_property_key(context)?;
         let value = context.vm.get_register(value.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
         let object = context.vm.get_register(object.into()).clone();

@@ -1,6 +1,8 @@
 use crate::{
-    Context, JsError, JsResult, error::JsNativeError,
-    object::internal_methods::InternalMethodPropertyContext, vm::opcode::Operation,
+    Context,
+    error::internal::{JsError, JsNativeError, JsResult},
+    object::internal_methods::InternalMethodPropertyContext,
+    vm::opcode::Operation,
 };
 
 use super::{IndexOperand, RegisterOperand};

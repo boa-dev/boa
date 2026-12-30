@@ -21,24 +21,24 @@ use super::{
     options::{IntlOptions, coerce_options_to_object},
 };
 use crate::{
-    Context, JsArgs, JsData, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
-    JsValue, NativeFunction,
+    Context, JsArgs, JsData, JsExpect, JsString, JsSymbol, NativeFunction,
     builtins::{
         BuiltInConstructor, BuiltInObject, IntrinsicObject, OrdinaryObject,
         builder::BuiltInBuilder, options::get_option,
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
     object::{
-        FunctionObjectBuilder, JsArray, JsFunction, ObjectInitializer,
-        internal_methods::get_prototype_from_constructor,
+        FunctionObjectBuilder, JsArray, JsFunction, ObjectInitializer, ObjectStorage,
+        internal::JsObject, internal_methods::get_prototype_from_constructor,
     },
     property::{Attribute, PropertyDescriptor},
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
-    value::PreferredType,
+    value::{PreferredType, internal::JsValue},
 };
-use crate::{js_error, value::JsVariant};
+use crate::{internal_js_error, value::JsVariant};
 
 mod options;
 pub(crate) use options::*;
@@ -223,7 +223,7 @@ impl BuiltInConstructor for NumberFormat {
                 .active_function_object()
                 .unwrap_or_else(|| {
                     context
-                        .intrinsics()
+                        .internal_intrinsics()
                         .constructors()
                         .number_format()
                         .constructor()
@@ -263,7 +263,7 @@ impl BuiltInConstructor for NumberFormat {
         };
 
         let constructor = context
-            .intrinsics()
+            .internal_intrinsics()
             .constructors()
             .number_format()
             .constructor();
@@ -273,7 +273,7 @@ impl BuiltInConstructor for NumberFormat {
             && JsValue::ordinary_has_instance(&constructor.into(), &this, context)?
         {
             let fallback_symbol = context
-                .intrinsics()
+                .internal_intrinsics()
                 .objects()
                 .intl()
                 .borrow()
@@ -496,7 +496,7 @@ impl NumberFormat {
                         (&locale).into(),
                         options,
                     )
-                    .map_err(|err| js_error!(TypeError: "{}", err.to_string()))?,
+                    .map_err(|err| internal_js_error!(TypeError: "{}", err.to_string()))?,
                 ),
                 (NotationKind::Scientific, _) => Formatter::Scientific(
                     DecimalFormatter::try_new_with_buffer_provider(
@@ -504,7 +504,7 @@ impl NumberFormat {
                         (&locale).into(),
                         options,
                     )
-                    .map_err(|err| js_error!(TypeError: "{}", err.to_string()))?,
+                    .map_err(|err| internal_js_error!(TypeError: "{}", err.to_string()))?,
                 ),
                 (NotationKind::Engineering, _) => Formatter::Engineering(
                     DecimalFormatter::try_new_with_buffer_provider(
@@ -512,7 +512,7 @@ impl NumberFormat {
                         (&locale).into(),
                         options,
                     )
-                    .map_err(|err| js_error!(TypeError: "{}", err.to_string()))?,
+                    .map_err(|err| internal_js_error!(TypeError: "{}", err.to_string()))?,
                 ),
                 (NotationKind::Compact, CompactDisplay::Long) => Formatter::Compact {
                     inner: CompactDecimalFormatter::try_new_long_with_buffer_provider(
@@ -520,7 +520,7 @@ impl NumberFormat {
                         (&locale).into(),
                         options.into(),
                     )
-                    .map_err(|err| js_error!(TypeError: "{}", err.to_string()))?,
+                    .map_err(|err| internal_js_error!(TypeError: "{}", err.to_string()))?,
                     display: CompactDisplay::Long,
                 },
                 (NotationKind::Compact, CompactDisplay::Short) => Formatter::Compact {
@@ -529,7 +529,7 @@ impl NumberFormat {
                         (&locale).into(),
                         options.into(),
                     )
-                    .map_err(|err| js_error!(TypeError: "{}", err.to_string()))?,
+                    .map_err(|err| internal_js_error!(TypeError: "{}", err.to_string()))?,
                     display: CompactDisplay::Short,
                 },
             };
@@ -540,7 +540,7 @@ impl NumberFormat {
                 NumberingSystem::try_from(nu).ok()
             })()
             .ok_or_else(|| {
-                js_error!(
+                internal_js_error!(
                     TypeError: "could not obtain resolved numbering system from Intl provider"
                 )
             })?;
@@ -605,8 +605,9 @@ impl NumberFormat {
             //     a. Let F be a new built-in function object as defined in Number Format Functions (15.5.2).
             //     b. Set F.[[NumberFormat]] to nf.
             //     c. Set nf.[[BoundFormat]] to F.
-            let bound_format = FunctionObjectBuilder::new(
-                context.realm(),
+            let bound_format = FunctionObjectBuilder::internal_new(
+                context.internal_realm(),
+                context,
                 // Number Format Functions
                 // <https://tc39.es/ecma402/#sec-number-format-functions>
                 NativeFunction::internal_from_copy_closure_with_captures(
@@ -628,7 +629,7 @@ impl NumberFormat {
                 ),
             )
             .length(2)
-            .build();
+            .internal_build(context);
 
             nf.data_mut().bound_format = Some(bound_format.clone());
             bound_format
@@ -706,7 +707,7 @@ impl NumberFormat {
         for (n, (typ, value)) in collector.0.into_iter().enumerate() {
             // a. Let partObj be OrdinaryObjectCreate(%Object.prototype%).
             let part_obj = context
-                .intrinsics()
+                .internal_intrinsics()
                 .templates()
                 .ordinary_object()
                 .create(context.mc(), OrdinaryObject, ObjectStorage::default());
@@ -758,18 +759,18 @@ impl NumberFormat {
         //             2. Set v to 𝔽(v).
         //         ii. Perform ! CreateDataPropertyOrThrow(options, p, v).
         let mut options = ObjectInitializer::new(context);
-        options.property(
+        options.internal_property(
             js_string!("locale"),
             js_string!(nf.locale.to_string()),
             Attribute::all(),
         );
-        options.property(
+        options.internal_property(
             js_string!("numberingSystem"),
             js_string!(nf.numbering_system.as_str()),
             Attribute::all(),
         );
 
-        options.property(
+        options.internal_property(
             js_string!("style"),
             nf.unit_options.style().to_js_string(),
             Attribute::all(),
@@ -781,25 +782,29 @@ impl NumberFormat {
                 display,
                 sign,
             } => {
-                options.property(
+                options.internal_property(
                     js_string!("currency"),
                     currency.to_js_string(),
                     Attribute::all(),
                 );
-                options.property(
+                options.internal_property(
                     js_string!("currencyDisplay"),
                     display.to_js_string(),
                     Attribute::all(),
                 );
-                options.property(
+                options.internal_property(
                     js_string!("currencySign"),
                     sign.to_js_string(),
                     Attribute::all(),
                 );
             }
             UnitFormatOptions::Unit { unit, display } => {
-                options.property(js_string!("unit"), unit.to_js_string(), Attribute::all());
-                options.property(
+                options.internal_property(
+                    js_string!("unit"),
+                    unit.to_js_string(),
+                    Attribute::all(),
+                );
+                options.internal_property(
                     js_string!("unitDisplay"),
                     display.to_js_string(),
                     Attribute::all(),
@@ -808,7 +813,7 @@ impl NumberFormat {
             UnitFormatOptions::Decimal | UnitFormatOptions::Percent => {}
         }
 
-        options.property(
+        options.internal_property(
             js_string!("minimumIntegerDigits"),
             nf.digit_options.minimum_integer_digits,
             Attribute::all(),
@@ -817,7 +822,7 @@ impl NumberFormat {
         if let Some(Extrema { minimum, maximum }) = nf.digit_options.rounding_type.fraction_digits()
         {
             options
-                .property(
+                .internal_property(
                     js_string!("minimumFractionDigits"),
                     minimum,
                     Attribute::all(),
@@ -833,7 +838,7 @@ impl NumberFormat {
             nf.digit_options.rounding_type.significant_digits()
         {
             options
-                .property(
+                .internal_property(
                     js_string!("minimumSignificantDigits"),
                     minimum,
                     Attribute::all(),
@@ -857,7 +862,7 @@ impl NumberFormat {
             }
         };
 
-        options.property(js_string!("useGrouping"), use_grouping, Attribute::all());
+        options.internal_property(js_string!("useGrouping"), use_grouping, Attribute::all());
 
         let (notation, compact_display) = match &nf.formatter {
             Formatter::Standard(_) => (NotationKind::Standard, None),
@@ -866,14 +871,14 @@ impl NumberFormat {
             Formatter::Compact { display, .. } => (NotationKind::Compact, Some(*display)),
         };
 
-        options.property(
+        options.internal_property(
             js_string!("notation"),
             notation.to_js_string(),
             Attribute::all(),
         );
 
         if let Some(display) = compact_display {
-            options.property(
+            options.internal_property(
                 js_string!("compactDisplay"),
                 display.to_js_string(),
                 Attribute::all(),
@@ -894,7 +899,7 @@ impl NumberFormat {
         };
 
         options
-            .property(js_string!("signDisplay"), sign_display, Attribute::all())
+            .internal_property(js_string!("signDisplay"), sign_display, Attribute::all())
             .property(
                 js_string!("roundingIncrement"),
                 nf.digit_options.rounding_increment.to_u16(),
@@ -912,7 +917,7 @@ impl NumberFormat {
             );
 
         // 6. Return options.
-        Ok(options.build().into())
+        Ok(options.internal_build().into())
     }
 }
 
@@ -936,13 +941,13 @@ fn unwrap_number_format(nf: &JsValue, context: &mut Context) -> JsResult<JsObjec
     // 2. If nf does not have an [[InitializedNumberFormat]] internal slot and ? OrdinaryHasInstance(%Intl.NumberFormat%, nf)
     //    is true, then
     let constructor = context
-        .intrinsics()
+        .internal_intrinsics()
         .constructors()
         .number_format()
         .constructor();
     if JsValue::ordinary_has_instance(&constructor.into(), nf, context)? {
         let fallback_symbol = context
-            .intrinsics()
+            .internal_intrinsics()
             .objects()
             .intl()
             .borrow()

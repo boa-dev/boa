@@ -3,12 +3,13 @@
 //! This module is for the `CodeBlock` which implements a function representation in the VM
 
 use crate::{
-    Context, JsBigInt, JsString, JsValue, SpannedSourceText,
+    Context, JsBigInt, JsString, SpannedSourceText,
     builtins::{
         OrdinaryObject,
         function::{OrdinaryFunction, ThisMode},
     },
-    object::JsObject,
+    object::internal::JsObject,
+    value::internal::JsValue,
 };
 use bitflags::bitflags;
 use boa_ast::scope::{BindingLocator, Scope};
@@ -19,7 +20,7 @@ use thin_vec::ThinVec;
 
 use super::{
     InlineCache,
-    bytecode::{Address, Bytecode, Instruction, InstructionIterator},
+    bytecode::{Address, Bytecode, IndexOperand, Instruction, InstructionIterator},
     source_info::{SourceInfo, SourceMap, SourcePath},
 };
 
@@ -233,6 +234,8 @@ impl CodeBlock {
         let mut flags = self.flags.get();
         flags.set(CodeBlockFlags::TRACEABLE, value);
         self.flags.set(flags);
+    }
+
     pub(crate) fn write_ic<'a>(
         this: &'a Gc<'static, Self>,
         index: IndexOperand,
@@ -680,7 +683,7 @@ impl CodeBlock {
                 value,
                 ic_index,
             } => {
-                let ic = &self.ic[u32::from(*ic_index) as usize];
+                let ic = &self.ic[usize::from(*ic_index)];
                 format!("dst:{dst}, value:{value}, ic:{ic}")
             }
             Instruction::GetPropertyByNameWithThis {
@@ -689,7 +692,7 @@ impl CodeBlock {
                 value,
                 ic_index,
             } => {
-                let ic = &self.ic[u32::from(*ic_index) as usize];
+                let ic = &self.ic[usize::from(*ic_index)];
                 format!("dst:{dst}, receiver:{receiver}, value:{value}, ic:{ic}")
             }
             Instruction::SetPropertyByName {
@@ -697,7 +700,7 @@ impl CodeBlock {
                 object,
                 ic_index,
             } => {
-                let ic = &self.ic[u32::from(*ic_index) as usize];
+                let ic = &self.ic[usize::from(*ic_index)];
                 format!("object:{object}, value:{value}, ic:{ic}")
             }
             Instruction::SetPropertyByNameWithThis {
@@ -706,7 +709,7 @@ impl CodeBlock {
                 object,
                 ic_index,
             } => {
-                let ic = &self.ic[u32::from(*ic_index) as usize];
+                let ic = &self.ic[usize::from(*ic_index)];
                 format!("object:{object}, receiver:{receiver}, value:{value}, ic:{ic}")
             }
             Instruction::GetPropertyByValue {
@@ -843,9 +846,11 @@ impl CodeBlock {
             Instruction::IteratorDone { dst }
             | Instruction::IteratorValue { dst }
             | Instruction::IteratorResult { dst }
-            | Instruction::IteratorStackEmpty { dst }
-            | Instruction::StoreEmptyObject { dst } => {
+            | Instruction::IteratorStackEmpty { dst } => {
                 format!("dst:{dst}")
+            }
+            Instruction::StoreEmptyObject { dst, capacity } => {
+                format!("dst:{dst}, capacity:{capacity}")
             }
             Instruction::PushPrivateEnvironment {
                 class,
@@ -1125,7 +1130,7 @@ pub(crate) fn create_function_object(
     let name: JsValue = code.name().clone().into();
     let length: JsValue = code.length.into();
 
-    let script_or_module = context.get_active_script_or_module();
+    let script_or_module = context.internal_get_active_script_or_module();
 
     let is_async = code.is_async();
     let is_generator = code.is_generator();
@@ -1133,32 +1138,32 @@ pub(crate) fn create_function_object(
         code,
         context.vm.frame().environments.snapshot_for_closure(),
         script_or_module,
-        context.realm().clone(),
+        context.internal_realm().clone(),
     );
 
-    let templates = context.intrinsics().templates();
+    let templates = context.internal_intrinsics().templates();
 
     let (mut template, storage, constructor_prototype) = if is_generator {
         let prototype = JsObject::from_proto_and_data_with_shared_shape(
             context.mc(),
             context.root_shape(),
             if is_async {
-                context.intrinsics().objects().async_generator()
+                context.internal_intrinsics().objects().async_generator()
             } else {
-                context.intrinsics().objects().generator()
+                context.internal_intrinsics().objects().generator()
             },
             OrdinaryObject,
         );
 
         (
             templates.function_with_prototype_without_proto().clone(),
-            vec![length, name, prototype.into()],
+            [length, name, prototype.into()].into(),
             None,
         )
     } else if is_async {
         (
             templates.function_without_proto().clone(),
-            vec![length, name],
+            [length, name].into(),
             None,
         )
     } else {
@@ -1172,7 +1177,7 @@ pub(crate) fn create_function_object(
 
         (
             template.clone(),
-            vec![length, name, constructor_prototype.clone().into()],
+            [length, name, constructor_prototype.clone().into()].into(),
             Some(constructor_prototype),
         )
     };
@@ -1199,7 +1204,7 @@ pub(crate) fn create_function_object_fast(
     let name: JsValue = code.name().clone().into();
     let length: JsValue = code.length.into();
 
-    let script_or_module = context.get_active_script_or_module();
+    let script_or_module = context.internal_get_active_script_or_module();
 
     let is_async = code.is_async();
     let is_generator = code.is_generator();
@@ -1208,7 +1213,7 @@ pub(crate) fn create_function_object_fast(
         code,
         context.vm.frame().environments.snapshot_for_closure(),
         script_or_module,
-        context.realm().clone(),
+        context.internal_realm().clone(),
     );
 
     if is_generator {
@@ -1216,16 +1221,22 @@ pub(crate) fn create_function_object_fast(
             context.mc(),
             context.root_shape(),
             if is_async {
-                context.intrinsics().objects().async_generator()
+                context.internal_intrinsics().objects().async_generator()
             } else {
-                context.intrinsics().objects().generator()
+                context.internal_intrinsics().objects().generator()
             },
             OrdinaryObject,
         );
         let template = if is_async {
-            context.intrinsics().templates().async_generator_function()
+            context
+                .internal_intrinsics()
+                .templates()
+                .async_generator_function()
         } else {
-            context.intrinsics().templates().generator_function()
+            context
+                .internal_intrinsics()
+                .templates()
+                .generator_function()
         };
 
         template.create(
@@ -1235,7 +1246,7 @@ pub(crate) fn create_function_object_fast(
         )
     } else if is_async {
         context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .async_function()
             .create(context.mc(), function, [length, name].into())
@@ -1247,13 +1258,13 @@ pub(crate) fn create_function_object_fast(
         )
     } else {
         let prototype = context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .function_prototype()
             .create(context.mc(), OrdinaryObject, [JsValue::undefined()].into());
 
         let constructor = context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .function_with_prototype()
             .create(

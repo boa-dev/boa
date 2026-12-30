@@ -1,5 +1,9 @@
 use super::IndexOperand;
-use crate::{Context, JsExpect, JsResult, error::JsNativeError, vm::opcode::Operation};
+use crate::{
+    Context, JsExpect,
+    error::internal::{JsNativeError, JsResult},
+    vm::opcode::Operation,
+};
 
 /// `New` implements the Opcode Operation for `Opcode::New`
 ///

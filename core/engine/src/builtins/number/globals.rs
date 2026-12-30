@@ -1,10 +1,12 @@
 use crate::{
-    Context, JsArgs, JsResult, JsStr, JsString, JsValue,
+    Context, JsArgs, JsStr, JsString,
     builtins::{BuiltInBuilder, BuiltInObject, IntrinsicObject},
-    context::intrinsics::Intrinsics,
-    object::JsObject,
-    realm::Realm,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::JsResult,
+    object::internal::JsObject,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
 use boa_macros::js_str;

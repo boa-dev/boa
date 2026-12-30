@@ -121,7 +121,7 @@ impl std::fmt::Display for Address {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// A register operand is a register index used in bytecode instructions.
 pub(crate) struct RegisterOperand(u32);
 
@@ -504,7 +504,7 @@ macro_rules! for_each_opcode {
             ///
             /// - Registers:
             ///   - Output: dst
-            StoreEmptyObject { dst: RegisterOperand },
+            StoreEmptyObject { dst: RegisterOperand, capacity: u32 },
 
             /// Get the prototype of a superclass and store it in dst.
             ///

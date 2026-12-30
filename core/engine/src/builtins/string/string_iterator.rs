@@ -6,15 +6,16 @@
 //! [spec]: https://tc39.es/ecma262/#sec-string-iterator-objects
 
 use crate::{
-    Context, JsData, JsResult, JsString, JsValue,
+    Context, JsData, JsString,
     builtins::{BuiltInBuilder, IntrinsicObject, iterable::create_iter_result_object},
-    context::intrinsics::Intrinsics,
-    error::JsNativeError,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::JsObject,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Trace};
 
@@ -55,7 +56,7 @@ impl StringIterator {
             context.mc(),
             context.root_shape(),
             context
-                .intrinsics()
+                .internal_intrinsics()
                 .objects()
                 .iterator_prototypes()
                 .string(),

@@ -16,16 +16,17 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/TypeError
 
 use crate::{
-    Context, JsResult, JsString, JsValue, NativeFunction,
+    Context, JsString, NativeFunction,
     builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
     native_function::NativeFunctionObject,
-    object::JsObject,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
 use super::{Error, ErrorKind};
@@ -93,7 +94,7 @@ impl IntrinsicObject for ThrowTypeError {
             let mut obj = obj
                 .downcast_mut::<NativeFunctionObject>()
                 .expect("`%ThrowTypeError%` must be a function");
-            obj.f = NativeFunction::from_fn_ptr(|_, _, _| {
+            obj.f = NativeFunction::internal_from_fn_ptr(|_, _, _| {
                 Err(JsNativeError::typ()
                     .with_message(
                         "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode \

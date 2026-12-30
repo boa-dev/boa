@@ -23,6 +23,7 @@ use self::{
 };
 
 use super::JsPrototype;
+use crate::object::internal::JsObject;
 
 /// Action to be performed after a property attribute change
 //
@@ -178,7 +179,7 @@ impl Shape {
     pub(crate) fn change_prototype_transition(
         &self,
         mc: &boa_gc::MutationContext<'static>,
-        prototype: JsPrototype,
+        prototype: JsPrototype<JsObject>,
     ) -> Self {
         match &self.inner {
             Inner::Shared(shape) => {
@@ -194,7 +195,7 @@ impl Shape {
 
     /// Get the [`JsPrototype`] of the [`Shape`].
     #[must_use]
-    pub fn prototype(&self) -> JsPrototype {
+    pub(crate) fn prototype(&self) -> JsPrototype<JsObject> {
         match &self.inner {
             Inner::Shared(shape) => shape.prototype(),
             Inner::Unique(shape) => shape.prototype(),

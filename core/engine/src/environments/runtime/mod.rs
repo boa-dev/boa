@@ -1,7 +1,8 @@
 use crate::{
-    Context, JsResult, JsString, JsSymbol, JsValue,
-    error::JsNativeError,
-    object::{JsObject, PrivateName},
+    Context, JsString, JsSymbol,
+    error::internal::{JsNativeError, JsResult},
+    object::{PrivateName, internal::JsObject},
+    value::internal::JsValue,
 };
 use boa_ast::scope::{BindingLocator, BindingLocatorScope, Scope};
 use boa_gc::{Finalize, Gc, Trace};
@@ -54,6 +55,7 @@ pub(crate) struct EnvironmentStack {
 
 /// Saved environment state for `pop_to_global` / `restore_from_saved`.
 /// Used by indirect `eval` and `Function.prototype.toString` recompilation.
+#[derive(Clone, Copy)]
 pub(crate) struct SavedEnvironments {
     tip: Option<Gc<'static, EnvironmentNode>>,
     depth: u32,
@@ -177,11 +179,11 @@ impl EnvironmentStack {
     ) -> &'a Gc<'static, DeclarativeEnvironment> {
         for (env, _) in self.iter_from_tip() {
             if let Some(decl) = env.as_declarative().filter(|decl| decl.has_this_binding()) {
-                return decl.kind();
+                return decl;
             }
         }
 
-        global.kind()
+        global
     }
 
     /// `GetThisBinding`
@@ -214,7 +216,7 @@ impl EnvironmentStack {
     pub(crate) fn push_lexical(
         &mut self,
         bindings_count: u32,
-        global: &Gc<'static, DeclarativeEnvironment>,
+        global: Gc<'static, DeclarativeEnvironment>,
         gc: &boa_gc::MutationContext<'static>,
     ) -> u32 {
         let (poisoned, with) = self.compute_poisoned_with(global);
@@ -238,7 +240,7 @@ impl EnvironmentStack {
         &mut self,
         scope: Scope,
         function_slots: FunctionSlots,
-        global: &Gc<'static, DeclarativeEnvironment>,
+        global: Gc<'static, DeclarativeEnvironment>,
         gc: &boa_gc::MutationContext<'static>,
     ) {
         let num_bindings = scope.num_bindings_non_local();
@@ -299,7 +301,7 @@ impl EnvironmentStack {
     /// environment.
     pub(crate) fn poison_until_last_function(
         &mut self,
-        global: &Gc<'static, DeclarativeEnvironment>,
+        global: Gc<'static, DeclarativeEnvironment>,
     ) {
         for (env, _) in self.iter_from_tip() {
             if let Some(decl) = env.as_declarative() {
@@ -323,16 +325,16 @@ impl EnvironmentStack {
         environment: BindingLocatorScope,
         binding_index: u32,
         value: JsValue,
-        global: &Gc<'static, DeclarativeEnvironment>,
+        global: Gc<'static, DeclarativeEnvironment>,
     ) {
         let env = match environment {
             BindingLocatorScope::GlobalObject | BindingLocatorScope::GlobalDeclarative => global,
-            BindingLocatorScope::Stack(index) => self
+            BindingLocatorScope::Stack(index) => *self
                 .get(index as usize)
                 .and_then(Environment::as_declarative)
                 .expect("must be declarative environment"),
         };
-        env.set(binding_index, value);
+        DeclarativeEnvironment::set(env, binding_index, value);
     }
 
     /// Set the value of a binding if it is uninitialized.
@@ -346,17 +348,17 @@ impl EnvironmentStack {
         environment: BindingLocatorScope,
         binding_index: u32,
         value: JsValue,
-        global: &Gc<'static, DeclarativeEnvironment>,
+        global: Gc<'static, DeclarativeEnvironment>,
     ) {
         let env = match environment {
             BindingLocatorScope::GlobalObject | BindingLocatorScope::GlobalDeclarative => global,
-            BindingLocatorScope::Stack(index) => self
+            BindingLocatorScope::Stack(index) => *self
                 .get(index as usize)
                 .and_then(Environment::as_declarative)
                 .expect("must be declarative environment"),
         };
         if env.get(binding_index).is_none() {
-            env.set(binding_index, value);
+            DeclarativeEnvironment::set(env, binding_index, value);
         }
     }
 
@@ -424,7 +426,7 @@ impl EnvironmentStack {
     }
 
     /// Compute the `(poisoned, with)` flags for a new environment.
-    fn compute_poisoned_with(&self, global: &Gc<'static, DeclarativeEnvironment>) -> (bool, bool) {
+    fn compute_poisoned_with(&self, global: Gc<'static, DeclarativeEnvironment>) -> (bool, bool) {
         let with = if let Some(env) = self.last() {
             env.as_declarative().is_none()
         } else {
@@ -434,7 +436,7 @@ impl EnvironmentStack {
         let environment = self
             .iter_from_tip()
             .find_map(|(env, _)| env.as_declarative())
-            .unwrap_or(global);
+            .unwrap_or(&global);
         (environment.poisoned(), with || environment.with())
     }
 }
@@ -509,13 +511,7 @@ impl Context {
                 }
                 Environment::Object(o) => {
                     let o = o.clone();
-                    let key = locator.name().clone();
-                    if o.has_property(key.clone(), self)? {
-                        if let Some(unscopables) = o.get(JsSymbol::unscopables(), self)?.as_object()
-                            && unscopables.get(key.clone(), self)?.to_boolean()
-                        {
-                            continue;
-                        }
+                    if self.object_environment_binds(&o, locator.name())? {
                         locator.set_scope(BindingLocatorScope::Stack(index));
                         return Ok(());
                     }
@@ -544,8 +540,8 @@ impl Context {
         }
 
         if global
-            && self.realm().environment().poisoned()
-            && let Some(b) = self.realm().scope().get_binding(locator.name())
+            && self.internal_realm().environment().poisoned()
+            && let Some(b) = self.internal_realm().scope().get_binding(locator.name())
         {
             locator.set_scope(b.scope());
             locator.set_binding_index(b.binding_index());
@@ -575,6 +571,18 @@ impl Context {
         None
     }
 
+    fn object_environment_binds(&mut self, o: &JsObject, name: &JsString) -> JsResult<bool> {
+        if !o.has_property(name.clone(), self)? {
+            return Ok(false);
+        }
+        if let Some(unscopables) = o.get(JsSymbol::unscopables(), self)?.as_object()
+            && unscopables.get(name.clone(), self)?.to_boolean()
+        {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
     /// Checks if the binding pointed by `locator` is initialized.
     ///
     /// # Panics
@@ -584,7 +592,7 @@ impl Context {
         match locator.scope() {
             BindingLocatorScope::GlobalObject => {
                 let key = locator.name().clone();
-                let obj = self.global_object();
+                let obj = self.internal_global_object();
                 obj.has_property(key, self)
             }
             BindingLocatorScope::GlobalDeclarative => {
@@ -630,7 +638,7 @@ impl Context {
         match locator.scope() {
             BindingLocatorScope::GlobalObject => {
                 let key = locator.name().clone();
-                let obj = self.global_object();
+                let obj = self.internal_global_object();
                 obj.try_get(key, self)
             }
             BindingLocatorScope::GlobalDeclarative => {
@@ -679,16 +687,16 @@ impl Context {
         match locator.scope() {
             BindingLocatorScope::GlobalObject => {
                 let key = locator.name().clone();
-                let obj = self.global_object();
+                let obj = self.internal_global_object();
                 obj.set(key, value, strict, self)?;
             }
             BindingLocatorScope::GlobalDeclarative => {
                 let env = self.vm.frame().realm.environment();
-                env.set(locator.binding_index(), value);
+                DeclarativeEnvironment::set(*env, locator.binding_index(), value);
             }
             BindingLocatorScope::Stack(index) => match self.environment_expect(index) {
                 Environment::Declarative(decl) => {
-                    decl.set(locator.binding_index(), value);
+                    DeclarativeEnvironment::set(*decl, locator.binding_index(), value);
                 }
                 Environment::Object(obj) => {
                     let key = locator.name().clone();
@@ -711,12 +719,15 @@ impl Context {
         match locator.scope() {
             BindingLocatorScope::GlobalObject => {
                 let key = locator.name().clone();
-                let obj = self.global_object();
+                let obj = self.internal_global_object();
                 obj.__delete__(&key.into(), &mut self.into())
             }
             BindingLocatorScope::GlobalDeclarative => Ok(false),
             BindingLocatorScope::Stack(index) => match self.environment_expect(index) {
-                Environment::Declarative(env) => Ok(env.delete_binding(locator.binding_index())),
+                Environment::Declarative(env) => Ok(DeclarativeEnvironment::delete_binding(
+                    *env,
+                    locator.binding_index(),
+                )),
                 Environment::Object(obj) => {
                     let key = locator.name().clone();
                     let obj = obj.clone();

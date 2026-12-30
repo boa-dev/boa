@@ -16,14 +16,15 @@ use crate::object::internal_methods::InternalMethodCallContext;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::JsVariant;
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString,
     builtins::{BuiltInObject, array},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
     native_function::NativeFunction,
     object::{
-        JsData, JsFunction, JsObject, JsPrototype,
+        JsData, JsFunction, JsPrototype,
+        internal::JsObject,
         internal_methods::{
             CallValue, InternalMethodPropertyContext, InternalObjectMethods,
             ORDINARY_INTERNAL_METHODS, is_compatible_property_descriptor,
@@ -31,9 +32,9 @@ use crate::{
         shape::slot::SlotAttributes,
     },
     property::{PropertyDescriptor, PropertyKey},
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
-    value::Type,
+    value::{Type, internal::JsValue},
 };
 use boa_gc::{Finalize, GcCell, Trace};
 use rustc_hash::FxHashSet;
@@ -191,7 +192,11 @@ impl Proxy {
         let p = JsObject::from_proto_and_data_with_shared_shape(
             context.mc(),
             context.root_shape(),
-            context.intrinsics().constructors().object().prototype(),
+            context
+                .internal_intrinsics()
+                .constructors()
+                .object()
+                .prototype(),
             Self::new(target.clone(), handler.clone()),
         )
         .upcast();
@@ -224,9 +229,9 @@ impl Proxy {
                 // h. Return undefined.
                 Ok(JsValue::undefined())
             },
-            GcRefCell::new(Some(proxy)),
+            revocable_proxy,
         )
-        .to_js_function(context.realm())
+        .internal_to_js_function(context.internal_realm(), context)
     }
 
     /// `28.2.2.1 Proxy.revocable ( target, handler )`
@@ -269,7 +274,7 @@ impl Proxy {
 pub(crate) fn proxy_exotic_get_prototype_of(
     obj: &JsObject,
     context: &mut Context,
-) -> JsResult<JsPrototype> {
+) -> JsResult<JsPrototype<JsObject>> {
     // 1. Let handler be O.[[ProxyHandler]].
     // 2. If handler is null, throw a TypeError exception.
     // 3. Assert: Type(handler) is Object.
@@ -328,7 +333,7 @@ pub(crate) fn proxy_exotic_get_prototype_of(
 /// [spec]: https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots-setprototypeof-v
 pub(crate) fn proxy_exotic_set_prototype_of(
     obj: &JsObject,
-    val: JsPrototype,
+    val: JsPrototype<JsObject>,
     context: &mut Context,
 ) -> JsResult<bool> {
     // 1. Let handler be O.[[ProxyHandler]].
@@ -607,7 +612,7 @@ pub(crate) fn proxy_exotic_get_own_property(
 pub(crate) fn proxy_exotic_define_own_property(
     obj: &JsObject,
     key: &PropertyKey,
-    desc: PropertyDescriptor,
+    desc: PropertyDescriptor<JsValue>,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<bool> {
     context.slot().attributes |= SlotAttributes::NOT_CACHEABLE;

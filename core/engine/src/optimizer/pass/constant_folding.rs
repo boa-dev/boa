@@ -1,7 +1,10 @@
 use crate::value::JsVariant;
 use crate::{
-    Context, JsBigInt, JsValue, builtins::Number, bytecompiler::ToJsString, optimizer::PassAction,
-    value::Numeric,
+    Context, JsBigInt,
+    builtins::Number,
+    bytecompiler::ToJsString,
+    optimizer::PassAction,
+    value::{Numeric, internal::JsValue},
 };
 use boa_ast::expression::literal::Literal;
 use boa_ast::{
@@ -71,13 +74,13 @@ impl ConstantFolding {
             return PassAction::Keep;
         };
         let value = match (literal, unary.op()) {
-            (literal, UnaryOp::Minus) => literal_to_js_value(literal, context).neg(context),
+            (literal, UnaryOp::Minus) => Ok(literal_to_js_value(literal, context).neg(context)),
             (literal, UnaryOp::Plus) => literal_to_js_value(literal, context)
                 .to_number(context)
                 .map(JsValue::new),
-            (literal, UnaryOp::Not) => literal_to_js_value(literal, context)
-                .not()
-                .map(JsValue::new),
+            (literal, UnaryOp::Not) => {
+                Ok(JsValue::new(literal_to_js_value(literal, context).not()))
+            }
             (literal, UnaryOp::Tilde) => Ok(
                 match literal_to_js_value(literal, context)
                     .to_numeric(context)

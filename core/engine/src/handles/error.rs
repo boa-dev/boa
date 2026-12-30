@@ -295,7 +295,7 @@ impl JsError {
     /// assert!(error.as_native().is_none());
     /// ```
     #[must_use]
-    pub fn as_native(&self) -> Option<&JsNativeError> {
+    pub const fn as_native(&self) -> Option<&JsNativeError> {
         match &self.0 {
             Repr::Native { error, .. } => Some(error),
             Repr::Engine(_) | Repr::Thrown { .. } | Repr::Panic(_) => None,
@@ -304,7 +304,7 @@ impl JsError {
 
     /// The native error, mutably, if this is one.
     #[must_use]
-    pub fn as_native_mut(&mut self) -> Option<&mut JsNativeError> {
+    pub const fn as_native_mut(&mut self) -> Option<&mut JsNativeError> {
         match &mut self.0 {
             Repr::Native { error, .. } => Some(error),
             Repr::Engine(_) | Repr::Thrown { .. } | Repr::Panic(_) => None,

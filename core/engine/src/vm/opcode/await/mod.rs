@@ -1,18 +1,19 @@
 use super::RegisterOperand;
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsValue,
+    Context, JsArgs, JsExpect,
     builtins::{
         Promise, async_generator::AsyncGenerator, generator::GeneratorContext,
         promise::PromiseCapability,
     },
-    error::PanicError,
+    error::{PanicError, internal::JsResult},
     js_string,
     native_function::NativeFunction,
     object::FunctionObjectBuilder,
+    value::internal::JsValue,
     vm::{CompletionRecord, GeneratorResumeKind, opcode::Operation},
 };
 use boa_gc::GcCell;
-use std::{cell::Cell, ops::ControlFlow};
+use std::ops::ControlFlow;
 
 /// `Await` implements the Opcode Operation for `Opcode::Await`
 ///
@@ -31,7 +32,11 @@ impl Await {
 
         // 2. Let promise be ? PromiseResolve(%Promise%, value).
         let promise = match Promise::promise_resolve(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             value.clone(),
             context,
         ) {
@@ -96,7 +101,7 @@ impl Await {
         )
         .name(js_string!())
         .length(1)
-        .build();
+        .internal_build(context);
 
         // 5. Let rejectedClosure be a new Abstract Closure with parameters (reason) that captures asyncContext and performs the following steps when called:
         // 6. Let onRejected be CreateBuiltinFunction(rejectedClosure, 1, "", « »).
@@ -132,12 +137,12 @@ impl Await {
 
                     Ok(JsValue::undefined())
                 },
-                captures,
+                captures.clone(),
             ),
         )
         .name(js_string!())
         .length(1)
-        .build();
+        .internal_build(context);
 
         // 7. Perform PerformPromiseThen(promise, onFulfilled, onRejected).
         Promise::perform_promise_then(
@@ -169,7 +174,11 @@ impl CreatePromiseCapability {
     #[inline(always)]
     pub(super) fn operation((): (), context: &mut Context) -> JsResult<()> {
         let promise_capability = PromiseCapability::new(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             context,
         )
         .js_expect("cannot fail per spec")?;

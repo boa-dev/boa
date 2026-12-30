@@ -6,15 +6,16 @@
 //! [spec]: https://tc39.es/ecma262/#sec-asyncgeneratorfunction-objects
 
 use crate::{
-    Context, JsResult, JsString,
+    Context, JsString,
     builtins::{BuiltInObject, function::BuiltInFunctionObject},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    object::{JsObject, PROTOTYPE},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::JsResult,
+    object::{PROTOTYPE, internal::JsObject},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::internal::JsValue,
 };
 
 use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
@@ -74,7 +75,7 @@ impl BuiltInConstructor for AsyncGeneratorFunction {
     ) -> JsResult<JsValue> {
         let active_function = context.active_function_object().unwrap_or_else(|| {
             context
-                .intrinsics()
+                .internal_intrinsics()
                 .constructors()
                 .generator_function()
                 .constructor()

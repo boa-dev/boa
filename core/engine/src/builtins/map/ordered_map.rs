@@ -1,6 +1,10 @@
 //! Implements a map type that preserves insertion order.
 
-use crate::{JsData, JsValue, NativeObject, object::JsObject};
+use crate::{
+    JsData,
+    object::{NativeObject, internal::JsObject},
+    value::internal::JsValue,
+};
 use boa_gc::{Finalize, Trace, custom_trace};
 use indexmap::{Equivalent, IndexMap};
 use std::{

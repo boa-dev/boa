@@ -21,12 +21,14 @@ use self::consts::{
 
 use super::{BuiltInBuilder, BuiltInObject, IntrinsicObject};
 use crate::{
-    Context, JsArgs, JsExpect, JsNativeError, JsResult, JsString, JsValue,
-    context::intrinsics::Intrinsics,
+    Context, JsArgs, JsExpect, JsString,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsFunction, JsObject},
-    realm::Realm,
+    object::{JsFunction, internal::JsObject},
+    realm::internal::Realm,
     string::{CodePoint, StaticJsStrings},
+    value::internal::JsValue,
 };
 
 /// Intrinsics for the [`URI Handling Functions`][spec].

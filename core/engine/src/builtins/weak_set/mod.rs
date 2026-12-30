@@ -8,15 +8,19 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakSet
 
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString,
     builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    js_error, js_string,
-    object::{ErasedVTableObject, JsObject, internal_methods::get_prototype_from_constructor},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::JsResult,
+    internal_js_error, js_string,
+    object::{
+        ErasedVTableObject, internal::JsObject, internal_methods::get_prototype_from_constructor,
+    },
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Trace, Write};
 use boa_macros::JsData;
@@ -77,7 +81,9 @@ impl BuiltInConstructor for WeakSet {
     ) -> JsResult<JsValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
-            return Err(js_error!(TypeError: "WeakSet: cannot call constructor without `new`"));
+            return Err(
+                internal_js_error!(TypeError: "WeakSet: cannot call constructor without `new`"),
+            );
         }
 
         // 2. Let set be ? OrdinaryCreateFromConstructor(NewTarget, "%WeakSet.prototype%", « [[WeakSetData]] »).
@@ -104,7 +110,7 @@ impl BuiltInConstructor for WeakSet {
         // 6. If IsCallable(adder) is false, throw a TypeError exception.
         let adder = adder
             .as_callable()
-            .ok_or_else(|| js_error!(TypeError: "WeakSet: 'add' is not a function"))?;
+            .ok_or_else(|| internal_js_error!(TypeError: "WeakSet: 'add' is not a function"))?;
 
         // 7. Let iteratorRecord be ? GetIterator(iterable, sync).
         let mut iterator_record = iterable.clone().get_iterator(IteratorHint::Sync, context)?;
@@ -138,7 +144,7 @@ impl WeakSet {
     pub(crate) fn add(
         this: &JsValue,
         args: &[JsValue],
-        _context: &mut Context,
+        context: &mut Context,
     ) -> JsResult<JsValue> {
         // 1. Let S be the this value.
         // 2. Perform ? RequireInternalSlot(S, [[WeakSetData]]).
@@ -147,14 +153,14 @@ impl WeakSet {
             .as_ref()
             .and_then(JsObject::downcast_mut::<Self>)
             .ok_or_else(|| {
-                js_error!(TypeError:
+                internal_js_error!(TypeError:
                     "WeakSet.prototype.add: expected 'this' to be a WeakSet object")
             })?;
 
         // 3. If Type(value) is not Object, throw a TypeError exception.
         let value = args.get_or_undefined(0);
         let Some(value) = value.as_object() else {
-            return Err(js_error!(TypeError:
+            return Err(internal_js_error!(TypeError:
                 "WeakSet.add: expected target argument of type `object`, got target of type `{}`",
                 value.type_of()
             ));
@@ -188,7 +194,7 @@ impl WeakSet {
     pub(crate) fn delete(
         this: &JsValue,
         args: &[JsValue],
-        _context: &mut Context,
+        context: &mut Context,
     ) -> JsResult<JsValue> {
         // 1. Let S be the this value.
         // 2. Perform ? RequireInternalSlot(S, [[WeakSetData]]).
@@ -197,7 +203,7 @@ impl WeakSet {
             .as_ref()
             .and_then(JsObject::downcast_mut::<Self>)
             .ok_or_else(|| {
-                js_error!(TypeError:
+                internal_js_error!(TypeError:
                     "WeakSet.prototype.delete: expected 'this' to be a WeakSet object",
                 )
             })?;
@@ -232,7 +238,7 @@ impl WeakSet {
     pub(crate) fn has(
         this: &JsValue,
         args: &[JsValue],
-        _context: &mut Context,
+        context: &mut Context,
     ) -> JsResult<JsValue> {
         // 1. Let S be the this value.
         // 2. Perform ? RequireInternalSlot(S, [[WeakSetData]]).

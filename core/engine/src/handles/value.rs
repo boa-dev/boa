@@ -928,10 +928,15 @@ impl JsValue {
         x.with_raw(|x| y.with_raw(|y| value::internal::JsValue::same_value_zero(x, y)))
     }
 
+    /// The unary `-` operator.
+    pub fn neg(&self, context: &mut Context) -> JsResult<JsValue> {
+        let raw = self.raw_in(context);
+        Ok(raw.neg(context).root(context))
+    }
+
     /// The logical not operator (`!`).
     pub fn not(&self) -> JsResult<bool> {
-        self.with_raw(value::internal::JsValue::not)
-            .map_err(JsError::from_handle_free)
+        Ok(self.with_raw(value::internal::JsValue::not))
     }
 
     /// Abstract operation `RequireObjectCoercible`.
@@ -960,7 +965,7 @@ impl JsValue {
     /// # Errors
     ///
     /// If the value does not convert.
-    pub fn try_js_into<T: super::TryFromJs<JsValue>>(&self, context: &mut Context) -> JsResult<T> {
+    pub fn try_js_into<T: value::TryFromJs<JsValue>>(&self, context: &mut Context) -> JsResult<T> {
         T::try_from_js(self, context)
     }
 

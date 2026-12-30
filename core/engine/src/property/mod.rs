@@ -19,9 +19,10 @@ mod attribute;
 mod nonmaxu32;
 
 use crate::{
-    JsString, JsSymbol, JsValue, js_string,
+    JsString, JsSymbol, js_string,
     object::{JsFunction, shape::slot::SlotAttributes},
     string::JsStr,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Trace};
 use std::{fmt, iter::FusedIterator};
@@ -50,9 +51,8 @@ pub use {attribute::Attribute, nonmaxu32::NonMaxU32};
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-property-descriptor-specification-type
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/defineProperty
-#[derive(Default, Debug, Clone, Trace, Finalize)]
-#[boa_gc(unsafe_no_drop)]
-pub struct PropertyDescriptor {
+#[derive(Default, Clone, Trace, Finalize)]
+pub struct PropertyDescriptor<V = crate::JsValue> {
     enumerable: Option<bool>,
     configurable: Option<bool>,
     pub(crate) kind: DescriptorKind<V>,
@@ -71,11 +71,11 @@ impl<V: fmt::Debug> fmt::Debug for PropertyDescriptor<V> {
 /// `DescriptorKind` represents the different kinds of property descriptors.
 #[derive(Debug, Default, Clone, Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
-pub enum DescriptorKind {
+pub enum DescriptorKind<V = crate::JsValue> {
     /// A data property descriptor.
     Data {
         /// The value of the property.
-        value: Option<JsValue>,
+        value: Option<V>,
 
         /// Whether the property is writable.
         writable: Option<bool>,
@@ -84,10 +84,10 @@ pub enum DescriptorKind {
     /// An accessor property descriptor.
     Accessor {
         /// The getter of the property.
-        get: Option<JsValue>,
+        get: Option<V>,
 
         /// The setter of the property.
-        set: Option<JsValue>,
+        set: Option<V>,
     },
 
     /// A generic property descriptor.
@@ -95,7 +95,26 @@ pub enum DescriptorKind {
     Generic,
 }
 
-impl PropertyDescriptor {
+impl<V> PropertyDescriptor<V> {
+    pub(crate) fn map_values<W>(&self, mut f: impl FnMut(&V) -> W) -> PropertyDescriptor<W> {
+        let kind = match &self.kind {
+            DescriptorKind::Data { value, writable } => DescriptorKind::Data {
+                value: value.as_ref().map(&mut f),
+                writable: *writable,
+            },
+            DescriptorKind::Accessor { get, set } => DescriptorKind::Accessor {
+                get: get.as_ref().map(&mut f),
+                set: set.as_ref().map(&mut f),
+            },
+            DescriptorKind::Generic => DescriptorKind::Generic,
+        };
+        PropertyDescriptor {
+            enumerable: self.enumerable,
+            configurable: self.configurable,
+            kind,
+        }
+    }
+
     /// An accessor property descriptor is one that includes any fields named either `[[Get]]` or `[[Set]]`.
     ///
     /// More information:
@@ -170,7 +189,7 @@ impl PropertyDescriptor {
     /// Returns `None` if the value is not set or the property descriptor is not a data descriptor.
     #[inline]
     #[must_use]
-    pub const fn value(&self) -> Option<&JsValue> {
+    pub const fn value(&self) -> Option<&V> {
         match &self.kind {
             DescriptorKind::Data { value, .. } => value.as_ref(),
             _ => None,
@@ -181,7 +200,7 @@ impl PropertyDescriptor {
     /// Returns `None` if the getter is not set or the property descriptor is not an accessor descriptor.
     #[inline]
     #[must_use]
-    pub const fn get(&self) -> Option<&JsValue> {
+    pub const fn get(&self) -> Option<&V> {
         match &self.kind {
             DescriptorKind::Accessor { get, .. } => get.as_ref(),
             _ => None,
@@ -192,7 +211,7 @@ impl PropertyDescriptor {
     /// Returns `None` if the setter is not set or the property descriptor is not an accessor descriptor.
     #[inline]
     #[must_use]
-    pub const fn set(&self) -> Option<&JsValue> {
+    pub const fn set(&self) -> Option<&V> {
         match &self.kind {
             DescriptorKind::Accessor { set, .. } => set.as_ref(),
             _ => None,
@@ -242,7 +261,7 @@ impl PropertyDescriptor {
     /// Panics if the `value` field is not set.
     #[inline]
     #[must_use]
-    pub fn expect_value(&self) -> &JsValue {
+    pub fn expect_value(&self) -> &V {
         self.value()
             .expect("[[value]] field not in property descriptor")
     }
@@ -254,7 +273,7 @@ impl PropertyDescriptor {
     /// Panics if the `getter` field is not set.
     #[inline]
     #[must_use]
-    pub fn expect_get(&self) -> &JsValue {
+    pub fn expect_get(&self) -> &V {
         self.get()
             .expect("[[get]] field not in property descriptor")
     }
@@ -266,7 +285,7 @@ impl PropertyDescriptor {
     /// Panics if the `setter` field is not set.
     #[inline]
     #[must_use]
-    pub fn expect_set(&self) -> &JsValue {
+    pub fn expect_set(&self) -> &V {
         self.set()
             .expect("[[set]] field not in property descriptor")
     }
@@ -274,14 +293,67 @@ impl PropertyDescriptor {
     /// Returns the kind of the property descriptor.
     #[inline]
     #[must_use]
-    pub const fn kind(&self) -> &DescriptorKind {
+    pub const fn kind(&self) -> &DescriptorKind<V> {
         &self.kind
     }
 
+    /// Fills the fields of the `PropertyDescriptor` that are not set
+    /// with fields from the given `PropertyDescriptor`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the given `PropertyDescriptor` is not compatible with this one.
+    #[inline]
+    pub fn fill_with(&mut self, desc: Self) {
+        match (&mut self.kind, desc.kind) {
+            (
+                DescriptorKind::Data { value, writable },
+                DescriptorKind::Data {
+                    value: desc_value,
+                    writable: desc_writable,
+                },
+            ) => {
+                if desc_value.is_some() {
+                    *value = desc_value;
+                }
+                if desc_writable.is_some() {
+                    *writable = desc_writable;
+                }
+            }
+            (
+                DescriptorKind::Accessor { get, set },
+                DescriptorKind::Accessor {
+                    get: desc_get,
+                    set: desc_set,
+                },
+            ) => {
+                if desc_get.is_some() {
+                    *get = desc_get;
+                }
+                if desc_set.is_some() {
+                    *set = desc_set;
+                }
+            }
+            (_, DescriptorKind::Generic) => {}
+            _ => panic!("Tried to fill a descriptor with an incompatible descriptor"),
+        }
+
+        if let Some(enumerable) = desc.enumerable {
+            self.enumerable = Some(enumerable);
+        }
+        if let Some(configurable) = desc.configurable {
+            self.configurable = Some(configurable);
+        }
+    }
+}
+
+/// The defaults fill an unset value with `V::default()`, which is
+/// `undefined` for both value types.
+impl<V: Default> PropertyDescriptor<V> {
     /// Creates a new [`PropertyDescriptorBuilder`].
     #[inline]
     #[must_use]
-    pub fn builder() -> PropertyDescriptorBuilder {
+    pub fn builder() -> PropertyDescriptorBuilder<V> {
         PropertyDescriptorBuilder::new()
     }
 
@@ -291,17 +363,13 @@ impl PropertyDescriptor {
     pub fn into_accessor_defaulted(mut self) -> Self {
         match &mut self.kind {
             DescriptorKind::Accessor { set, get } => {
-                if set.is_none() {
-                    *set = Some(JsValue::undefined());
-                }
-                if get.is_none() {
-                    *get = Some(JsValue::undefined());
-                }
+                get.get_or_insert_with(V::default);
+                set.get_or_insert_with(V::default);
             }
             _ => {
                 self.kind = DescriptorKind::Accessor {
-                    get: Some(JsValue::undefined()),
-                    set: Some(JsValue::undefined()),
+                    get: Some(V::default()),
+                    set: Some(V::default()),
                 };
             }
         }
@@ -310,47 +378,17 @@ impl PropertyDescriptor {
         self
     }
 
-    /// Creates an accessor property descriptor with default values.
-    #[inline]
-    #[must_use]
-    pub fn into_concrete_accessor_defaulted(self) -> CompletePropertyDescriptor {
-        match self.kind {
-            DescriptorKind::Accessor { set, get } => CompletePropertyDescriptor::Accessor {
-                get: get
-                    .as_ref()
-                    .and_then(JsValue::as_object)
-                    .map(JsFunction::from_object_unchecked),
-                set: set
-                    .as_ref()
-                    .and_then(JsValue::as_object)
-                    .map(JsFunction::from_object_unchecked),
-                enumerable: self.enumerable.unwrap_or(false),
-                configurable: self.configurable.unwrap_or(false),
-            },
-            _ => CompletePropertyDescriptor::Accessor {
-                get: None,
-                set: None,
-                enumerable: self.enumerable.unwrap_or(false),
-                configurable: self.configurable.unwrap_or(false),
-            },
-        }
-    }
-
     /// Creates a data property descriptor with default values.
     #[must_use]
     pub fn into_data_defaulted(mut self) -> Self {
         match &mut self.kind {
             DescriptorKind::Data { value, writable } => {
-                if value.is_none() {
-                    *value = Some(JsValue::undefined());
-                }
-                if writable.is_none() {
-                    *writable = Some(false);
-                }
+                value.get_or_insert_with(V::default);
+                writable.get_or_insert(false);
             }
             _ => {
                 self.kind = DescriptorKind::Data {
-                    value: Some(JsValue::undefined()),
+                    value: Some(V::default()),
                     writable: Some(false),
                 };
             }
@@ -359,26 +397,9 @@ impl PropertyDescriptor {
         self.enumerable = self.enumerable.or(Some(false));
         self
     }
+}
 
-    /// Creates a data property descriptor with default values.
-    #[must_use]
-    pub fn into_concrete_data_defaulted(self) -> CompletePropertyDescriptor {
-        match self.kind {
-            DescriptorKind::Data { value, writable } => CompletePropertyDescriptor::Data {
-                value: value.unwrap_or_default(),
-                writable: writable.unwrap_or(false),
-                enumerable: self.enumerable.unwrap_or(false),
-                configurable: self.configurable.unwrap_or(false),
-            },
-            _ => CompletePropertyDescriptor::Data {
-                value: JsValue::undefined(),
-                writable: false,
-                enumerable: self.enumerable.unwrap_or(false),
-                configurable: self.configurable.unwrap_or(false),
-            },
-        }
-    }
-
+impl PropertyDescriptor<JsValue> {
     /// Creates an generic property descriptor with default values.
     #[inline]
     #[must_use]
@@ -410,47 +431,13 @@ impl PropertyDescriptor {
             },
         }
     }
+}
 
-    /// Fills the fields of the `PropertyDescriptor` that are not set
-    /// with fields from the given `PropertyDescriptor`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the given `PropertyDescriptor` is not compatible with this one.
-    #[inline]
-    pub fn fill_with(&mut self, mut desc: Self) {
-        match (&mut self.kind, &mut desc.kind) {
-            (
-                DescriptorKind::Data { value, writable },
-                DescriptorKind::Data {
-                    value: desc_value,
-                    writable: desc_writable,
-                },
-            ) => {
-                if desc_value.is_some() {
-                    std::mem::swap(value, desc_value);
-                }
-                if desc_writable.is_some() {
-                    std::mem::swap(writable, desc_writable);
-                }
-            }
-            (
-                DescriptorKind::Accessor { get, set },
-                DescriptorKind::Accessor {
-                    get: desc_get,
-                    set: desc_set,
-                },
-            ) => {
-                if desc_get.is_some() {
-                    std::mem::swap(get, desc_get);
-                }
-                if desc_set.is_some() {
-                    std::mem::swap(set, desc_set);
-                }
-            }
-            (_, DescriptorKind::Generic) => {}
-            _ => panic!("Tried to fill a descriptor with an incompatible descriptor"),
-        }
+/// A builder for [`PropertyDescriptor`].
+#[derive(Default, Clone)]
+pub struct PropertyDescriptorBuilder<V = crate::JsValue> {
+    inner: PropertyDescriptor<V>,
+}
 
 impl<V: fmt::Debug> fmt::Debug for PropertyDescriptorBuilder<V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -460,26 +447,44 @@ impl<V: fmt::Debug> fmt::Debug for PropertyDescriptorBuilder<V> {
     }
 }
 
-/// A builder for [`PropertyDescriptor`].
-#[derive(Default, Debug, Clone)]
-pub struct PropertyDescriptorBuilder {
-    inner: PropertyDescriptor,
-}
-
-impl PropertyDescriptorBuilder {
+impl<V: Default> PropertyDescriptorBuilder<V> {
     /// Creates a new [`PropertyDescriptorBuilder`].
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Fill any missing fields in the property descriptor.
+    #[must_use]
+    pub fn complete_with_defaults(mut self) -> Self {
+        match &mut self.inner.kind {
+            DescriptorKind::Generic => {
+                self.inner.kind = DescriptorKind::Data {
+                    value: Some(V::default()),
+                    writable: Some(false),
+                }
+            }
+            DescriptorKind::Data { value, writable } => {
+                value.get_or_insert_with(V::default);
+                writable.get_or_insert(false);
+            }
+            DescriptorKind::Accessor { set, get } => {
+                set.get_or_insert_with(V::default);
+                get.get_or_insert_with(V::default);
+            }
+        }
+        self.inner.configurable.get_or_insert(false);
+        self.inner.enumerable.get_or_insert(false);
+        self
+    }
+}
+
+impl<V> PropertyDescriptorBuilder<V> {
     /// Sets the `value` field of the property descriptor.
     #[must_use]
-    pub fn value<V: Into<JsValue>>(mut self, value: V) -> Self {
-        match self.inner.kind {
-            DescriptorKind::Data {
-                value: ref mut v, ..
-            } => *v = Some(value.into()),
+    pub fn value<T: Into<V>>(mut self, value: T) -> Self {
+        match &mut self.inner.kind {
+            DescriptorKind::Data { value: v, .. } => *v = Some(value.into()),
             // TODO: maybe panic when trying to convert accessor to data?
             _ => {
                 self.inner.kind = DescriptorKind::Data {
@@ -494,11 +499,8 @@ impl PropertyDescriptorBuilder {
     /// Sets the `writable` field of the property descriptor.
     #[must_use]
     pub fn writable(mut self, writable: bool) -> Self {
-        match self.inner.kind {
-            DescriptorKind::Data {
-                writable: ref mut w,
-                ..
-            } => *w = Some(writable),
+        match &mut self.inner.kind {
+            DescriptorKind::Data { writable: w, .. } => *w = Some(writable),
             // TODO: maybe panic when trying to convert accessor to data?
             _ => {
                 self.inner.kind = DescriptorKind::Data {
@@ -512,9 +514,9 @@ impl PropertyDescriptorBuilder {
 
     /// Sets the `get` field of the property descriptor.
     #[must_use]
-    pub fn get<V: Into<JsValue>>(mut self, get: V) -> Self {
-        match self.inner.kind {
-            DescriptorKind::Accessor { get: ref mut g, .. } => *g = Some(get.into()),
+    pub fn get<T: Into<V>>(mut self, get: T) -> Self {
+        match &mut self.inner.kind {
+            DescriptorKind::Accessor { get: g, .. } => *g = Some(get.into()),
             // TODO: maybe panic when trying to convert data to accessor?
             _ => {
                 self.inner.kind = DescriptorKind::Accessor {
@@ -528,9 +530,9 @@ impl PropertyDescriptorBuilder {
 
     /// Sets the `set` field of the property descriptor.
     #[must_use]
-    pub fn set<V: Into<JsValue>>(mut self, set: V) -> Self {
-        match self.inner.kind {
-            DescriptorKind::Accessor { set: ref mut s, .. } => *s = Some(set.into()),
+    pub fn set<T: Into<V>>(mut self, set: T) -> Self {
+        match &mut self.inner.kind {
+            DescriptorKind::Accessor { set: s, .. } => *s = Some(set.into()),
             // TODO: maybe panic when trying to convert data to accessor?
             _ => {
                 self.inner.kind = DescriptorKind::Accessor {
@@ -562,7 +564,7 @@ impl PropertyDescriptorBuilder {
 
     /// Optionally sets the `value` field of the property descriptor.
     #[must_use]
-    pub fn maybe_value<V: Into<JsValue>>(mut self, value: Option<V>) -> Self {
+    pub fn maybe_value<T: Into<V>>(mut self, value: Option<T>) -> Self {
         if let Some(value) = value {
             self = self.value(value);
         }
@@ -580,7 +582,7 @@ impl PropertyDescriptorBuilder {
 
     /// Optionally sets the `get` field of the property descriptor.
     #[must_use]
-    pub fn maybe_get<V: Into<JsValue>>(mut self, get: Option<V>) -> Self {
+    pub fn maybe_get<T: Into<V>>(mut self, get: Option<T>) -> Self {
         if let Some(get) = get {
             self = self.get(get);
         }
@@ -589,7 +591,7 @@ impl PropertyDescriptorBuilder {
 
     /// Optionally sets the `set` field of the property descriptor.
     #[must_use]
-    pub fn maybe_set<V: Into<JsValue>>(mut self, set: Option<V>) -> Self {
+    pub fn maybe_set<T: Into<V>>(mut self, set: Option<T>) -> Self {
         if let Some(set) = set {
             self = self.set(set);
         }
@@ -654,20 +656,20 @@ impl PropertyDescriptorBuilder {
 
     /// Returns a reference to the currently built [`PropertyDescriptor`].
     #[must_use]
-    pub const fn inner(&self) -> &PropertyDescriptor {
+    pub const fn inner(&self) -> &PropertyDescriptor<V> {
         &self.inner
     }
 
     /// Consumes the builder and returns the [`PropertyDescriptor`].
     #[must_use]
     #[allow(clippy::missing_const_for_fn)]
-    pub fn build(self) -> PropertyDescriptor {
+    pub fn build(self) -> PropertyDescriptor<V> {
         self.inner
     }
 }
 
-impl From<PropertyDescriptorBuilder> for PropertyDescriptor {
-    fn from(builder: PropertyDescriptorBuilder) -> Self {
+impl<V> From<PropertyDescriptorBuilder<V>> for PropertyDescriptor<V> {
+    fn from(builder: PropertyDescriptorBuilder<V>) -> Self {
         builder.build()
     }
 }
@@ -700,7 +702,7 @@ pub enum CompletePropertyDescriptor {
     },
 }
 
-impl From<CompletePropertyDescriptor> for PropertyDescriptor {
+impl From<CompletePropertyDescriptor> for PropertyDescriptor<JsValue> {
     fn from(value: CompletePropertyDescriptor) -> Self {
         match value {
             CompletePropertyDescriptor::Data {
@@ -866,7 +868,7 @@ impl CompletePropertyDescriptor {
     /// Panics if the given `PropertyDescriptor` is not compatible with this one.
     #[inline]
     #[must_use]
-    pub fn fill_with(mut self, desc: PropertyDescriptor) -> Self {
+    pub(crate) fn fill_with(mut self, desc: PropertyDescriptor<JsValue>) -> Self {
         match (&mut self, desc.kind) {
             (
                 Self::Data {
@@ -1148,7 +1150,10 @@ impl PartialEq<[u16]> for PropertyKey {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+/// What [`EnumerableOwnProperties`][spec] lists of each property.
+///
+/// [spec]: https://tc39.es/ecma262/#sec-enumerableownproperties
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PropertyNameKind {
     Key,
     Value,

@@ -1,5 +1,6 @@
 use crate::{
-    Context, JsNativeError, JsResult,
+    Context,
+    error::internal::{JsNativeError, JsResult},
     object::internal_methods::InternalMethodPropertyContext,
     property::PropertyDescriptor,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
@@ -63,6 +64,7 @@ impl DefineOwnPropertyByValue {
         let object = context.vm.get_register(object.into()).clone();
         let object = object.to_object(context)?;
         let key = key.to_property_key(context)?;
+        let value = context.vm.get_register(value.into()).clone();
         let success = object.__define_own_property__(
             &key,
             PropertyDescriptor::builder()

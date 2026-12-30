@@ -3,23 +3,26 @@
 //! For the builtin object wrappers, please see [`object::builtins`][builtins] for implementors.
 
 use datatypes::ObjectData;
-pub use jsobject::{RecursionLimiter, Ref, RefMut};
+pub use jsobject::RecursionLimiter;
 pub use operations::IntegrityLevel;
+pub use property_map::IndexedStorageKind;
 pub use property_map::*;
 use thin_vec::ThinVec;
 
 use self::{internal_methods::ORDINARY_INTERNAL_METHODS, shape::Shape};
 use crate::{
-    Context, JsString, JsSymbol, JsValue,
+    Context, JsString, JsSymbol,
     builtins::{OrdinaryObject, function::ConstructorKind},
-    context::intrinsics::StandardConstructor,
+    context::intrinsics::internal::StandardConstructor,
     js_string,
     native_function::{NativeFunction, NativeFunctionObject},
     property::{Attribute, CompletePropertyDescriptor, PropertyKey},
     realm::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
+use crate::handles::{IntoRooted, PropertyDescriptor};
 use boa_gc::{Finalize, Trace};
 use std::{
     any::{Any, TypeId},
@@ -40,11 +43,22 @@ mod weak;
 
 pub mod shape;
 
-pub(crate) use builtins::*;
+pub(crate) use builtins::internal::*;
 
 pub use datatypes::JsData;
 pub use jsobject::*;
 pub use weak::WeakJsObject;
+pub(crate) mod internal {
+    pub(crate) use super::jsobject::JsObject;
+}
+
+#[doc(inline)]
+pub use crate::handles::{JsObject, Ref, RefMut};
+
+/// The internal storage of an object's property values.
+///
+/// The [`shape::Shape`] contains the property names and attributes.
+pub(crate) type ObjectStorage = Vec<JsValue>;
 
 /// Const `constructor`, usually set on prototypes as a key to point to their respective constructor object.
 pub const CONSTRUCTOR: JsString = js_string!("constructor");
@@ -55,12 +69,7 @@ pub const PROTOTYPE: JsString = js_string!("prototype");
 /// A type alias for an object prototype.
 ///
 /// A `None` values means that the prototype is the `null` value.
-pub type JsPrototype = Option<JsObject>;
-
-/// The internal storage of an object's property values.
-///
-/// The [`shape::Shape`] contains the property names and attributes.
-pub(crate) type ObjectStorage = Vec<JsValue>;
+pub type JsPrototype<O = JsObject> = Option<O>;
 
 /// This trait allows Rust types to be passed around as objects.
 ///
@@ -242,15 +251,15 @@ pub enum PrivateElement {
     Field(JsValue),
 
     /// A private method.
-    Method(JsObject),
+    Method(internal::JsObject),
 
     /// A private element accessor.
     Accessor {
         /// A getter function.
-        getter: Option<JsObject>,
+        getter: Option<internal::JsObject>,
 
         /// A setter function.
-        setter: Option<JsObject>,
+        setter: Option<internal::JsObject>,
     },
 }
 
@@ -258,7 +267,7 @@ impl<T: ?Sized> Object<T> {
     /// Returns the shape of the object.
     #[must_use]
     pub const fn shape(&self) -> &Shape {
-        &self.properties.shape
+        self.properties.shape()
     }
 
     /// Returns the data of the object.
@@ -278,7 +287,7 @@ impl<T: ?Sized> Object<T> {
     /// Gets the prototype instance of this object.
     #[inline]
     #[must_use]
-    pub fn prototype(&self) -> JsPrototype {
+    pub(crate) fn prototype(&self) -> JsPrototype<internal::JsObject> {
         self.properties.shape.prototype()
     }
 
@@ -288,7 +297,7 @@ impl<T: ?Sized> Object<T> {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-invariants-of-the-essential-internal-methods
     #[track_caller]
-    pub(crate) fn set_prototype<O: Into<JsPrototype>>(
+    pub(crate) fn set_prototype<O: Into<JsPrototype<internal::JsObject>>>(
         &mut self,
         mc: &boa_gc::MutationContext<'static>,
         prototype: O,
@@ -302,6 +311,8 @@ impl<T: ?Sized> Object<T> {
             // unless V is the SameValue as the target's observed [[GetPrototypeOf]] value.
             self.prototype() == prototype
         }
+    }
+
     /// How the object stores its indexed properties.
     #[inline]
     #[must_use]
@@ -428,22 +439,22 @@ where
 }
 
 /// Builder for creating native function objects
-#[derive(Debug)]
-pub struct FunctionObjectBuilder<'realm> {
-    realm: &'realm Realm,
+#[derive(Debug, Clone)]
+pub struct FunctionObjectBuilder {
+    realm: crate::Realm,
     function: NativeFunction,
     constructor: Option<ConstructorKind>,
     name: JsString,
     length: usize,
 }
 
-impl<'realm> FunctionObjectBuilder<'realm> {
+impl FunctionObjectBuilder {
     /// Create a new `FunctionBuilder` for creating a native function.
     #[inline]
     #[must_use]
-    pub fn new(realm: &'realm Realm, function: NativeFunction) -> Self {
+    pub fn new(realm: &crate::Realm, function: NativeFunction) -> Self {
         Self {
-            realm,
+            realm: realm.clone(),
             function,
             constructor: None,
             name: js_string!(),
@@ -451,14 +462,19 @@ impl<'realm> FunctionObjectBuilder<'realm> {
         }
     }
 
+    pub(crate) fn internal_new(
+        realm: &crate::realm::internal::Realm,
+        context: &Context,
+        function: NativeFunction,
+    ) -> Self {
+        Self::new(&realm.root(context), function)
+    }
+
     /// Specify the name property of object function object.
     ///
     /// The default is `""` (empty string).
     #[must_use]
-    pub fn name<N>(mut self, name: N) -> Self
-    where
-        N: Into<JsString>,
-    {
+    pub fn name<N: Into<JsString>>(mut self, name: N) -> Self {
         self.name = name.into();
         self
     }
@@ -479,22 +495,32 @@ impl<'realm> FunctionObjectBuilder<'realm> {
     ///
     /// The default is `false`.
     #[must_use]
-    pub fn constructor(mut self, yes: bool) -> Self {
-        self.constructor = yes.then_some(ConstructorKind::Base);
+    pub const fn constructor(mut self, yes: bool) -> Self {
+        self.constructor = if yes {
+            Some(ConstructorKind::Base)
+        } else {
+            None
+        };
         self
     }
 
     /// Build the function object.
     #[must_use]
-    pub fn build(self) -> JsFunction {
-        let object = self.realm.intrinsics().templates().function().create(
+    pub fn build(self, context: &Context) -> crate::JsFunction {
+        self.internal_build(context).into_rooted(context)
+    }
+
+    pub(crate) fn internal_build(self, context: &Context) -> JsFunction {
+        let realm = self.realm.raw_in(context);
+        let object = realm.intrinsics().templates().function().create(
+            context.mc(),
             NativeFunctionObject {
-                f: self.function,
+                f: self.function.raw_in(context),
                 name: self.name.clone(),
                 constructor: self.constructor,
-                realm: Some(self.realm.clone()),
+                realm: Some(realm.clone()),
             },
-            vec![self.length.into(), self.name.into()],
+            [self.length.into(), self.name.into()].into(),
         );
 
         JsFunction::from_object_unchecked(object)
@@ -544,46 +570,55 @@ impl<'ctx> ObjectInitializer<'ctx> {
     /// Create a new `ObjectBuilder`.
     #[inline]
     pub fn new(context: &'ctx mut Context) -> Self {
-        let object = JsObject::with_object_proto(context.intrinsics());
+        let object = JsObject::with_object_proto(context);
         Self { context, object }
     }
 
     /// Create a new `ObjectBuilder` with custom [`NativeObject`] data.
     pub fn with_native_data<T: NativeObject>(data: T, context: &'ctx mut Context) -> Self {
-        let object = JsObject::from_proto_and_data_with_shared_shape(
-            context.root_shape(),
-            context.intrinsics().constructors().object().prototype(),
-            data,
-        )
-        .upcast();
-        Self { context, object }
+        let prototype = context
+            .internal_intrinsics()
+            .constructors()
+            .object()
+            .prototype()
+            .root(context);
+        Self::with_native_data_and_proto(data, prototype, context)
     }
 
     /// Create a new `ObjectBuilder` with custom [`NativeObject`] data and custom prototype.
     pub fn with_native_data_and_proto<T: NativeObject>(
         data: T,
-        proto: JsObject,
+        prototype: JsObject,
         context: &'ctx mut Context,
     ) -> Self {
-        let object =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, data)
-                .upcast();
+        let object = JsObject::<_>::new(context, prototype, data).upcast();
         Self { context, object }
     }
 
-    /// Add a function to the object.
-    pub fn function<B>(&mut self, function: NativeFunction, binding: B, length: usize) -> &mut Self
-    where
-        B: Into<FunctionBinding>,
-    {
-        let binding = binding.into();
-        let function = FunctionObjectBuilder::new(self.context.realm(), function)
-            .name(binding.name)
-            .length(length)
-            .constructor(false)
-            .build();
+    fn insert<K: Into<PropertyKey>>(&self, key: K, property: CompletePropertyDescriptor) {
+        self.object
+            .raw_in(self.context)
+            .borrow_mut()
+            .insert(self.context.mc(), key, property);
+    }
 
-        self.object.borrow_mut().insert(
+    /// Add a function to the object.
+    pub fn function<B: Into<FunctionBinding>>(
+        &mut self,
+        function: NativeFunction,
+        binding: B,
+        length: usize,
+    ) -> &mut Self {
+        let binding = binding.into();
+        let function = FunctionObjectBuilder::internal_new(
+            self.context.internal_realm(),
+            self.context,
+            function,
+        )
+        .name(binding.name)
+        .length(length)
+        .internal_build(self.context);
+        self.insert(
             binding.binding,
             CompletePropertyDescriptor::Data {
                 value: function.into(),
@@ -599,12 +634,13 @@ impl<'ctx> ObjectInitializer<'ctx> {
     pub fn property<K, V>(&mut self, key: K, value: V, attribute: Attribute) -> &mut Self
     where
         K: Into<PropertyKey>,
-        V: Into<JsValue>,
+        V: Into<crate::JsValue>,
     {
-        self.object.borrow_mut().insert(
+        let value = value.into().raw_in(self.context);
+        self.insert(
             key,
             CompletePropertyDescriptor::Data {
-                value: value.into(),
+                value,
                 writable: attribute.writable(),
                 enumerable: attribute.enumerable(),
                 configurable: attribute.configurable(),
@@ -618,7 +654,7 @@ impl<'ctx> ObjectInitializer<'ctx> {
     /// # Panics
     ///
     /// If both getter or setter are [`None`].
-    pub fn accessor<K>(
+    pub fn accessor<K: Into<PropertyKey>>(
         &mut self,
         key: K,
         get: Option<crate::JsFunction>,
@@ -631,7 +667,7 @@ impl<'ctx> ObjectInitializer<'ctx> {
     }
 
     /// Build the object.
-    #[must_use]
+    #[inline]
     pub fn build(&mut self) -> JsObject {
         self.object.clone()
     }
@@ -645,24 +681,23 @@ impl<'ctx> ObjectInitializer<'ctx> {
     ) -> &mut Self
     where
         K: Into<PropertyKey>,
+        V: Into<JsValue>,
     {
-        // Accessors should have at least one function.
-        assert!(set.is_some() || get.is_some());
-
-        let property = CompletePropertyDescriptor::Accessor {
-            get,
-            set,
-            enumerable: attribute.enumerable(),
-            configurable: attribute.configurable(),
-        };
-        self.object.borrow_mut().insert(key, property);
+        self.insert(
+            key,
+            CompletePropertyDescriptor::Data {
+                value: value.into(),
+                writable: attribute.writable(),
+                enumerable: attribute.enumerable(),
+                configurable: attribute.configurable(),
+            },
+        );
         self
     }
 
-    /// Build the object.
-    #[inline]
-    pub fn build(&mut self) -> JsObject {
-        self.object.clone()
+    #[cfg(feature = "intl")]
+    pub(crate) fn internal_build(&mut self) -> internal::JsObject {
+        self.object.raw_in(self.context)
     }
 
     /// Gets the context used to create the object.
@@ -675,6 +710,18 @@ impl<'ctx> ObjectInitializer<'ctx> {
 /// Builder for creating constructors objects, like `Array`.
 #[derive(Debug)]
 pub struct ConstructorBuilder<'ctx> {
+    context: &'ctx mut Context,
+    function: NativeFunction,
+    members: Members,
+    name: Option<String>,
+    length: usize,
+    callable: bool,
+    constructor: bool,
+    has_prototype_property: bool,
+    inherit: ProtoChoice<JsObject>,
+    custom_prototype: ProtoChoice<JsObject>,
+}
+
 impl<'ctx> ConstructorBuilder<'ctx> {
     /// Create a new `ConstructorBuilder`.
     pub fn new(context: &'ctx mut Context, function: NativeFunction) -> Self {
@@ -902,12 +949,241 @@ impl<'ctx> ConstructorBuilder<'ctx> {
     }
 }
 
+#[track_caller]
+fn accessor_pair(
+    get: Option<crate::JsFunction>,
+    set: Option<crate::JsFunction>,
+) -> AccessorPair<crate::JsFunction> {
+    AccessorPair::new(get, set).expect("an accessor needs a getter or a setter")
+}
+
+#[derive(Debug)]
+enum Member {
+    Method {
+        function: NativeFunction,
+        binding: FunctionBinding,
+        length: usize,
+    },
+    Property {
+        key: PropertyKey,
+        value: crate::JsValue,
+        attribute: Attribute,
+    },
+    Accessor {
+        key: PropertyKey,
+        pair: AccessorPair<crate::JsFunction>,
+        attribute: Attribute,
+    },
+    Descriptor {
+        key: PropertyKey,
+        descriptor: PropertyDescriptor,
+    },
+}
+
+/// Members recorded by a rooted builder, each with the object it goes on.
+///
+/// The unrooted builders keep their objects off the heap until `build`, so
+/// the rooted builders hand them everything at once, when no collection can
+/// run in between.
+#[derive(Debug, Default)]
+struct Members(Vec<(Placement, Member)>);
+
+impl Members {
+    fn method<B: Into<FunctionBinding>>(
+        &mut self,
+        placement: Placement,
+        function: NativeFunction,
+        binding: B,
+        length: usize,
+    ) {
+        let binding = binding.into();
+        self.0.push((
+            placement,
+            Member::Method {
+                function,
+                binding,
+                length,
+            },
+        ));
+    }
+
+    fn property<K: Into<PropertyKey>, V: Into<crate::JsValue>>(
+        &mut self,
+        placement: Placement,
+        key: K,
+        value: V,
+        attribute: Attribute,
+    ) {
+        self.0.push((
+            placement,
+            Member::Property {
+                key: key.into(),
+                value: value.into(),
+                attribute,
+            },
+        ));
+    }
+
+    fn accessor<K: Into<PropertyKey>>(
+        &mut self,
+        placement: Placement,
+        key: K,
+        pair: AccessorPair<crate::JsFunction>,
+        attribute: Attribute,
+    ) {
+        self.0.push((
+            placement,
+            Member::Accessor {
+                key: key.into(),
+                pair,
+                attribute,
+            },
+        ));
+    }
+
+    fn descriptor<K: Into<PropertyKey>, P: Into<PropertyDescriptor>>(
+        &mut self,
+        placement: Placement,
+        key: K,
+        descriptor: P,
+    ) {
+        self.0.push((
+            placement,
+            Member::Descriptor {
+                key: key.into(),
+                descriptor: descriptor.into(),
+            },
+        ));
+    }
+
+    fn apply(self, builder: &mut ConstructorAssembly<'_>) {
+        for (placement, member) in self.0 {
+            match member {
+                Member::Method {
+                    function,
+                    binding,
+                    length,
+                } => {
+                    let function = function.raw_in(builder.context());
+                    builder.method(placement, function, binding, length);
+                }
+                Member::Property {
+                    key,
+                    value,
+                    attribute,
+                } => {
+                    let value = value.raw_in(builder.context());
+                    builder.property(placement, key, value, attribute);
+                }
+                Member::Accessor {
+                    key,
+                    pair,
+                    attribute,
+                } => {
+                    let pair = pair.map(|function| function.raw_in(builder.context()));
+                    builder.accessor(placement, key, pair, attribute);
+                }
+                Member::Descriptor { key, descriptor } => {
+                    let descriptor = descriptor
+                        .raw_in(builder.context())
+                        .complete_property_descriptor();
+                    builder.property_descriptor(placement, key, descriptor);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum AccessorPair<F> {
+    Get(F),
+    Set(F),
+    Both { get: F, set: F },
+}
+
+impl<F> AccessorPair<F> {
+    pub(crate) fn new(get: Option<F>, set: Option<F>) -> Option<Self> {
+        match (get, set) {
+            (Some(get), Some(set)) => Some(Self::Both { get, set }),
+            (Some(get), None) => Some(Self::Get(get)),
+            (None, Some(set)) => Some(Self::Set(set)),
+            (None, None) => None,
+        }
+    }
+
+    pub(crate) fn map<G>(self, mut f: impl FnMut(F) -> G) -> AccessorPair<G> {
+        match self {
+            Self::Get(get) => AccessorPair::Get(f(get)),
+            Self::Set(set) => AccessorPair::Set(f(set)),
+            Self::Both { get, set } => AccessorPair::Both {
+                get: f(get),
+                set: f(set),
+            },
+        }
+    }
+}
+
+impl AccessorPair<JsFunction> {
+    pub(crate) fn descriptor(self, attribute: Attribute) -> CompletePropertyDescriptor {
+        let (get, set) = match self {
+            Self::Get(get) => (Some(get), None),
+            Self::Set(set) => (None, Some(set)),
+            Self::Both { get, set } => (Some(get), Some(set)),
+        };
+        CompletePropertyDescriptor::Accessor {
+            get,
+            set,
+            enumerable: attribute.enumerable(),
+            configurable: attribute.configurable(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Placement {
+    Prototype,
+    Constructor,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum ProtoChoice<O> {
+    Default,
+    /// `null`.
+    Null,
+    Object(O),
+}
+
 impl<O> From<Option<O>> for ProtoChoice<O> {
     fn from(prototype: Option<O>) -> Self {
         prototype.map_or(Self::Null, Self::Object)
     }
 }
 
+impl<O> ProtoChoice<O> {
+    pub(crate) fn map<P>(self, f: impl FnOnce(O) -> P) -> ProtoChoice<P> {
+        match self {
+            Self::Default => ProtoChoice::Default,
+            Self::Null => ProtoChoice::Null,
+            Self::Object(object) => ProtoChoice::Object(f(object)),
+        }
+    }
+
+    pub(crate) fn or_default(self, default: impl FnOnce() -> O) -> Option<O> {
+        match self {
+            Self::Default => Some(default()),
+            Self::Null => None,
+            Self::Object(object) => Some(object),
+        }
+    }
+}
+
+/// The objects of a constructor and its prototype, like `Array`, while
+/// [`ConstructorBuilder`] fills them in.
+///
+/// They live off the heap until [`build`](Self::build), so the builder makes
+/// one only once it has every member, and no collection runs while it lives.
+#[derive(Debug)]
+pub(crate) struct ConstructorAssembly<'ctx> {
     context: &'ctx mut Context,
     function: NativeFunction,
     constructor_object: Object<OrdinaryObject>,
@@ -917,14 +1193,18 @@ impl<O> From<Option<O>> for ProtoChoice<O> {
     length: usize,
     callable: bool,
     kind: Option<ConstructorKind>,
-    inherit: Option<JsPrototype>,
-    custom_prototype: Option<JsPrototype>,
+    inherit: ProtoChoice<internal::JsObject>,
+    custom_prototype: ProtoChoice<internal::JsObject>,
 }
 
-impl<'ctx> ConstructorBuilder<'ctx> {
+impl<'ctx> ConstructorAssembly<'ctx> {
     /// Create a new `ConstructorBuilder`.
     #[inline]
-    pub fn new(context: &'ctx mut Context, function: NativeFunction) -> ConstructorBuilder<'ctx> {
+    pub(crate) fn new(
+        context: &'ctx mut Context,
+        function: NativeFunction,
+    ) -> ConstructorAssembly<'ctx> {
+        let mc = *context.mc();
         Self {
             context,
             function,
@@ -944,39 +1224,29 @@ impl<'ctx> ConstructorBuilder<'ctx> {
             name: js_string!(),
             callable: true,
             kind: Some(ConstructorKind::Base),
-            inherit: None,
-            custom_prototype: None,
+            inherit: ProtoChoice::Default,
+            custom_prototype: ProtoChoice::Default,
             has_prototype_property: true,
         }
     }
 
-    /// Add new method to the constructors prototype.
-    pub fn method<B>(&mut self, function: NativeFunction, binding: B, length: usize) -> &mut Self
-    where
-        B: Into<FunctionBinding>,
-    {
-        let binding = binding.into();
-        let function = FunctionObjectBuilder::new(self.context.realm(), function)
-            .name(binding.name)
-            .length(length)
-            .constructor(false)
-            .build();
-
-        self.prototype.insert(
-            binding.binding,
-            CompletePropertyDescriptor::Data {
-                value: function.into(),
-                writable: true,
-                enumerable: false,
-                configurable: true,
-            },
-        );
+    fn insert<K: Into<PropertyKey>>(
+        &mut self,
+        placement: Placement,
+        key: K,
+        property: CompletePropertyDescriptor,
+    ) -> &mut Self {
+        let target = match placement {
+            Placement::Prototype => &mut self.prototype,
+            Placement::Constructor => &mut self.constructor_object,
+        };
+        target.insert(self.context.mc(), key, property);
         self
     }
 
-    /// Add new static method to the constructors object itself.
-    pub fn static_method<B>(
+    pub(crate) fn method<B>(
         &mut self,
+        placement: Placement,
         function: NativeFunction,
         binding: B,
         length: usize,
@@ -985,13 +1255,17 @@ impl<'ctx> ConstructorBuilder<'ctx> {
         B: Into<FunctionBinding>,
     {
         let binding = binding.into();
-        let function = FunctionObjectBuilder::new(self.context.realm(), function)
-            .name(binding.name)
-            .length(length)
-            .constructor(false)
-            .build();
+        let function = FunctionObjectBuilder::internal_new(
+            self.context.internal_realm(),
+            self.context,
+            function,
+        )
+        .name(binding.name)
+        .length(length)
+        .internal_build(self.context);
 
-        self.constructor_object.insert(
+        self.insert(
+            placement,
             binding.binding,
             CompletePropertyDescriptor::Data {
                 value: function.into(),
@@ -999,26 +1273,27 @@ impl<'ctx> ConstructorBuilder<'ctx> {
                 enumerable: false,
                 configurable: true,
             },
-        );
-        self
+        )
     }
 
-    /// Add new data property to the constructor's prototype.
-    pub fn property<K, V>(&mut self, key: K, value: V, attribute: Attribute) -> &mut Self
+    pub(crate) fn property<K, V>(
+        &mut self,
+        placement: Placement,
+        key: K,
+        value: V,
+        attribute: Attribute,
+    ) -> &mut Self
     where
         K: Into<PropertyKey>,
         V: Into<JsValue>,
     {
-        self.prototype.insert(
-            key,
-            CompletePropertyDescriptor::Data {
-                value: value.into(),
-                writable: attribute.writable(),
-                enumerable: attribute.enumerable(),
-                configurable: attribute.configurable(),
-            },
-        );
-        self
+        let property = CompletePropertyDescriptor::Data {
+            value: value.into(),
+            writable: attribute.writable(),
+            enumerable: attribute.enumerable(),
+            configurable: attribute.configurable(),
+        };
+        self.insert(placement, key, property)
     }
 
     /// Add new static data property to the constructor object itself.
@@ -1042,33 +1317,22 @@ impl<'ctx> ConstructorBuilder<'ctx> {
     /// Add new accessor property to the constructor's prototype.
     pub fn accessor<K>(
         &mut self,
+        placement: Placement,
         key: K,
-        get: Option<JsFunction>,
-        set: Option<JsFunction>,
+        pair: AccessorPair<JsFunction>,
         attribute: Attribute,
     ) -> &mut Self
     where
         K: Into<PropertyKey>,
     {
-        self.prototype.insert(
-            key,
-            CompletePropertyDescriptor::Accessor {
-                get,
-                set,
-                enumerable: attribute.enumerable(),
-                configurable: attribute.configurable(),
-            },
-        );
-        self
+        self.insert(placement, key, pair.descriptor(attribute))
     }
 
-    /// Add new static accessor property to the constructor object itself.
-    pub fn static_accessor<K>(
+    pub(crate) fn property_descriptor<K, P>(
         &mut self,
+        placement: Placement,
         key: K,
-        get: Option<JsFunction>,
-        set: Option<JsFunction>,
-        attribute: Attribute,
+        property: P,
     ) -> &mut Self
     where
         K: Into<PropertyKey>,
@@ -1091,20 +1355,7 @@ impl<'ctx> ConstructorBuilder<'ctx> {
         K: Into<PropertyKey>,
         P: Into<CompletePropertyDescriptor>,
     {
-        let property = property.into();
-        self.prototype.insert(key, property);
-        self
-    }
-
-    /// Add new static property to the constructor object itself.
-    pub fn static_property_descriptor<K, P>(&mut self, key: K, property: P) -> &mut Self
-    where
-        K: Into<PropertyKey>,
-        P: Into<CompletePropertyDescriptor>,
-    {
-        let property = property.into();
-        self.constructor_object.insert(key, property);
-        self
+        self.insert(placement, key, property.into())
     }
 
     /// Specify how many arguments the constructor function takes.
@@ -1149,16 +1400,19 @@ impl<'ctx> ConstructorBuilder<'ctx> {
     /// inherit from.
     ///
     /// Default is `Object.prototype`
-    pub fn inherit<O: Into<JsPrototype>>(&mut self, prototype: O) -> &mut Self {
-        self.inherit = Some(prototype.into());
+    pub(crate) fn inherit(&mut self, prototype: ProtoChoice<internal::JsObject>) -> &mut Self {
+        self.inherit = prototype;
         self
     }
 
     /// Specify the `[[Prototype]]` internal field of this constructor.
     ///
     /// Default is `Function.prototype`
-    pub fn custom_prototype<O: Into<JsPrototype>>(&mut self, prototype: O) -> &mut Self {
-        self.custom_prototype = Some(prototype.into());
+    pub(crate) fn custom_prototype(
+        &mut self,
+        prototype: ProtoChoice<internal::JsObject>,
+    ) -> &mut Self {
+        self.custom_prototype = prototype;
         self
     }
 
@@ -1179,7 +1433,7 @@ impl<'ctx> ConstructorBuilder<'ctx> {
 
     /// Build the constructor function object.
     #[must_use]
-    pub fn build(mut self) -> StandardConstructor {
+    pub(crate) fn build(mut self) -> (StandardConstructor, &'ctx mut Context) {
         let length = CompletePropertyDescriptor::Data {
             value: self.length.into(),
             writable: false,
@@ -1203,7 +1457,7 @@ impl<'ctx> ConstructorBuilder<'ctx> {
             });
             self.prototype.set_prototype(self.context.mc(), proto);
 
-            JsObject::from_object_and_vtable(
+            internal::JsObject::from_object_and_vtable(
                 self.context.mc(),
                 self.prototype,
                 &ORDINARY_INTERNAL_METHODS,
@@ -1215,7 +1469,7 @@ impl<'ctx> ConstructorBuilder<'ctx> {
                 f: self.function,
                 name: self.name.clone(),
                 constructor: self.kind,
-                realm: Some(self.context.realm().clone()),
+                realm: Some(self.context.internal_realm().clone()),
             };
             let internal_methods = data.internal_methods();
             let mut constructor = Object {
@@ -1250,7 +1504,11 @@ impl<'ctx> ConstructorBuilder<'ctx> {
                 );
             }
 
-            JsObject::from_object_and_vtable(self.context.mc(), constructor, internal_methods)
+            internal::JsObject::from_object_and_vtable(
+                self.context.mc(),
+                constructor,
+                internal_methods,
+            )
         };
 
         {
@@ -1267,6 +1525,9 @@ impl<'ctx> ConstructorBuilder<'ctx> {
             );
         }
 
-        StandardConstructor::new(JsFunction::from_object_unchecked(constructor), prototype)
+        (
+            StandardConstructor::new(JsFunction::from_object_unchecked(constructor), prototype),
+            self.context,
+        )
     }
 }

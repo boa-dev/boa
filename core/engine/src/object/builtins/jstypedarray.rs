@@ -976,10 +976,10 @@ macro_rules! typed_array {
             }
         }
 
-        impl crate::handles::TryFromJs<JsValue> for $raw {
+        impl crate::value::TryFromJs<JsValue> for $raw {
             fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
                 let raw = value.raw_in(context);
-                <internal::$raw as crate::handles::TryFromJs<
+                <internal::$raw as crate::value::TryFromJs<
                                                             crate::value::internal::JsValue,
                                                         >>::try_from_js(&raw, context)
                                                         .map(|raw| raw.into_rooted(context))
@@ -987,7 +987,7 @@ macro_rules! typed_array {
             }
         }
 
-        impl crate::handles::TryIntoJs<JsValue> for $raw {
+        impl crate::value::TryIntoJs<JsValue> for $raw {
             fn try_into_js(&self, _: &mut Context) -> JsResult<JsValue> {
                 Ok(self.clone().into())
             }

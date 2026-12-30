@@ -1,4 +1,4 @@
-use super::{JsBigInt, JsObject, JsResult, JsValue, PreferredType};
+use super::{JsBigInt, JsObject, JsResult, PreferredType, internal::JsValue};
 #[cfg(feature = "annex-b")]
 use crate::builtins::is_html_dda::IsHTMLDDA;
 use crate::{Context, JsVariant, builtins::Number};
@@ -120,7 +120,9 @@ impl JsValue {
             }
 
             // 9. If Type(y) is Boolean, return the result of the comparison x == ! ToNumber(y).
-            (_, JsVariant::Boolean(y)) => return self.equals(&JsValue::new(i32::from(y)), context),
+            (_, JsVariant::Boolean(y)) => {
+                return self.equals(&JsValue::new(i32::from(y)), context);
+            }
 
             // 10. If Type(x) is either String, Number, BigInt, or Symbol and Type(y) is Object, return the result
             // of the comparison x == ? ToPrimitive(y).

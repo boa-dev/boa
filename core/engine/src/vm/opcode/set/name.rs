@@ -1,8 +1,9 @@
 use boa_ast::scope::{BindingLocator, BindingLocatorScope};
 
 use crate::{
-    Context, JsError, JsExpect, JsNativeError, JsResult,
+    Context, JsExpect,
     environments::Environment,
+    error::internal::{JsError, JsNativeError, JsResult},
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
 
@@ -58,7 +59,9 @@ impl SetName {
 
         verify_initialized(&binding_locator, context)?;
 
-        context.set_binding(&binding_locator, value.clone(), strict)?;
+        // The lookups above can run JS (a `with` object's `has` trap).
+        let value = context.vm.get_register(value.into()).clone();
+        context.set_binding(&binding_locator, value, strict)?;
 
         Ok(())
     }
@@ -93,7 +96,8 @@ impl SetNameByLocator {
 
         verify_initialized(&binding_locator, context)?;
 
-        context.set_binding(&binding_locator, value.clone(), strict)?;
+        let value = context.vm.get_register(value.into()).clone();
+        context.set_binding(&binding_locator, value, strict)?;
 
         Ok(())
     }

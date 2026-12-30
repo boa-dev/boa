@@ -1,7 +1,8 @@
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect,
     builtins::function::OrdinaryFunction,
     environments::PrivateEnvironment,
+    error::internal::JsResult,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
 use boa_gc::Gc;
@@ -23,7 +24,7 @@ impl PushScope {
         let global = frame.realm.environment();
         frame
             .environments
-            .push_lexical(scope.num_bindings_non_local(), global, &mc);
+            .push_lexical(scope.num_bindings_non_local(), *global, &mc);
     }
 }
 

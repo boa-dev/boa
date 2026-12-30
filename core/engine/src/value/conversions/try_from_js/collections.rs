@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 
-use crate::object::JsMap;
+use crate::object::builtins::JsMap;
 use crate::value::TryFromJs;
 use crate::{Context, JsNativeError, JsResult, JsValue};
 
@@ -33,7 +33,7 @@ where
         }
 
         // key-valued JsObject case:
-        let keys = object.__own_property_keys__(context)?;
+        let keys = object.own_property_keys(context)?;
 
         keys.into_iter()
             .map(|key| {
@@ -76,7 +76,7 @@ where
         }
 
         // key-valued JsObject case:
-        let keys = object.__own_property_keys__(context)?;
+        let keys = object.own_property_keys(context)?;
 
         keys.into_iter()
             .map(|key| {

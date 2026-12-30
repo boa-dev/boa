@@ -1,9 +1,10 @@
 use std::ops::ControlFlow;
 
 use crate::{
-    Context, JsValue,
+    Context,
     builtins::async_generator::{AsyncGenerator, AsyncGeneratorState},
     error::PanicError,
+    value::internal::JsValue,
     vm::{
         CompletionRecord, GeneratorResumeKind,
         opcode::{Operation, RegisterOperand},

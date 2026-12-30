@@ -1,6 +1,6 @@
 use boa_gc::{Finalize, GcRefCell, Trace, Write, field};
 
-use crate::JsValue;
+use crate::value::internal::JsValue;
 
 #[derive(Debug, Trace, Finalize)]
 pub(crate) struct LexicalEnvironment {

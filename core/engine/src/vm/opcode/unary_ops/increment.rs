@@ -1,6 +1,7 @@
 use crate::{
-    Context, JsBigInt, JsResult,
-    value::{JsValue, JsVariant, Numeric},
+    Context, JsBigInt,
+    error::internal::JsResult,
+    value::{JsVariant, Numeric, internal::JsValue},
     vm::opcode::{Operation, RegisterOperand},
 };
 

@@ -1,10 +1,12 @@
+use crate::handles::{IntoRooted, root_args, unroot};
 use crate::{
-    Context, JsResult, JsString, JsValue,
+    Context, JsFunction, JsObject, JsResult, JsString, JsValue, Realm,
     builtins::{Promise, promise::OperationType},
     context::intrinsics::Intrinsics,
     job::JobCallback,
-    object::{JsFunction, JsObject},
-    realm::Realm,
+    object::{self, NativeObject},
+    realm, value,
+    vm::count_host_call_until_drop,
 };
 use time::{OffsetDateTime, UtcOffset};
 
@@ -82,17 +84,13 @@ pub trait HostHooks {
     #[cfg_attr(feature = "native-backtrace", track_caller)]
     fn call_job_callback(
         &self,
-        job: &JobCallback,
+        callback: &JsFunction,
+        _host_defined: &dyn NativeObject,
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        // The default implementation of HostCallJobCallback performs the following steps when called:
-
-        // 1. Assert: IsCallable(jobCallback.[[Callback]]) is true.
-        // already asserted by `Call`.
-        // 2. Return ? Call(jobCallback.[[Callback]], V, argumentsList).
-        job.callback().call(this, args, context)
+        callback.call(this, args, context)
     }
 
     /// [`HostPromiseRejectionTracker ( promise, operation )`][spec]
@@ -236,7 +234,80 @@ pub trait HostHooks {
 }
 
 /// Default implementation of [`HostHooks`], which doesn't carry any state.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct DefaultHooks;
 
 impl HostHooks for DefaultHooks {}
+// Hooks called from a builtin's Rust frame run as host calls, so a
+// collection they reach defers. Except `call_job_callback`, whose job frame
+// holds only rooted handles and pinned captures.
+impl dyn HostHooks {
+    pub(crate) fn internal_make_job_callback(
+        &self,
+        callback: object::builtins::internal::JsFunction,
+        context: &mut Context,
+    ) -> JobCallback<object::builtins::internal::JsFunction> {
+        let context = &mut count_host_call_until_drop(context);
+        let callback = callback.into_rooted(context);
+        let JobCallback {
+            callback,
+            host_defined,
+        } = self.make_job_callback(callback, context);
+        JobCallback::from_boxed(callback.raw_in(context), host_defined)
+    }
+
+    pub(crate) fn internal_call_job_callback(
+        &self,
+        job: &JobCallback<object::builtins::internal::JsFunction>,
+        this: &value::internal::JsValue,
+        args: &[value::internal::JsValue],
+        context: &mut Context,
+    ) -> crate::error::internal::JsResult<value::internal::JsValue> {
+        let callback = job.callback().clone().into_rooted(context);
+        let this = this.root(context);
+        let args = root_args(args, context);
+        let result = self.call_job_callback(&callback, job.host_defined(), &this, &args, context);
+        unroot(result, context)
+    }
+
+    pub(crate) fn internal_promise_rejection_tracker(
+        &self,
+        promise: &object::internal::JsObject<Promise>,
+        operation: OperationType,
+        context: &mut Context,
+    ) {
+        let context = &mut count_host_call_until_drop(context);
+        let promise = promise.root(context);
+        self.promise_rejection_tracker(&promise, operation, context);
+    }
+
+    pub(crate) fn internal_ensure_can_compile_strings(
+        &self,
+        realm: &realm::internal::Realm,
+        parameters: &[JsString],
+        body: &JsString,
+        direct: bool,
+        context: &mut Context,
+    ) -> crate::error::internal::JsResult<()> {
+        let context = &mut count_host_call_until_drop(context);
+        let realm = realm.root(context);
+        self.ensure_can_compile_strings(realm, parameters, body, direct, context)
+            .map_err(|err| err.raw_in(context))
+    }
+
+    pub(crate) fn internal_ensure_can_add_private_element(
+        &self,
+        o: &object::internal::JsObject,
+        context: &mut Context,
+    ) -> crate::error::internal::JsResult<()> {
+        let context = &mut count_host_call_until_drop(context);
+        let o = o.root(context);
+        self.ensure_can_add_private_element(&o, context)
+            .map_err(|err| err.raw_in(context))
+    }
+
+    pub(crate) fn internal_max_buffer_size(&self, context: &mut Context) -> u64 {
+        let context = &mut count_host_call_until_drop(context);
+        self.max_buffer_size(context)
+    }
+}

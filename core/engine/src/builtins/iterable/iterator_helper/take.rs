@@ -1,9 +1,9 @@
 use boa_gc::{Finalize, GcCell, Trace};
 
 use crate::{
-    JsValue,
-    builtins::iterable::IteratorRecord,
+    builtins::iterable::internal::IteratorRecord,
     native_function::{CoroutineBranch, CoroutineState, NativeCoroutine},
+    value::internal::JsValue,
 };
 
 /// [`Iterator.prototype.take(limit)`][spec]

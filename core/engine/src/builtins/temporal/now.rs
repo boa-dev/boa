@@ -1,13 +1,16 @@
 //! Boa's implementation of `Temporal.Now` ECMAScript global namespace object.
 
 use crate::{
-    Context, JsArgs, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsArgs, JsString, JsSymbol,
     builtins::{BuiltInBuilder, BuiltInObject, IntrinsicObject},
-    context::intrinsics::Intrinsics,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::JsResult,
     js_string,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 use temporal_rs::{
     TemporalResult, TimeZone,

@@ -13,16 +13,17 @@
 use std::{mem, ops::ControlFlow};
 
 use crate::{
-    Context, JsData, JsResult, JsValue,
+    Context, JsData,
     builtins::{BuiltInBuilder, IntrinsicObject, iterable::create_iter_result_object},
-    context::intrinsics::Intrinsics,
-    error::PanicError,
-    js_error, js_string,
+    context::intrinsics::internal::Intrinsics,
+    error::{PanicError, internal::JsResult},
+    internal_js_error, js_string,
     native_function::NativeCoroutine,
-    object::JsObject,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     symbol::JsSymbol,
+    value::internal::JsValue,
     vm::CompletionRecord,
 };
 use boa_gc::{Finalize, Trace};
@@ -140,7 +141,7 @@ impl IteratorHelper {
         );
         let coroutine = match coroutine {
             IteratorHelperState::Executing => {
-                return Err(js_error!(
+                return Err(internal_js_error!(
                     TypeError: "Iterator Helper is already executing"
                 ));
             }
@@ -242,7 +243,7 @@ impl IteratorHelper {
         );
         let coroutine = match coroutine {
             IteratorHelperState::Executing => {
-                return Err(js_error!(
+                return Err(internal_js_error!(
                     TypeError: "Iterator Helper is already executing"
                 ));
             }
@@ -345,7 +346,7 @@ impl IteratorHelper {
             context.mc(),
             context.root_shape(),
             context
-                .intrinsics()
+                .internal_intrinsics()
                 .objects()
                 .iterator_prototypes()
                 .iterator_helper(),

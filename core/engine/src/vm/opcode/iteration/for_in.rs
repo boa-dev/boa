@@ -1,6 +1,8 @@
 use crate::{
-    Context, JsResult, JsValue,
-    builtins::{iterable::IteratorRecord, object::for_in_iterator::ForInIterator},
+    Context,
+    builtins::{iterable::internal::IteratorRecord, object::for_in_iterator::ForInIterator},
+    error::internal::JsResult,
+    value::internal::JsValue,
     vm::opcode::{Operation, RegisterOperand},
 };
 

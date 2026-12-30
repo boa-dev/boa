@@ -1,21 +1,22 @@
 use super::internal_methods::InternalMethodPropertyContext;
-use crate::js_error;
+use crate::internal_js_error;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::JsVariant;
 use crate::{
-    Context, JsExpect, JsResult, JsSymbol, JsValue,
+    Context, JsExpect, JsSymbol,
     builtins::{
         Array, Proxy,
         function::{BoundFunction, ClassFieldDefinition, OrdinaryFunction, set_function_name},
     },
-    context::intrinsics::{StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     native_function::NativeFunctionObject,
-    object::{CONSTRUCTOR, JsObject, PROTOTYPE, PrivateElement, PrivateName},
+    object::{CONSTRUCTOR, PROTOTYPE, PrivateElement, PrivateName, internal::JsObject},
     property::{PropertyDescriptor, PropertyDescriptorBuilder, PropertyKey, PropertyNameKind},
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
-    value::Type,
+    value::{Type, internal::JsValue},
+    vm::count_host_call_until_drop,
 };
 
 /// Object integrity level.
@@ -92,7 +93,13 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-set-o-p-v-throw
-    pub fn set<K, V>(&self, key: K, value: V, throw: bool, context: &mut Context) -> JsResult<bool>
+    pub(crate) fn set<K, V>(
+        &self,
+        key: K,
+        value: V,
+        throw: bool,
+        context: &mut Context,
+    ) -> JsResult<bool>
     where
         K: Into<PropertyKey>,
         V: Into<JsValue>,
@@ -296,7 +303,7 @@ impl JsObject {
     ) -> JsResult<bool>
     where
         K: Into<PropertyKey>,
-        P: Into<PropertyDescriptor>,
+        P: Into<PropertyDescriptor<JsValue>>,
     {
         let key = key.into();
         // 1. Assert: Type(O) is Object.
@@ -323,7 +330,11 @@ impl JsObject {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-deletepropertyorthrow
-    pub fn delete_property_or_throw<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
+    pub(crate) fn delete_property_or_throw<K>(
+        &self,
+        key: K,
+        context: &mut Context,
+    ) -> JsResult<bool>
     where
         K: Into<PropertyKey>,
     {
@@ -694,7 +705,9 @@ impl JsObject {
 
         // 3. If C is undefined, return defaultConstructor.
         if c.is_undefined() {
-            return Ok(default_constructor(context.intrinsics().constructors()).constructor());
+            return Ok(
+                default_constructor(context.internal_intrinsics().constructors()).constructor(),
+            );
         }
 
         // 4. If Type(C) is not Object, throw a TypeError exception.
@@ -707,7 +720,9 @@ impl JsObject {
 
         // 6. If S is either undefined or null, return defaultConstructor.
         if s.is_null_or_undefined() {
-            return Ok(default_constructor(context.intrinsics().constructors()).constructor());
+            return Ok(
+                default_constructor(context.internal_intrinsics().constructors()).constructor(),
+            );
         }
 
         // 7. If IsConstructor(S) is true, return S.
@@ -763,19 +778,19 @@ impl JsObject {
                         // a. Let value be ? Get(O, key).
                         // b. If kind is value, append value to properties.
                         PropertyNameKind::Value => {
-                            properties.push(self.get(key.clone(), context)?);
+                            let value = self.get(key.clone(), context)?;
+                            properties.push(value);
                         }
                         // c. Else,
                         // i. Assert: kind is key+value.
                         // ii. Let entry be ! CreateArrayFromList(« key, value »).
                         // iii. Append entry to properties.
-                        PropertyNameKind::KeyAndValue => properties.push(
-                            Array::create_array_from_list(
-                                [key_str.into(), self.get(key.clone(), context)?],
-                                context,
-                            )
-                            .into(),
-                        ),
+                        PropertyNameKind::KeyAndValue => {
+                            let value = self.get(key.clone(), context)?;
+                            let entry =
+                                Array::create_array_from_list([key_str.into(), value], context);
+                            properties.push(entry.into());
+                        }
                     }
                 }
             }
@@ -862,7 +877,10 @@ impl JsObject {
         }
 
         if let Some(f) = self.downcast_ref::<NativeFunctionObject>() {
-            return Ok(f.realm.clone().unwrap_or_else(|| context.realm().clone()));
+            return Ok(f
+                .realm
+                .clone()
+                .unwrap_or_else(|| context.internal_realm().clone()));
         }
 
         if let Some(bound) = self.downcast_ref::<BoundFunction>() {
@@ -875,7 +893,7 @@ impl JsObject {
             return fun.get_function_realm(context);
         }
 
-        Ok(context.realm().clone())
+        Ok(context.internal_realm().clone())
     }
 
     /// `7.3.26 CopyDataProperties ( target, source, excludedItems )`
@@ -1003,7 +1021,7 @@ impl JsObject {
         // 2. If ? IsExtensible(O) is false, throw a TypeError exception.
         // NOTE: From <https://tc39.es/proposal-nonextensible-applies-to-private/#sec-privatefieldadd>
         if !self.is_extensible(context)? {
-            return Err(js_error!(
+            return Err(internal_js_error!(
                 TypeError: "cannot add private field to non-extensible class instance"
             ));
         }
@@ -1013,7 +1031,7 @@ impl JsObject {
 
         // 4. If entry is not empty, throw a TypeError exception.
         if entry.is_some() {
-            return Err(js_error!(TypeError: "private field already exists on prototype"));
+            return Err(internal_js_error!(TypeError: "private field already exists on prototype"));
         }
 
         // 5. Append PrivateElement { [[Key]]: P, [[Kind]]: field, [[Value]]: value } to O.[[PrivateElements]].
@@ -1061,11 +1079,11 @@ impl JsObject {
         // NOTE: From <https://tc39.es/proposal-nonextensible-applies-to-private/#sec-privatemethodoraccessoradd>
         if !self.is_extensible(context)? {
             return if getter || setter {
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "cannot add private accessor to non-extensible class instance"
                 ))
             } else {
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "cannot add private method to non-extensible class instance"
                 ))
             };
@@ -1077,11 +1095,11 @@ impl JsObject {
         // 4. If entry is not empty, throw a TypeError exception.
         if entry.is_some() {
             return if getter || setter {
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "private accessor already exists on class instance"
                 ))
             } else {
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "private method already exists on class instance"
                 ))
             };

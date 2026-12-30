@@ -1,10 +1,12 @@
 use crate::{
-    Context, JsExpect, JsResult, JsString,
-    object::{JsData, JsObject},
+    Context, JsExpect, JsString,
+    error::internal::JsResult,
+    object::{JsData, internal::JsObject},
     property::{CompletePropertyDescriptor, PropertyDescriptor, PropertyKey},
 };
 
 use super::{InternalMethodPropertyContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS};
+use crate::value::internal::JsValue;
 
 impl JsData for JsString {
     fn internal_methods(&self) -> &'static InternalObjectMethods {
@@ -59,7 +61,7 @@ pub(crate) fn string_exotic_get_own_property(
 pub(crate) fn string_exotic_define_own_property(
     obj: &JsObject,
     key: &PropertyKey,
-    desc: PropertyDescriptor,
+    desc: PropertyDescriptor<JsValue>,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<bool> {
     // 1. Assert: IsPropertyKey(P) is true.
@@ -130,7 +132,7 @@ pub(crate) fn string_exotic_own_property_keys(
     // 8. For each own property key P of O such that Type(P) is Symbol, in ascending
     // chronological order of property creation, do
     //      a. Add P as the last element of keys.
-    keys.extend(obj.borrow().properties.shape.keys());
+    keys.extend(obj.borrow().shape().keys());
 
     // 9. Return keys.
     Ok(keys)

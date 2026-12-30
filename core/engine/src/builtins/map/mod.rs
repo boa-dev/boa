@@ -11,16 +11,17 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map
 
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString,
     builtins::{BuiltInObject, iterable::IteratorHint, map::ordered_map::MapLock},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
-    js_error, js_string,
-    object::{JsFunction, JsObject, internal_methods::get_prototype_from_constructor},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
+    internal_js_error, js_string,
+    object::{JsFunction, internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::{Attribute, PropertyNameKind},
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 
 use super::{
@@ -29,6 +30,7 @@ use super::{
 };
 
 mod map_iterator;
+use crate::builtins::iterable::{LockToken, Lockable};
 use boa_gc::{Finalize, Trace};
 use boa_macros::JsData;
 pub(crate) use map_iterator::MapIterator;
@@ -46,6 +48,16 @@ pub struct Map(pub(crate) OrderedMap<JsValue>);
 impl AsMut<OrderedMap<JsValue>> for Map {
     fn as_mut(&mut self) -> &mut OrderedMap<JsValue> {
         &mut self.0
+    }
+}
+
+impl Lockable for Map {
+    fn lock(&mut self, _: LockToken) {
+        self.0.lock();
+    }
+
+    fn unlock(&mut self, _: LockToken) {
+        self.0.unlock();
     }
 }
 
@@ -143,7 +155,7 @@ impl BuiltInConstructor for Map {
     ) -> JsResult<JsValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
-            return Err(js_error!(
+            return Err(internal_js_error!(
                 TypeError: "cannot call `Map` constructor without new"
             ));
         }
@@ -172,7 +184,7 @@ impl BuiltInConstructor for Map {
             .get(js_string!("set"), context)?
             .as_function()
             .ok_or_else(
-                || js_error!(TypeError: "constructor `Map` cannot use non-callable adder"),
+                || internal_js_error!(TypeError: "constructor `Map` cannot use non-callable adder"),
             )?;
 
         // 7. Return ? AddEntriesFromIterable(map, iterable, adder).
@@ -425,7 +437,7 @@ impl Map {
 
         // 3. If IsCallable(callbackfn) is false, throw a TypeError exception.
         let Some(callback) = args.get_or_undefined(0).as_callable() else {
-            return Err(js_error!(
+            return Err(internal_js_error!(
                 TypeError:
                     "Method Map.prototype.forEach called with non-callable callback function"
             ));
@@ -599,7 +611,7 @@ impl Map {
 
         // 3. If IsCallable(callbackfn) is false, throw a TypeError exception.
         let Some(callback_fn) = args.get_or_undefined(1).as_callable() else {
-            return Err(js_error!(
+            return Err(internal_js_error!(
                 TypeError: "method `Map.prototype.getOrInsertComputed` called with non-callable callback function"
             ));
         };
@@ -660,7 +672,7 @@ impl Map {
 
         // 2. If IsCallable(callbackfn) is false, throw a TypeError exception.
         let callback = callback.as_callable().ok_or_else(|| {
-            js_error!(
+            internal_js_error!(
                 TypeError:
                     "method `Map.prototype.groupBy` called with non-callable callback function"
             )
@@ -730,7 +742,11 @@ impl Map {
             map.insert(key, elements.into());
         }
 
-        let proto = context.intrinsics().constructors().map().prototype();
+        let proto = context
+            .internal_intrinsics()
+            .constructors()
+            .map()
+            .prototype();
 
         // 4. Return map.
         Ok(JsObject::from_proto_and_data_with_shared_shape(
@@ -739,6 +755,7 @@ impl Map {
             proto,
             Map(map),
         )
+        .into())
     }
 }
 

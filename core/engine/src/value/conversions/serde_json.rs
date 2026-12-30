@@ -2,11 +2,11 @@
 
 use super::JsValue;
 use crate::{
-    Context, JsResult, JsVariant,
+    Context, JsVariant,
     builtins::Array,
-    error::JsNativeError,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::JsObject,
+    object::internal::JsObject,
     property::{CompletePropertyDescriptor, PropertyKey},
 };
 use serde_json::{Map, Value};
@@ -183,7 +183,7 @@ impl JsValue {
                         }
                     }
 
-                    for property_key in obj.borrow().properties().shape.keys() {
+                    for property_key in obj.borrow().shape().keys() {
                         let key = match &property_key {
                             PropertyKey::String(string) => string.to_std_string_escaped(),
                             PropertyKey::Index(i) => i.get().to_string(),
@@ -216,7 +216,10 @@ mod tests {
     use serde_json::json;
 
     use crate::{
-        Context, JsObject, JsValue, TestAction, js_string, object::JsArray, run_test_actions,
+        Context, TestAction, js_string,
+        object::{JsArray, internal::JsObject},
+        run_test_actions,
+        value::internal::JsValue,
     };
 
     #[test]

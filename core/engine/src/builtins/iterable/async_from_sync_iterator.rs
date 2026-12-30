@@ -1,16 +1,23 @@
 use crate::{
-    Context, JsArgs, JsData, JsError, JsExpect, JsNativeError, JsResult, JsValue,
+    Context, JsArgs, JsData, JsExpect,
     builtins::{
         BuiltInBuilder, IntrinsicObject, Promise,
-        iterable::{IteratorRecord, IteratorResult, create_iter_result_object},
+        iterable::{
+            create_iter_result_object,
+            internal::{IteratorRecord, IteratorResult},
+        },
         promise::{PromiseCapability, if_abrupt_reject_promise},
     },
-    context::intrinsics::Intrinsics,
-    error::PanicError,
+    context::intrinsics::internal::Intrinsics,
+    error::{
+        PanicError,
+        internal::{JsError, JsNativeError, JsResult},
+    },
     js_string,
     native_function::NativeFunction,
-    object::{FunctionObjectBuilder, JsObject},
-    realm::Realm,
+    object::{FunctionObjectBuilder, internal::JsObject},
+    realm::internal::Realm,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Trace};
 
@@ -67,7 +74,7 @@ impl AsyncFromSyncIterator {
             context.mc(),
             context.root_shape(),
             context
-                .intrinsics()
+                .internal_intrinsics()
                 .objects()
                 .iterator_prototypes()
                 .async_from_sync_iterator(),
@@ -107,7 +114,11 @@ impl AsyncFromSyncIterator {
 
         // 3. Let promiseCapability be ! NewPromiseCapability(%Promise%).
         let promise_capability = PromiseCapability::new(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             context,
         )
         .js_expect("cannot fail with promise constructor")?;
@@ -153,7 +164,11 @@ impl AsyncFromSyncIterator {
 
         // 3. Let promiseCapability be ! NewPromiseCapability(%Promise%).
         let promise_capability = PromiseCapability::new(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             context,
         )
         .js_expect("cannot fail with promise constructor")?;
@@ -235,7 +250,11 @@ impl AsyncFromSyncIterator {
 
         // 3. Let promiseCapability be ! NewPromiseCapability(%Promise%).
         let promise_capability = PromiseCapability::new(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             context,
         )
         .js_expect("cannot fail with promise constructor")?;
@@ -338,7 +357,11 @@ impl AsyncFromSyncIterator {
 
         // 6. Let valueWrapper be Completion(PromiseResolve(%Promise%, value)).
         let value_wrapper = match Promise::promise_resolve(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             value,
             context,
         ) {
@@ -384,7 +407,7 @@ impl AsyncFromSyncIterator {
         )
         .name(js_string!())
         .length(1)
-        .build();
+        .internal_build(context);
 
         // 11. NOTE: onFulfilled is used when processing the "value" property of an
         // IteratorResult object in order to wait for its value if it is a promise and
@@ -419,7 +442,7 @@ impl AsyncFromSyncIterator {
                 )
                 .name(js_string!())
                 .length(1)
-                .build(),
+                .internal_build(context),
             )
         };
 

@@ -6,23 +6,23 @@
 //! [spec]: https://tc39.es/ecma262/#sec-asyncgenerator-objects
 
 use crate::{
-    Context, JsArgs, JsData, JsError, JsExpect, JsResult, JsString,
+    Context, JsArgs, JsData, JsExpect, JsString,
     builtins::{
         Promise,
         generator::GeneratorContext,
         iterable::create_iter_result_object,
         promise::{PromiseCapability, if_abrupt_reject_promise},
     },
-    context::intrinsics::Intrinsics,
-    error::JsNativeError,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsError, JsNativeError, JsResult},
     js_string,
     native_function::NativeFunction,
-    object::{CONSTRUCTOR, FunctionObjectBuilder, JsObject},
+    object::{CONSTRUCTOR, FunctionObjectBuilder, internal::JsObject},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::internal::JsValue,
     vm::{CompletionRecord, GeneratorResumeKind},
 };
 use boa_gc::{Finalize, Trace};
@@ -123,7 +123,11 @@ impl AsyncGenerator {
 
         // 2. Let promiseCapability be ! NewPromiseCapability(%Promise%).
         let promise_capability = PromiseCapability::new(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             context,
         )
         .js_expect("cannot fail with promise constructor")?;
@@ -204,7 +208,11 @@ impl AsyncGenerator {
 
         // 2. Let promiseCapability be ! NewPromiseCapability(%Promise%).
         let promise_capability = PromiseCapability::new(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             context,
         )
         .js_expect("cannot fail with promise constructor")?;
@@ -280,7 +288,11 @@ impl AsyncGenerator {
 
         // 2. Let promiseCapability be ! NewPromiseCapability(%Promise%).
         let promise_capability = PromiseCapability::new(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             context,
         )
         .js_expect("cannot fail with promise constructor")?;
@@ -430,13 +442,13 @@ impl AsyncGenerator {
                 let iterator_result = if let Some(realm) = realm {
                     // i. Let oldRealm be the running execution context's Realm.
                     // ii. Set the running execution context's Realm to realm.
-                    let old_realm = context.enter_realm(realm);
+                    let old_realm = context.internal_enter_realm(realm);
 
                     // iii. Let iteratorResult be CreateIteratorResultObject(value, done).
                     let iterator_result = create_iter_result_object(value, done, context);
 
                     // iv. Set the running execution context's Realm to oldRealm.
-                    context.enter_realm(old_realm);
+                    context.internal_enter_realm(old_realm);
 
                     iterator_result
                 } else {
@@ -541,7 +553,11 @@ impl AsyncGenerator {
 
         // 7. Let promiseCompletion be Completion(PromiseResolve(%Promise%, completion.[[Value]])).
         let promise_completion = Promise::promise_resolve(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             value,
             context,
         );
@@ -595,7 +611,7 @@ impl AsyncGenerator {
         )
         .name(js_string!())
         .length(1)
-        .build();
+        .internal_build(context);
 
         // 13. Let rejectedClosure be a new Abstract Closure with parameters (reason) that captures generator and performs the following steps when called:
         // 14. Let onRejected be CreateBuiltinFunction(rejectedClosure, 1, "", « »).
@@ -628,7 +644,7 @@ impl AsyncGenerator {
         )
         .name(js_string!())
         .length(1)
-        .build();
+        .internal_build(context);
 
         // 15. Perform PerformPromiseThen(promise, onFulfilled, onRejected).
         Promise::perform_promise_then(

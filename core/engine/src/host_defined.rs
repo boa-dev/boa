@@ -25,8 +25,10 @@ impl<T: ?Sized> Default for HostDefined<T> {
 }
 
 // SAFETY: All traceable values are marked here, making this implementation
-// safe.
-unsafe impl<T: ?Sized + Trace> Trace for HostDefined<T> {
+// safe. Only the default `dyn NativeObject` instantiation is traced: the
+// collector's `Box<T>` impl needs a sized `T`, and `HostDefined<dyn Any>`
+// is scanned conservatively instead.
+unsafe impl Trace for HostDefined<dyn NativeObject> {
     custom_trace!(this, mark, {
         for value in this.types.values() {
             mark(value);
@@ -34,7 +36,7 @@ unsafe impl<T: ?Sized + Trace> Trace for HostDefined<T> {
     });
 }
 
-impl<T: ?Sized + Finalize> Finalize for HostDefined<T> {}
+impl<T: ?Sized> Finalize for HostDefined<T> {}
 
 impl HostDefined<dyn Any> {
     /// Conservatively roots every stored value.

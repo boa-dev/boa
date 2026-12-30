@@ -1,6 +1,7 @@
 use crate::{
     Context,
     builtins::OrdinaryObject,
+    object::ObjectStorage,
     vm::opcode::{Operation, RegisterOperand},
 };
 
@@ -13,9 +14,9 @@ pub(crate) struct StoreEmptyObject;
 
 impl StoreEmptyObject {
     #[inline(always)]
-    pub(crate) fn operation(dst: RegisterOperand, context: &mut Context) {
+    pub(crate) fn operation((dst, capacity): (RegisterOperand, u32), context: &mut Context) {
         let o = context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .ordinary_object()
             .create(

@@ -1,5 +1,5 @@
 use crate::error::RuntimeLimitError;
-use crate::{Context, JsResult, vm::opcode::Operation};
+use crate::{Context, error::internal::JsResult, vm::opcode::Operation};
 
 /// `IncrementLoopIteration` implements the Opcode Operation for `Opcode::IncrementLoopIteration`.
 ///

@@ -667,7 +667,11 @@ fn generate_conversion(
         if let Some(method) = from_js_with {
             let ident = Ident::new(&method.value(), method.span());
             final_fields.push(quote! {
-                let #name = #ident(&#name, context)?;
+                let #name = #ident(&#value, context)?;
+            });
+        } else {
+            final_fields.push(quote! {
+                let #name = ::boa_engine::value::TryFromJs::<::boa_engine::JsValue>::try_from_js(&#value, context)?;
             });
         }
     }
@@ -720,8 +724,9 @@ pub fn derive_try_into_js(input: TokenStream) -> TokenStream {
     // Build the output, possibly using quasi-quotation
     let expanded = quote! {
         impl ::boa_engine::value::TryIntoJs for #type_name {
-            fn try_into_js(&self, context: &mut boa_engine::Context) -> boa_engine::JsResult<boa_engine::JsValue> {
-                let obj = boa_engine::JsObject::default(context.intrinsics());
+            fn try_into_js(&self, context: &mut ::boa_engine::Context)
+                -> ::boa_engine::JsResult<::boa_engine::JsValue> {
+                let obj = ::boa_engine::JsObject::with_object_proto(context);
                 #props
                 boa_engine::JsResult::Ok(obj.into())
             }
@@ -795,7 +800,7 @@ fn generate_obj_properties(
             let into_js_with = Ident::new(&into_js_with.value(), into_js_with.span());
             quote! { #into_js_with(&self.#name, context)? }
         } else {
-            quote! { boa_engine::value::TryIntoJs::try_into_js(&self.#name, context)? }
+            quote! { ::boa_engine::value::TryIntoJs::<::boa_engine::JsValue>::try_into_js(&self.#name, context)? }
         };
         prop_ctors.push(quote! {
             obj.create_data_property_or_throw(::boa_engine::js_string!(#prop_key), #value, context)?;

@@ -1,7 +1,8 @@
 use super::{BindingAccessOpcode, ToJsString};
 use crate::{
-    Context, JsNativeError, JsResult, SpannedSourceText,
+    Context, SpannedSourceText,
     bytecompiler::{ByteCompiler, FunctionCompiler, FunctionSpec, NodeKind, Register},
+    error::internal::{JsNativeError, JsResult},
     vm::{GlobalFunctionBinding, bytecode::BindingOpcode},
 };
 use boa_ast::{

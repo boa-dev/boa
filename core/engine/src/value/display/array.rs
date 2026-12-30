@@ -1,7 +1,10 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use crate::{JsObject, JsValue, js_string, property::CompletePropertyDescriptor};
+use crate::{
+    js_string, object::internal::JsObject, property::CompletePropertyDescriptor,
+    value::internal::JsValue,
+};
 
 pub(super) fn log_array_to(
     f: &mut fmt::Formatter<'_>,

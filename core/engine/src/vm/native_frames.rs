@@ -8,7 +8,7 @@ use super::{
     CallFrame,
     source_info::{NativeSourceInfo, SourceInfo},
 };
-use crate::object::JsObject;
+use crate::object::internal::JsObject;
 
 #[derive(Debug, Default, Clone, Trace, Finalize)]
 pub(crate) struct Backtrace {

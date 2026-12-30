@@ -1,4 +1,4 @@
-use crate::JsValue;
+use crate::value::internal::JsValue;
 use boa_gc::{Finalize, GcRefCell, Trace, Write, field};
 
 #[derive(Debug, Trace, Finalize)]

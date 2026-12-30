@@ -1,7 +1,8 @@
 use std::ops::ControlFlow;
 
 use crate::{
-    Context, JsNativeError,
+    Context,
+    error::internal::JsNativeError,
     vm::{
         CompletionRecord,
         opcode::{Operation, RegisterOperand},
@@ -77,7 +78,7 @@ impl CheckReturn {
                         return context.handle_throw();
                     }
                     Ok(Some(this)) => this,
-                    Ok(None) => context.realm().global_this().clone().into(),
+                    Ok(None) => context.internal_realm().global_this().clone().into(),
                 }
             }
         };

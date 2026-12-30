@@ -129,6 +129,7 @@ impl JsNativeError {
     /// ));
     /// ```
     #[must_use]
+    #[inline]
     #[cfg_attr(feature = "native-backtrace", track_caller)]
     pub const fn aggregate(errors: Vec<JsError>) -> Self {
         Self::of_kind(JsNativeErrorKind::Aggregate(errors))

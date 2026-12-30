@@ -11,8 +11,9 @@
 //! [spec]: https://tc39.es/ecma262/#sec-additional-properties-of-the-global-object
 
 use crate::{
-    Context, JsArgs, JsObject, JsResult, JsString, JsValue, context::intrinsics::Intrinsics,
-    js_string, realm::Realm, string::StaticJsStrings,
+    Context, JsArgs, JsString, context::intrinsics::internal::Intrinsics,
+    error::internal::JsResult, js_string, object::internal::JsObject, realm::internal::Realm,
+    string::StaticJsStrings, value::internal::JsValue,
 };
 
 use super::{BuiltInBuilder, BuiltInObject, IntrinsicObject};

@@ -14,15 +14,17 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsString,
     builtins::{Array, BuiltInBuilder, BuiltInObject, IntrinsicObject},
-    context::{icu::IntlProvider, intrinsics::Intrinsics},
+    context::{icu::IntlProvider, intrinsics::internal::Intrinsics},
+    error::internal::JsResult,
     js_string,
-    object::JsObject,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 
 use boa_gc::{Finalize, Trace};

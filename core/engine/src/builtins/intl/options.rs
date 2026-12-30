@@ -4,10 +4,12 @@ use icu_locale::{LanguageIdentifier, extensions::unicode};
 use num_traits::FromPrimitive;
 
 use crate::{
-    Context, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsString,
     builtins::{OrdinaryObject, intl::ServicePreferences, options::ParsableOptionType},
     context::icu::IntlProvider,
-    object::JsObject,
+    error::internal::{JsNativeError, JsResult},
+    object::internal::JsObject,
+    value::internal::JsValue,
 };
 
 /// `IntlOptions` aggregates the `locale_matcher` selector and any other object

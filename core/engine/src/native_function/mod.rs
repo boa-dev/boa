@@ -3,29 +3,33 @@
 //! [`NativeFunction`] is the main type of this module, providing APIs to create native callables
 //! from native Rust functions and closures.
 
-use std::cell::RefCell;
+use std::rc::Rc;
 
 use boa_gc::{Finalize, Gc, Root, RootHandle, Trace, custom_trace, unsize};
 use boa_string::JsString;
 
-use crate::job::NativeAsyncJob;
+use crate::handles::{IntoRaw, IntoRooted, NativeAsyncJob, root_args, unroot};
 use crate::object::internal_methods::InternalMethodCallContext;
 use crate::value::JsVariant;
 use crate::{
-    Context, JsNativeError, JsObject, JsResult, JsValue,
+    Context,
     builtins::{OrdinaryObject, function::ConstructorKind},
-    context::intrinsics::StandardConstructors,
-    environments::EnvironmentStack,
+    context::intrinsics::internal::StandardConstructors,
+    error::internal::{JsNativeError, JsResult},
     object::{
-        FunctionObjectBuilder, JsData, JsFunction, JsPromise,
+        FunctionObjectBuilder, JsData, JsFunction,
+        internal::JsObject,
         internal_methods::{
             CallValue, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
             get_prototype_from_constructor,
         },
     },
-    realm::Realm,
+    realm::internal::Realm,
+    value::internal::JsValue,
     vm::{native_frames::NativeEntry, restore_frame_depth_on_drop},
 };
+use smallvec::SmallVec;
+use std::cell::RefCell;
 
 mod continuation;
 
@@ -38,6 +42,17 @@ pub(crate) use continuation::{CoroutineBranch, CoroutineState, NativeCoroutine};
 pub type NativeFunctionPointer =
     fn(&crate::JsValue, &[crate::JsValue], &mut Context) -> crate::JsResult<crate::JsValue>;
 
+pub(crate) fn call_rooted_fn(
+    function: NativeFunctionPointer,
+    this: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let this = this.root(context);
+    let args = root_args(args, context);
+    let result = function(&this, &args, context);
+    unroot(result, context)
+}
 
 /// The required signature for all native built-in function pointers.
 ///
@@ -48,7 +63,8 @@ pub type NativeFunctionPointer =
 /// - The second argument represents the list of all arguments passed to the function.
 ///
 /// - The last argument is the engine [`Context`].
-pub type NativeFunctionPointer = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
+pub(crate) type InternalNativeFunctionPointer =
+    fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
 
 trait TraceableClosure: Trace {
     fn call(&self, this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue>;
@@ -151,8 +167,12 @@ pub struct NativeFunction {
 
 #[derive(Clone)]
 enum Inner {
-    PointerFn(NativeFunctionPointer),
-    Closure(Gc<dyn TraceableClosure>),
+    PointerFn(InternalNativeFunctionPointer),
+    RootedFn(NativeFunctionPointer),
+    Closure(Gc<'static, dyn TraceableClosure>),
+    /// A closure on the heap, kept by its typed root: never stored on the
+    /// heap, which holds the `Closure` form instead.
+    Rooted(Rc<dyn RootedClosure>),
 }
 
 // Manual implementation because deriving `Trace` triggers the `single_use_lifetimes` lint.
@@ -311,73 +331,34 @@ where
     }
 }
 
+impl NativeFunction {
     /// Creates a `NativeFunction` from a function pointer.
     #[inline]
-    pub fn from_fn_ptr(function: NativeFunctionPointer) -> Self {
+    #[must_use]
+    pub const fn from_fn_ptr(function: NativeFunctionPointer) -> Self {
+        Self::from_rooted_fn_ptr(function)
+    }
+
+    /// Creates a `NativeFunction` from a function pointer.
+    #[inline]
+    pub(crate) fn internal_from_fn_ptr(function: InternalNativeFunctionPointer) -> Self {
         Self {
             inner: Inner::PointerFn(function),
         }
     }
 
-    /// Creates a `NativeFunction` from a function returning a [`Future`]-like.
-    ///
-    /// The returned `NativeFunction` will return an ECMAScript `Promise` that will be fulfilled
-    /// or rejected when the returned `Future` completes.
-    ///
-    /// If you only need to convert a `Future`-like into a [`JsPromise`], see
-    /// [`JsPromise::from_async_fn`].
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use std::cell::RefCell;
-    /// # use boa_engine::{
-    /// #   JsValue,
-    /// #   Context,
-    /// #   JsResult,
-    /// #   NativeFunction,
-    /// #   JsArgs,
-    /// # };
-    /// async fn test(
-    ///     _this: &JsValue,
-    ///     args: &[JsValue],
-    ///     context: &RefCell<&mut Context>,
-    /// ) -> JsResult<JsValue> {
-    ///     let arg = args.get_or_undefined(0).clone();
-    ///     std::future::ready(()).await;
-    ///     let value = arg.to_u32(&mut context.borrow_mut())?;
-    ///     Ok(JsValue::from(value * 2))
-    /// }
-    /// NativeFunction::from_async_fn(test);
-    /// ```
-    pub fn from_async_fn<F>(f: F) -> Self
+    /// Creates a `NativeFunction` from a `Copy` closure.
+    pub fn from_copy_closure<F>(context: &Context, closure: F) -> Self
     where
-        F: AsyncFn(&JsValue, &[JsValue], &RefCell<&mut Context>) -> JsResult<JsValue> + 'static,
-        F: Copy,
+        F: Fn(&crate::JsValue, &[crate::JsValue], &mut Context) -> crate::JsResult<crate::JsValue>
+            + Copy
+            + 'static,
     {
-        Self::from_copy_closure(move |this, args, context| {
-            let (promise, resolvers) = JsPromise::new_pending(context);
-            let this = this.clone();
-            let args = args.to_vec();
-
-            context.enqueue_job(
-                NativeAsyncJob::new(async move |context| {
-                    let result = f(&this, &args, context).await;
-
-                    let context = &mut context.borrow_mut();
-                    match result {
-                        Ok(v) => resolvers.resolve.call(&JsValue::undefined(), &[v], context),
-                        Err(e) => {
-                            let e = e.into_opaque(context)?;
-                            resolvers.reject.call(&JsValue::undefined(), &[e], context)
-                        }
-                    }
-                })
-                .into(),
-            );
-
-            Ok(promise.into())
-        })
+        // SAFETY: safe code cannot give a closure an unrooted handle into
+        // this heap: the engine hands out only rooted and traced ones, and
+        // the other source, `boa_gc::GcContext::mc`, is `unsafe` and forbids
+        // carrying its handles into another heap.
+        unsafe { Self::from_closure(context, closure) }
     }
 
     /// Creates a `NativeFunction` from a `Copy` closure.
@@ -420,6 +401,8 @@ where
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
         unsafe { Self::internal_from_closure_with_captures(mc, closure, captures) }
+    }
+
     /// Creates a new `NativeFunction` from a closure.
     ///
     /// # Safety
@@ -546,7 +529,7 @@ where
     }
 
     #[inline]
-    pub fn call(
+    pub(crate) fn internal_call(
         &self,
         this: &JsValue,
         args: &[JsValue],
@@ -554,7 +537,12 @@ where
     ) -> JsResult<JsValue> {
         match self.inner {
             Inner::PointerFn(f) => f(this, args, context),
+            Inner::RootedFn(f) => call_rooted_fn(f, this, args, context),
             Inner::Closure(ref c) => c.call(this, args, context),
+            Inner::Rooted(ref c) => {
+                let _pin = c.handle().pin();
+                c.function().internal_call(this, args, context)
+            }
         }
     }
 
@@ -562,8 +550,16 @@ where
     ///
     /// Useful to create functions that will only be used once, such as callbacks.
     #[must_use]
-    pub fn to_js_function(self, realm: &Realm) -> JsFunction {
-        FunctionObjectBuilder::new(realm, self).build()
+    pub fn to_js_function(self, realm: &crate::Realm, context: &Context) -> crate::JsFunction {
+        FunctionObjectBuilder::new(realm, self).build(context)
+    }
+
+    /// Converts this `NativeFunction` into a `JsFunction` without setting its name or length.
+    ///
+    /// Useful to create functions that will only be used once, such as callbacks.
+    #[must_use]
+    pub(crate) fn internal_to_js_function(self, realm: &Realm, context: &Context) -> JsFunction {
+        FunctionObjectBuilder::internal_new(realm, context, self).internal_build(context)
     }
 }
 
@@ -595,13 +591,14 @@ pub(crate) fn native_function_call(
         name,
         constructor,
         realm,
-    } = obj
+    } = (*obj
         .downcast_ref::<NativeFunctionObject>()
         .expect("the object should be a native function object")
         .clone();
 
     let pc = context.vm.frame().pc;
     let native_source_info = context.native_source_info();
+    let realm = realm.unwrap_or_else(|| context.internal_realm().clone());
     let mut scope = restore_frame_depth_on_drop(context);
     scope.vm.push_native_frame(
         NativeEntry::new(this_function_object, name, native_source_info),
@@ -649,11 +646,13 @@ fn native_function_construct(
         name,
         constructor,
         realm,
-    } = obj
+    } = (*obj
         .downcast_ref::<NativeFunctionObject>()
         .expect("the object should be a native function object")
         .clone();
 
+    let native_source_info = context.native_source_info();
+    let realm = realm.unwrap_or_else(|| context.internal_realm().clone());
     let new_target = context.vm.stack.pop();
     let args = context
         .vm
@@ -674,8 +673,8 @@ fn native_function_construct(
     let roots =
         unsafe { crate::vm::root_native_call_values_until_drop(&mut scope.vm, &new_target, &args) };
     let result = function
-        .call(&new_target, &args, &mut scope)
-        .map_err(|err| err.inject_realm(scope.realm().clone()))
+        .internal_call(&new_target, &args, &mut scope)
+        .map_err(|err| err.inject_realm(scope.internal_realm().clone()))
         .and_then(|v| match v.variant() {
             JsVariant::Object(o) => Ok(o.clone()),
             val => {

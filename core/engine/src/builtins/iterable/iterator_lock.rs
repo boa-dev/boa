@@ -1,4 +1,4 @@
-use crate::object::{JsObject, NativeObject};
+use crate::object::{NativeObject, internal::JsObject};
 use boa_gc::{Finalize, Trace};
 use std::cell::Cell;
 

@@ -150,7 +150,7 @@ impl Realm {
     /// Resizes the number of bindings on the global environment.
     pub(crate) fn resize_global_env(&self) {
         let binding_number = self.scope().num_bindings();
-        DeclarativeEnvironment::grow_global(self.environment(), binding_number as usize);
+        DeclarativeEnvironment::grow_global(*self.environment(), binding_number as usize);
     }
 
     pub(crate) fn push_template(&self, site: u64, template: JsObject) {

@@ -6,11 +6,11 @@
 //! and we apply rules that make sense (e.g. converting to Number and rounding
 //! if necessary).
 
-use boa_engine::JsNativeError;
+use crate::error::internal::JsNativeError;
 use boa_gc::{Finalize, Trace};
 
 use crate::value::TryFromJs;
-use crate::{Context, JsData, JsResult, JsString, JsValue};
+use crate::{Context, JsData, JsString, error::internal::JsResult, value::internal::JsValue};
 
 /// A wrapper type that allows converting a `JsValue` to a specific type.
 /// This is useful when you want to convert a `JsValue` to a Rust type.
@@ -45,15 +45,15 @@ use crate::{Context, JsData, JsResult, JsString, JsValue};
 /// assert_eq!(conv_nan, false);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Trace, Finalize, JsData)]
-pub struct Convert<T: TryFromJs>(pub T);
+pub struct Convert<T>(pub T);
 
-impl<T: TryFromJs> From<T> for Convert<T> {
+impl<T> From<T> for Convert<T> {
     fn from(value: T) -> Self {
         Self(value)
     }
 }
 
-impl<T: TryFromJs> AsRef<T> for Convert<T> {
+impl<T> AsRef<T> for Convert<T> {
     fn as_ref(&self) -> &T {
         &self.0
     }
@@ -62,7 +62,7 @@ impl<T: TryFromJs> AsRef<T> for Convert<T> {
 macro_rules! decl_convert_to_int {
     ($($ty:ty),*) => {
         $(
-            impl TryFromJs for Convert<$ty> {
+            impl TryFromJs<JsValue> for Convert<$ty> {
                 fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
                     value.to_numeric_number(context).and_then(|num| {
                         if num.is_finite() {
@@ -105,7 +105,7 @@ decl_convert_to_int!(i8, i16, i32, u8, u16, u32);
 macro_rules! decl_convert_to_float {
     ($($ty:ty),*) => {
         $(
-            impl TryFromJs for Convert<$ty> {
+            impl TryFromJs<JsValue> for Convert<$ty> {
                 fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
                     value.to_numeric_number(context).and_then(|num| Ok(Convert(<$ty>::try_from(num).map_err(|_| {
                         JsNativeError::typ()
@@ -119,7 +119,7 @@ macro_rules! decl_convert_to_float {
 
 decl_convert_to_float!(f64);
 
-impl TryFromJs for Convert<String> {
+impl TryFromJs<JsValue> for Convert<String> {
     fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
         value
             .to_string(context)
@@ -128,13 +128,13 @@ impl TryFromJs for Convert<String> {
     }
 }
 
-impl TryFromJs for Convert<JsString> {
+impl TryFromJs<JsValue> for Convert<JsString> {
     fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
         value.to_string(context).map(Convert)
     }
 }
 
-impl TryFromJs for Convert<bool> {
+impl TryFromJs<JsValue> for Convert<bool> {
     fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
         Ok(Self(value.to_boolean()))
     }

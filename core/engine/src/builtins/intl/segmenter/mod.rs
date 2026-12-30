@@ -1,18 +1,22 @@
 use std::ops::Range;
 
 use crate::{
-    Context, JsArgs, JsData, JsNativeError, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsArgs, JsData, JsString, JsSymbol,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         intl::options::EmptyPreferences,
         options::{get_option, get_options_object},
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, ObjectInitializer, internal_methods::get_prototype_from_constructor},
+    object::{
+        ObjectInitializer, internal::JsObject, internal_methods::get_prototype_from_constructor,
+    },
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Trace};
 use boa_string::JsStrVariant;
@@ -275,17 +279,17 @@ impl Segmenter {
         //     c. Assert: v is not undefined.
         //     d. Perform ! CreateDataPropertyOrThrow(options, p, v).
         let options = ObjectInitializer::new(context)
-            .property(
+            .internal_property(
                 js_string!("locale"),
                 js_string!(segmenter.borrow().data().locale.to_string()),
                 Attribute::all(),
             )
-            .property(
+            .internal_property(
                 js_string!("granularity"),
                 js_string!(segmenter.borrow().data().native.granularity().to_string()),
                 Attribute::all(),
             )
-            .build();
+            .internal_build();
 
         // 5. Return options.
         Ok(options.into())
@@ -350,9 +354,9 @@ fn create_segment_data_object(
     if let Some(is_word_like) = is_word_like {
         //     a. Let isWordLike be a Boolean value indicating whether the segment in string is "word-like" according to locale segmenter.[[Locale]].
         //     b. Perform ! CreateDataPropertyOrThrow(result, "isWordLike", isWordLike).
-        object.property(js_string!("isWordLike"), is_word_like, Attribute::all());
+        object.internal_property(js_string!("isWordLike"), is_word_like, Attribute::all());
     }
 
     // 12. Return result.
-    object.build()
+    object.internal_build()
 }

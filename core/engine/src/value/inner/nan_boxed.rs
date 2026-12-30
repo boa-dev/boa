@@ -109,10 +109,10 @@
 #[cfg(feature = "annex-b")]
 use crate::builtins::is_html_dda::IsHTMLDDA;
 use crate::{
-    JsBigInt, JsObject, JsSymbol, JsVariant, bigint::RawBigInt, object::ErasedVTableObject,
+    JsBigInt, JsSymbol, JsVariant, bigint::RawBigInt, object::internal::JsObject,
     symbol::RawJsSymbol, value::Type,
 };
-use boa_gc::{Finalize, GcBox, Trace, custom_trace};
+use boa_gc::{Finalize, Trace};
 use boa_string::JsString;
 use core::fmt;
 use static_assertions::const_assert;
@@ -408,9 +408,6 @@ impl Clone for NanBoxedValue {
         // knows it can convert the match into a
         // jump table.
         match self.value() & bits::MASK_KIND {
-            bits::MASK_OBJECT => unsafe {
-                mem::forget((*self.as_object_unchecked()).clone());
-            },
             bits::MASK_STRING => unsafe {
                 mem::forget((*self.as_string_unchecked()).clone());
             },
@@ -726,7 +723,7 @@ impl NanBoxedValue {
         // SAFETY: This is guaranteed by the caller.
         unsafe {
             ManuallyDrop::new(JsObject::from_raw(NonNull::new_unchecked(
-                self.ptr.with_addr(addr).cast::<GcBox<ErasedVTableObject>>(),
+                self.ptr.with_addr(addr).cast::<()>(),
             )))
         }
     }
@@ -834,7 +831,7 @@ impl NanBoxedValue {
     /// Returns the [`JsVariant`] of this inner value.
     #[must_use]
     #[inline(always)]
-    pub(crate) fn as_variant(&self) -> JsVariant {
+    pub(crate) fn as_variant(&self) -> JsVariant<JsObject> {
         match self.value() & bits::MASK_KIND {
             bits::MASK_OBJECT => {
                 JsVariant::Object(unsafe { (*self.as_object_unchecked()).clone() })

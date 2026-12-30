@@ -1,6 +1,7 @@
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect,
     builtins::function::OrdinaryFunction,
+    error::internal::JsResult,
     object::JsFunction,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
@@ -23,6 +24,8 @@ impl PushClassField {
         ),
         context: &mut Context,
     ) -> JsResult<()> {
+        let name = context.vm.get_register(name.into()).clone();
+        let name = name.to_property_key(context)?;
         let class = context.vm.get_register(class.into()).clone();
         let name = context.vm.get_register(name.into()).clone();
         let function = context.vm.get_register(function.into()).clone();

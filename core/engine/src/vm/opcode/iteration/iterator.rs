@@ -1,6 +1,7 @@
 use crate::{
-    Context, JsExpect, JsResult,
-    builtins::iterable::{IteratorRecord, create_iter_result_object},
+    Context, JsExpect,
+    builtins::iterable::{create_iter_result_object, internal::IteratorRecord},
+    error::internal::JsResult,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
 

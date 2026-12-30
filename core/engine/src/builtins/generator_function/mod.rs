@@ -11,15 +11,16 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/GeneratorFunction
 
 use crate::{
-    Context, JsResult, JsString,
+    Context, JsString,
     builtins::{BuiltInObject, function::BuiltInFunctionObject},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::JsResult,
     object::PROTOTYPE,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::internal::JsValue,
 };
 
 use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
@@ -49,7 +50,7 @@ impl IntrinsicObject for GeneratorFunction {
             .build();
     }
 
-    fn get(intrinsics: &Intrinsics) -> crate::object::JsObject {
+    fn get(intrinsics: &Intrinsics) -> crate::object::internal::JsObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 }
@@ -79,7 +80,7 @@ impl BuiltInConstructor for GeneratorFunction {
     ) -> JsResult<JsValue> {
         let active_function = context.active_function_object().unwrap_or_else(|| {
             context
-                .intrinsics()
+                .internal_intrinsics()
                 .constructors()
                 .generator_function()
                 .constructor()

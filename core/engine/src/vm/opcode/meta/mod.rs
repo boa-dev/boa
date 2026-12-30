@@ -1,8 +1,10 @@
 use super::RegisterOperand;
 use crate::{
-    Context, JsObject, JsValue,
-    module::ModuleKind,
-    vm::{ActiveRunnable, opcode::Operation},
+    Context,
+    module::{ModuleKind, SourceTextModule},
+    object::internal::JsObject,
+    value::internal::JsValue,
+    vm::{internal::ActiveRunnable, opcode::Operation},
 };
 use boa_gc::field;
 use std::unreachable;
@@ -22,6 +24,7 @@ impl NewTarget {
             frame
                 .environments
                 .get_this_environment(frame.realm.environment())
+                .kind()
                 .as_function()
                 .and_then(|env| env.slots().new_target().cloned())
         } {
@@ -56,7 +59,8 @@ impl ImportMeta {
 
         // 1. Let module be GetActiveScriptOrModule().
 
-        let Some(ActiveRunnable::Module(module)) = context.get_active_script_or_module() else {
+        let Some(ActiveRunnable::Module(module)) = context.internal_get_active_script_or_module()
+        else {
             unreachable!("2. Assert: module is a Source Text Module Record.");
         };
 

@@ -42,18 +42,19 @@ enum Value {
 
 impl Value {
     fn output(&self, context: Option<&Ident>) -> syn::Result<TokenStream> {
+        let value = quote! { ::boa_engine::JsValue };
         match self {
             Value::Object(o) => o.output(context).map(|o| {
                 quote! {
-                    ::boa_engine::JsValue::from( #o )
+                    #value::from( #o )
                 }
             }),
             Value::Array(a) => a.output(context),
             Value::String(str) => Ok(quote! {
-                ::boa_engine::JsValue::from( ::boa_macros::js_str!( #str ) )
+                #value::from( ::boa_macros::js_str!( #str ) )
             }),
             Value::Expr(e) => Ok(quote! {
-                ::boa_engine::JsValue::from( #e )
+                #value::from( #e )
             }),
         }
     }
@@ -138,9 +139,10 @@ impl Object {
             })
             .collect::<syn::Result<_>>()?;
 
+        let initializer = quote! { ::boa_engine::object::ObjectInitializer };
         Ok(quote! {
             {
-                let mut obj = ::boa_engine::object::ObjectInitializer::new( #c_ident );
+                let mut obj = #initializer::new( #c_ident );
                 {
                     #(#fields)*
                     obj.build()
@@ -183,9 +185,11 @@ impl Array {
             ));
         };
 
+        let value = quote! { ::boa_engine::JsValue };
+        let array = quote! { ::boa_engine::object::builtins::JsArray };
         Ok(quote! {
-            ::boa_engine::JsValue::from(
-                ::boa_engine::object::builtins::JsArray::from_iter( [ #(#items),* ], #c_ident )
+            #value::from(
+                #array::from_iter( [ #(#items),* ], #c_ident )
             )
         })
     }

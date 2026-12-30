@@ -4,15 +4,16 @@
 mod tests;
 
 use crate::{
-    Context, JsResult, JsString, JsValue,
+    Context, JsString, ValueHandle,
     builtins::{
         Array,
         error::{Error, ErrorKind},
     },
     js_string,
-    object::JsObject,
+    object::internal::JsObject,
     property::PropertyDescriptor,
-    realm::Realm,
+    realm::internal::Realm,
+    value::internal::JsValue,
     vm::{
         NativeSourceInfo,
         native_frames::{Backtrace, ErrorStack, ShadowEntry},
@@ -168,49 +169,95 @@ macro_rules! js_error {
     };
 }
 
-/// The error type returned by all operations related
-/// to the execution of Javascript code.
-///
-/// This is essentially an enum that can store either [`JsNativeError`]s (for ideal
-/// native errors)  or opaque [`JsValue`]s, since Javascript allows throwing any valid
-/// `JsValue`.
-///
-/// The implementation doesn't provide a [`From`] conversion
-/// for `JsValue`. This is with the intent of encouraging the usage of proper
-/// `JsNativeError`s instead of plain `JsValue`s. However, if you
-/// do need a proper opaque error, you can construct one using the
-/// [`JsError::from_opaque`] method.
-///
-/// # Examples
-///
-/// ```rust
-/// # use boa_engine::{JsError, JsNativeError, JsNativeErrorKind, JsValue, js_string};
-/// let cause = JsError::from_opaque(js_string!("error!").into());
-///
-/// assert!(cause.as_opaque().is_some());
-/// assert_eq!(
-///     cause.as_opaque().unwrap(),
-///     &JsValue::from(js_string!("error!"))
-/// );
-///
-/// let native_error: JsError = JsNativeError::typ()
-///     .with_message("invalid type!")
-///     .with_cause(cause)
-///     .into();
-///
-/// let native = native_error.as_native().unwrap();
-/// let kind = native.kind();
-/// assert!(matches!(kind, JsNativeErrorKind::Type));
-/// ```
-#[derive(Debug, Clone, Trace, Finalize)]
-#[boa_gc(unsafe_no_drop)]
-pub struct JsError {
-    inner: Repr,
-    pub(crate) backtrace: Option<Backtrace>,
+pub(crate) mod internal {
+    use super::{
+        Backtrace, Cow, Error, ErrorStack, Finalize, IgnoreEq, JsNativeErrorKind, Realm, Repr,
+        Trace,
+    };
+
+    pub(crate) type JsResult<T> = Result<T, JsError>;
+    /// The error type returned by all operations related
+    /// to the execution of Javascript code.
+    ///
+    /// This is essentially an enum that can store either [`JsNativeError`]s (for ideal
+    /// native errors)  or opaque [`JsValue`]s, since Javascript allows throwing any valid
+    /// `JsValue`.
+    ///
+    /// The implementation doesn't provide a [`From`] conversion
+    /// for `JsValue`. This is with the intent of encouraging the usage of proper
+    /// `JsNativeError`s instead of plain `JsValue`s. However, if you
+    /// do need a proper opaque error, you can construct one using the
+    /// [`JsError::from_opaque`] method.
+    #[derive(Debug, Clone, Trace, Finalize)]
+    #[boa_gc(unsafe_no_drop)]
+    pub(crate) struct JsError {
+        pub(super) inner: Repr,
+        pub(crate) backtrace: Option<Backtrace>,
+    }
+    /// Native representation of an ideal `Error` object from Javascript.
+    ///
+    /// This representation is more space efficient than its [`JsObject`] equivalent,
+    /// since it doesn't need to create a whole new `JsObject` to be instantiated.
+    /// Prefer using this over [`JsError`] when you don't need to throw
+    /// plain [`JsValue`]s as errors, or when you need to inspect the error type
+    /// of a `JsError`.
+    #[derive(Clone, Finalize, Error, PartialEq, Eq)]
+    pub(crate) struct JsNativeError {
+        /// The kind of native error (e.g. `TypeError`, `SyntaxError`, etc.)
+        pub(crate) kind: JsNativeErrorKind<JsError>,
+        pub(crate) message: Cow<'static, str>,
+        #[source]
+        pub(crate) cause: Option<Box<JsError>>,
+        pub(crate) realm: Option<Realm>,
+        pub(crate) stack: IgnoreEq<ErrorStack>,
+    }
 }
 
-impl Eq for JsError {}
-impl PartialEq for JsError {
+pub use crate::handles::{JsError, JsNativeError};
+
+#[allow(
+    unused_macro_rules,
+    reason = "some forms are used only with optional features"
+)]
+macro_rules! internal_js_error {
+    (TypeError: $value: literal) => {
+        $crate::error::internal::JsError::from_native(
+            $crate::error::internal::JsNativeError::typ().with_message($value)
+        )
+    };
+    (TypeError: $value: literal $(, $args: expr)* $(,)?) => {
+        $crate::error::internal::JsError::from_native(
+            $crate::error::internal::JsNativeError::typ()
+                .with_message(format!($value $(, $args)*))
+        )
+    };
+
+    (SyntaxError: $value: literal) => {
+        $crate::error::internal::JsError::from_native(
+            $crate::error::internal::JsNativeError::syntax().with_message($value)
+        )
+    };
+    (SyntaxError: $value: literal $(, $args: expr)* $(,)?) => {
+        $crate::error::internal::JsError::from_native(
+            $crate::error::internal::JsNativeError::syntax().with_message(format!($value $(, $args)*))
+        )
+    };
+
+    (RangeError: $value: literal) => {
+        $crate::error::internal::JsError::from_native(
+            $crate::error::internal::JsNativeError::range().with_message($value)
+        )
+    };
+    (RangeError: $value: literal $(, $args: expr)* $(,)?) => {
+        $crate::error::internal::JsError::from_native(
+            $crate::error::internal::JsNativeError::range().with_message(format!($value $(, $args)*))
+        )
+    };
+}
+pub(crate) use internal_js_error;
+
+impl Eq for internal::JsError {}
+impl PartialEq for internal::JsError {
     /// The backtrace information is ignored.
     #[inline]
     fn eq(&self, other: &Self) -> bool {
@@ -230,12 +277,17 @@ impl PartialEq for JsError {
 /// This should never be used outside of this module. If that's not the case,
 /// you should add methods to either `JsError` or `JsNativeError` to
 /// represent that special use case.
-#[derive(Debug, Clone, PartialEq, Eq, Trace, Finalize)]
-#[boa_gc(unsafe_no_drop)]
+#[derive(Debug, Clone, PartialEq, Eq, Finalize)]
 enum Repr {
     Opaque(JsValue),
-    Native(Box<JsNativeError>),
+    Native(Box<internal::JsNativeError>),
     Engine(EngineError),
+    Panic {
+        panic: PanicError,
+        source: Box<internal::JsError>,
+    },
+}
+
 // SAFETY: marks every field.
 unsafe impl Trace for Repr {
     // `JsError`, `Repr`, `JsNativeError` and its kind hold each other by
@@ -245,9 +297,9 @@ unsafe impl Trace for Repr {
     custom_trace!(
         this,
         mark,
-        needs_finalize: <JsError as Finalize>::custom()
-            || <JsNativeError as Finalize>::custom()
-            || <JsNativeErrorKind as Finalize>::custom()
+        needs_finalize: <internal::JsError as Finalize>::custom()
+            || <internal::JsNativeError as Finalize>::custom()
+            || <JsNativeErrorKind<internal::JsError> as Finalize>::custom()
             || <JsValue as Trace>::needs_finalize()
             || <EngineError as Trace>::needs_finalize()
             || <PanicError as Trace>::needs_finalize()
@@ -265,19 +317,20 @@ unsafe impl Trace for Repr {
     );
 }
 
-impl error::Error for JsError {
+impl error::Error for internal::JsError {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match &self.inner {
             Repr::Native(err) => err.source(),
             Repr::Opaque(_) => None,
             Repr::Engine(err) => err.source(),
+            Repr::Panic { source, .. } => Some(&**source),
         }
     }
 }
 
 /// The error type returned by the [`JsError::try_native`] method.
 #[derive(Debug, Clone, Error)]
-pub enum TryNativeError {
+pub enum TryNativeError<V: ValueHandle = crate::JsValue> {
     /// A property of the error object has an invalid type.
     #[error("invalid type of property `{0}`")]
     InvalidPropertyType(&'static str),
@@ -297,7 +350,7 @@ pub enum TryNativeError {
         property: &'static str,
 
         /// The source error.
-        source: JsError,
+        source: V::Error,
     },
 
     /// An inner error of an aggregate error is not accessible.
@@ -307,18 +360,18 @@ pub enum TryNativeError {
         index: u64,
 
         /// The source error.
-        source: JsError,
+        source: V::Error,
     },
 
     /// The error value is not an error object.
     #[error("opaque error of type `{:?}` is not an Error object", .0.get_type())]
-    NotAnErrorObject(JsValue),
+    NotAnErrorObject(V),
 
     /// The original realm of the error object was inaccessible.
     #[error("could not access realm of Error object")]
     InaccessibleRealm {
         /// The source error.
-        source: JsError,
+        source: V::Error,
     },
     /// The error was an engine error.
     #[error("could not convert engine error into a native error")]
@@ -377,7 +430,7 @@ impl PanicError {
     }
 }
 
-impl From<PanicError> for JsError {
+impl From<PanicError> for internal::JsError {
     fn from(err: PanicError) -> Self {
         EngineError::from(err).into()
     }
@@ -408,20 +461,20 @@ impl EngineError {
     /// Even though this operation is lossy, converting into an `ErasedEngineError`
     /// is useful since it implements `Send` and `Sync`, making it compatible with
     /// error reporting frameworks such as `anyhow`, `eyre` or `miette`.
-    fn into_erased(self, context: &mut Context) -> ErasedEngineError {
+    fn into_erased(self) -> ErasedEngineError {
         match self {
             #[cfg(feature = "fuzz")]
             EngineError::NoInstructionsRemain => ErasedEngineError::NoInstructionsRemain,
             EngineError::RuntimeLimit(err) => ErasedEngineError::RuntimeLimit(err),
             EngineError::Panic(err) => ErasedEngineError::Panic(ErasedPanicError {
                 message: err.message,
-                source: err.source.map(|err| Box::new(err.into_erased(context))),
+                source: None,
             }),
         }
     }
 }
 
-impl JsError {
+impl internal::JsError {
     /// Creates a new `JsError` from a native error `err`.
     ///
     /// # Examples
@@ -433,9 +486,20 @@ impl JsError {
     /// assert!(error.as_native().is_some());
     /// ```
     #[must_use]
-    pub fn from_native(err: JsNativeError) -> Self {
+    pub(crate) fn from_native(err: internal::JsNativeError) -> Self {
         Self {
             inner: Repr::Native(Box::new(err)),
+            backtrace: None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn from_panic(panic: PanicError, source: Self) -> Self {
+        Self {
+            inner: Repr::Panic {
+                panic,
+                source: Box::new(source),
+            },
             backtrace: None,
         }
     }
@@ -455,7 +519,7 @@ impl JsError {
     /// ```
     #[must_use]
     pub fn from_rust(err: impl error::Error) -> Self {
-        let mut native_err = JsNativeError::error().with_message(err.to_string());
+        let mut native_err = internal::JsNativeError::error().with_message(err.to_string());
         if let Some(source) = err.source() {
             native_err = native_err.with_cause(Self::from_rust(source));
         }
@@ -475,16 +539,24 @@ impl JsError {
     /// ```
     #[must_use]
     pub fn from_opaque(value: JsValue) -> Self {
-        // Recover the backtrace from the Error object if present,
-        // so it survives the JsError → JsValue → JsError round-trip.
-        let backtrace = value.as_object().and_then(|obj| {
-            let error = obj.downcast_ref::<Error>()?;
-            error.stack.0.backtrace().cloned()
-        });
+        let backtrace = Self::thrown_backtrace(&value);
+        Self::from_thrown(value, backtrace)
+    }
+
+    #[must_use]
+    pub(crate) fn from_thrown(value: JsValue, backtrace: Option<Backtrace>) -> Self {
         Self {
             inner: Repr::Opaque(value),
             backtrace,
         }
+    }
+
+    /// The backtrace stored in a thrown `Error` object, so it survives the
+    /// `JsError` → `JsValue` → `JsError` round-trip.
+    pub(crate) fn thrown_backtrace(value: &JsValue) -> Option<Backtrace> {
+        let object = value.as_object()?;
+        let error = object.downcast_ref::<Error>()?;
+        error.stack.0.backtrace().cloned()
     }
 
     /// Converts the error to an opaque `JsValue` error
@@ -494,26 +566,7 @@ impl JsError {
     /// # Errors
     ///
     /// Returns the original error if `self` was an engine error.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// # use boa_engine::{Context, JsError, JsNativeError};
-    /// # use boa_engine::builtins::error::Error;
-    /// # use boa_engine::error::{EngineError, RuntimeLimitError};
-    /// let context = &mut Context::default();
-    /// let error: JsError =
-    ///     JsNativeError::eval().with_message("invalid script").into();
-    /// let error_val = error.into_opaque(context).unwrap();
-    ///
-    /// assert!(error_val.as_object().unwrap().is::<Error>());
-    ///
-    /// let error: JsError =
-    ///     EngineError::RuntimeLimit(RuntimeLimitError::Recursion).into();
-    ///
-    /// assert!(error.into_opaque(context).is_err());
-    /// ```
-    pub fn into_opaque(self, context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn into_opaque(self, context: &mut Context) -> internal::JsResult<JsValue> {
         match self.inner {
             Repr::Native(e) => {
                 let obj = e.into_opaque(context);
@@ -539,7 +592,7 @@ impl JsError {
                 }
                 Ok(v.clone())
             }
-            Repr::Engine(_) => Err(self),
+            Repr::Engine(_) | Repr::Panic { .. } => Err(self),
         }
     }
 
@@ -564,26 +617,15 @@ impl JsError {
     /// `AggregateError`s). If you cannot afford a lossy conversion, clone
     /// the object before calling [`from_opaque`][JsError::from_opaque]
     /// to preserve its original properties.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// # use boa_engine::{Context, JsError, JsNativeError, JsNativeErrorKind};
-    /// let context = &mut Context::default();
-    ///
-    /// // create a new, opaque Error object
-    /// let error: JsError = JsNativeError::typ().with_message("type error!").into();
-    /// let error_val = error.into_opaque(context).unwrap();
-    ///
-    /// // then, try to recover the original
-    /// let error = JsError::from_opaque(error_val).try_native(context).unwrap();
-    ///
-    /// assert!(matches!(error.kind(), JsNativeErrorKind::Type));
-    /// assert_eq!(error.message(), "type error!");
-    /// ```
-    pub fn try_native(&self, context: &mut Context) -> Result<JsNativeError, TryNativeError> {
+    pub(crate) fn try_native(
+        &self,
+        context: &mut Context,
+    ) -> Result<internal::JsNativeError, TryNativeError<JsValue>> {
         match &self.inner {
             Repr::Engine(e) => Err(TryNativeError::EngineError { source: e.clone() }),
+            Repr::Panic { panic, .. } => Err(TryNativeError::EngineError {
+                source: EngineError::Panic(panic.clone()),
+            }),
             Repr::Native(e) => Ok(e.as_ref().clone()),
             Repr::Opaque(val) => {
                 let obj = val
@@ -591,8 +633,8 @@ impl JsError {
                     .ok_or_else(|| TryNativeError::NotAnErrorObject(val.clone()))?;
                 let error_data: Error = obj
                     .downcast_ref::<Error>()
-                    .ok_or_else(|| TryNativeError::NotAnErrorObject(val.clone()))?
-                    .clone();
+                    .ok_or_else(|| TryNativeError::NotAnErrorObject(val.clone()))
+                    .map(|r| (*r).clone())?;
 
                 let try_get_property = |key: JsString, name, context: &mut Context| {
                     obj.try_get(key, context)
@@ -651,14 +693,13 @@ impl JsError {
                                 })?;
                                 error_list.reserve(length as usize);
                                 for i in 0..length {
-                                    error_list.push(Self::from_opaque(
-                                        errors.get(i, context).map_err(|e| {
-                                            TryNativeError::InvalidErrorsIndex {
-                                                index: i,
-                                                source: e,
-                                            }
-                                        })?,
-                                    ));
+                                    let error = errors.get(i, context).map_err(|e| {
+                                        TryNativeError::InvalidErrorsIndex {
+                                            index: i,
+                                            source: e,
+                                        }
+                                    })?;
+                                    error_list.push(Self::from_opaque(error));
                                 }
                             }
                             _ => return Err(TryNativeError::InvalidPropertyType("errors")),
@@ -675,7 +716,7 @@ impl JsError {
                     .get_function_realm(context)
                     .map_err(|err| TryNativeError::InaccessibleRealm { source: err })?;
 
-                Ok(JsNativeError {
+                Ok(internal::JsNativeError {
                     kind,
                     message,
                     cause: cause.map(|v| Box::new(Self::from_opaque(v))),
@@ -706,7 +747,7 @@ impl JsError {
     #[must_use]
     pub const fn as_opaque(&self) -> Option<&JsValue> {
         match self.inner {
-            Repr::Native(_) | Repr::Engine(_) => None,
+            Repr::Native(_) | Repr::Engine(_) | Repr::Panic { .. } => None,
             Repr::Opaque(ref v) => Some(v),
         }
     }
@@ -728,29 +769,37 @@ impl JsError {
     /// assert!(error.as_native().is_none());
     /// ```
     #[must_use]
-    pub const fn as_native(&self) -> Option<&JsNativeError> {
+    pub(crate) const fn as_native(&self) -> Option<&internal::JsNativeError> {
         match &self.inner {
             Repr::Native(e) => Some(e),
-            Repr::Opaque(_) | Repr::Engine(_) => None,
+            Repr::Opaque(_) | Repr::Engine(_) | Repr::Panic { .. } => None,
         }
     }
 
     /// Gets the inner [`JsNativeError`] if the error is a native
     /// error, or `None` otherwise.
     #[must_use]
-    pub const fn as_native_mut(&mut self) -> Option<&mut JsNativeError> {
+    pub(crate) const fn as_native_mut(&mut self) -> Option<&mut internal::JsNativeError> {
         match &mut self.inner {
             Repr::Native(e) => Some(e),
-            Repr::Opaque(_) | Repr::Engine(_) => None,
+            Repr::Opaque(_) | Repr::Engine(_) | Repr::Panic { .. } => None,
         }
     }
 
     /// Gets the inner [`EngineError`] if the error is an engine
     #[must_use]
-    pub const fn as_engine(&self) -> Option<&EngineError> {
+    pub(crate) const fn is_engine(&self) -> bool {
+        matches!(self.inner, Repr::Engine(_) | Repr::Panic { .. })
+    }
+
+    /// A copy of the engine error, if this is one; a panic's source is left
+    /// out.
+    #[must_use]
+    pub(crate) fn as_engine(&self) -> Option<EngineError> {
         match &self.inner {
             Repr::Opaque(_) | Repr::Native(_) => None,
-            Repr::Engine(err) => Some(err),
+            Repr::Engine(err) => Some(err.clone()),
+            Repr::Panic { panic, .. } => Some(EngineError::Panic(panic.clone())),
         }
     }
 
@@ -785,21 +834,33 @@ impl JsError {
     /// );
     /// ```
     pub fn into_erased(self, context: &mut Context) -> JsErasedError {
-        let native = match self.try_native(context) {
-            Ok(native) => native,
-            Err(TryNativeError::EngineError { source }) => {
-                return JsErasedError {
-                    inner: ErasedRepr::Engine(source.into_erased(context)),
-                };
-            }
-            Err(_) => {
-                return JsErasedError {
-                    inner: ErasedRepr::Opaque(Cow::Owned(self.to_string())),
-                };
+        let engine = match self.inner {
+            Repr::Engine(err) => err.into_erased(),
+            Repr::Panic { panic, source } => ErasedEngineError::Panic(ErasedPanicError {
+                message: panic.message,
+                source: Some(Box::new(source.into_erased(context))),
+            }),
+            inner @ (Repr::Opaque(_) | Repr::Native(_)) => {
+                return Self {
+                    inner,
+                    backtrace: self.backtrace,
+                }
+                .catchable_into_erased(context);
             }
         };
+        JsErasedError {
+            inner: ErasedRepr::Engine(engine),
+        }
+    }
 
-        let JsNativeError {
+    fn catchable_into_erased(self, context: &mut Context) -> JsErasedError {
+        let Ok(native) = self.try_native(context) else {
+            return JsErasedError {
+                inner: ErasedRepr::Opaque(Cow::Owned(self.to_string())),
+            };
+        };
+
+        let internal::JsNativeError {
             kind,
             message,
             cause,
@@ -850,19 +911,34 @@ impl JsError {
     /// Is the [`JsError`] catchable in JavaScript.
     #[inline]
     pub(crate) const fn is_catchable(&self) -> bool {
-        self.as_engine().is_none()
+        !self.is_engine()
+    }
+
+    /// Whether the error holds no GC handle, so it needs no rooting to be
+    /// held outside the heap.
+    pub(crate) fn is_handle_free(&self) -> bool {
+        match &self.inner {
+            Repr::Opaque(value) => !value.is_object(),
+            Repr::Native(err) => {
+                err.cause.is_none()
+                    && err.realm.is_none()
+                    && !matches!(err.kind, JsNativeErrorKind::Aggregate(_))
+            }
+            Repr::Engine(_) => true,
+            Repr::Panic { source, .. } => source.is_handle_free(),
+        }
     }
 }
 
-impl From<boa_parser::Error> for JsError {
+impl From<boa_parser::Error> for internal::JsError {
     #[cfg_attr(feature = "native-backtrace", track_caller)]
     fn from(err: boa_parser::Error) -> Self {
-        Self::from(JsNativeError::from(err))
+        Self::from(internal::JsNativeError::from(err))
     }
 }
 
-impl From<JsNativeError> for JsError {
-    fn from(error: JsNativeError) -> Self {
+impl From<internal::JsNativeError> for internal::JsError {
+    fn from(error: internal::JsNativeError) -> Self {
         Self {
             inner: Repr::Native(Box::new(error)),
             backtrace: None,
@@ -870,7 +946,7 @@ impl From<JsNativeError> for JsError {
     }
 }
 
-impl From<EngineError> for JsError {
+impl From<EngineError> for internal::JsError {
     fn from(value: EngineError) -> Self {
         Self {
             inner: Repr::Engine(value),
@@ -879,13 +955,13 @@ impl From<EngineError> for JsError {
     }
 }
 
-impl From<RuntimeLimitError> for JsError {
+impl From<RuntimeLimitError> for internal::JsError {
     fn from(value: RuntimeLimitError) -> Self {
         EngineError::from(value).into()
     }
 }
 
-impl fmt::Display for JsError {
+impl fmt::Display for internal::JsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.inner {
             Repr::Native(e) => e.fmt(f)?,
@@ -927,39 +1003,7 @@ impl<T> From<T> for IgnoreEq<T> {
     }
 }
 
-/// Native representation of an ideal `Error` object from Javascript.
-///
-/// This representation is more space efficient than its [`JsObject`] equivalent,
-/// since it doesn't need to create a whole new `JsObject` to be instantiated.
-/// Prefer using this over [`JsError`] when you don't need to throw
-/// plain [`JsValue`]s as errors, or when you need to inspect the error type
-/// of a `JsError`.
-///
-/// # Examples
-///
-/// ```rust
-/// # use boa_engine::{JsNativeError, JsNativeErrorKind};
-/// let native_error = JsNativeError::uri().with_message("cannot decode uri");
-///
-/// match native_error.kind() {
-///     JsNativeErrorKind::Uri => { /* handle URI error*/ }
-///     _ => unreachable!(),
-/// }
-///
-/// assert_eq!(native_error.message(), "cannot decode uri");
-/// ```
-#[derive(Clone, Finalize, Error, PartialEq, Eq)]
-pub struct JsNativeError {
-    /// The kind of native error (e.g. `TypeError`, `SyntaxError`, etc.)
-    kind: JsNativeErrorKind,
-    message: Cow<'static, str>,
-    #[source]
-    cause: Option<Box<JsError>>,
-    realm: Option<Realm>,
-    pub(crate) stack: IgnoreEq<ErrorStack>,
-}
-
-impl fmt::Display for JsNativeError {
+impl fmt::Display for internal::JsNativeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.kind)?;
 
@@ -977,12 +1021,12 @@ impl fmt::Display for JsNativeError {
 }
 
 // SAFETY: just mirroring the default derive to allow destructuring.
-unsafe impl Trace for JsNativeError {
+unsafe impl Trace for internal::JsNativeError {
     custom_trace!(
         this,
         mark,
-        needs_finalize: <JsNativeErrorKind as Trace>::needs_finalize()
-            || <Option<Box<JsError>> as Trace>::needs_finalize()
+        needs_finalize: <JsNativeErrorKind<internal::JsError> as Trace>::needs_finalize()
+            || <Option<Box<internal::JsError>> as Trace>::needs_finalize()
             || <Option<Realm> as Trace>::needs_finalize(),
         {
             mark(&this.kind);
@@ -992,7 +1036,7 @@ unsafe impl Trace for JsNativeError {
     );
 }
 
-impl fmt::Debug for JsNativeError {
+impl fmt::Debug for internal::JsNativeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("JsNativeError")
             .field("kind", &self.kind)
@@ -1002,23 +1046,24 @@ impl fmt::Debug for JsNativeError {
     }
 }
 
-impl JsNativeError {
-    /// Returns the kind of this native error.
-    #[must_use]
-    #[inline]
-    pub const fn kind(&self) -> &JsNativeErrorKind {
-        &self.kind
-    }
+#[cfg_attr(feature = "native-backtrace", track_caller)]
+pub(crate) const fn caller_stack() -> IgnoreEq<ErrorStack> {
+    IgnoreEq(ErrorStack::Position(ShadowEntry::Native {
+        function_name: None,
+        source_info: NativeSourceInfo::caller(),
+    }))
+}
 
+impl internal::JsNativeError {
     /// Creates a new `JsNativeError` from its `kind`, `message` and (optionally) its `cause`.
     #[cfg_attr(feature = "native-backtrace", track_caller)]
     const fn new(
-        kind: JsNativeErrorKind,
+        kind: JsNativeErrorKind<internal::JsError>,
         message: Cow<'static, str>,
-        cause: Option<Box<JsError>>,
+        cause: Option<Box<internal::JsError>>,
     ) -> Self {
         if let Some(cause) = &cause
-            && cause.as_engine().is_some()
+            && cause.is_engine()
         {
             panic!("engine errors cannot be used as the cause of another error");
         }
@@ -1027,10 +1072,7 @@ impl JsNativeError {
             message,
             cause,
             realm: None,
-            stack: IgnoreEq(ErrorStack::Position(ShadowEntry::Native {
-                function_name: None,
-                source_info: NativeSourceInfo::caller(),
-            })),
+            stack: caller_stack(),
         }
     }
 
@@ -1055,7 +1097,7 @@ impl JsNativeError {
     #[must_use]
     #[inline]
     #[cfg_attr(feature = "native-backtrace", track_caller)]
-    pub const fn aggregate(errors: Vec<JsError>) -> Self {
+    pub(crate) const fn aggregate(errors: Vec<internal::JsError>) -> Self {
         Self::new(
             JsNativeErrorKind::Aggregate(errors),
             Cow::Borrowed(""),
@@ -1277,7 +1319,7 @@ impl JsNativeError {
     #[inline]
     pub fn with_cause<V>(mut self, cause: V) -> Self
     where
-        V: Into<JsError>,
+        V: Into<internal::JsError>,
     {
         let err = cause.into();
         assert!(
@@ -1360,7 +1402,7 @@ impl JsNativeError {
             stack,
         } = self;
         let constructors = realm.as_ref().map_or_else(
-            || context.intrinsics().constructors(),
+            || context.internal_intrinsics().constructors(),
             |realm| realm.intrinsics().constructors(),
         );
         let (prototype, tag) = match kind {
@@ -1436,7 +1478,7 @@ impl JsNativeError {
     }
 }
 
-impl From<boa_parser::Error> for JsNativeError {
+impl From<boa_parser::Error> for internal::JsNativeError {
     #[cfg_attr(feature = "native-backtrace", track_caller)]
     fn from(err: boa_parser::Error) -> Self {
         Self::syntax().with_message(err.to_string())
@@ -1453,7 +1495,7 @@ impl From<boa_parser::Error> for JsNativeError {
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error
 #[derive(Debug, Clone, Finalize, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum JsNativeErrorKind {
+pub enum JsNativeErrorKind<E = JsError> {
     /// A collection of errors wrapped in a single error.
     ///
     /// More information:
@@ -1462,7 +1504,7 @@ pub enum JsNativeErrorKind {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-aggregate-error-objects
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AggregateError
-    Aggregate(Vec<JsError>),
+    Aggregate(Vec<E>),
     /// A generic error. Commonly used as the base for custom exceptions.
     ///
     /// More information:
@@ -1532,6 +1574,21 @@ pub enum JsNativeErrorKind {
     Uri,
 }
 
+impl<E> JsNativeErrorKind<E> {
+    pub(crate) fn map_errors<F>(&self, f: impl FnMut(&E) -> F) -> JsNativeErrorKind<F> {
+        match self {
+            Self::Aggregate(errors) => JsNativeErrorKind::Aggregate(errors.iter().map(f).collect()),
+            Self::Error => JsNativeErrorKind::Error,
+            Self::Eval => JsNativeErrorKind::Eval,
+            Self::Range => JsNativeErrorKind::Range,
+            Self::Reference => JsNativeErrorKind::Reference,
+            Self::Syntax => JsNativeErrorKind::Syntax,
+            Self::Type => JsNativeErrorKind::Type,
+            Self::Uri => JsNativeErrorKind::Uri,
+        }
+    }
+}
+
 // SAFETY: just mirroring the default derive to allow destructuring.
 unsafe impl<E: Trace> Trace for JsNativeErrorKind<E> {
     custom_trace!(
@@ -1551,7 +1608,7 @@ unsafe impl<E: Trace> Trace for JsNativeErrorKind<E> {
     );
 }
 
-impl PartialEq<ErrorKind> for JsNativeErrorKind {
+impl<E> PartialEq<ErrorKind> for JsNativeErrorKind<E> {
     fn eq(&self, other: &ErrorKind) -> bool {
         matches!(
             (self, other),
@@ -1567,7 +1624,7 @@ impl PartialEq<ErrorKind> for JsNativeErrorKind {
     }
 }
 
-impl fmt::Display for JsNativeErrorKind {
+impl<E> fmt::Display for JsNativeErrorKind<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Aggregate(_) => "AggregateError",

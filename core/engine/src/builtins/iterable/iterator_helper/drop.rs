@@ -1,7 +1,7 @@
 use boa_gc::{Finalize, GcCell, Trace};
 
 use crate::{
-    builtins::iterable::IteratorRecord,
+    builtins::iterable::internal::IteratorRecord,
     native_function::{CoroutineBranch, CoroutineState, NativeCoroutine},
 };
 

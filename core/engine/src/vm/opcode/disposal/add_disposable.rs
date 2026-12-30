@@ -1,5 +1,6 @@
 use crate::{
-    Context, JsResult,
+    Context, JsSymbol,
+    error::internal::{JsNativeError, JsResult},
     vm::opcode::{Operation, RegisterOperand},
 };
 
@@ -48,7 +49,7 @@ impl AddDisposableResource {
             .disposal_stack
             .push((value, dispose_method.into()));
         #[cfg(not(feature = "experimental"))]
-        drop(dispose_method);
+        let _ = dispose_method;
 
         Ok(())
     }

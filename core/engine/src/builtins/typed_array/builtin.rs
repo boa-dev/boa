@@ -9,7 +9,7 @@ use super::{
     ContentType, TypedArray, TypedArrayKind, TypedArrayMarker, object::typed_array_set_element,
 };
 use crate::{
-    Context, JsArgs, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsArgs, JsExpect, JsString, JsSymbol,
     builtins::{
         Array, BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         array::{ArrayIterator, Direction, find_via_predicate},
@@ -18,13 +18,14 @@ use crate::{
             utils::{SliceRefMut, memcpy, memmove},
         },
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::internal_methods::get_prototype_from_constructor,
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::{Attribute, PropertyNameKind},
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
-    value::IntegerOrInfinity,
+    value::{IntegerOrInfinity, internal::JsValue},
 };
 use crate::{builtins::array_buffer::utils::memmove_naive, value::JsVariant};
 
@@ -305,7 +306,7 @@ impl BuiltinTypedArray {
         context: &mut Context,
     ) -> JsResult<JsObject> {
         let constructor =
-            kind.standard_constructor()(context.intrinsics().constructors()).constructor();
+            kind.standard_constructor()(context.internal_intrinsics().constructors()).constructor();
 
         Self::create(&constructor, &[length.into()], context).map(JsObject::upcast)
     }
@@ -394,9 +395,7 @@ impl BuiltinTypedArray {
         }
 
         // 8. Return ! Get(O, ! ToString(𝔽(k))).
-        Ok(o.upcast()
-            .get(k, context)
-            .js_expect("Get cannot fail here")?)
+        o.upcast().get(k, context).js_expect("Get cannot fail here")
     }
 
     /// `get %TypedArray%.prototype.buffer`
@@ -2752,7 +2751,7 @@ impl BuiltinTypedArray {
         // 5. Let data be ? AllocateArrayBuffer(%ArrayBuffer%, byteLength).
         let data = ArrayBuffer::allocate(
             &context
-                .intrinsics()
+                .internal_intrinsics()
                 .constructors()
                 .array_buffer()
                 .constructor()
@@ -2911,7 +2910,7 @@ impl BuiltinTypedArray {
             //     a. Let data be ? AllocateArrayBuffer(%ArrayBuffer%, byteLength).
             let data_obj = ArrayBuffer::allocate(
                 &context
-                    .realm()
+                    .internal_realm()
                     .intrinsics()
                     .constructors()
                     .array_buffer()

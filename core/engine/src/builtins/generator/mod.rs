@@ -10,22 +10,24 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Generator
 
 use crate::{
-    Context, JsArgs, JsData, JsError, JsExpect, JsResult, JsString,
+    Context, JsArgs, JsData, JsExpect, JsString,
     builtins::iterable::create_iter_result_object,
-    context::intrinsics::Intrinsics,
-    error::JsNativeError,
-    error::PanicError,
+    context::intrinsics::internal::Intrinsics,
+    error::{
+        PanicError,
+        internal::{JsError, JsNativeError, JsResult},
+    },
     js_string,
-    object::{CONSTRUCTOR, JsObject},
+    object::{CONSTRUCTOR, internal::JsObject},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::internal::JsValue,
     vm::{CallFrame, CallFrameFlags, CompletionRecord, GeneratorResumeKind, Stack, frame_layout},
 };
 use boa_gc::{Finalize, Trace, custom_trace};
-use std::mem::DropGuard;
+use std::{mem::DropGuard, ptr::NonNull};
 
 use super::{BuiltInBuilder, IntrinsicObject};
 
@@ -69,7 +71,7 @@ impl GeneratorContext {
     pub(crate) fn from_current(context: &mut Context, async_generator: Option<JsObject>) -> Self {
         let mut frame = context.vm.frame().clone();
         frame.environments = context.vm.frame().environments.clone();
-        frame.realm = context.realm().clone();
+        frame.realm = context.internal_realm().clone();
 
         // Split the stack at fp. The split-off portion starts at what was fp,
         // so adjust rp and fp to be relative to the new base.

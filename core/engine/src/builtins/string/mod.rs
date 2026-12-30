@@ -10,17 +10,17 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsString, JsValue,
+    Context, JsArgs, JsExpect, JsString,
     builtins::{Array, BuiltInObject, Number, RegExp},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::{Attribute, PropertyDescriptor},
-    realm::Realm,
+    realm::internal::Realm,
     string::{CodePoint, StaticJsStrings},
     symbol::JsSymbol,
-    value::IntegerOrInfinity,
+    value::{IntegerOrInfinity, internal::JsValue},
 };
 use boa_macros::utf16;
 
@@ -1439,7 +1439,7 @@ impl String {
                 // 4. Let collator be ? Construct(%Collator%, « locales, options »).
                 let collator = Collator::constructor(
                     &context
-                        .intrinsics()
+                        .internal_intrinsics()
                         .constructors()
                         .collator()
                         .constructor()

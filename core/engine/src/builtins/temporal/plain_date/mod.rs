@@ -5,20 +5,20 @@
 use std::str::FromStr;
 
 use crate::{
-    Context, JsArgs, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
-    JsValue,
+    Context, JsArgs, JsData, JsString, JsSymbol,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         options::{get_option, get_options_object},
         temporal::calendar::to_temporal_calendar_identifier,
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsError, JsNativeError, JsResult},
     js_string,
-    object::internal_methods::get_prototype_from_constructor,
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
-    value::IntoOrUndefined,
+    value::{IntoOrUndefined, internal::JsValue},
 };
 use boa_gc::{Finalize, Trace};
 use icu_calendar::AnyCalendarKind;
@@ -1107,8 +1107,8 @@ impl PlainDate {
                 // i. Let timeZone be ? ToTemporalTimeZoneIdentifier(timeZoneLike).
                 let tz = to_temporal_timezone_identifier(&time_zone_like, context)?;
                 // ii. Let temporalTime be ? Get(item, "plainTime").
-                let plain_time = obj
-                    .get(js_string!("plainTime"), context)?
+                let plain_time = obj.get(js_string!("plainTime"), context)?;
+                let plain_time = plain_time
                     .map(|v| to_temporal_time(v, None, context))
                     .transpose()?;
 
@@ -1215,7 +1215,7 @@ pub(crate) fn create_temporal_date(
         new_target.clone()
     } else {
         context
-            .realm()
+            .internal_realm()
             .intrinsics()
             .constructors()
             .plain_date()

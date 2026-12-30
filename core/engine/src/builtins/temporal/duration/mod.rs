@@ -6,18 +6,19 @@ use super::{
 };
 use crate::value::JsVariant;
 use crate::{
-    Context, JsArgs, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
-    JsValue,
+    Context, JsArgs, JsData, JsString, JsSymbol,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         options::{get_option, get_options_object},
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsError, JsNativeError, JsResult},
     js_string,
-    object::internal_methods::get_prototype_from_constructor,
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Trace};
 use temporal_rs::{
@@ -1183,7 +1184,7 @@ pub(crate) fn create_temporal_duration(
         target.clone()
     } else {
         context
-            .realm()
+            .internal_realm()
             .intrinsics()
             .constructors()
             .duration()

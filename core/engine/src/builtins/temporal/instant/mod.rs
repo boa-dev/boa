@@ -2,10 +2,9 @@
 
 use super::options::{get_difference_settings, get_digits_option};
 use super::{create_temporal_zoneddatetime, to_temporal_timezone_identifier};
-use crate::js_error;
+use crate::internal_js_error;
 use crate::{
-    Context, JsArgs, JsBigInt, JsData, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
-    JsValue,
+    Context, JsArgs, JsBigInt, JsData, JsString, JsSymbol,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         options::{get_option, get_options_object},
@@ -15,13 +14,14 @@ use crate::{
             options::{TemporalUnitGroup, get_temporal_unit},
         },
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::internal_methods::get_prototype_from_constructor,
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
-    value::PreferredType,
+    value::{PreferredType, internal::JsValue},
 };
 use boa_gc::{Finalize, Trace};
 use num_traits::ToPrimitive;
@@ -199,7 +199,7 @@ impl Instant {
         // NOTE: inline NumberToBigInt. It checks if the number is integral
         // 2. Set epochMilliseconds to ? NumberToBigInt(epochMilliseconds).
         if !epoch_millis_f64.is_finite() || epoch_millis_f64.fract() != 0.0 {
-            return Err(js_error!(RangeError: "number is not integral"));
+            return Err(internal_js_error!(RangeError: "number is not integral"));
         }
         // 3. Let epochNanoseconds be epochMilliseconds × ℤ(10**6).
         // 4. If IsValidEpochNanoseconds(epochNanoseconds) is false, throw a RangeError exception.
@@ -714,7 +714,7 @@ pub(crate) fn create_temporal_instant(
     // 2. If newTarget is not present, set newTarget to %Temporal.Instant%.
     let new_target = new_target.unwrap_or_else(|| {
         context
-            .realm()
+            .internal_realm()
             .intrinsics()
             .constructors()
             .instant()

@@ -1,8 +1,9 @@
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
-    error::JsNativeError,
+    Context, JsExpect,
+    error::internal::{JsNativeError, JsResult},
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::PropertyKey,
+    value::internal::JsValue,
     vm::{
         CodeBlock, InlineCache,
         inline_cache::LookupStart,
@@ -58,7 +59,7 @@ impl GetNameGlobal {
         context.find_runtime_binding(&mut binding_locator)?;
 
         if binding_locator.is_global() {
-            let object = context.global_object();
+            let object = context.internal_global_object();
 
             let ic = &context.vm.frame().code_block().ic[usize::from(ic_index)];
 
@@ -99,7 +100,7 @@ impl GetNameGlobal {
             // Cache the property.
             let slot = *context.slot();
             if slot.is_cacheable() {
-                let ic = &context.vm.frame().code_block.ic[usize::from(ic_index)];
+                let ic = CodeBlock::write_ic(&context.vm.frame().code_block, ic_index);
                 let object_borrowed = object.borrow();
                 let shape = object_borrowed.shape();
                 InlineCache::set(ic, context.mc(), shape, slot, &start);

@@ -5,12 +5,15 @@ use icu_segmenter::{
 };
 
 use crate::{
-    Context, JsData, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsData, JsExpect, JsString, JsSymbol,
     builtins::{BuiltInBuilder, IntrinsicObject, iterable::create_iter_result_object},
-    context::intrinsics::Intrinsics,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
+    value::internal::JsValue,
 };
 
 use super::{Segmenter, create_segment_data_object};
@@ -90,7 +93,7 @@ impl SegmentIterator {
             context.mc(),
             context.root_shape(),
             context
-                .intrinsics()
+                .internal_intrinsics()
                 .objects()
                 .iterator_prototypes()
                 .segment(),

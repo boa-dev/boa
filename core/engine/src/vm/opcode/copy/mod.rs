@@ -1,5 +1,5 @@
 use super::RegisterOperand;
-use crate::{Context, JsExpect, JsResult, vm::opcode::Operation};
+use crate::{Context, JsExpect, error::internal::JsResult, vm::opcode::Operation};
 use thin_vec::ThinVec;
 
 /// `CopyDataProperties` implements the Opcode Operation for `Opcode::CopyDataProperties`

@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use boa_ast::scope::Scope;
 use boa_gc::{Finalize, GcRefCell, Trace, Write, field};
 
-use crate::{JsString, JsValue, module::Module};
+use crate::{JsString, module::internal::Module, value::internal::JsValue};
 
 /// Type of accessor used to access an indirect binding.
 #[derive(Debug, Clone)]

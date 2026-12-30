@@ -31,24 +31,24 @@
 //! [`Gc`]: boa_gc::Gc
 
 use crate::context::time::{JsDuration, JsInstant};
-use crate::sys::time;
+use crate::handles::{IntoRooted, unroot};
 use crate::{
-    Context, JsResult, JsValue,
-    object::{JsFunction, NativeObject},
-    realm::Realm,
+    Context, error::internal::JsResult, object::NativeObject, realm::internal::Realm,
+    value::internal::JsValue,
 };
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, Gc, Root, Trace};
 use futures_concurrency::future::FutureGroup;
 use futures_lite::{StreamExt, future};
 use portable_atomic::AtomicBool;
-use std::any::Any;
-use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::{cell::RefCell, collections::VecDeque, fmt::Debug, future::Future, pin::Pin};
+use std::task::{Context as TaskContext, Poll};
+use std::time::Duration;
+use std::{fmt::Debug, future::Future, pin::Pin};
 
 /// An ECMAScript [Job Abstract Closure].
 ///
@@ -61,18 +61,39 @@ use std::{cell::RefCell, collections::VecDeque, fmt::Debug, future::Future, pin:
 pub struct NativeJob {
     #[allow(clippy::type_complexity)]
     f: Box<dyn FnOnce(&mut Context) -> JsResult<JsValue>>,
-    realm: Option<Realm>,
+    realm: Option<crate::Realm>,
 }
 
-impl Debug for NativeJob {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NativeJob").finish_non_exhaustive()
+struct Captures<T>(Root<'static, T>);
+
+impl<T: Trace + Finalize + 'static> Captures<T> {
+    fn new(context: &Context, captures: T) -> Self {
+        let mc = context.mc();
+        Self(mc.root(mc.alloc(captures)))
     }
+}
+
+fn enter_job_realm(context: &mut Context, realm: &crate::Realm) -> crate::Realm {
+    let displaced = context.internal_enter_realm(realm.raw_in(context));
+    displaced.root(context)
 }
 
 impl NativeJob {
     /// Creates a new `NativeJob` from a closure.
     pub fn new<F>(f: F) -> Self
+    where
+        F: FnOnce(&mut Context) -> crate::JsResult<crate::JsValue> + 'static,
+    {
+        Self::internal_new(move |context| {
+            let result = f(context);
+            unroot(result, context)
+        })
+    }
+
+    /// Creates a new `NativeJob` from an opaque closure, which must hold only
+    /// rooted handles. A closure that needs unrooted GC state must use
+    /// [`with_realm_and_captures`](Self::with_realm_and_captures).
+    pub(crate) fn internal_new<F>(f: F) -> Self
     where
         F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
     {
@@ -83,7 +104,22 @@ impl NativeJob {
     }
 
     /// Creates a new `NativeJob` from a closure and an execution realm.
-    pub fn with_realm<F>(f: F, realm: Realm) -> Self
+    pub fn with_realm<F>(f: F, realm: crate::Realm) -> Self
+    where
+        F: FnOnce(&mut Context) -> crate::JsResult<crate::JsValue> + 'static,
+    {
+        Self::internal_with_realm(
+            move |context| {
+                let result = f(context);
+                unroot(result, context)
+            },
+            realm,
+        )
+    }
+
+    /// Creates a job that runs `f`, which must hold only rooted handles, in
+    /// `realm`.
+    pub(crate) fn internal_with_realm<F>(f: F, realm: crate::Realm) -> Self
     where
         F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
     {
@@ -95,8 +131,32 @@ impl NativeJob {
 
     /// Gets a reference to the execution realm of the job.
     #[must_use]
-    pub const fn realm(&self) -> Option<&Realm> {
+    pub fn realm(&self, context: &Context) -> Option<crate::Realm> {
+        self.internal_realm()
+            .map(|realm| realm.raw_in(context).root(context))
+    }
+
+    pub(crate) const fn internal_realm(&self) -> Option<&crate::Realm> {
         self.realm.as_ref()
+    }
+
+    /// Creates a job that runs `f` in `realm`, passing it `captures`, which
+    /// is moved onto the heap and rooted with the realm.
+    pub(crate) fn with_realm_and_captures<F, T>(
+        context: &Context,
+        captures: T,
+        f: F,
+        realm: &Realm,
+    ) -> Self
+    where
+        T: Trace + Finalize + 'static,
+        F: for<'pin> FnOnce(&mut Context, Gc<'pin, T>) -> JsResult<JsValue> + 'static,
+    {
+        let captures = Captures::new(context, captures);
+        Self {
+            f: Box::new(move |context| captures.0.with_pinned(|captures| f(context, captures))),
+            realm: Some(realm.root(context)),
+        }
     }
 
     /// Calls the native job with the specified [`Context`].
@@ -105,12 +165,35 @@ impl NativeJob {
     ///
     /// If the native job has an execution realm defined, this sets the running execution
     /// context to the realm's before calling the inner closure, and resets it after execution.
-    pub fn call(self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn call(self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
+        self.internal_call(context).into_rooted(context)
+    }
+
+    /// Calls the native job with the specified [`Context`].
+    ///
+    /// # Note
+    ///
+    /// If the native job has an execution realm defined, this sets the running execution
+    /// context to the realm's before calling the inner closure, and resets it after execution.
+    pub(crate) fn internal_call(self, context: &mut Context) -> JsResult<JsValue> {
+        let Self { f, realm } = self;
+        let Some(realm) = realm else {
+            return f(context);
+        };
+
         // If realm is not null, each time job is invoked the implementation must perform
         // implementation-defined steps such that execution is prepared to evaluate ECMAScript
         // code at the time of job's invocation.
-        if let Some(realm) = self.realm {
-            let old_realm = context.enter_realm(realm);
+        let displaced = enter_job_realm(context, &realm);
+        // Let scriptOrModule be GetActiveScriptOrModule() at the time HostEnqueuePromiseJob is
+        // invoked. If realm is not null, each time job is invoked the implementation must
+        // perform implementation-defined steps such that scriptOrModule is the active script or
+        // module at the time of job's invocation.
+        let result = f(context);
+        context.internal_enter_realm(displaced.raw());
+        result
+    }
+}
 
 impl Debug for NativeJob {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -129,7 +212,7 @@ impl Debug for NativeJob {
 pub struct NativeJobFn {
     #[allow(clippy::type_complexity)]
     f: Box<dyn Fn(&mut Context) -> JsResult<JsValue>>,
-    realm: Option<Realm>,
+    realm: Option<crate::Realm>,
 }
 
 impl Debug for NativeJobFn {
@@ -142,6 +225,16 @@ impl NativeJobFn {
     /// Creates a new `NativeJobFn` from a closure.
     pub fn new<F>(f: F) -> Self
     where
+        F: Fn(&mut Context) -> crate::JsResult<crate::JsValue> + 'static,
+    {
+        Self::internal_new(move |context| {
+            let result = f(context);
+            unroot(result, context)
+        })
+    }
+
+    pub(crate) fn internal_new<F>(f: F) -> Self
+    where
         F: Fn(&mut Context) -> JsResult<JsValue> + 'static,
     {
         Self {
@@ -151,7 +244,20 @@ impl NativeJobFn {
     }
 
     /// Creates a new `NativeJob` from a closure and an execution realm.
-    pub fn with_realm<F>(f: F, realm: Realm) -> Self
+    pub fn with_realm<F>(f: F, realm: crate::Realm) -> Self
+    where
+        F: Fn(&mut Context) -> crate::JsResult<crate::JsValue> + 'static,
+    {
+        Self::internal_with_realm(
+            move |context| {
+                let result = f(context);
+                unroot(result, context)
+            },
+            realm,
+        )
+    }
+
+    pub(crate) fn internal_with_realm<F>(f: F, realm: crate::Realm) -> Self
     where
         F: Fn(&mut Context) -> JsResult<JsValue> + 'static,
     {
@@ -163,7 +269,12 @@ impl NativeJobFn {
 
     /// Gets a reference to the execution realm of the job.
     #[must_use]
-    pub const fn realm(&self) -> Option<&Realm> {
+    pub fn realm(&self, context: &Context) -> Option<crate::Realm> {
+        self.internal_realm()
+            .map(|realm| realm.raw_in(context).root(context))
+    }
+
+    pub(crate) const fn internal_realm(&self) -> Option<&crate::Realm> {
         self.realm.as_ref()
     }
 
@@ -173,25 +284,32 @@ impl NativeJobFn {
     ///
     /// If the native job has an execution realm defined, this sets the running execution
     /// context to the realm's before calling the inner closure, and resets it after execution.
-    pub fn call(&self, context: &mut Context) -> JsResult<JsValue> {
+    pub fn call(&self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
+        self.internal_call(context).into_rooted(context)
+    }
+
+    /// Calls the native job with the specified [`Context`].
+    ///
+    /// # Note
+    ///
+    /// If the native job has an execution realm defined, this sets the running execution
+    /// context to the realm's before calling the inner closure, and resets it after execution.
+    pub(crate) fn internal_call(&self, context: &mut Context) -> JsResult<JsValue> {
+        let Some(realm) = &self.realm else {
+            return (self.f)(context);
+        };
+
         // If realm is not null, each time job is invoked the implementation must perform
         // implementation-defined steps such that execution is prepared to evaluate ECMAScript
         // code at the time of job's invocation.
-        if let Some(realm) = self.realm.clone() {
-            let old_realm = context.enter_realm(realm);
-
-            // Let scriptOrModule be GetActiveScriptOrModule() at the time HostEnqueuePromiseJob is
-            // invoked. If realm is not null, each time job is invoked the implementation must
-            // perform implementation-defined steps such that scriptOrModule is the active script or
-            // module at the time of job's invocation.
-            let result = (self.f)(context);
-
-            context.enter_realm(old_realm);
-
-            result
-        } else {
-            (self.f)(context)
-        }
+        let displaced = enter_job_realm(context, realm);
+        // Let scriptOrModule be GetActiveScriptOrModule() at the time HostEnqueuePromiseJob is
+        // invoked. If realm is not null, each time job is invoked the implementation must
+        // perform implementation-defined steps such that scriptOrModule is the active script or
+        // module at the time of job's invocation.
+        let result = (self.f)(context);
+        context.internal_enter_realm(displaced.raw());
+        result
     }
 }
 
@@ -285,22 +403,14 @@ impl TimeoutJob {
         }
     }
 
-    /// Creates a new `TimeoutJob` from a closure and a timeout as [`std::time::Duration`].
-    #[must_use]
-    pub fn from_duration<F>(f: F, timeout: impl Into<JsDuration>) -> Self
-    where
-        F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
-    {
-        Self::new(NativeJob::new(f), timeout.into().as_millis())
-    }
-
-    /// Creates a new `TimeoutJob` from a closure, a timeout, and an execution realm.
-    #[must_use]
-    pub fn with_realm<F>(f: F, realm: Realm, timeout: time::Duration) -> Self
-    where
-        F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
-    {
-        Self::new(NativeJob::with_realm(f, realm), timeout.as_millis() as u64)
+    /// Calls the native job with the specified [`Context`].
+    ///
+    /// # Note
+    ///
+    /// If the native job has an execution realm defined, this sets the running execution
+    /// context to the realm's before calling the inner closure, and resets it after execution.
+    pub fn call(self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
+        self.internal_call(context).into_rooted(context)
     }
 
     /// Calls the native job with the specified [`Context`].
@@ -309,11 +419,11 @@ impl TimeoutJob {
     ///
     /// If the native job has an execution realm defined, this sets the running execution
     /// context to the realm's before calling the inner closure, and resets it after execution.
-    pub fn call(mut self, context: &mut Context) -> JsResult<JsValue> {
-        let result = self
-            .job
-            .take()
-            .map_or_else(|| Ok(JsValue::undefined()), |job| job.call(context));
+    pub(crate) fn internal_call(mut self, context: &mut Context) -> JsResult<JsValue> {
+        let result = self.job.take().map_or_else(
+            || Ok(JsValue::undefined()),
+            |job| job.internal_call(context),
+        );
         self.cancellation_token.revoke();
         result
     }
@@ -390,25 +500,14 @@ impl IntervalJob {
         }
     }
 
-    /// Creates a new `IntervalJob` from a closure and an interval as [`std::time::Duration`].
-    #[must_use]
-    pub fn from_duration<F>(f: F, interval: impl Into<JsDuration>) -> Self
-    where
-        F: Fn(&mut Context) -> JsResult<JsValue> + 'static,
-    {
-        Self::new(NativeJobFn::new(f), interval.into().as_millis())
-    }
-
-    /// Creates a new `TimeoutJob` from a closure, an interval, and an execution realm.
-    #[must_use]
-    pub fn with_realm<F>(f: F, realm: Realm, interval: time::Duration) -> Self
-    where
-        F: Fn(&mut Context) -> JsResult<JsValue> + 'static,
-    {
-        Self::new(
-            NativeJobFn::with_realm(f, realm),
-            interval.as_millis() as u64,
-        )
+    /// Calls the interval job with the specified [`Context`].
+    ///
+    /// # Note
+    ///
+    /// If the interval job has an execution realm defined, this sets the running execution
+    /// context to the realm's before calling the inner closure, and resets it after execution.
+    pub fn call(&self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
+        self.internal_call(context).into_rooted(context)
     }
 
     /// Calls the interval job with the specified [`Context`].
@@ -417,8 +516,8 @@ impl IntervalJob {
     ///
     /// If the interval job has an execution realm defined, this sets the running execution
     /// context to the realm's before calling the inner closure, and resets it after execution.
-    pub fn call(&self, context: &mut Context) -> JsResult<JsValue> {
-        self.job.call(context)
+    pub(crate) fn internal_call(&self, context: &mut Context) -> JsResult<JsValue> {
+        self.job.internal_call(context)
     }
 
     /// Returns the interval value in milliseconds.
@@ -476,17 +575,30 @@ impl Debug for GenericJob {
 }
 
 impl GenericJob {
-    /// Creates a new `GenericJob` from a closure and an execution realm.
-    pub fn new<F>(f: F, realm: Realm) -> Self
+    pub(crate) fn new_with_captures<F, T>(
+        context: &Context,
+        captures: T,
+        f: F,
+        realm: &Realm,
+    ) -> Self
     where
-        F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
+        T: Trace + Finalize + 'static,
+        F: for<'pin> FnOnce(&mut Context, Gc<'pin, T>) -> JsResult<JsValue> + 'static,
     {
-        Self(NativeJob::with_realm(f, realm))
+        Self(NativeJob::with_realm_and_captures(
+            context, captures, f, realm,
+        ))
     }
 
     /// Gets a reference to the execution realm of the job.
     #[must_use]
-    pub const fn realm(&self) -> &Realm {
+    pub fn realm(&self, context: &Context) -> crate::Realm {
+        self.internal_realm().raw_in(context).root(context)
+    }
+
+    /// Gets a reference to the execution realm of the job.
+    #[must_use]
+    pub(crate) const fn internal_realm(&self) -> &crate::Realm {
         self.0
             .realm
             .as_ref()
@@ -531,7 +643,7 @@ pub type BoxedFuture<'a> = Pin<Box<dyn Future<Output = JsResult<JsValue>> + 'a>>
 #[allow(clippy::type_complexity)]
 pub struct NativeAsyncJob {
     f: Box<dyn for<'a> FnOnce(&'a RefCell<&mut Context>) -> BoxedFuture<'a>>,
-    realm: Option<Realm>,
+    realm: Option<crate::Realm>,
 }
 
 impl Debug for NativeAsyncJob {
@@ -546,6 +658,19 @@ impl NativeAsyncJob {
     /// Creates a new `NativeAsyncJob` from an async closure.
     pub fn new<F>(f: F) -> Self
     where
+        F: AsyncFnOnce(&RefCell<&mut Context>) -> crate::JsResult<crate::JsValue> + 'static,
+    {
+        Self::internal_new(async move |context: &RefCell<&mut Context>| {
+            let result = f(context).await;
+            unroot(result, &context.borrow())
+        })
+    }
+
+    /// Creates a new `NativeAsyncJob` from an opaque async closure, whose
+    /// future must hold only rooted handles. A future that needs unrooted
+    /// GC state must use [`new_with_captures`](Self::new_with_captures).
+    pub(crate) fn internal_new<F>(f: F) -> Self
+    where
         F: AsyncFnOnce(&RefCell<&mut Context>) -> JsResult<JsValue> + 'static,
     {
         Self {
@@ -555,20 +680,83 @@ impl NativeAsyncJob {
     }
 
     /// Creates a new `NativeAsyncJob` from an async closure and an execution realm.
-    pub fn with_realm<F>(f: F, realm: Realm) -> Self
+    pub fn with_realm<F>(f: F, realm: crate::Realm) -> Self
+    where
+        F: AsyncFnOnce(&RefCell<&mut Context>) -> crate::JsResult<crate::JsValue> + 'static,
+    {
+        Self::internal_with_realm(
+            async move |context: &RefCell<&mut Context>| {
+                let result = f(context).await;
+                unroot(result, &context.borrow())
+            },
+            realm,
+        )
+    }
+
+    /// Creates a `NativeAsyncJob` that runs the future `f` returns, which
+    /// must hold only rooted handles, in `realm`.
+    pub(crate) fn internal_with_realm<F>(f: F, realm: crate::Realm) -> Self
     where
         F: AsyncFnOnce(&RefCell<&mut Context>) -> JsResult<JsValue> + 'static,
     {
         Self {
             f: Box::new(move |ctx| Box::pin(async move { f(ctx).await })),
             realm: Some(realm),
+            ..Self::internal_new(f)
         }
     }
 
     /// Gets a reference to the execution realm of the job.
     #[must_use]
-    pub const fn realm(&self) -> Option<&Realm> {
+    pub fn realm(&self, context: &Context) -> Option<crate::Realm> {
+        self.internal_realm()
+            .map(|realm| realm.raw_in(context).root(context))
+    }
+
+    pub(crate) const fn internal_realm(&self) -> Option<&crate::Realm> {
         self.realm.as_ref()
+    }
+
+    /// Creates a `NativeAsyncJob` whose future needs GC state.
+    ///
+    /// `captures` is moved onto the heap, rooted for as long as the job and
+    /// then its future exist, and pinned for the future's whole life, so the
+    /// handle the future receives stays valid across every await point.
+    pub(crate) fn new_with_captures<F, T>(context: &Context, captures: T, f: F) -> Self
+    where
+        T: Trace + Finalize + 'static,
+        F: for<'pin> AsyncFnOnce(&RefCell<&mut Context>, Gc<'pin, T>) -> JsResult<JsValue>
+            + 'static,
+    {
+        let captures = Captures::new(context, captures);
+        Self {
+            f: Box::new(move |ctx| {
+                Box::pin(async move {
+                    // Pinned for the future's whole life; the handle is
+                    // branded by the borrow of `captures`.
+                    let _pin = captures.0.as_handle().pin();
+                    f(ctx, captures.0.get()).await
+                })
+            }),
+            realm: None,
+        }
+    }
+
+    pub(crate) fn with_realm_and_captures<F, T>(
+        context: &Context,
+        captures: T,
+        f: F,
+        realm: &Realm,
+    ) -> Self
+    where
+        T: Trace + Finalize + 'static,
+        F: for<'pin> AsyncFnOnce(&RefCell<&mut Context>, Gc<'pin, T>) -> JsResult<JsValue>
+            + 'static,
+    {
+        Self {
+            realm: Some(realm.root(context)),
+            ..Self::new_with_captures(context, captures, f)
+        }
     }
 
     /// Calls the native async job with the specified [`Context`].
@@ -580,9 +768,43 @@ impl NativeAsyncJob {
     pub fn call<'a, 'b>(
         self,
         context: &'a RefCell<&'b mut Context>,
+    ) -> impl Future<Output = crate::JsResult<crate::JsValue>> + Unpin + use<'a, 'b> {
+        RootedOutput {
+            future: self.internal_call(context),
+            context,
+        }
+    }
+
+    /// Calls the native async job with the specified [`Context`].
+    ///
+    /// The returned future roots what the job rooted for its whole life.
+    ///
+    /// # Note
+    ///
+    /// If the native async job has an execution realm defined, each poll sets the running
+    /// execution context to the realm's before polling the inner future, and resets it after.
+    pub(crate) fn internal_call<'a, 'b>(
+        self,
+        context: &'a RefCell<&'b mut Context>,
         // We can make our users assume `Unpin` because `self.f` is already boxed, so we shouldn't
         // need pin at all.
     ) -> impl Future<Output = JsResult<JsValue>> + Unpin + use<'a, 'b> {
+        let Self { f, realm } = self;
+        let future = f(context);
+        InFlightJob {
+            future,
+            context,
+            realm,
+        }
+    }
+}
+
+struct InFlightJob<'a, 'b> {
+    future: BoxedFuture<'a>,
+    context: &'a RefCell<&'b mut Context>,
+    realm: Option<crate::Realm>,
+}
+
 impl Future for InFlightJob<'_, '_> {
     type Output = JsResult<JsValue>;
 
@@ -594,38 +816,14 @@ impl Future for InFlightJob<'_, '_> {
 
         // If realm is not null, each time job is invoked the implementation must perform
         // implementation-defined steps such that execution is prepared to evaluate ECMAScript
-        // code at the time of job's invocation.
-        let realm = self.realm;
-
-        let mut future = if let Some(realm) = &realm {
-            let old_realm = context.borrow_mut().enter_realm(realm.clone());
-
-            // Let scriptOrModule be GetActiveScriptOrModule() at the time HostEnqueuePromiseJob is
-            // invoked. If realm is not null, each time job is invoked the implementation must
-            // perform implementation-defined steps such that scriptOrModule is the active script or
-            // module at the time of job's invocation.
-            let result = (self.f)(context);
-
-            context.borrow_mut().enter_realm(old_realm);
-            result
-        } else {
-            (self.f)(context)
-        };
-
-        std::future::poll_fn(move |cx| {
-            // We need to do the same dance again since the inner code could assume we're still
-            // on the same realm.
-            if let Some(realm) = &realm {
-                let old_realm = context.borrow_mut().enter_realm(realm.clone());
-
-                let poll_result = future.as_mut().poll(cx);
-
-                context.borrow_mut().enter_realm(old_realm);
-                poll_result
-            } else {
-                future.as_mut().poll(cx)
-            }
-        })
+        // code at the time of job's invocation. The inner code may also assume it is still in
+        // that realm after each await.
+        let displaced = enter_job_realm(&mut this.context.borrow_mut(), realm);
+        let poll = this.future.as_mut().poll(cx);
+        this.context
+            .borrow_mut()
+            .internal_enter_realm(displaced.raw());
+        poll
     }
 }
 
@@ -652,6 +850,23 @@ impl Future for InFlightJob<'_, '_> {
 /// [`GetActiveScriptOrModule()`]: https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-getactivescriptormodule
 pub struct PromiseJob(NativeJob);
 
+impl PromiseJob {
+    pub(crate) fn with_realm_and_captures<F, T>(
+        context: &Context,
+        captures: T,
+        f: F,
+        realm: &Realm,
+    ) -> Self
+    where
+        T: Trace + Finalize + 'static,
+        F: for<'pin> FnOnce(&mut Context, Gc<'pin, T>) -> JsResult<JsValue> + 'static,
+    {
+        Self(NativeJob::with_realm_and_captures(
+            context, captures, f, realm,
+        ))
+    }
+}
+
 impl Debug for PromiseJob {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PromiseJob").finish_non_exhaustive()
@@ -662,23 +877,52 @@ impl PromiseJob {
     /// Creates a new `PromiseJob` from a closure.
     pub fn new<F>(f: F) -> Self
     where
-        F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
+        F: FnOnce(&mut Context) -> crate::JsResult<crate::JsValue> + 'static,
     {
-        Self(NativeJob::new(f))
+        Self::internal_new(move |context| {
+            let result = f(context);
+            unroot(result, context)
+        })
     }
 
-    /// Creates a new `PromiseJob` from a closure and an execution realm.
-    pub fn with_realm<F>(f: F, realm: Realm) -> Self
+    /// Creates a new `PromiseJob` from a closure.
+    pub(crate) fn internal_new<F>(f: F) -> Self
     where
         F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
     {
-        Self(NativeJob::with_realm(f, realm))
+        Self(NativeJob::internal_new(f))
+    }
+
+    /// Creates a new `PromiseJob` from a closure and an execution realm.
+    pub fn with_realm<F>(f: F, realm: crate::Realm) -> Self
+    where
+        F: FnOnce(&mut Context) -> crate::JsResult<crate::JsValue> + 'static,
+    {
+        Self::internal_with_realm(
+            move |context| {
+                let result = f(context);
+                unroot(result, context)
+            },
+            realm,
+        )
+    }
+
+    pub(crate) fn internal_with_realm<F>(f: F, realm: crate::Realm) -> Self
+    where
+        F: FnOnce(&mut Context) -> JsResult<JsValue> + 'static,
+    {
+        Self(NativeJob::internal_with_realm(f, realm))
     }
 
     /// Gets a reference to the execution realm of the `PromiseJob`.
     #[must_use]
-    pub const fn realm(&self) -> Option<&Realm> {
-        self.0.realm()
+    pub fn realm(&self, context: &Context) -> Option<crate::Realm> {
+        self.internal_realm()
+            .map(|realm| realm.raw_in(context).root(context))
+    }
+
+    pub(crate) const fn internal_realm(&self) -> Option<&crate::Realm> {
+        self.0.internal_realm()
     }
 
     /// Calls the `PromiseJob` with the specified [`Context`].
@@ -687,8 +931,18 @@ impl PromiseJob {
     ///
     /// If the job has an execution realm defined, this sets the running execution
     /// context to the realm's before calling the inner closure, and resets it after execution.
-    pub fn call(self, context: &mut Context) -> JsResult<JsValue> {
-        self.0.call(context)
+    pub fn call(self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
+        self.internal_call(context).into_rooted(context)
+    }
+
+    /// Calls the `PromiseJob` with the specified [`Context`].
+    ///
+    /// # Note
+    ///
+    /// If the job has an execution realm defined, this sets the running execution
+    /// context to the realm's before calling the inner closure, and resets it after execution.
+    pub(crate) fn internal_call(self, context: &mut Context) -> JsResult<JsValue> {
+        self.0.internal_call(context)
     }
 }
 
@@ -696,12 +950,12 @@ impl PromiseJob {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-jobcallback-records
 #[derive(Trace, Finalize)]
-pub struct JobCallback {
-    callback: JsFunction,
+pub struct JobCallback<F = crate::JsFunction> {
+    pub(crate) callback: F,
     host_defined: Box<dyn NativeObject>,
 }
 
-impl Debug for JobCallback {
+impl<F: Debug> Debug for JobCallback<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("JobCallback")
             .field("callback", &self.callback)
@@ -710,20 +964,27 @@ impl Debug for JobCallback {
     }
 }
 
-impl JobCallback {
+impl<F> JobCallback<F> {
     /// Creates a new `JobCallback`.
     #[inline]
-    pub fn new<T: NativeObject>(callback: JsFunction, host_defined: T) -> Self {
+    pub fn new<T: NativeObject>(callback: F, host_defined: T) -> Self {
         Self {
             callback,
             host_defined: Box::new(host_defined),
         }
     }
 
+    pub(crate) fn from_boxed(callback: F, host_defined: Box<dyn NativeObject>) -> Self {
+        Self {
+            callback,
+            host_defined,
+        }
+    }
+
     /// Gets the inner callback of the job.
     #[inline]
     #[must_use]
-    pub const fn callback(&self) -> &JsFunction {
+    pub const fn callback(&self) -> &F {
         &self.callback
     }
 
@@ -849,7 +1110,7 @@ impl From<GenericJob> for Job {
 /// This is the main API that allows creating custom event loops.
 ///
 /// [Jobs]: https://tc39.es/ecma262/#sec-jobs
-pub trait JobExecutor: Any {
+pub trait JobExecutor: std::any::Any {
     /// Enqueues a `Job` on the executor.
     ///
     /// This method combines all the host-defined job enqueueing operations into a single method.
@@ -859,14 +1120,14 @@ pub trait JobExecutor: Any {
     fn enqueue_job(self: Rc<Self>, job: Job, context: &mut Context);
 
     /// Runs all jobs in the executor.
-    fn run_jobs(self: Rc<Self>, context: &mut Context) -> JsResult<()>;
+    fn run_jobs(self: Rc<Self>, context: &mut Context) -> crate::JsResult<()>;
 
     /// Asynchronously runs all jobs in the executor.
     ///
     /// By default forwards to [`JobExecutor::run_jobs`]. Implementors using async should override this
     /// with a proper algorithm to run jobs asynchronously.
     #[expect(async_fn_in_trait, reason = "all our APIs are single-threaded")]
-    async fn run_jobs_async(self: Rc<Self>, context: &RefCell<&mut Context>) -> JsResult<()>
+    async fn run_jobs_async(self: Rc<Self>, context: &RefCell<&mut Context>) -> crate::JsResult<()>
     where
         Self: Sized,
     {
@@ -897,7 +1158,7 @@ pub struct IdleJobExecutor;
 impl JobExecutor for IdleJobExecutor {
     fn enqueue_job(self: Rc<Self>, _: Job, _: &mut Context) {}
 
-    fn run_jobs(self: Rc<Self>, _: &mut Context) -> JsResult<()> {
+    fn run_jobs(self: Rc<Self>, _: &mut Context) -> crate::JsResult<()> {
         Ok(())
     }
 }
@@ -962,9 +1223,11 @@ impl SimpleJobExecutor {
     ///
     /// Setting the signal to `true` will exit the inner event loop and
     /// stop executing any pending jobs.
+    #[must_use]
     pub fn get_cancellation_token(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.stop)
+        Arc::clone(&self.0.stop)
     }
+}
 
 impl JobQueues {
     pub(crate) fn is_empty(&self) -> bool {
@@ -1006,10 +1269,7 @@ impl JobQueues {
         future::block_on(self.run_jobs_async(&RefCell::new(context)))
     }
 
-    async fn run_jobs_async(self: Rc<Self>, context: &RefCell<&mut Context>) -> JsResult<()>
-    where
-        Self: Sized,
-    {
+    async fn run_jobs_async(self: Rc<Self>, context: &RefCell<&mut Context>) -> JsResult<()> {
         let mut group = FutureGroup::new();
         let mut fr_group = FutureGroup::new();
         loop {
@@ -1020,11 +1280,11 @@ impl JobQueues {
             }
 
             for job in mem::take(&mut *self.async_jobs.borrow_mut()) {
-                group.insert(job.call(context));
+                group.insert(job.internal_call(context));
             }
 
             for job in mem::take(&mut *self.finalization_registry_jobs.borrow_mut()) {
-                fr_group.insert(job.call(context));
+                fr_group.insert(job.internal_call(context));
             }
 
             // Dispatch all past-due timeout jobs before the termination check.
@@ -1042,27 +1302,28 @@ impl JobQueues {
 
                 for jobs in jobs_to_run.into_values() {
                     for job in jobs {
-                        if !job.cancelled() {
-                            match job {
-                                ClockJob::Timeout(job) => {
-                                    if let Err(err) = job.call(&mut context.borrow_mut()) {
-                                        self.clear();
-                                        return Err(err);
-                                    }
+                        if job.cancelled() {
+                            continue;
+                        }
+                        match job {
+                            ClockJob::Timeout(job) => {
+                                if let Err(err) = job.internal_call(&mut context.borrow_mut()) {
+                                    self.clear();
+                                    return Err(err);
                                 }
-                                ClockJob::Interval(job) => {
-                                    let context = &mut context.borrow_mut();
-                                    let now = context.clock().now();
-                                    if let Err(err) = job.call(context) {
-                                        self.clear();
-                                        return Err(err);
-                                    }
-                                    self.clock_jobs
-                                        .borrow_mut()
-                                        .entry(now + job.interval())
-                                        .or_default()
-                                        .push(ClockJob::Interval(job));
+                            }
+                            ClockJob::Interval(job) => {
+                                let context = &mut context.borrow_mut();
+                                let now = context.clock().now();
+                                if let Err(err) = job.internal_call(context) {
+                                    self.clear();
+                                    return Err(err);
                                 }
+                                self.clock_jobs
+                                    .borrow_mut()
+                                    .entry(now + job.interval())
+                                    .or_default()
+                                    .push(ClockJob::Interval(job));
                             }
                         }
                     }
@@ -1087,7 +1348,7 @@ impl JobQueues {
 
             let jobs = mem::take(&mut *self.promise_jobs.borrow_mut());
             for job in jobs {
-                if let Err(err) = job.call(&mut context.borrow_mut()) {
+                if let Err(err) = job.internal_call(&mut context.borrow_mut()) {
                     self.clear();
                     return Err(err);
                 }
@@ -1095,7 +1356,7 @@ impl JobQueues {
 
             let jobs = mem::take(&mut *self.generic_jobs.borrow_mut());
             for job in jobs {
-                if let Err(err) = job.call(&mut context.borrow_mut()) {
+                if let Err(err) = job.internal_call(&mut context.borrow_mut()) {
                     self.clear();
                     return Err(err);
                 }
@@ -1133,6 +1394,11 @@ impl dyn JobExecutor {
     pub(crate) fn internal_run_jobs(self: Rc<Self>, context: &mut Context) -> JsResult<()> {
         self.run_jobs(context).map_err(|err| err.raw_in(context))
     }
+}
+
+struct RootedOutput<'a, 'b, F> {
+    future: F,
+    context: &'a RefCell<&'b mut Context>,
 }
 
 impl<F> Future for RootedOutput<'_, '_, F>

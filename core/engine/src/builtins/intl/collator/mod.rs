@@ -9,22 +9,24 @@ use icu_collator::{
 use icu_locale::{Locale, extensions::unicode};
 
 use crate::{
-    Context, JsArgs, JsData, JsExpect, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsExpect, JsString,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject, OrdinaryObject,
         options::get_option,
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
     native_function::NativeFunction,
     object::{
-        FunctionObjectBuilder, JsFunction, JsObject,
+        FunctionObjectBuilder, JsFunction, ObjectStorage, internal::JsObject,
         internal_methods::get_prototype_from_constructor,
     },
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 
 use super::{
@@ -135,7 +137,13 @@ impl BuiltInConstructor for Collator {
         let new_target = &if new_target.is_undefined() {
             context
                 .active_function_object()
-                .unwrap_or_else(|| context.intrinsics().constructors().collator().constructor())
+                .unwrap_or_else(|| {
+                    context
+                        .internal_intrinsics()
+                        .constructors()
+                        .collator()
+                        .constructor()
+                })
                 .into()
         } else {
             new_target.clone()
@@ -358,8 +366,9 @@ impl Collator {
         let bound_compare = if let Some(f) = collator.bound_compare.clone() {
             f
         } else {
-            let bound_compare = FunctionObjectBuilder::new(
-                context.realm(),
+            let bound_compare = FunctionObjectBuilder::internal_new(
+                context.internal_realm(),
+                context,
                 // 10.3.3.1. Collator Compare Functions
                 // https://tc39.es/ecma402/#sec-collator-compare-functions
                 NativeFunction::internal_from_copy_closure_with_captures(
@@ -386,6 +395,11 @@ impl Collator {
                             .to_string(context)?
                             .iter()
                             .collect::<Vec<_>>();
+                        // 1. Let collator be F.[[Collator]].
+                        // 2. Assert: Type(collator) is Object and collator has an [[InitializedCollator]] internal slot.
+                        let collator = collator
+                            .downcast_ref::<Self>()
+                            .js_expect("checked above that the object was a collator object")?;
 
                         // 7. Return CompareStrings(collator, X, Y).
 
@@ -397,7 +411,7 @@ impl Collator {
                 ),
             )
             .length(2)
-            .build();
+            .internal_build(context);
 
             collator.bound_compare = Some(bound_compare.clone());
             bound_compare
@@ -424,7 +438,7 @@ impl Collator {
 
         // 3. Let options be OrdinaryObjectCreate(%Object.prototype%).
         let options = context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .ordinary_object()
             .create(context.mc(), OrdinaryObject, ObjectStorage::default());

@@ -4,7 +4,7 @@
 
 #[cfg(feature = "annex-b")]
 use crate::builtins::is_html_dda::IsHTMLDDA;
-use crate::{JsBigInt, JsObject, JsSymbol, value::Type};
+use crate::{JsBigInt, JsSymbol, object::internal::JsObject, value::Type};
 use boa_engine::JsVariant;
 use boa_gc::{Finalize, Trace, custom_trace};
 use boa_string::JsString;
@@ -300,7 +300,7 @@ impl EnumBasedValue {
     /// Returns the `[JsVariant]` of this inner value.
     #[must_use]
     #[inline]
-    pub(crate) fn as_variant(&self) -> JsVariant {
+    pub(crate) fn as_variant(&self) -> JsVariant<JsObject> {
         match self {
             Self::Undefined => JsVariant::Undefined,
             Self::Null => JsVariant::Null,

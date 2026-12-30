@@ -1,7 +1,8 @@
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
-    error::JsNativeError,
+    Context, JsExpect,
+    error::internal::{JsNativeError, JsResult},
     object::PROTOTYPE,
+    value::internal::JsValue,
     vm::opcode::{Operation, RegisterOperand},
 };
 
@@ -32,15 +33,16 @@ impl StoreClassPrototype {
         //
         // 8. Else
         //     f. If superclass is null, then
-        let (proto_parent, constructor_parent) = if superclass.is_null() {
+        let superclass_value = context.vm.get_register(superclass.into()).clone();
+        let proto_parent = if superclass_value.is_null() {
             // i. Let protoParent be null.
             // ii. Let constructorParent be %Function.prototype%.
             //
             // NOTE(HalidOdat): We set constructorParent to None, it is resolved in `SetClassPrototype` opcode.
-            (JsValue::null(), None)
+            JsValue::null()
 
         // h. Else,
-        } else if let Some(superclass) = superclass.as_constructor() {
+        } else if let Some(superclass) = superclass_value.as_constructor() {
             // i. Let protoParent be ? Get(superclass, "prototype").
             let proto = superclass.get(PROTOTYPE, context)?;
 
@@ -51,8 +53,7 @@ impl StoreClassPrototype {
                     .into());
             }
 
-            // iii. Let constructorParent be superclass.
-            (proto, Some(superclass.clone()))
+            proto
 
         // g. Else if IsConstructor(superclass) is false, then
         } else {
@@ -62,7 +63,13 @@ impl StoreClassPrototype {
                 .into());
         };
 
-        let class_object = class.as_object().js_expect("class must be object")?;
+        // h.iii. Let constructorParent be superclass.
+        let constructor_parent = context.vm.get_register(superclass.into()).as_constructor();
+        let class_object = context
+            .vm
+            .get_register(class.into())
+            .as_object()
+            .js_expect("class must be object")?;
 
         if let Some(constructor_parent) = constructor_parent {
             class_object.set_prototype(context.mc(), Some(constructor_parent));

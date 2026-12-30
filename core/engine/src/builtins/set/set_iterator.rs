@@ -6,16 +6,17 @@
 //! [spec]: https://tc39.es/ecma262/#sec-set-iterator-objects
 
 use crate::{
-    Context, JsData, JsResult,
+    Context, JsData,
     builtins::{
-        Array, BuiltInBuilder, IntrinsicObject, JsValue, Set, iterable::create_iter_result_object,
+        Array, BuiltInBuilder, IntrinsicObject, JsValue, Set,
+        iterable::{IteratorLock, create_iter_result_object},
     },
-    context::intrinsics::Intrinsics,
-    error::JsNativeError,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::JsObject,
+    object::internal::JsObject,
     property::{Attribute, PropertyNameKind},
-    realm::Realm,
+    realm::internal::Realm,
     symbol::JsSymbol,
 };
 use boa_gc::{Finalize, Trace};
@@ -44,7 +45,7 @@ impl Finalize for SetIteratorLock {
 /// [spec]: https://tc39.es/ecma262/#sec-set-iterator-objects
 #[derive(Debug, Finalize, Trace, JsData)]
 pub(crate) struct SetIterator {
-    iterated_set: Option<SetIteratorLock>,
+    iterated_set: Option<IteratorLock<Set>>,
     next_index: usize,
     #[unsafe_ignore_trace]
     iteration_kind: PropertyNameKind,
@@ -85,9 +86,13 @@ impl SetIterator {
         let set_iterator = JsObject::from_proto_and_data_with_shared_shape(
             context.mc(),
             context.root_shape(),
-            context.intrinsics().objects().iterator_prototypes().set(),
+            context
+                .internal_intrinsics()
+                .objects()
+                .iterator_prototypes()
+                .set(),
             Self {
-                iterated_set: Some(SetIteratorLock::new(set)),
+                iterated_set: Some(IteratorLock::new(set)),
                 next_index: 0,
                 iteration_kind: kind,
             },
@@ -114,7 +119,7 @@ impl SetIterator {
 
         if let Some(obj) = set_iterator.iterated_set.take() {
             let e = {
-                let mut entries = obj.0.borrow_mut();
+                let mut entries = obj.target().borrow_mut();
                 let entries = &mut entries.data_mut().0;
                 let len = entries.full_len();
                 loop {

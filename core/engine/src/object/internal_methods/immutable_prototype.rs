@@ -1,6 +1,7 @@
 use crate::{
-    Context, JsResult,
-    object::{JsObject, JsPrototype},
+    Context,
+    error::internal::JsResult,
+    object::{JsPrototype, internal::JsObject},
 };
 
 use super::{InternalObjectMethods, ORDINARY_INTERNAL_METHODS};
@@ -20,7 +21,7 @@ pub(crate) static IMMUTABLE_PROTOTYPE_EXOTIC_INTERNAL_METHODS: InternalObjectMet
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn immutable_prototype_exotic_set_prototype_of(
     obj: &JsObject,
-    val: JsPrototype,
+    val: JsPrototype<JsObject>,
     context: &mut Context,
 ) -> JsResult<bool> {
     // 1. Return ? SetImmutablePrototype(O, V).
