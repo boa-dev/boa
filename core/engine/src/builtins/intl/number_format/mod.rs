@@ -5,6 +5,7 @@ use fixed_decimal::{Decimal, FloatPrecision, SignDisplay};
 use icu_decimal::{
     CompactDecimalFormatter, DecimalFormatter, DecimalFormatterPreferences, FormattedDecimal,
     options::{DecimalFormatterOptions, GroupingStrategy},
+    parts::DECIMAL,
     preferences::NumberingSystem,
     provider::{DecimalDigitsV1, DecimalSymbolsV1},
 };
@@ -13,7 +14,7 @@ use icu_locale::{Locale, extensions::unicode::Value};
 use icu_provider::{DataMarker, DataMarkerAttributes, DynamicDataProvider, buf::BufferMarker};
 use num_bigint::BigInt;
 use num_traits::Num;
-use writeable::{PartsWrite, Writeable};
+use writeable::{Part, PartsWrite, Writeable};
 
 use super::{
     Service,
@@ -644,11 +645,16 @@ impl NumberFormat {
         args: &[JsValue],
         context: &mut Context,
     ) -> JsResult<JsValue> {
+        const UNKNOWN: Part = Part {
+            category: "unknown",
+            value: "unknown",
+        };
+
         #[derive(Debug, Clone)]
-        struct PartsCollector(Vec<(Option<&'static str>, String)>);
+        struct PartsCollector(Vec<(Part, String)>);
 
         impl PartsCollector {
-            fn push(&mut self, part: Option<&'static str>, value: String) {
+            fn push(&mut self, part: Part, value: String) {
                 if value.is_empty() {
                     return;
                 }
@@ -665,7 +671,7 @@ impl NumberFormat {
 
         impl fmt::Write for PartsCollector {
             fn write_str(&mut self, s: &str) -> fmt::Result {
-                self.push(None, String::from(s));
+                self.push(UNKNOWN, String::from(s));
                 Ok(())
             }
         }
@@ -675,17 +681,24 @@ impl NumberFormat {
 
             fn with_part(
                 &mut self,
-                part: writeable::Part,
+                part: Part,
                 mut f: impl FnMut(&mut Self::SubPartsWrite) -> fmt::Result,
             ) -> fmt::Result {
-                if part.category != "decimal" {
+                if part.category != DECIMAL.category {
                     return f(self);
                 }
 
                 let mut nested = Self(Vec::new());
                 f(&mut nested)?;
                 for (nested_part, value) in nested.0 {
-                    self.push(Some(nested_part.unwrap_or(part.value)), value);
+                    self.push(
+                        if nested_part == UNKNOWN {
+                            part
+                        } else {
+                            nested_part
+                        },
+                        value,
+                    );
                 }
 
                 Ok(())
@@ -729,7 +742,7 @@ impl NumberFormat {
             part_obj
                 .create_data_property_or_throw(
                     js_string!("type"),
-                    JsString::from(typ.unwrap_or("literal")),
+                    JsString::from(if typ == UNKNOWN { "literal" } else { typ.value }),
                     context,
                 )
                 .js_expect("cannot fail to create property on new ordinary object")?;

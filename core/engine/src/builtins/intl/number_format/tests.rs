@@ -6,15 +6,7 @@ use indoc::indoc;
 #[cfg(feature = "intl_bundled")]
 #[test]
 fn format_to_parts_preserves_group_parts() {
-    #[cfg(feature = "fuzz")]
-    let mut context = Context::builder()
-        .instructions_remaining(100_000)
-        .build()
-        .unwrap();
-    #[cfg(not(feature = "fuzz"))]
     let mut context = Context::default();
-    context.runtime_limits_mut().set_recursion_limit(2048);
-    context.runtime_limits_mut().set_stack_size_limit(100_000);
 
     run_test_actions_with(
         [
