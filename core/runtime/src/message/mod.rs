@@ -68,7 +68,7 @@ impl<T: MessageSender> Clone for MessageSenderRc<T> {
 }
 
 /// Options that can be passed as the second argument to `postMessage`.
-#[derive(Debug, Default, TryFromJs, Trace, Finalize)]
+#[derive(Debug, Default, TryFromJs)]
 pub struct PostMessageOptions {
     transfer: Option<Vec<JsValue>>,
     target_origin: Option<JsString>,
@@ -101,9 +101,8 @@ fn get_sender<T: MessageSender>(context: &mut Context) -> JsResult<Rc<T>> {
 pub mod js_module {
     use crate::message::{MessageSender, PostMessageOptions, get_sender};
     use crate::store::JsValueStore;
-    use boa_engine::value::TryFromJs;
-    use boa_engine::{Context, JsValue};
-    use boa_engine::{JsResult, js_error};
+    use boa_engine::Context;
+    use boa_engine::{JsResult, JsValue, js_error};
 
     /// The `postMessage` function. See [the mdn documentation][mdn].
     ///
@@ -123,7 +122,7 @@ pub mod js_module {
         let (target_origin, transfer) = if let Some(target_origin_or_options) =
             target_origin_or_options
         {
-            if let Ok(options) = PostMessageOptions::try_from_js(&target_origin_or_options, context)
+            if let Ok(options) = target_origin_or_options.try_js_into::<PostMessageOptions>(context)
             {
                 (options.target_origin.clone(), options.transfer.clone())
             } else if let Some(target_origin) = target_origin_or_options.as_string() {

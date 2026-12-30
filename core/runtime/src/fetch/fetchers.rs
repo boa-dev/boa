@@ -9,7 +9,7 @@ use std::future;
 use std::rc::Rc;
 
 /// Implementation of `Fetcher` which will always reject any fetch.
-#[derive(Clone, Debug, Trace, Finalize, JsData)]
+#[derive(Clone, Copy, Debug, Trace, Finalize, JsData)]
 pub struct ErrorFetcher;
 
 impl Fetcher for ErrorFetcher {

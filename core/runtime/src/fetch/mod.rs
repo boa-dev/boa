@@ -142,7 +142,7 @@ async fn fetch_inner<T: Fetcher>(
                 return Err(js_error!(TypeError: "Request object is already in use"));
             };
 
-            signal = signal.or_else(|| request_ref.data().signal());
+            signal = signal.or_else(|| request_ref.data().signal(&context.borrow()));
             request_ref.data().inner().clone()
         }
     };
@@ -180,8 +180,8 @@ async fn fetch_inner<T: Fetcher>(
 pub mod js_module {
     use crate::fetch::request::RequestInit;
     use crate::fetch::{Fetcher, fetch_inner};
-    use boa_engine::object::builtins::JsPromise;
-    use boa_engine::{Context, JsObject, JsString};
+    use boa_engine::{Context, JsString};
+    use boa_engine::{JsObject, object::builtins::JsPromise};
     use either::Either;
 
     type JsHeaders = super::JsHeaders;
@@ -214,7 +214,7 @@ fn headers_symbol_iterator(
 ) -> JsResult<JsValue> {
     let headers = this.require_internal_slot::<JsHeaders>()?;
 
-    HeadersIterator::create_headers_iterator(headers, IterationKind::KeyAndValue, context)
+    HeadersIterator::create_headers_iterator(&headers, IterationKind::KeyAndValue, context)
 }
 
 /// Register the `fetch` function in the realm, as well as ALL supporting classes.
@@ -244,13 +244,13 @@ pub fn register<F: Fetcher>(
     .prototype();
 
     let iterator = FunctionObjectBuilder::new(
-        context.realm(),
+        &context.realm(),
         NativeFunction::from_fn_ptr(headers_symbol_iterator),
     )
     .name(js_string!("[Symbol.iterator]"))
     .length(0)
     .constructor(false)
-    .build();
+    .build(context);
 
     headers_proto.define_property_or_throw(
         JsSymbol::iterator(),

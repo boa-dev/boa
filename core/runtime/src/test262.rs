@@ -10,10 +10,13 @@ use std::{
 use boa_engine::builtins::is_html_dda::IsHTMLDDA;
 use boa_engine::{
     Context, JsArgs, JsNativeError, JsResult, JsValue, Source,
-    builtins::array_buffer::{ArrayBuffer, SharedArrayBuffer},
+    builtins::array_buffer::SharedArrayBuffer,
     js_string,
     native_function::NativeFunction,
-    object::{JsObject, ObjectInitializer, builtins::JsSharedArrayBuffer},
+    object::{
+        JsObject, ObjectInitializer,
+        builtins::{JsArrayBuffer, JsSharedArrayBuffer},
+    },
     property::Attribute,
 };
 use bus::BusReader;
@@ -126,7 +129,7 @@ pub fn register_js262(handles: WorkerHandles, console: bool, context: &mut Conte
     js262
         .create_data_property_or_throw(
             js_string!("IsHTMLDDA"),
-            JsObject::from_proto_and_data(None, IsHTMLDDA),
+            JsObject::from_proto_and_data(context, None::<JsObject>, IsHTMLDDA),
             context,
         )
         .expect("the IsHTMLDDA property must be definable");
@@ -166,11 +169,12 @@ fn detach_array_buffer(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResu
     }
 
     // 1. Assert: IsSharedArrayBuffer(arrayBuffer) is false.
-    let object = args.first().and_then(JsValue::as_object);
-    let mut array_buffer = object
-        .as_ref()
-        .and_then(|o| o.downcast_mut::<ArrayBuffer>())
+    let array_buffer = args
+        .first()
+        .and_then(JsValue::as_object)
+        .and_then(|o| JsArrayBuffer::from_object(o).ok())
         .ok_or_else(type_err)?;
+    let was_detached = array_buffer.data().is_none();
 
     // 2. If key is not present, set key to undefined.
     let key = args.get_or_undefined(1);
@@ -178,7 +182,16 @@ fn detach_array_buffer(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResu
     // 3. If SameValue(arrayBuffer.[[ArrayBufferDetachKey]], key) is false, throw a TypeError exception.
     // 4. Set arrayBuffer.[[ArrayBufferData]] to null.
     // 5. Set arrayBuffer.[[ArrayBufferByteLength]] to 0.
-    array_buffer.detach(key)?;
+    match array_buffer.detach(key) {
+        Ok(_) => {}
+        // Detaching a detached buffer with the right key is not an error here.
+        Err(err)
+            if was_detached
+                && err
+                    .as_native()
+                    .is_some_and(|err| err.message() == "ArrayBuffer was already detached") => {}
+        Err(err) => return Err(err),
+    }
 
     // 6. Return NormalCompletion(null).
     Ok(JsValue::null())
@@ -200,8 +213,9 @@ fn eval_script(_this: &JsValue, args: &[JsValue], context: &mut Context) -> JsRe
 /// Must throw an exception if no capability exists. This is necessary for testing the
 /// semantics of any feature that relies on garbage collection, e.g. the `WeakRef` API.
 #[allow(clippy::unnecessary_wraps)]
-fn gc(_this: &JsValue, _: &[JsValue], _context: &mut Context) -> JsResult<JsValue> {
-    boa_gc::force_collect();
+fn gc(_this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    // A deferred collection runs at the next safepoint, which is soon enough.
+    let _ = context.collect();
     Ok(JsValue::undefined())
 }
 
@@ -230,7 +244,7 @@ fn agent_obj(handles: WorkerHandles, console: bool, context: &mut Context) -> Js
 
     let start = unsafe {
         let bus = bus.clone();
-        NativeFunction::from_closure(move |_, args, context| {
+        NativeFunction::from_closure(context, move |_, args, context| {
             let script = args
                 .get_or_undefined(0)
                 .to_string(context)?
@@ -239,10 +253,12 @@ fn agent_obj(handles: WorkerHandles, console: bool, context: &mut Context) -> Js
 
             let rx = bus.borrow_mut().add_rx();
             let tx = reports_tx.clone();
+            let gc_config = context.gc_config();
 
             handles.0.borrow_mut().push(std::thread::spawn(move || {
                 let context = &mut Context::builder()
                     .can_block(true)
+                    .gc_config(gc_config)
                     .build()
                     .map_err(|e| e.to_string())?;
                 register_js262_worker(rx, tx, context);
@@ -269,16 +285,14 @@ fn agent_obj(handles: WorkerHandles, console: bool, context: &mut Context) -> Js
 
     let broadcast = unsafe {
         // should technically also have a second numeric argument, but the test262 never uses it.
-        NativeFunction::from_closure(move |_, args, _| {
+        NativeFunction::from_closure(context, move |_, args, _| {
             let buffer = args.get_or_undefined(0).as_object().ok_or_else(|| {
                 JsNativeError::typ().with_message("argument was not a shared array")
             })?;
             let buffer = buffer
                 .downcast_ref::<SharedArrayBuffer>()
-                .ok_or_else(|| {
-                    JsNativeError::typ().with_message("argument was not a shared array")
-                })?
-                .clone();
+                .ok_or_else(|| JsNativeError::typ().with_message("argument was not a shared array"))
+                .map(|r| (*r).clone())?;
 
             bus.borrow_mut().broadcast(buffer);
 
@@ -287,7 +301,7 @@ fn agent_obj(handles: WorkerHandles, console: bool, context: &mut Context) -> Js
     };
 
     let get_report = unsafe {
-        NativeFunction::from_closure(move |_, _, _| {
+        NativeFunction::from_closure(context, move |_, _, _| {
             let Ok(msg) = reports_rx.try_recv() else {
                 return Ok(JsValue::null());
             };
@@ -318,7 +332,7 @@ fn register_js262_worker(
     let rx = RefCell::new(rx);
     let receive_broadcast = unsafe {
         // should technically also have a second numeric argument, but the test262 never uses it.
-        NativeFunction::from_closure(move |_, args, context| {
+        NativeFunction::from_closure(context, move |_, args, context| {
             let array = rx.borrow_mut().recv().map_err(|err| {
                 JsNativeError::typ().with_message(format!("failed to receive buffer: {err}"))
             })?;
@@ -334,7 +348,7 @@ fn register_js262_worker(
     };
 
     let report = unsafe {
-        NativeFunction::from_closure(move |_, args, context| {
+        NativeFunction::from_closure(context, move |_, args, context| {
             let string = args.get_or_undefined(0).to_string(context)?.to_vec();
             tx.send(string)
                 .map_err(|e| JsNativeError::typ().with_message(e.to_string()))?;
