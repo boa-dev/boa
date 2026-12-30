@@ -94,6 +94,71 @@ fn error_message() {
 }
 
 #[test]
+fn post_message_error_preserves_internal_stack() {
+    let mut sender_ctx = Context::default();
+    let mut receiver_ctx = Context::default();
+
+    let sender = OnMessageQueueSender::create(&mut receiver_ctx);
+    message::register(sender, None, &mut sender_ctx).unwrap();
+
+    let expected_stack = sender_ctx
+        .eval(boa_engine::Source::from_bytes(
+            r#"
+            function fail() {
+                return new RangeError("boom", { cause: { code: 7 } });
+            }
+            const original = fail();
+            postMessage(original);
+            original.stack
+            "#,
+        ))
+        .unwrap()
+        .as_string()
+        .unwrap()
+        .to_std_string_escaped();
+
+    run_test_actions_with(
+        [
+            TestAction::harness(),
+            TestAction::run(
+                r#"
+                let latestMessage = null;
+                function onMessageQueue(message) {
+                    latestMessage = message;
+                }
+            "#,
+            ),
+            TestAction::inspect_context(move |context| {
+                drop(future::block_on(future::poll_once(
+                    context
+                        .downcast_job_executor::<SimpleJobExecutor>()
+                        .expect("")
+                        .run_jobs_async(&RefCell::new(context)),
+                )));
+            }),
+            TestAction::inspect_context(move |context| {
+                let stack = context
+                    .eval(boa_engine::Source::from_bytes(
+                        r#"
+                        assert(latestMessage instanceof RangeError);
+                        assertEq(latestMessage.message, "boom");
+                        assertEq(latestMessage.cause.code, 7);
+                        assert(!Object.prototype.hasOwnProperty.call(latestMessage, "stack"));
+                        latestMessage.stack
+                        "#,
+                    ))
+                    .unwrap()
+                    .as_string()
+                    .unwrap()
+                    .to_std_string_escaped();
+                assert_eq!(stack, expected_stack);
+            }),
+        ],
+        &mut receiver_ctx,
+    );
+}
+
+#[test]
 fn shared_multi_thread() {
     let (sender, receiver) = std::sync::mpsc::channel::<OnMessageQueueSender>();
 

@@ -1,4 +1,7 @@
-use std::fmt::{self, Display};
+use std::{
+    fmt::{self, Display},
+    sync::Arc,
+};
 
 use boa_gc::{Finalize, Trace};
 use boa_string::JsString;
@@ -14,6 +17,10 @@ pub(crate) struct Backtrace {
 }
 
 impl Backtrace {
+    pub(crate) fn from_entries(stack: ThinVec<ShadowEntry>) -> Self {
+        Self { stack }
+    }
+
     pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &ShadowEntry> {
         self.stack.iter()
     }
@@ -46,6 +53,12 @@ impl ErrorStack {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct ResolvedShadowEntry {
+    with_function_name: Box<str>,
+    without_function_name: Box<str>,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) enum ShadowEntry {
     Native {
         function_name: Option<JsString>,
@@ -55,9 +68,21 @@ pub(crate) enum ShadowEntry {
         pc: u32,
         source_info: SourceInfo,
     },
+    Resolved(Arc<ResolvedShadowEntry>),
 }
 
 impl ShadowEntry {
+    /// Convert this entry into a thread-safe, context-free [`ResolvedShadowEntry`].
+    pub(crate) fn to_resolved(&self) -> Arc<ResolvedShadowEntry> {
+        match self {
+            Self::Resolved(resolved) => Arc::clone(resolved),
+            Self::Native { .. } | Self::Bytecode { .. } => Arc::new(ResolvedShadowEntry {
+                with_function_name: self.display(true).to_string().into_boxed_str(),
+                without_function_name: self.display(false).to_string().into_boxed_str(),
+            }),
+        }
+    }
+
     /// Create a display wrapper for this entry.
     ///
     /// # Arguments
@@ -128,6 +153,13 @@ impl Display for DisplayShadowEntry<'_> {
                     f.write_str(":?:?")?;
                 }
                 f.write_str(")")?;
+            }
+            ShadowEntry::Resolved(resolved) => {
+                if self.show_function_name {
+                    f.write_str(&resolved.with_function_name)?;
+                } else {
+                    f.write_str(&resolved.without_function_name)?;
+                }
             }
         }
         Ok(())

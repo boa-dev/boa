@@ -24,7 +24,9 @@ use crate::{
     string::StaticJsStrings,
     vm::{
         NativeSourceInfo,
-        shadow_stack::{ErrorStack, ShadowEntry},
+        shadow_stack::{
+            Backtrace, ErrorStack as InternalErrorStack, ResolvedShadowEntry, ShadowEntry,
+        },
     },
 };
 use boa_gc::{Finalize, Trace};
@@ -151,8 +153,25 @@ pub struct Error {
 
     // The position of where the Error was created does not affect equality check.
     #[unsafe_ignore_trace]
-    pub(crate) stack: IgnoreEq<ErrorStack>,
+    pub(crate) stack: IgnoreEq<InternalErrorStack>,
 }
+
+/// An opaque, thread-safe snapshot of an [`Error`]'s internal stack.
+///
+/// This type is [`Send`] and [`Sync`] and holds no garbage-collected references,
+/// so it can be stored and transferred across [`Context`]s (for example, by
+/// `structuredClone` or `postMessage`) and used to construct a new [`Error`]
+/// via [`Error::with_stack`].
+#[derive(Debug, Clone)]
+pub struct ErrorStack(CapturedStack);
+
+#[derive(Debug, Clone)]
+enum CapturedStack {
+    Position(std::sync::Arc<ResolvedShadowEntry>),
+    Backtrace(std::sync::Arc<[std::sync::Arc<ResolvedShadowEntry>]>),
+}
+
+static_assertions::assert_impl_all!(ErrorStack: Send, Sync);
 
 impl Error {
     /// Create a new [`Error`].
@@ -162,15 +181,47 @@ impl Error {
     pub fn new(tag: ErrorKind) -> Self {
         Self {
             tag,
-            stack: IgnoreEq(ErrorStack::Position(ShadowEntry::Native {
+            stack: IgnoreEq(InternalErrorStack::Position(ShadowEntry::Native {
                 function_name: None,
                 source_info: NativeSourceInfo::caller(),
             })),
         }
     }
 
+    /// Capture an opaque, thread-safe snapshot of this [`Error`]'s internal stack.
+    #[must_use]
+    pub fn stack(&self) -> ErrorStack {
+        match &self.stack.0 {
+            InternalErrorStack::Position(entry) => {
+                ErrorStack(CapturedStack::Position(entry.to_resolved()))
+            }
+            InternalErrorStack::Backtrace(bt) => ErrorStack(CapturedStack::Backtrace(
+                bt.iter().map(ShadowEntry::to_resolved).collect(),
+            )),
+        }
+    }
+
     /// Create a new [`Error`] with the given [`ErrorStack`].
-    pub(crate) fn with_stack(tag: ErrorKind, location: ErrorStack) -> Self {
+    #[must_use]
+    pub fn with_stack(tag: ErrorKind, stack: ErrorStack) -> Self {
+        let internal = match stack.0 {
+            CapturedStack::Position(entry) => {
+                InternalErrorStack::Position(ShadowEntry::Resolved(entry))
+            }
+            CapturedStack::Backtrace(entries) => {
+                InternalErrorStack::Backtrace(Backtrace::from_entries(
+                    entries.iter().cloned().map(ShadowEntry::Resolved).collect(),
+                ))
+            }
+        };
+        Self {
+            tag,
+            stack: IgnoreEq(internal),
+        }
+    }
+
+    /// Create a new [`Error`] with the given internal [`InternalErrorStack`].
+    pub(crate) fn with_internal_stack(tag: ErrorKind, location: InternalErrorStack) -> Self {
         Self {
             tag,
             stack: IgnoreEq(location),
@@ -183,7 +234,7 @@ impl Error {
         let backtrace = context.vm.shadow_stack.caller_position(limit);
         Self {
             tag,
-            stack: IgnoreEq(ErrorStack::Backtrace(backtrace)),
+            stack: IgnoreEq(InternalErrorStack::Backtrace(backtrace)),
         }
     }
 }

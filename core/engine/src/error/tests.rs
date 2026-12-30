@@ -65,6 +65,7 @@ fn assert_bytecode_frame(
             assert_eq!(pos.column_number(), expected_col, "column number mismatch");
         }
         ShadowEntry::Native { .. } => panic!("expected Bytecode frame, got Native"),
+        ShadowEntry::Resolved(_) => panic!("expected Bytecode frame, got Resolved"),
     }
 }
 
