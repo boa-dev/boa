@@ -113,6 +113,7 @@ serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
 rand.workspace = true
 num-traits.workspace = true
+ordered-float.workspace = true
 regress.workspace = true
 rustc-hash = { workspace = true, features = ["std"] }
 num-bigint = { workspace = true, features = ["serde"] }

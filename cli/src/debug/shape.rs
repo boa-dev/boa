@@ -40,7 +40,7 @@ fn r#type(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
     .into())
 }
 
-/// Returns object's shape type.
+/// Returns whether two objects share the same shape.
 fn same(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
     let lhs = get_object(args, 0)?;
     let rhs = get_object(args, 1)?;
