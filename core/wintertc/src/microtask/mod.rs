@@ -8,9 +8,9 @@ mod tests;
 /// JavaScript module containing the `queueMicrotask` function.
 #[boa_module]
 pub mod js_module {
-    use boa_engine::job::{Job, PromiseJob};
-    use boa_engine::object::builtins::JsFunction;
-    use boa_engine::{Context, JsValue};
+    use boa_engine::Context;
+    use boa_engine::job::Job;
+    use boa_engine::{JsValue, job::PromiseJob, object::builtins::JsFunction};
 
     /// The [`queueMicrotask()`][mdn] method of the `Window` interface queues a
     /// microtask to be executed at a safe time prior to control returning to
@@ -18,9 +18,9 @@ pub mod js_module {
     ///
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/API/Window/queueMicrotask
     pub fn queue_microtask(callback: JsFunction, context: &mut Context) {
-        context.enqueue_job(Job::from(PromiseJob::new(move |context| {
-            callback.call(&JsValue::undefined(), &[], context)
-        })));
+        let job =
+            PromiseJob::new(move |context| callback.call(&JsValue::undefined(), &[], context));
+        context.enqueue_job(Job::from(job));
     }
 }
 

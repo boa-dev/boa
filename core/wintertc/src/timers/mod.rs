@@ -98,7 +98,7 @@ pub fn set_timeout(
     let id = state.next_id()?;
 
     // Get ownership of rest arguments.
-    let rest = rest.to_vec();
+    let rest: Vec<JsValue> = rest.into_iter().cloned().collect();
 
     let job = TimeoutJob::new(
         NativeJob::new(move |context| {
@@ -150,7 +150,7 @@ pub fn set_interval(
     let id = state.next_id()?;
 
     // Get ownership of rest arguments.
-    let rest = rest.to_vec();
+    let rest: Vec<JsValue> = rest.into_iter().cloned().collect();
 
     let job = IntervalJob::new(
         NativeJobFn::new(move |context| function_ref.call(&JsValue::undefined(), &rest, context)),

@@ -24,7 +24,7 @@ pub use table::TableData;
 use boa_engine::JsVariant;
 use boa_engine::property::Attribute;
 use boa_engine::{
-    Context, JsArgs, JsData, JsError, JsNativeError, JsResult, JsString, JsSymbol, js_str,
+    Context, JsArgs, JsData, JsError, JsNativeError, JsResult, JsString, JsSymbol, Traced, js_str,
     js_string,
     native_function::NativeFunction,
     object::{JsObject, ObjectInitializer},
@@ -137,7 +137,7 @@ pub trait Logger: Trace {
 /// Implements the [`Logger`] trait and output errors to stderr and all
 /// the others to stdout. Will add indentation based on the number of
 /// groups.
-#[derive(Debug, Trace, Finalize)]
+#[derive(Debug, Clone, Copy, Trace, Finalize)]
 pub struct DefaultLogger;
 
 impl Logger for DefaultLogger {
@@ -165,7 +165,7 @@ impl Logger for DefaultLogger {
 }
 
 /// A logger that drops all logging. Useful for testing.
-#[derive(Debug, Trace, Finalize)]
+#[derive(Debug, Clone, Copy, Trace, Finalize)]
 pub struct NullLogger;
 
 impl Logger for NullLogger {
@@ -365,145 +365,168 @@ impl Console {
     where
         L: Logger + 'static,
     {
+        /// Holds the logger in a GC-managed object, so that the console
+        /// methods trace it through their captures.
+        #[derive(Trace, Finalize, JsData)]
+        struct LoggerCell<L: Logger + 'static>(L);
+
+        fn with_logger<L: Logger + 'static, R>(
+            logger: &Traced<JsObject>,
+            context: &mut Context,
+            f: impl FnOnce(&L, &mut Context) -> R,
+        ) -> R {
+            let logger = logger.root(context);
+            let logger = logger
+                .downcast_ref::<LoggerCell<L>>()
+                .expect("the logger cell holds a logger of type `L`");
+            f(&logger.0, context)
+        }
+
         fn console_method<L: Logger + 'static>(
             f: fn(&JsValue, &[JsValue], &Console, &L, &mut Context) -> JsResult<JsValue>,
             state: Rc<RefCell<Console>>,
-            logger: Rc<L>,
+            logger: Traced<JsObject>,
+            context: &Context,
         ) -> NativeFunction {
-            // SAFETY: `Console` doesn't contain types that need tracing.
+            // SAFETY: `Console` holds no handles; the logger is a traced capture.
             unsafe {
-                NativeFunction::from_closure(move |this, args, context| {
-                    f(this, args, &state.borrow(), &logger, context)
-                })
+                NativeFunction::from_closure_with_captures(
+                    context,
+                    move |this, args, logger, context| {
+                        with_logger(logger, context, |logger, context| {
+                            f(this, args, &state.borrow(), logger, context)
+                        })
+                    },
+                    logger,
+                )
             }
         }
         fn console_method_mut<L: Logger + 'static>(
             f: fn(&JsValue, &[JsValue], &mut Console, &L, &mut Context) -> JsResult<JsValue>,
             state: Rc<RefCell<Console>>,
-            logger: Rc<L>,
+            logger: Traced<JsObject>,
+            context: &Context,
         ) -> NativeFunction {
-            // SAFETY: `Console` doesn't contain types that need tracing.
+            // SAFETY: `Console` holds no handles; the logger is a traced capture.
             unsafe {
-                NativeFunction::from_closure(move |this, args, context| {
-                    f(this, args, &mut state.borrow_mut(), &logger, context)
-                })
+                NativeFunction::from_closure_with_captures(
+                    context,
+                    move |this, args, logger, context| {
+                        with_logger(logger, context, |logger, context| {
+                            f(this, args, &mut state.borrow_mut(), logger, context)
+                        })
+                    },
+                    logger,
+                )
             }
         }
 
         let state = Rc::new(RefCell::new(Self::default()));
-        let logger = Rc::new(logger);
+        let logger = JsObject::from_proto_and_data(context, None::<JsObject>, LoggerCell(logger));
+        let logger = Traced::new(&logger, context);
 
-        ObjectInitializer::with_native_data_and_proto(
+        let functions = [
+            (
+                console_method::<L>(Self::assert, state.clone(), logger.clone(), context),
+                js_string!("assert"),
+            ),
+            (
+                console_method_mut::<L>(Self::clear, state.clone(), logger.clone(), context),
+                js_string!("clear"),
+            ),
+            (
+                console_method::<L>(Self::debug, state.clone(), logger.clone(), context),
+                js_string!("debug"),
+            ),
+            (
+                console_method::<L>(Self::error, state.clone(), logger.clone(), context),
+                js_string!("error"),
+            ),
+            (
+                console_method::<L>(Self::error, state.clone(), logger.clone(), context),
+                js_string!("exception"),
+            ),
+            (
+                console_method::<L>(Self::info, state.clone(), logger.clone(), context),
+                js_string!("info"),
+            ),
+            (
+                console_method::<L>(Self::log, state.clone(), logger.clone(), context),
+                js_string!("log"),
+            ),
+            (
+                console_method::<L>(Self::trace, state.clone(), logger.clone(), context),
+                js_string!("trace"),
+            ),
+            (
+                console_method::<L>(Self::warn, state.clone(), logger.clone(), context),
+                js_string!("warn"),
+            ),
+            (
+                console_method_mut::<L>(Self::count, state.clone(), logger.clone(), context),
+                js_string!("count"),
+            ),
+            (
+                console_method_mut::<L>(Self::count_reset, state.clone(), logger.clone(), context),
+                js_string!("countReset"),
+            ),
+            (
+                console_method_mut::<L>(Self::group, state.clone(), logger.clone(), context),
+                js_string!("group"),
+            ),
+            (
+                console_method_mut::<L>(
+                    Self::group_collapsed,
+                    state.clone(),
+                    logger.clone(),
+                    context,
+                ),
+                js_string!("groupCollapsed"),
+            ),
+            (
+                console_method_mut::<L>(Self::group_end, state.clone(), logger.clone(), context),
+                js_string!("groupEnd"),
+            ),
+            (
+                console_method_mut::<L>(Self::time, state.clone(), logger.clone(), context),
+                js_string!("time"),
+            ),
+            (
+                console_method::<L>(Self::time_log, state.clone(), logger.clone(), context),
+                js_string!("timeLog"),
+            ),
+            (
+                console_method_mut::<L>(Self::time_end, state.clone(), logger.clone(), context),
+                js_string!("timeEnd"),
+            ),
+            (
+                console_method::<L>(Self::dir, state.clone(), logger.clone(), context),
+                js_string!("dir"),
+            ),
+            (
+                console_method::<L>(Self::dir, state.clone(), logger.clone(), context),
+                js_string!("dirxml"),
+            ),
+            (
+                console_method::<L>(Self::table, state, logger, context),
+                js_string!("table"),
+            ),
+        ];
+
+        let mut console = ObjectInitializer::with_native_data_and_proto(
             Self::default(),
-            JsObject::with_object_proto(context.realm().intrinsics()),
+            JsObject::with_object_proto(context),
             context,
-        )
-        .property(
+        );
+        console.property(
             JsSymbol::to_string_tag(),
             Self::NAME,
             Attribute::CONFIGURABLE,
-        )
-        .function(
-            console_method(Self::assert, state.clone(), logger.clone()),
-            js_string!("assert"),
-            0,
-        )
-        .function(
-            console_method_mut(Self::clear, state.clone(), logger.clone()),
-            js_string!("clear"),
-            0,
-        )
-        .function(
-            console_method(Self::debug, state.clone(), logger.clone()),
-            js_string!("debug"),
-            0,
-        )
-        .function(
-            console_method(Self::error, state.clone(), logger.clone()),
-            js_string!("error"),
-            0,
-        )
-        .function(
-            console_method(Self::error, state.clone(), logger.clone()),
-            js_string!("exception"),
-            0,
-        )
-        .function(
-            console_method(Self::info, state.clone(), logger.clone()),
-            js_string!("info"),
-            0,
-        )
-        .function(
-            console_method(Self::log, state.clone(), logger.clone()),
-            js_string!("log"),
-            0,
-        )
-        .function(
-            console_method(Self::trace, state.clone(), logger.clone()),
-            js_string!("trace"),
-            0,
-        )
-        .function(
-            console_method(Self::warn, state.clone(), logger.clone()),
-            js_string!("warn"),
-            0,
-        )
-        .function(
-            console_method_mut(Self::count, state.clone(), logger.clone()),
-            js_string!("count"),
-            0,
-        )
-        .function(
-            console_method_mut(Self::count_reset, state.clone(), logger.clone()),
-            js_string!("countReset"),
-            0,
-        )
-        .function(
-            console_method_mut(Self::group, state.clone(), logger.clone()),
-            js_string!("group"),
-            0,
-        )
-        .function(
-            console_method_mut(Self::group_collapsed, state.clone(), logger.clone()),
-            js_string!("groupCollapsed"),
-            0,
-        )
-        .function(
-            console_method_mut(Self::group_end, state.clone(), logger.clone()),
-            js_string!("groupEnd"),
-            0,
-        )
-        .function(
-            console_method_mut(Self::time, state.clone(), logger.clone()),
-            js_string!("time"),
-            0,
-        )
-        .function(
-            console_method(Self::time_log, state.clone(), logger.clone()),
-            js_string!("timeLog"),
-            0,
-        )
-        .function(
-            console_method_mut(Self::time_end, state.clone(), logger.clone()),
-            js_string!("timeEnd"),
-            0,
-        )
-        .function(
-            console_method(Self::dir, state.clone(), logger.clone()),
-            js_string!("dir"),
-            0,
-        )
-        .function(
-            console_method(Self::dir, state.clone(), logger.clone()),
-            js_string!("dirxml"),
-            0,
-        )
-        .function(
-            console_method(Self::table, state, logger.clone()),
-            js_string!("table"),
-            0,
-        )
-        .build()
+        );
+        for (function, name) in functions {
+            console.function(function, name, 0);
+        }
+        console.build()
     }
 
     /// Initializes the `console` built-in object.
@@ -1032,7 +1055,9 @@ impl Console {
 
         match data {
             Some(td) => logger.table(td, &console.state, context)?,
-            None => return Self::log(&JsValue::undefined(), args, console, logger, context),
+            None => {
+                return Self::log(&JsValue::undefined(), args, console, logger, context);
+            }
         }
 
         Ok(JsValue::undefined())
