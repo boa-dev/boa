@@ -1729,8 +1729,8 @@ impl String {
     /// More information:
     ///  - [MDN documentation][mdn]
     ///
-    /// [upper]: https://tc39.es/ecma262/#sec-string.prototype.toUppercase
-    /// [lower]: https://tc39.es/ecma262/#sec-string.prototype.toLowercase
+    /// [upper]: https://tc39.es/ecma262/#sec-string.prototype.touppercase
+    /// [lower]: https://tc39.es/ecma262/#sec-string.prototype.tolowercase
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/toUpperCase
     pub(crate) fn to_case<const UPPER: bool>(
         this: &JsValue,
@@ -2062,7 +2062,7 @@ impl String {
     ///  - [ECMAScript reference][spec]
     ///  - [MDN documentation][mdn]
     ///
-    /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.value_of
+    /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.valueof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/valueOf
     pub(crate) fn value_of(
         this: &JsValue,
@@ -2204,17 +2204,19 @@ impl String {
             }
         };
 
-        let s = s.iter().collect::<Vec<_>>();
-
-        let result = match normalization {
-            Normalization::Nfc => normalizers.nfc.as_borrowed().normalize_utf16(&s),
-            Normalization::Nfd => normalizers.nfd.as_borrowed().normalize_utf16(&s),
-            Normalization::Nfkc => normalizers.nfkc.as_borrowed().normalize_utf16(&s),
-            Normalization::Nfkd => normalizers.nfkd.as_borrowed().normalize_utf16(&s),
-        };
+        // Unpaired surrogates are not changed by the normalization.
+        let result = s.map_valid_segments(|segment| {
+            match normalization {
+                Normalization::Nfc => normalizers.nfc.as_borrowed().normalize(&segment),
+                Normalization::Nfd => normalizers.nfd.as_borrowed().normalize(&segment),
+                Normalization::Nfkc => normalizers.nfkc.as_borrowed().normalize(&segment),
+                Normalization::Nfkd => normalizers.nfkd.as_borrowed().normalize(&segment),
+            }
+            .into_owned()
+        });
 
         // 7. Return ns.
-        Ok(js_string!(&result[..]).into())
+        Ok(result.into())
     }
 
     /// `String.prototype.search( regexp )`

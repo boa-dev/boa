@@ -20,6 +20,29 @@ fn class_field_initializer_name_static() {
 }
 
 #[test]
+fn string_literal_constructor() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            class A { 'constructor'(a, b) { this.x = a; } }
+            class B extends A { "\x63onstructor"() { super(1); this.y = 2; } }
+        "#}),
+        TestAction::assert_eq("new A(3).x", 3),
+        TestAction::assert_eq("A.length", 2),
+        TestAction::assert("A.prototype.constructor === A"),
+        TestAction::assert_eq("new B().x + new B().y", 3),
+        // A static or a computed `constructor` is an ordinary method.
+        TestAction::assert_eq(
+            "(class { static 'constructor'() { return 4; } }).constructor()",
+            4,
+        ),
+        TestAction::assert_eq(
+            "new (class { ['constructor']() { return 5; } })().constructor()",
+            5,
+        ),
+    ]);
+}
+
+#[test]
 fn class_field_initializer_name() {
     run_test_actions([
         TestAction::run(indoc! {r#"
@@ -312,5 +335,38 @@ fn class_static_block_functions_are_var_scoped() {
             crate::JsNativeErrorKind::Syntax,
             "lexical name declared multiple times at line 1, col 22",
         ),
+    ]);
+}
+
+#[test]
+fn static_field_throws_if_property_cannot_be_defined() {
+    const CANNOT_DEFINE: &str = "failed to define own property";
+    let non_configurable = |field: &str| {
+        TestAction::assert_native_error(
+            format!(
+                "(class {{
+                    static {{
+                        Object.defineProperty(this, 'x', {{ value: 1, configurable: false }});
+                    }}
+                    {field}
+                }})"
+            ),
+            crate::JsNativeErrorKind::Type,
+            CANNOT_DEFINE,
+        )
+    };
+
+    run_test_actions([
+        non_configurable("static x = 2;"),
+        non_configurable("static x;"),
+        non_configurable("static x = () => {};"),
+        non_configurable("static ['x'] = 2;"),
+        TestAction::assert_native_error(
+            "(class { static { Object.freeze(this); } static x = 2; })",
+            crate::JsNativeErrorKind::Type,
+            CANNOT_DEFINE,
+        ),
+        // Defining a field again is allowed while the property is configurable.
+        TestAction::assert_eq("(class { static x = 1; static x = 2; }).x", 2),
     ]);
 }

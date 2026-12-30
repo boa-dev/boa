@@ -258,7 +258,12 @@ static bool failed_conversions(BoaContext *context) {
                          "throw e",
                          opaque, JsTryNativeError_InaccessibleRealm) &&
         conversion_fails(context, "function recurse() { recurse(); } recurse()",
-                         JsErrorRepresentation_Engine, JsTryNativeError_EngineError);
+                         JsErrorRepresentation_Engine, JsTryNativeError_EngineError) &&
+        conversion_fails(context,
+                         "var e = new AggregateError([]);"
+                         "e.errors = new Array(2 ** 32 - 1);"
+                         "throw e",
+                         opaque, JsTryNativeError_TooManyErrors);
 }
 
 // The runner builds the library with its default features.

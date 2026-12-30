@@ -994,3 +994,30 @@ fn primitive_out_of_range_index_checks_prototype() {
         TestAction::assert_eq("s[6]", JsValue::undefined()),
     ]);
 }
+
+#[test]
+fn normalize() {
+    run_test_actions([
+        TestAction::assert_eq("'e\\u0301'.normalize()", js_str!("\u{e9}")),
+        TestAction::assert_eq("'\\u00e9'.normalize('NFD')", js_str!("e\u{301}")),
+        TestAction::assert_eq("'\\ufb01'.normalize('NFKC')", js_str!("fi")),
+        TestAction::assert_eq("'\\ufb01'.normalize('NFKD')", js_str!("fi")),
+        TestAction::assert_native_error(
+            "'a'.normalize('NFX')",
+            JsNativeErrorKind::Range,
+            "The normalization form should be one of NFC, NFD, NFKC, NFKD.",
+        ),
+    ]);
+}
+
+#[test]
+fn normalize_keeps_unpaired_surrogates() {
+    run_test_actions([
+        TestAction::assert("'\\ud800'.normalize() === '\\ud800'"),
+        TestAction::assert("'a\\udc00b'.normalize('NFKC') === 'a\\udc00b'"),
+        TestAction::assert("'e\\u0301\\ud800e\\u0301'.normalize() === '\\u00e9\\ud800\\u00e9'"),
+        TestAction::assert(
+            "'\\u00e9\\udfff\\u00e9'.normalize('NFD') === 'e\\u0301\\udfffe\\u0301'",
+        ),
+    ]);
+}

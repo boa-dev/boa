@@ -110,7 +110,7 @@ struct Opt {
     #[allow(clippy::option_option)]
     dump_ast: Option<Option<DumpFormat>>,
 
-    /// Dump the AST to stdout with the given format.
+    /// Print the bytecode and the executed instructions.
     #[arg(long, short, conflicts_with = "graph")]
     trace: bool,
 
@@ -139,7 +139,7 @@ struct Opt {
     #[allow(clippy::option_option)]
     flowgraph: Option<Option<FlowgraphFormat>>,
 
-    /// Specifies the direction of the flowgraph. Default is top-top-bottom.
+    /// Specifies the direction of the flowgraph. Default is top-to-bottom.
     #[arg(
         long,
         value_name = "FORMAT",

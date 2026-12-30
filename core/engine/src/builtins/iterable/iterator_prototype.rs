@@ -68,7 +68,8 @@ impl IntrinsicObject for Iterator {
         #[cfg(feature = "experimental")]
         let builder = builder
             .static_method(Self::includes, js_string!("includes"), 1)
-            .static_method(Self::join, js_string!("join"), 1);
+            .static_method(Self::join, js_string!("join"), 1)
+            .static_method(Self::dispose, JsSymbol::dispose(), 0);
 
         builder.build();
     }
@@ -79,6 +80,28 @@ impl IntrinsicObject for Iterator {
 }
 
 impl Iterator {
+    /// `%IteratorPrototype% [ @@dispose ] ( )`
+    ///
+    /// More information:
+    ///  - [ECMAScript reference][spec]
+    ///
+    /// [spec]: https://tc39.es/proposal-explicit-resource-management/#sec-%iteratorprototype%-@@dispose
+    #[cfg(feature = "experimental")]
+    fn dispose(this: &JsValue, _args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+        // 1. Let O be the this value.
+        // 2. Let return be ? GetMethod(O, "return").
+        let return_method = this.get_method(js_string!("return"), context)?;
+
+        // 3. If return is not undefined, then
+        if let Some(return_method) = return_method {
+            // a. Perform ? Call(return, O, « »).
+            return_method.call(this, &[], context)?;
+        }
+
+        // 4. Return undefined.
+        Ok(JsValue::undefined())
+    }
+
     /// `get Iterator.prototype.constructor`
     ///
     /// More information:
@@ -126,7 +149,7 @@ impl Iterator {
     /// More information:
     ///  - [ECMAScript reference][spec]
     ///
-    /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype-%40%40tostringtag
+    /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype-%25symbol.tostringtag%25
     #[allow(clippy::unnecessary_wraps)]
     fn get_to_string_tag(
         _this: &JsValue,
@@ -143,7 +166,7 @@ impl Iterator {
     /// More information:
     ///  - [ECMAScript reference][spec]
     ///
-    /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype-%40%40tostringtag
+    /// [spec]: https://tc39.es/ecma262/#sec-iterator.prototype-%25symbol.tostringtag%25
     fn set_to_string_tag(
         this: &JsValue,
         args: &[JsValue],
