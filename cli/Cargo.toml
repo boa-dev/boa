@@ -44,6 +44,7 @@ default = [
     "boa_runtime/annex-b",
     "boa_engine/experimental",
     "boa_engine/intl_bundled",
+    "boa_engine/system-time-zone",
     "boa_engine/native-backtrace",
     "fast-allocator",
     "fetch",

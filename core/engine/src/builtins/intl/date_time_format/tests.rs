@@ -4,6 +4,27 @@ use crate::{TestAction, js_string, run_test_actions};
 
 // Intl.DateTimeFormat tests
 
+#[cfg(all(feature = "intl_bundled", feature = "system-time-zone"))]
+#[test]
+fn dtf_uses_host_time_zone() {
+    let zone = iana_time_zone::get_timezone().unwrap_or_else(|_| "Etc/UTC".to_owned());
+    run_test_actions([
+        TestAction::run(format!(
+            r#"
+                const local = new Intl.DateTimeFormat('en-US', {{ timeStyle: 'long' }});
+                const explicit = new Intl.DateTimeFormat('en-US', {{
+                    timeStyle: 'long', timeZone: {zone:?}
+                }});
+            "#
+        )),
+        TestAction::assert_eq(
+            "local.resolvedOptions().timeZone === explicit.resolvedOptions().timeZone",
+            true,
+        ),
+        TestAction::assert_eq("local.format(0) === explicit.format(0)", true),
+    ]);
+}
+
 #[cfg(feature = "intl_bundled")]
 #[test]
 fn dtf_resolved_options_returns_fresh_object() {
@@ -28,7 +49,7 @@ fn dtf_basic() {
             // Setup date
             const date = new Date(Date.UTC(2020, 11, 20, 3, 23, 16, 738));
 
-            let formatter = new Intl.DateTimeFormat('en-US');
+            let formatter = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC' });
             let result = formatter.format(date);
         "}),
         TestAction::assert_eq("result === '12/20/2020'", true),
@@ -38,7 +59,7 @@ fn dtf_basic() {
             // Setup date
             const date = new Date(Date.UTC(2020, 11, 20, 3, 23, 16, 738));
 
-            let formatter = new Intl.DateTimeFormat('en-US', { dateStyle: 'full' });
+            let formatter = new Intl.DateTimeFormat('en-US', { dateStyle: 'full', timeZone: 'UTC' });
             let result = formatter.format(date);
         "}),
         TestAction::assert_eq("result === 'Sunday, December 20, 2020'", true),
@@ -48,7 +69,7 @@ fn dtf_basic() {
             // Setup date
             const date = new Date(Date.UTC(2020, 11, 20, 3, 23, 16, 738));
 
-            let formatter = new Intl.DateTimeFormat('en-GB');
+            let formatter = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC' });
             let result = formatter.format(date);
         "}),
         TestAction::assert_eq("result === '20/12/2020'", true),
@@ -61,6 +82,7 @@ fn dtf_basic() {
             let formatter = new Intl.DateTimeFormat('en-GB', {
                 dateStyle: 'full',
                 timeStyle: 'long',
+                timeZone: 'UTC',
             });
             let result = formatter.format(date);
         "}),
@@ -140,7 +162,7 @@ fn date_to_locale_string() {
             // Setup date
             const date = new Date(Date.UTC(2021, 3, 12, 6, 7));
 
-            let result = date.toLocaleString('en-US', { dateStyle: 'short' });
+            let result = date.toLocaleString('en-US', { dateStyle: 'short', timeZone: 'UTC' });
         "}),
         TestAction::assert_eq("result === '4/12/21'", true),
     ]);
@@ -149,7 +171,7 @@ fn date_to_locale_string() {
             // Setup date
             const date = new Date(Date.UTC(2021, 3, 12, 6, 7));
 
-            let result = date.toLocaleString('en-US', { timeStyle: 'short' });
+            let result = date.toLocaleString('en-US', { timeStyle: 'short', timeZone: 'UTC' });
         "}),
         TestAction::assert_eq("result === '6:07\u{202f}AM'", true),
     ]);
@@ -190,7 +212,10 @@ fn numeric_date_year() {
             const date = new Date(Date.UTC(2027, 2, 10, 12));
             const numeric = { year: 'numeric', month: 'numeric', day: 'numeric', timeZone: 'UTC' };
         "}),
-        TestAction::assert_eq("date.toLocaleDateString('en-CA')", js_string!("2027-03-10")),
+        TestAction::assert_eq(
+            "date.toLocaleDateString('en-CA', { timeZone: 'UTC' })",
+            js_string!("2027-03-10"),
+        ),
         TestAction::assert_eq(
             "new Intl.DateTimeFormat('en-CA', numeric).format(date)",
             js_string!("2027-03-10"),
