@@ -1123,9 +1123,9 @@ where
                         cursor.advance(interner);
                         let strict = cursor.strict();
                         cursor.set_strict(true);
-                        let mut rhs =
-                            AssignmentExpression::new(true, self.allow_yield, self.allow_await)
-                                .parse(cursor, interner)?;
+                        // Initializer[+In, ~Yield, ~Await]
+                        let mut rhs = AssignmentExpression::new(true, false, false)
+                            .parse(cursor, interner)?;
                         cursor.expect_semicolon("expected semicolon", interner)?;
                         cursor.set_strict(strict);
                         let function_name = interner.get_or_intern(
@@ -1216,9 +1216,9 @@ where
                         cursor.advance(interner);
                         let strict = cursor.strict();
                         cursor.set_strict(true);
-                        let mut rhs =
-                            AssignmentExpression::new(true, self.allow_yield, self.allow_await)
-                                .parse(cursor, interner)?;
+                        // Initializer[+In, ~Yield, ~Await]
+                        let mut rhs = AssignmentExpression::new(true, false, false)
+                            .parse(cursor, interner)?;
                         cursor.expect_semicolon("expected semicolon", interner)?;
                         cursor.set_strict(strict);
                         if let Some(name) = name.literal() {
