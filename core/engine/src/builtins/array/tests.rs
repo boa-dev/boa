@@ -1105,3 +1105,62 @@ fn array_prototype_find_edge_cases() {
         "#}),
     ]);
 }
+
+#[test]
+fn join_cyclic() {
+    run_test_actions([
+        // Every nested occurrence of an array that is being joined is an empty string.
+        TestAction::assert_eq(
+            "var a = [1, 2]; a.push(a, 3); a.join('-')",
+            js_str!("1-2--3"),
+        ),
+        TestAction::assert_eq(
+            "var a = [1]; var b = [2, a]; a.push(b, b); String(a)",
+            js_str!("1,2,,2,"),
+        ),
+        TestAction::assert_eq(
+            "var a = [1]; a.push(new Proxy(a, {})); a.join()",
+            js_str!("1,1,"),
+        ),
+        TestAction::assert_eq(
+            "var o = { length: 2, 0: 'x', toString: Array.prototype.join }; o[1] = o; String(o)",
+            js_str!("x,"),
+        ),
+        TestAction::assert_eq(
+            "var a = []; a.push(a, a); a.toLocaleString() === [null, null].toLocaleString()",
+            true,
+        ),
+        // An array that only appears more than once is not a cycle.
+        TestAction::assert_eq("var a = [1, 2]; [a, [a]].join(';')", js_str!("1,2;1,2")),
+    ]);
+}
+
+#[test]
+fn join_element_equal_to_this() {
+    run_test_actions([
+        // The array has its own `toString`, so there is no cycle to break.
+        TestAction::assert_eq(
+            "var a = [1]; a.push(a); a.toString = () => 'x'; a.join()",
+            js_str!("1,x"),
+        ),
+        TestAction::assert_eq("Array.prototype.join.call('a')", js_str!("a")),
+    ]);
+}
+
+#[test]
+fn join_after_throwing_element() {
+    run_test_actions([
+        // The array must not count as being joined after an abrupt completion.
+        TestAction::run(indoc! {r#"
+            var fail = true;
+            var a = [1, { toString() { if (fail) throw "stop"; return "ok"; } }];
+            a[1].toLocaleString = a[1].toString;
+            function tryJoin(method) {
+                fail = true;
+                try { a[method](); } catch (e) { fail = false; return e + " " + a.join(); }
+            }
+        "#}),
+        TestAction::assert_eq("tryJoin('join')", js_str!("stop 1,ok")),
+        TestAction::assert_eq("tryJoin('toLocaleString')", js_str!("stop 1,ok")),
+    ]);
+}

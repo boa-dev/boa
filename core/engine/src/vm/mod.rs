@@ -95,6 +95,10 @@ pub struct Vm {
     /// [`JsObject::construct`](crate::object::JsObject::construct).
     pub(crate) host_call_depth: usize,
 
+    /// Objects that `Array.prototype.join` or `Array.prototype.toLocaleString` are currently
+    /// converting to a string, used to detect cyclic arrays.
+    pub(crate) join_stack: Vec<JsObject>,
+
     pub(crate) shadow_stack: ShadowStack,
 
     pub(crate) empty_code_block: Gc<CodeBlock>,
@@ -441,6 +445,7 @@ impl Vm {
             runtime_limits: RuntimeLimits::default(),
             native_active_function: None,
             host_call_depth: 0,
+            join_stack: Vec::new(),
             shadow_stack: ShadowStack::default(),
             empty_code_block,
             #[cfg(feature = "trace")]

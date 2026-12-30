@@ -3,7 +3,7 @@ use indoc::indoc;
 
 use super::*;
 use crate::object::internal_methods::InternalMethodPropertyContext;
-use crate::{TestAction, js_string, run_test_actions};
+use crate::{TestAction, error::RuntimeLimitError, js_string, run_test_actions};
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -840,8 +840,7 @@ fn pad_end() {
 }
 
 /// Test cyclic conversions that previously caused stack overflows
-/// Relevant mitigation for these are in `JsObject::ordinary_to_primitive` and
-/// `JsObject::to_json`
+/// Relevant mitigation for these are in `Array::join_acyclic` and `JsObject::to_json`
 mod cyclic_conversions {
     use crate::JsNativeErrorKind;
 
@@ -931,6 +930,60 @@ mod cyclic_conversions {
                 "#},
             0.0,
         )]);
+    }
+
+    /// Regression test for <https://github.com/boa-dev/boa/issues/5867>.
+    #[test]
+    fn reentrant_conversion_calls_the_method_again() {
+        run_test_actions([
+            TestAction::run(indoc! {r#"
+                function reentrant(method, convert, last) {
+                    let calls = 0;
+                    const o = {
+                        [method]() {
+                            calls++;
+                            return calls === 1 ? convert(o) : last;
+                        }
+                    };
+                    return [o, () => calls];
+                }
+            "#}),
+            TestAction::assert_eq(
+                indoc! {r#"
+                    var [o, calls] = reentrant("toString", o => "outer(" + String(o) + ")", "inner");
+                    String(o) + " " + calls()
+                "#},
+                js_str!("outer(inner) 2"),
+            ),
+            TestAction::assert_eq(
+                indoc! {r#"
+                    var [o, calls] = reentrant("valueOf", o => 10 * o, 4);
+                    +o + calls()
+                "#},
+                42,
+            ),
+            TestAction::assert_eq(
+                indoc! {r#"
+                    var [o] = reentrant("toString", o => [o, "b"].join("-"), "a");
+                    `${o}`
+                "#},
+                js_str!("a-b"),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn endless_conversion_hits_the_recursion_limit() {
+        run_test_actions([
+            TestAction::assert_runtime_limit_error(
+                "String({ toString() { return String(this); } })",
+                RuntimeLimitError::Recursion,
+            ),
+            TestAction::assert_runtime_limit_error(
+                "+{ valueOf() { return +this; } }",
+                RuntimeLimitError::Recursion,
+            ),
+        ]);
     }
 }
 
