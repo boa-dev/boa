@@ -1264,3 +1264,17 @@ fn instanceof_custom_has_instance() {
         "#}),
     ]);
 }
+
+#[test]
+fn object_rest_into_property_excludes_destructured_keys() {
+    run_test_actions([TestAction::assert(indoc! {r#"
+            const target = {};
+            let a;
+            ({ a, ...target.rest } = { a: 1, b: 2 });
+            const k = "b";
+            const t2 = {};
+            let b;
+            ({ [k]: b, ...t2["rest"] } = { a: 1, b: 2 });
+            Object.keys(target.rest).join() === "b" && Object.keys(t2.rest).join() === "a"
+        "#})]);
+}
