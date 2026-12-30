@@ -99,6 +99,8 @@ fn hour_cycle_options() {
             const twelve = make({ hour12: true, hourCycle: 'h23' });
             const zeroBased = make({ hourCycle: 'h11' });
             const oneBased = make({ hourCycle: 'h12' });
+            const japaneseTwelve = make({ hour12: true }, 'ja-JP');
+            const englishTwelve = make({ hour12: true }, 'en-US');
             const midnight = new Date('2020-01-02T00:00:00Z');
             const later = new Date('2020-01-02T15:00:00Z');
             const style = new Intl.DateTimeFormat('en-US', {
@@ -115,6 +117,10 @@ fn hour_cycle_options() {
         TestAction::assert_eq("hour(precedence, date)", 13),
         TestAction::assert("twelve.resolvedOptions().hourCycle === 'h12'"),
         TestAction::assert_eq("hour(twelve, date)", 1),
+        TestAction::assert("japaneseTwelve.resolvedOptions().hourCycle === 'h11'"),
+        TestAction::assert_eq("hour(japaneseTwelve, midnight)", 0),
+        TestAction::assert("englishTwelve.resolvedOptions().hourCycle === 'h12'"),
+        TestAction::assert_eq("hour(englishTwelve, midnight)", 12),
         TestAction::assert_eq("hour(zeroBased, midnight)", 0),
         TestAction::assert_eq("hour(oneBased, midnight)", 12),
         TestAction::assert("style.resolvedOptions().hourCycle === 'h23'"),

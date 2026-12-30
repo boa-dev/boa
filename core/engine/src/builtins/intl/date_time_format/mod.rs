@@ -602,6 +602,7 @@ pub(crate) fn create_date_time_format(
     // NOTE: We inline ResolveOptions here. (Could be worked into an abstract operation util function)
     // ResolveOptions 1. Let requestedLocales be ? CanonicalizeLocaleList(locales).
     let requested_locales = canonicalize_locale_list(locales, context)?;
+    let requested_locale_preferences = requested_locales.clone();
     // NOTE: skip ResolveOptions 2, which is based on `REQUIRE-OPTIONS` vs `COERCE-OPTIONS`
     // ResolveOptions 3. If specialBehaviours is present and contains coerce-options,
     // set options to ? CoerceOptionsToObject(options). Otherwise, set options to ? GetOptionsObject(options).
@@ -873,6 +874,15 @@ pub(crate) fn create_date_time_format(
     // a. Set dateTimeFormat.[[HourCycle]] to hc.
     // 34. Return dateTimeFormat.
     let mut formatter_preferences = DateTimeFormatterPreferences::from(&resolved_locale);
+    if hour_12.is_some() {
+        if let Some(requested_locale) = requested_locale_preferences
+            .iter()
+            .find(|locale| locale.id.language == resolved_locale.id.language)
+        {
+            formatter_preferences.locale_preferences =
+                icu_locale::preferences::LocalePreferences::from(requested_locale);
+        }
+    }
     formatter_preferences.hour_cycle = intl_options.preferences.hour_cycle;
     let formatter = DateTimeFormatter::try_new_with_buffer_provider(
         context.intl_provider().erased_provider(),
