@@ -1,4 +1,4 @@
-use crate::parser::tests::check_script_parser;
+use crate::parser::tests::{check_invalid_script, check_script_parser};
 use boa_ast::{
     Declaration, Expression, Span, Statement, StatementList, StatementListItem,
     declaration::{LexicalDeclaration, Variable, VariableList},
@@ -57,6 +57,13 @@ fn check_async_ordinary_method() {
         .into()],
         interner,
     );
+}
+
+#[test]
+fn reject_class_setter_rest_parameters() {
+    check_invalid_script("class A { set value(...args) {} }");
+    check_invalid_script("class A { static set value(...args) {} }");
+    check_invalid_script("class A { set #value(...args) {} }");
 }
 
 #[test]

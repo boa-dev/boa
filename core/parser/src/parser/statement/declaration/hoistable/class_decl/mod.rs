@@ -988,6 +988,13 @@ where
                         let params =
                             UniqueFormalParameters::new(false, false).parse(cursor, interner)?;
 
+                        if params.has_rest_parameter() {
+                            return Err(Error::lex(LexError::Syntax(
+                                "setter parameter may not be a rest parameter".into(),
+                                start,
+                            )));
+                        }
+
                         let body = FunctionBody::new(false, false, "method definition")
                             .parse(cursor, interner)?;
 
@@ -1029,6 +1036,14 @@ where
                         cursor.set_strict(true);
                         let params =
                             UniqueFormalParameters::new(false, false).parse(cursor, interner)?;
+
+                        if params.has_rest_parameter() {
+                            return Err(Error::lex(LexError::Syntax(
+                                "setter parameter may not be a rest parameter".into(),
+                                start,
+                            )));
+                        }
+
                         let body = FunctionBody::new(false, false, "method definition")
                             .parse(cursor, interner)?;
 
