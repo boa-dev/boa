@@ -1,17 +1,23 @@
-use boa_engine::value::TryFromJs;
-use boa_engine::{Context, JsNativeError, JsObject, JsResult, JsValue, NativeObject};
-use boa_gc::{GcRef, GcRefMut};
+use crate::handles::{Ref, RefMut, TryFromJs};
+use crate::{
+    Context, JsNativeError, JsObject, JsResult, JsValue,
+    object::{NativeObject, Object},
+};
 use std::ops::Deref;
 
-/// Create a Rust value from a JS argument. This trait is used to
-/// convert arguments from JS to Rust types. It allows support
-/// for optional arguments or rest arguments.
+/// Converts the next JavaScript arguments of a typed closure into a Rust
+/// value.
+///
+/// Implemented for every [`TryFromJs`] type, which consumes one argument
+/// (or reads `undefined` past the end), and for [`Ignore`], [`JsAll`],
+/// [`JsThis`], [`ContextData`] and [`JsClass`].
 pub trait TryFromJsArgument<'a>: Sized {
-    /// Try to convert a JS argument into a Rust value, returning the
-    /// value and the rest of the arguments to be parsed.
+    /// Converts the value from the arguments `rest` (and `this`), returning
+    /// it and the arguments left.
     ///
     /// # Errors
-    /// Any parsing errors that may occur during the conversion.
+    ///
+    /// If the conversion fails.
     fn try_from_js_argument(
         this: &'a JsValue,
         rest: &'a [JsValue],
@@ -26,8 +32,8 @@ impl<'a, T: TryFromJs> TryFromJsArgument<'a> for T {
         context: &mut Context,
     ) -> JsResult<(Self, &'a [JsValue])> {
         match rest.split_first() {
-            Some((first, rest)) => Ok((first.try_js_into(context)?, rest)),
-            None => T::try_from_js(&JsValue::undefined(), context).map(|v| (v, rest)),
+            Some((first, rest)) => Ok((T::try_from_js(first, context)?, rest)),
+            None => T::try_from_js(&JsValue::undefined(), context).map(|value| (value, rest)),
         }
     }
 }
@@ -39,71 +45,57 @@ pub struct Ignore;
 
 impl<'a> TryFromJsArgument<'a> for Ignore {
     fn try_from_js_argument(
-        _this: &'a JsValue,
+        _: &'a JsValue,
         rest: &'a [JsValue],
         _: &mut Context,
     ) -> JsResult<(Self, &'a [JsValue])> {
-        Ok((Ignore, &rest[1..]))
+        Ok((Ignore, rest.get(1..).unwrap_or_default()))
     }
 }
 
-/// An argument that when used in a JS function will empty the list
-/// of JS arguments as `JsValue`s. This can be used for having the
-/// rest of the arguments in a function. It should be the last
-/// argument of your function, before the `Context` argument if any.
+/// The remaining arguments of a typed closure. It must be the closure's last argument
+/// before the `Context`, if any.
 ///
-/// For example,
 /// ```
-/// # use boa_engine::{Context, JsValue, IntoJsFunctionCopied};
-/// # use boa_engine::interop::JsRest;
-/// # let mut context = Context::default();
-/// let sums = (|args: JsRest, context: &mut Context| -> i32 {
-///     args.iter()
-///         .map(|i| i.try_js_into::<i32>(context).unwrap())
-///         .sum::<i32>()
-/// })
-/// .into_js_function_copied(&mut context);
-///
-/// let result = sums
-///     .call(
-///         &JsValue::undefined(),
-///         &[JsValue::from(1), JsValue::from(2), JsValue::from(3)],
-///         &mut context,
-///     )
-///     .unwrap();
-/// assert_eq!(result, JsValue::new(6));
+/// # use boa_engine::{Context, IntoJsFunctionCopied, JsResult, JsValue, interop::JsRest};
+/// # fn main() -> JsResult<()> {
+/// let context = &mut Context::default();
+/// let count = (|args: JsRest<'_>| args.len() as i32).into_js_function_copied(context);
+/// let result = count.call(&JsValue::undefined(), &[1.into(), 2.into()], context)?;
+/// assert_eq!(result, JsValue::from(2));
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug, Clone)]
 pub struct JsRest<'a>(pub &'a [JsValue]);
 
-#[allow(unused)]
 impl<'a> JsRest<'a> {
-    /// Consumes the `JsRest` and returns the inner list of `JsValue`.
+    /// The arguments.
     #[must_use]
-    pub fn into_inner(self) -> &'a [JsValue] {
+    pub const fn into_inner(self) -> &'a [JsValue] {
         self.0
     }
 
-    /// Transforms the `JsRest` into a `Vec<JsValue>`.
+    /// The arguments, cloned into a `Vec`.
     #[must_use]
-    pub fn to_vec(self) -> Vec<JsValue> {
+    pub fn to_vec(&self) -> Vec<JsValue> {
         self.0.to_vec()
     }
 
-    /// Returns an iterator over the inner list of `JsValue`.
-    pub fn iter(&self) -> impl Iterator<Item = &JsValue> {
+    /// An iterator over the arguments.
+    pub fn iter(&self) -> std::slice::Iter<'a, JsValue> {
         self.0.iter()
     }
 
-    /// Returns the length of the inner list of `JsValue`.
+    /// How many arguments there are.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.0.len()
     }
 
-    /// Returns `true` if the inner list of `JsValue` is empty.
+    /// Whether there are no arguments.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -119,7 +111,7 @@ impl<'a> IntoIterator for JsRest<'a> {
     type IntoIter = std::slice::Iter<'a, JsValue>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.into_inner().iter()
+        self.0.iter()
     }
 }
 
@@ -153,9 +145,9 @@ impl<'a> IntoIterator for JsRest<'a> {
 /// assert_eq!(result, JsValue::new(6));
 /// ```
 #[derive(Debug, Clone)]
-pub struct JsAll<T: TryFromJs>(pub Vec<T>);
+pub struct JsAll<T>(pub Vec<T>);
 
-impl<T: TryFromJs> JsAll<T> {
+impl<T> JsAll<T> {
     /// Consumes the `JsAll` and returns the inner list of `T`.
     #[must_use]
     pub fn into_inner(self) -> Vec<T> {
@@ -187,20 +179,17 @@ impl<T: TryFromJs> JsAll<T> {
 
 impl<'a, T: TryFromJs> TryFromJsArgument<'a> for JsAll<T> {
     fn try_from_js_argument(
-        _this: &'a JsValue,
+        _: &'a JsValue,
         mut rest: &'a [JsValue],
         context: &mut Context,
     ) -> JsResult<(Self, &'a [JsValue])> {
         let mut values = Vec::new();
-
-        while !rest.is_empty() {
-            match rest[0].try_js_into(context) {
-                Ok(value) => {
-                    values.push(value);
-                    rest = &rest[1..];
-                }
-                Err(_) => break,
-            }
+        while let Some((first, tail)) = rest.split_first() {
+            let Ok(value) = first.try_js_into(context) else {
+                break;
+            };
+            values.push(value);
+            rest = tail;
         }
         Ok((JsAll(values), rest))
     }
@@ -210,7 +199,7 @@ impl<'a, T: TryFromJs> TryFromJsArgument<'a> for JsAll<T> {
 /// specified multiple times as argument, it will always be filled
 /// with clone of the same value.
 #[derive(Debug, Clone)]
-pub struct JsThis<T: TryFromJs>(pub T);
+pub struct JsThis<T>(pub T);
 
 impl<'a, T: TryFromJs> TryFromJsArgument<'a> for JsThis<T> {
     fn try_from_js_argument(
@@ -222,7 +211,7 @@ impl<'a, T: TryFromJs> TryFromJsArgument<'a> for JsThis<T> {
     }
 }
 
-impl<T: TryFromJs> Deref for JsThis<T> {
+impl<T> Deref for JsThis<T> {
     type Target = T;
 
     fn deref(&self) -> &Self::Target {
@@ -230,72 +219,71 @@ impl<T: TryFromJs> Deref for JsThis<T> {
     }
 }
 
-/// Captures a class instance from the `this` value in a JS function. The class
-/// will be a non-mutable reference of Rust type `T`, if it is an instance of `T`.
-///
-/// To have more flexibility on the parsing of the `this` value, you can use the
-/// [`JsThis`] capture instead.
+/// The `this` of a typed closure, as an instance of the native class `T`.
 #[derive(Debug, Clone)]
 pub struct JsClass<T: NativeObject> {
     inner: JsObject<T>,
 }
 
 impl<T: NativeObject> JsClass<T> {
-    /// Returns the inner object directly.
+    /// The instance.
     #[must_use]
     pub fn inner(&self) -> JsObject<T> {
         self.inner.clone()
     }
 
-    /// Borrow a reference to the class instance of type `T`.
+    /// Borrows the instance's data. The object is pinned while the guard is
+    /// alive.
     ///
     /// # Panics
     ///
-    /// Panics if the object is currently borrowed.
-    ///
-    /// This does not panic if the type is wrong, as the type is checked
-    /// during the construction of the `JsClass` instance.
+    /// If the data is mutably borrowed.
     #[must_use]
-    pub fn borrow(&self) -> GcRef<'_, T> {
-        GcRef::map(self.inner.borrow(), |obj| obj.data())
+    #[track_caller]
+    pub fn borrow(&self) -> Ref<'_, T> {
+        Ref::map(self.inner.borrow(), Object::data)
     }
 
-    /// Borrow a mutable reference to the class instance of type `T`.
+    /// Mutably borrows the instance's data, running the write barrier. The
+    /// object is pinned while the guard is alive.
     ///
     /// # Panics
     ///
-    /// Panics if the object is currently mutably borrowed.
+    /// If the data is borrowed.
     #[must_use]
-    pub fn borrow_mut(&self) -> GcRefMut<'_, T> {
-        GcRefMut::map(self.inner.borrow_mut(), |obj| obj.data_mut())
+    #[track_caller]
+    pub fn borrow_mut(&self) -> RefMut<'_, T> {
+        RefMut::map(self.inner.borrow_mut(), Object::data_mut)
     }
 }
 
 impl<T: NativeObject + Clone> JsClass<T> {
-    /// Clones the inner class instance.
+    /// A clone of the instance's data.
     ///
     /// # Panics
     ///
-    /// Panics if the inner object is currently borrowed mutably.
+    /// If the data is mutably borrowed.
     #[must_use]
     pub fn clone_inner(&self) -> T {
-        self.inner.borrow().data().clone()
+        self.borrow().clone()
     }
 }
 
-impl<'a, T: NativeObject + 'static> TryFromJsArgument<'a> for JsClass<T> {
+impl<'a, T: NativeObject> TryFromJsArgument<'a> for JsClass<T> {
     fn try_from_js_argument(
         this: &'a JsValue,
         rest: &'a [JsValue],
-        _context: &mut Context,
+        _: &mut Context,
     ) -> JsResult<(Self, &'a [JsValue])> {
-        let inner = this.require_internal_slot::<T>()?;
-
-        Ok((JsClass { inner }, rest))
+        let inner = this
+            .as_object()
+            .and_then(|object| object.downcast::<T>().ok())
+            .ok_or_else(|| JsNativeError::typ().with_message("invalid this for class method"))?;
+        Ok((Self { inner }, rest))
     }
 }
 
-/// Captures a [`ContextData`] data from the [`Context`] as a JS function argument,
+/// Captures a [`ContextData`] data from the [`Context`](crate::Context) as a JS function argument,
 /// based on its type.
 ///
 /// The host defined type must implement [`Clone`], otherwise the borrow
@@ -328,7 +316,7 @@ pub struct ContextData<T: Clone>(pub T);
 
 impl<'a, T: NativeObject + Clone> TryFromJsArgument<'a> for ContextData<T> {
     fn try_from_js_argument(
-        _this: &'a JsValue,
+        _: &'a JsValue,
         rest: &'a [JsValue],
         context: &mut Context,
     ) -> JsResult<(Self, &'a [JsValue])> {
@@ -338,5 +326,14 @@ impl<'a, T: NativeObject + Clone> TryFromJsArgument<'a> for ContextData<T> {
                 .with_message("Context data not found")
                 .into()),
         }
+    }
+}
+
+impl<'a> IntoIterator for &JsRest<'a> {
+    type Item = &'a JsValue;
+    type IntoIter = std::slice::Iter<'a, JsValue>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
     }
 }

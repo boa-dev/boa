@@ -477,7 +477,69 @@ pub enum ActiveRunnable {
     Module(Module),
 }
 
-unsafe impl Trace for ActiveRunnable {
+/// The script or module that is running; see
+/// [`Context::get_active_script_or_module`].
+#[derive(Clone)]
+pub struct ActiveRunnable(pub(crate) ActiveRunnableRepr);
+
+impl ActiveRunnable {
+    /// The script, if a script is running.
+    #[must_use]
+    pub const fn as_script(&self) -> Option<&crate::Script> {
+        match &self.0 {
+            ActiveRunnableRepr::Script(script) => Some(script),
+            ActiveRunnableRepr::Module(_) => None,
+        }
+    }
+
+    /// The module, if a module is running.
+    #[must_use]
+    pub const fn as_module(&self) -> Option<&crate::Module> {
+        match &self.0 {
+            ActiveRunnableRepr::Module(module) => Some(module),
+            ActiveRunnableRepr::Script(_) => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for ActiveRunnable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl PartialEq for ActiveRunnable {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for ActiveRunnable {}
+
+impl std::hash::Hash for ActiveRunnable {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum ActiveRunnableRepr {
+    Script(crate::Script),
+    Module(crate::Module),
+}
+
+impl crate::handles::IntoRooted for internal::ActiveRunnable {
+    type Rooted = ActiveRunnable;
+
+    fn into_rooted(self, context: &Context) -> ActiveRunnable {
+        ActiveRunnable(match self {
+            Self::Script(script) => ActiveRunnableRepr::Script(script.root(context)),
+            Self::Module(module) => ActiveRunnableRepr::Module(module.root(context)),
+        })
+    }
+}
+
+unsafe impl Trace for internal::ActiveRunnable {
     custom_trace!(this, mark, needs_finalize: <Script as Trace>::needs_finalize()
         || <Module as Trace>::needs_finalize(), {
         match this {

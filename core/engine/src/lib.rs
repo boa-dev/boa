@@ -173,7 +173,8 @@ pub trait TryIntoJsResult {
     fn try_into_js_result(self, context: &mut Context) -> JsResult<JsValue>;
 }
 
-mod try_into_js_result_impls;
+impl JsArgs for [value::internal::JsValue] {
+    type Value = value::internal::JsValue;
 
 /// A utility trait to make working with function arguments easier.
 pub trait JsArgs {

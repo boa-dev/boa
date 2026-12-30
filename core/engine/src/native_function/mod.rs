@@ -30,6 +30,14 @@ use crate::{
 mod continuation;
 
 pub(crate) use continuation::{CoroutineBranch, CoroutineState, NativeCoroutine};
+/// A native function over rooted handles: it receives `this` and its
+/// arguments rooted and returns a rooted result.
+///
+/// Calling one from JavaScript roots `this` and the arguments before the
+/// function runs, and unroots the result after it returns.
+pub type NativeFunctionPointer =
+    fn(&crate::JsValue, &[crate::JsValue], &mut Context) -> crate::JsResult<crate::JsValue>;
+
 
 /// The required signature for all native built-in function pointers.
 ///
@@ -165,6 +173,119 @@ impl std::fmt::Debug for NativeFunction {
 }
 
 impl NativeFunction {
+    /// Creates a `NativeFunction` from a function over rooted handles.
+    pub(crate) const fn from_rooted_fn_ptr(function: NativeFunctionPointer) -> Self {
+        Self {
+            inner: Inner::RootedFn(function),
+        }
+    }
+
+    pub(crate) unsafe fn rooted_closure<F, T>(
+        context: &Context,
+        closure: F,
+        captures: T,
+    ) -> Rc<dyn RootedClosure>
+    where
+        F: Fn(&JsValue, &[JsValue], &T, &mut Context) -> JsResult<JsValue> + 'static,
+        T: Trace + 'static,
+    {
+        let closure = context.mc().alloc(Closure {
+            f: closure,
+            captures,
+        });
+        Rc::new(context.mc().root(closure))
+    }
+    /// Creates a `NativeFunction` from a function returning a [`Future`]-like.
+    ///
+    /// The returned `NativeFunction` will return an ECMAScript `Promise` that will be fulfilled
+    /// or rejected when the returned `Future` completes.
+    ///
+    /// If you only need to convert a `Future`-like into a [`JsPromise`](crate::object::builtins::JsPromise), see
+    /// [`JsPromise::from_async_fn`](crate::object::builtins::JsPromise::from_async_fn).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use std::cell::RefCell;
+    /// # use boa_engine::{
+    /// #   JsValue,
+    /// #   Context,
+    /// #   JsResult,
+    /// #   NativeFunction,
+    /// #   JsArgs,
+    /// # };
+    /// async fn test(
+    ///     _this: &JsValue,
+    ///     args: &[JsValue],
+    ///     context: &RefCell<&mut Context>,
+    /// ) -> JsResult<JsValue> {
+    ///     let arg = args.get_or_undefined(0).clone();
+    ///     std::future::ready(()).await;
+    ///     let value = arg.to_u32(&mut context.borrow_mut())?;
+    ///     Ok(JsValue::from(value * 2))
+    /// }
+    /// let context = &mut Context::default();
+    /// NativeFunction::from_async_fn(context, test);
+    /// ```
+    pub fn from_async_fn<F>(context: &Context, f: F) -> Self
+    where
+        F: AsyncFn(
+                &crate::JsValue,
+                &[crate::JsValue],
+                &RefCell<&mut Context>,
+            ) -> crate::JsResult<crate::JsValue>
+            + Copy
+            + 'static,
+    {
+        Self::from_copy_closure(context, move |this, args, context| {
+            let (promise, resolvers) = crate::JsPromise::new_pending(context);
+            let this = this.clone();
+            let args = args.to_vec();
+            let job = NativeAsyncJob::new(async move |context| {
+                let result = f(&this, &args, context).await;
+                let context = &mut context.borrow_mut();
+                match result {
+                    Ok(value) => {
+                        resolvers
+                            .resolve
+                            .call(&crate::JsValue::undefined(), &[value], context)
+                    }
+                    Err(err) => {
+                        let reason = err.into_opaque(context)?;
+                        resolvers
+                            .reject
+                            .call(&crate::JsValue::undefined(), &[reason], context)
+                    }
+                }
+            });
+            context.internal_enqueue_job(job.into());
+            Ok(promise.into())
+        })
+    }
+
+    pub(crate) fn raw(&self) -> Self {
+        match &self.inner {
+            Inner::Rooted(closure) => closure.function(),
+            _ => self.clone(),
+        }
+    }
+
+    pub(crate) fn raw_in(&self, context: &Context) -> Self {
+        if let Inner::Rooted(closure) = &self.inner {
+            let _ = closure.handle().get_in(context.mc());
+        }
+        self.raw()
+    }
+}
+
+impl IntoRaw for NativeFunction {
+    type Raw = Self;
+
+    fn into_raw(&self, context: &Context) -> Self {
+        self.raw_in(context)
+    }
+}
+
 pub(crate) trait RootedClosure {
     fn handle(&self) -> &RootHandle;
 
@@ -272,6 +393,22 @@ where
     }
 
     /// Creates a `NativeFunction` from a `Copy` closure and a list of traceable captures.
+    pub fn from_copy_closure_with_captures<F, T>(context: &Context, closure: F, captures: T) -> Self
+    where
+        F: Fn(
+                &crate::JsValue,
+                &[crate::JsValue],
+                &T,
+                &mut Context,
+            ) -> crate::JsResult<crate::JsValue>
+            + Copy
+            + 'static,
+        T: Trace + 'static,
+    {
+        // SAFETY: as in `from_copy_closure`.
+        unsafe { Self::from_closure_with_captures(context, closure, captures) }
+    }
+
     pub(crate) fn internal_from_copy_closure_with_captures<F, T>(
         mc: &boa_gc::MutationContext<'static>,
         closure: F,
@@ -283,6 +420,27 @@ where
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
         unsafe { Self::internal_from_closure_with_captures(mc, closure, captures) }
+    /// Creates a new `NativeFunction` from a closure.
+    ///
+    /// # Safety
+    ///
+    /// Passing a closure that contains a captured variable that needs to be traced by the garbage
+    /// collector could cause an use after free, memory corruption or other kinds of **Undefined
+    /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
+    /// on why that is the case.
+    pub unsafe fn from_closure<F>(context: &Context, closure: F) -> Self
+    where
+        F: Fn(&crate::JsValue, &[crate::JsValue], &mut Context) -> crate::JsResult<crate::JsValue>
+            + 'static,
+    {
+        // SAFETY: the caller upholds the contract.
+        unsafe {
+            Self::from_closure_with_captures(
+                context,
+                move |this, args, (), context| closure(this, args, context),
+                (),
+            )
+        }
     }
 
     /// Creates a new `NativeFunction` from a closure.
@@ -318,6 +476,36 @@ where
     /// collector could cause an use after free, memory corruption or other kinds of **Undefined
     /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
     /// on why that is the case.
+    pub unsafe fn from_closure_with_captures<F, T>(
+        context: &Context,
+        closure: F,
+        captures: T,
+    ) -> Self
+    where
+        F: Fn(
+                &crate::JsValue,
+                &[crate::JsValue],
+                &T,
+                &mut Context,
+            ) -> crate::JsResult<crate::JsValue>
+            + 'static,
+        T: Trace + 'static,
+    {
+        let adapter =
+            move |this: &JsValue, args: &[JsValue], captures: &T, context: &mut Context| {
+                let this = this.root(context);
+                let args = root_args(args, context);
+                let result = closure(&this, &args, captures, context);
+                unroot(result, context)
+            };
+        // SAFETY: the adapter holds only `closure`, which the caller vouches
+        // for.
+        let closure = unsafe { Self::rooted_closure(context, adapter, captures) };
+        Self {
+            inner: Inner::Rooted(closure),
+        }
+    }
+
     pub(crate) unsafe fn internal_from_closure_with_captures<F, T>(
         mc: &boa_gc::MutationContext<'static>,
         closure: F,
@@ -337,6 +525,26 @@ where
     }
 
     /// Calls this `NativeFunction`, forwarding the arguments to the corresponding function.
+    pub fn call(
+        &self,
+        this: &crate::JsValue,
+        args: &[crate::JsValue],
+        context: &mut Context,
+    ) -> crate::JsResult<crate::JsValue> {
+        let function = self.raw_in(context);
+        // The call borrows the closure, which only the root reaches: pin it so
+        // that a compaction while JavaScript runs does not move it.
+        let _pin = match &self.inner {
+            Inner::Rooted(closure) => Some(closure.handle().pin()),
+            _ => None,
+        };
+        let this = this.raw_in(context);
+        let args: SmallVec<[JsValue; 8]> = args.iter().map(|arg| arg.raw_in(context)).collect();
+        function
+            .internal_call(&this, &args, context)
+            .into_rooted(context)
+    }
+
     #[inline]
     pub fn call(
         &self,

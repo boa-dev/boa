@@ -53,11 +53,12 @@ pub(crate) mod private {
 /// assert_eq!(*x.borrow(), 5);
 /// ```
 pub trait UnsafeIntoJsFunction<Args, Ret>: private::IntoJsFunctionSealed<Args, Ret> {
-    /// Converts the type into a JS function.
+    /// Converts the closure.
     ///
     /// # Safety
-    /// This function is unsafe to ensure the callee knows the risks of using this trait.
-    /// The implementing type must not contain any garbage collected objects.
+    ///
+    /// As for [`NativeFunction::from_closure`]: the closure must not capture
+    /// an unrooted handle.
     unsafe fn into_js_function_unsafe(self, context: &mut Context) -> NativeFunction;
 }
 
@@ -81,13 +82,18 @@ pub trait UnsafeIntoJsFunction<Args, Ret>: private::IntoJsFunctionSealed<Args, R
 /// assert_eq!(result, JsValue::new(3));
 /// ```
 pub trait IntoJsFunctionCopied<Args, Ret>: private::IntoJsFunctionSealed<Args, Ret> + Copy {
-    /// Converts the type into a JS function.
+    /// Converts the closure.
     fn into_js_function_copied(self, context: &mut Context) -> NativeFunction;
 }
 
 mod into_js_arguments;
 use crate::{Context, NativeFunction};
 pub use into_js_arguments::*;
+
+#[doc(inline)]
+pub use crate::JsArgs;
+#[doc(inline)]
+pub use crate::object::builtins::TryIntoJsArguments;
 
 // Implement `IntoJsFunction` for functions with a various list of
 // arguments.

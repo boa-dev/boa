@@ -302,6 +302,11 @@ impl<T: ?Sized> Object<T> {
             // unless V is the SameValue as the target's observed [[GetPrototypeOf]] value.
             self.prototype() == prototype
         }
+    /// How the object stores its indexed properties.
+    #[inline]
+    #[must_use]
+    pub fn indexed_storage_kind(&self) -> IndexedStorageKind {
+        self.properties.index_properties().kind()
     }
 
     /// Returns the properties of the object.
@@ -616,8 +621,26 @@ impl<'ctx> ObjectInitializer<'ctx> {
     pub fn accessor<K>(
         &mut self,
         key: K,
-        get: Option<JsFunction>,
-        set: Option<JsFunction>,
+        get: Option<crate::JsFunction>,
+        set: Option<crate::JsFunction>,
+        attribute: Attribute,
+    ) -> &mut Self {
+        let pair = accessor_pair(get, set).map(|function| function.raw_in(self.context));
+        self.insert(key, pair.descriptor(attribute));
+        self
+    }
+
+    /// Build the object.
+    #[must_use]
+    pub fn build(&mut self) -> JsObject {
+        self.object.clone()
+    }
+
+    #[cfg(feature = "intl")]
+    pub(crate) fn internal_property<K, V>(
+        &mut self,
+        key: K,
+        value: V,
         attribute: Attribute,
     ) -> &mut Self
     where
@@ -652,6 +675,239 @@ impl<'ctx> ObjectInitializer<'ctx> {
 /// Builder for creating constructors objects, like `Array`.
 #[derive(Debug)]
 pub struct ConstructorBuilder<'ctx> {
+impl<'ctx> ConstructorBuilder<'ctx> {
+    /// Create a new `ConstructorBuilder`.
+    pub fn new(context: &'ctx mut Context, function: NativeFunction) -> Self {
+        Self {
+            context,
+            function,
+            members: Members::default(),
+            name: None,
+            length: 0,
+            callable: true,
+            constructor: true,
+            has_prototype_property: true,
+            inherit: ProtoChoice::Default,
+            custom_prototype: ProtoChoice::Default,
+        }
+    }
+
+    /// Add new method to the constructors prototype.
+    pub fn method<B: Into<FunctionBinding>>(
+        &mut self,
+        function: NativeFunction,
+        binding: B,
+        length: usize,
+    ) -> &mut Self {
+        self.members
+            .method(Placement::Prototype, function, binding, length);
+        self
+    }
+
+    /// Add new static method to the constructors object itself.
+    pub fn static_method<B: Into<FunctionBinding>>(
+        &mut self,
+        function: NativeFunction,
+        binding: B,
+        length: usize,
+    ) -> &mut Self {
+        self.members
+            .method(Placement::Constructor, function, binding, length);
+        self
+    }
+
+    /// Add new data property to the constructor's prototype.
+    pub fn property<K, V>(&mut self, key: K, value: V, attribute: Attribute) -> &mut Self
+    where
+        K: Into<PropertyKey>,
+        V: Into<crate::JsValue>,
+    {
+        self.members
+            .property(Placement::Prototype, key, value, attribute);
+        self
+    }
+
+    /// Add new static data property to the constructor object itself.
+    pub fn static_property<K, V>(&mut self, key: K, value: V, attribute: Attribute) -> &mut Self
+    where
+        K: Into<PropertyKey>,
+        V: Into<crate::JsValue>,
+    {
+        self.members
+            .property(Placement::Constructor, key, value, attribute);
+        self
+    }
+
+    /// Add new accessor property to the constructor's prototype.
+    pub fn accessor<K: Into<PropertyKey>>(
+        &mut self,
+        key: K,
+        get: Option<crate::JsFunction>,
+        set: Option<crate::JsFunction>,
+        attribute: Attribute,
+    ) -> &mut Self {
+        self.members.accessor(
+            Placement::Prototype,
+            key,
+            accessor_pair(get, set),
+            attribute,
+        );
+        self
+    }
+
+    /// Add new static accessor property to the constructor object itself.
+    pub fn static_accessor<K: Into<PropertyKey>>(
+        &mut self,
+        key: K,
+        get: Option<crate::JsFunction>,
+        set: Option<crate::JsFunction>,
+        attribute: Attribute,
+    ) -> &mut Self {
+        self.members.accessor(
+            Placement::Constructor,
+            key,
+            accessor_pair(get, set),
+            attribute,
+        );
+        self
+    }
+
+    /// Add new property to the constructor's prototype.
+    pub fn property_descriptor<K, P>(&mut self, key: K, property: P) -> &mut Self
+    where
+        K: Into<PropertyKey>,
+        P: Into<PropertyDescriptor>,
+    {
+        self.members.descriptor(Placement::Prototype, key, property);
+        self
+    }
+
+    /// Add new static property to the constructor object itself.
+    pub fn static_property_descriptor<K, P>(&mut self, key: K, property: P) -> &mut Self
+    where
+        K: Into<PropertyKey>,
+        P: Into<PropertyDescriptor>,
+    {
+        self.members
+            .descriptor(Placement::Constructor, key, property);
+        self
+    }
+
+    /// Specify how many arguments the constructor function takes.
+    ///
+    /// Default is `0`.
+    pub const fn length(&mut self, length: usize) -> &mut Self {
+        self.length = length;
+        self
+    }
+
+    /// Specify the name of the constructor function.
+    ///
+    /// Default is `"[object]"`
+    pub fn name<N: AsRef<str>>(&mut self, name: N) -> &mut Self {
+        self.name = Some(name.as_ref().to_owned());
+        self
+    }
+
+    /// Specify whether the constructor function can be called.
+    ///
+    /// Default is `true`
+    pub const fn callable(&mut self, callable: bool) -> &mut Self {
+        self.callable = callable;
+        self
+    }
+
+    /// Specify whether the constructor function can be called with `new` keyword.
+    ///
+    /// Default is `true`
+    pub const fn constructor(&mut self, constructor: bool) -> &mut Self {
+        self.constructor = constructor;
+        self
+    }
+
+    /// Specify the parent prototype which objects created by this constructor
+    /// inherit from.
+    ///
+    /// Default is `Object.prototype`
+    pub fn inherit<O: Into<Option<JsObject>>>(&mut self, prototype: O) -> &mut Self {
+        let prototype: Option<JsObject> = prototype.into();
+        self.inherit = prototype.into();
+        self
+    }
+
+    /// Specify the `[[Prototype]]` internal field of this constructor.
+    ///
+    /// Default is `Function.prototype`
+    pub fn custom_prototype<O: Into<Option<JsObject>>>(&mut self, prototype: O) -> &mut Self {
+        let prototype: Option<JsObject> = prototype.into();
+        self.custom_prototype = prototype.into();
+        self
+    }
+
+    /// Specify whether the constructor function has a 'prototype' property.
+    ///
+    /// Default is `true`
+    pub const fn has_prototype_property(&mut self, has_prototype_property: bool) -> &mut Self {
+        self.has_prototype_property = has_prototype_property;
+        self
+    }
+
+    /// Return the current context.
+    pub fn context(&mut self) -> &mut Context {
+        self.context
+    }
+
+    /// Build the constructor function object.
+    #[must_use]
+    pub fn build(self) -> crate::StandardConstructor {
+        let (standard, context) = self.assemble();
+        standard.into_rooted(context)
+    }
+
+    pub(crate) fn internal_build(self) -> StandardConstructor {
+        self.assemble().0
+    }
+
+    /// Creates the constructor and its prototype, applying the members at
+    /// once so that no collection runs while they are unrooted.
+    fn assemble(self) -> (StandardConstructor, &'ctx mut Context) {
+        let Self {
+            context,
+            function,
+            members,
+            name,
+            length,
+            callable,
+            constructor,
+            has_prototype_property,
+            inherit,
+            custom_prototype,
+        } = self;
+        let inherit = inherit.map(|prototype| prototype.raw_in(context));
+        let custom_prototype = custom_prototype.map(|prototype| prototype.raw_in(context));
+        let function = function.raw_in(context);
+
+        let mut builder = ConstructorAssembly::new(context, function);
+        builder
+            .length(length)
+            .callable(callable)
+            .constructor(constructor)
+            .has_prototype_property(has_prototype_property);
+        if let Some(name) = name {
+            builder.name(name);
+        }
+        builder.inherit(inherit).custom_prototype(custom_prototype);
+        members.apply(&mut builder);
+        builder.build()
+    }
+}
+
+impl<O> From<Option<O>> for ProtoChoice<O> {
+    fn from(prototype: Option<O>) -> Self {
+        prototype.map_or(Self::Null, Self::Object)
+    }
+}
+
     context: &'ctx mut Context,
     function: NativeFunction,
     constructor_object: Object<OrdinaryObject>,

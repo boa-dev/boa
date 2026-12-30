@@ -112,18 +112,9 @@ impl NativeJob {
         if let Some(realm) = self.realm {
             let old_realm = context.enter_realm(realm);
 
-            // Let scriptOrModule be GetActiveScriptOrModule() at the time HostEnqueuePromiseJob is
-            // invoked. If realm is not null, each time job is invoked the implementation must
-            // perform implementation-defined steps such that scriptOrModule is the active script or
-            // module at the time of job's invocation.
-            let result = (self.f)(context);
-
-            context.enter_realm(old_realm);
-
-            result
-        } else {
-            (self.f)(context)
-        }
+impl Debug for NativeJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeJob").finish_non_exhaustive()
     }
 }
 
@@ -346,6 +337,24 @@ impl TimeoutJob {
     pub fn cancellation_token(&self) -> &CancellationToken {
         &self.cancellation_token
     }
+    /// Creates a new `TimeoutJob` from a closure and a timeout as [`std::time::Duration`].
+    #[must_use]
+    pub fn from_duration<F>(f: F, timeout: impl Into<JsDuration>) -> Self
+    where
+        F: FnOnce(&mut Context) -> crate::JsResult<crate::JsValue> + 'static,
+    {
+        Self::new(NativeJob::new(f), timeout.into().as_millis())
+    }
+
+    /// Creates a new `TimeoutJob` from a closure, a timeout, and an execution realm.
+    #[must_use]
+    pub fn with_realm<F>(f: F, realm: crate::Realm, timeout: Duration) -> Self
+    where
+        F: FnOnce(&mut Context) -> crate::JsResult<crate::JsValue> + 'static,
+    {
+        let timeout = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
+        Self::new(NativeJob::with_realm(f, realm), timeout)
+    }
 }
 
 /// An ECMAScript [Job] that runs at a certain interval of time.
@@ -431,6 +440,24 @@ impl IntervalJob {
     pub fn cancellation_token(&self) -> &CancellationToken {
         &self.cancellation_token
     }
+    /// Creates a new `IntervalJob` from a closure and an interval as [`std::time::Duration`].
+    #[must_use]
+    pub fn from_duration<F>(f: F, interval: impl Into<JsDuration>) -> Self
+    where
+        F: Fn(&mut Context) -> crate::JsResult<crate::JsValue> + 'static,
+    {
+        Self::new(NativeJobFn::new(f), interval.into().as_millis())
+    }
+
+    /// Creates a new `TimeoutJob` from a closure, an interval, and an execution realm.
+    #[must_use]
+    pub fn with_realm<F>(f: F, realm: crate::Realm, interval: Duration) -> Self
+    where
+        F: Fn(&mut Context) -> crate::JsResult<crate::JsValue> + 'static,
+    {
+        let interval = u64::try_from(interval.as_millis()).unwrap_or(u64::MAX);
+        Self::new(NativeJobFn::with_realm(f, realm), interval)
+    }
 }
 
 /// An ECMAScript Generic [Job].
@@ -468,8 +495,29 @@ impl GenericJob {
 
     /// Calls the `GenericJob` with the specified [`Context`], setting the execution
     /// context to the job's realm before calling the inner closure, and resets it after execution.
-    pub fn call(self, context: &mut Context) -> JsResult<JsValue> {
-        self.0.call(context)
+    pub fn call(self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
+        self.internal_call(context).into_rooted(context)
+    }
+
+    /// Calls the `GenericJob` with the specified [`Context`], setting the execution
+    /// context to the job's realm before calling the inner closure, and resets it after execution.
+    pub(crate) fn internal_call(self, context: &mut Context) -> JsResult<JsValue> {
+        self.0.internal_call(context)
+    }
+    /// Creates a new `GenericJob` from a closure and an execution realm.
+    pub fn new<F>(f: F, realm: &crate::Realm, context: &Context) -> Self
+    where
+        F: FnOnce(&mut Context) -> crate::JsResult<crate::JsValue> + 'static,
+    {
+        Self::new_with_captures(
+            context,
+            (),
+            move |context, _| {
+                let result = f(context);
+                unroot(result, context)
+            },
+            &realm.raw_in(context),
+        )
     }
 }
 
@@ -535,6 +583,15 @@ impl NativeAsyncJob {
         // We can make our users assume `Unpin` because `self.f` is already boxed, so we shouldn't
         // need pin at all.
     ) -> impl Future<Output = JsResult<JsValue>> + Unpin + use<'a, 'b> {
+impl Future for InFlightJob<'_, '_> {
+    type Output = JsResult<JsValue>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let Some(realm) = &this.realm else {
+            return this.future.as_mut().poll(cx);
+        };
+
         // If realm is not null, each time job is invoked the implementation must perform
         // implementation-defined steps such that execution is prepared to evaluate ECMAScript
         // code at the time of job's invocation.
@@ -851,12 +908,16 @@ enum ClockJob {
     Interval(IntervalJob),
 }
 
-impl ClockJob {
-    fn cancelled(&self) -> bool {
-        match self {
-            ClockJob::Timeout(t) => t.cancelled(),
-            ClockJob::Interval(i) => i.cancelled(),
-        }
+impl<F> Future for RootedOutput<'_, '_, F>
+where
+    F: Future<Output = JsResult<JsValue>> + Unpin,
+{
+    type Output = crate::JsResult<crate::JsValue>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        Pin::new(&mut self.future)
+            .poll(cx)
+            .map(|output| output.into_rooted(&self.context.borrow()))
     }
 }
 
