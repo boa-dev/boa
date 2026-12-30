@@ -22,6 +22,7 @@ use crate::{
 use boa_ast::{
     Keyword, Punctuator, Spanned,
     declaration::{ExportDeclaration as AstExportDeclaration, ReExportKind},
+    expression::Identifier,
 };
 use boa_interner::{Interner, Sym};
 
@@ -38,6 +39,27 @@ use super::{
 /// [spec]: https://tc39.es/ecma262/#prod-ExportDeclaration
 #[derive(Debug, Clone, Copy)]
 pub(in crate::parser) struct ExportDeclaration;
+
+/// Parses the `AssignmentExpression ;` of `export default AssignmentExpression ;`.
+///
+/// An anonymous function definition is named "default" by its `NamedEvaluation`, so a
+/// class gets the name before its static elements are defined, and one of them can
+/// replace it.
+fn parse_default_assignment_expression<R>(
+    cursor: &mut Cursor<R>,
+    interner: &mut Interner,
+) -> ParseResult<AstExportDeclaration>
+where
+    R: ReadChar,
+{
+    let mut expr = AssignmentExpression::new(true, false, true).parse(cursor, interner)?;
+    let span = expr.span();
+    expr.set_anonymous_function_definition_name(&Identifier::new(Sym::DEFAULT, span));
+
+    cursor.expect_semicolon("default expression export", interner)?;
+
+    Ok(AstExportDeclaration::DefaultAssignmentExpression(expr))
+}
 
 impl<R> TokenParser<R> for ExportDeclaration
 where
@@ -200,14 +222,7 @@ where
                                     ),
                                 }
                             }
-                            _ => {
-                                let expr = AssignmentExpression::new(true, false, true)
-                                    .parse(cursor, interner)?;
-
-                                cursor.expect_semicolon("default expression export", interner)?;
-
-                                AstExportDeclaration::DefaultAssignmentExpression(expr)
-                            }
+                            _ => parse_default_assignment_expression(cursor, interner)?,
                         }
                     }
                     TokenKind::Keyword((Keyword::Class, false)) => {
@@ -217,14 +232,7 @@ where
                                 .into(),
                         )
                     }
-                    _ => {
-                        let expr =
-                            AssignmentExpression::new(true, false, true).parse(cursor, interner)?;
-
-                        cursor.expect_semicolon("default expression export", interner)?;
-
-                        AstExportDeclaration::DefaultAssignmentExpression(expr)
-                    }
+                    _ => parse_default_assignment_expression(cursor, interner)?,
                 }
             }
             _ => {
