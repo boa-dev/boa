@@ -32,6 +32,8 @@ const FORGIVING: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose
 ///
 /// [spec]: https://html.spec.whatwg.org/multipage/webappapis.html#atob
 fn invalid_character_error(message: &'static str, context: &mut Context) -> JsError {
+    // TODO: Replace this with a proper error that inherits from `DOMException`.
+    // Requires error inheritance to be implemented first.
     let error = JsNativeError::error()
         .with_message(message)
         .into_opaque(context);
