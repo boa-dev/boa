@@ -1002,6 +1002,15 @@ where
                         let params =
                             UniqueFormalParameters::new(false, false).parse(cursor, interner)?;
 
+                        // `PropertySetParameterList` is defined as exactly one `FormalParameter`:
+                        // https://tc39.es/ecma262/multipage/ecmascript-language-functions-and-classes.html#prod-PropertySetParameterList
+                        if params.as_ref().len() != 1 || params.has_rest_parameter() {
+                            return Err(Error::lex(LexError::Syntax(
+                                "setter must have exactly one parameter".into(),
+                                start,
+                            )));
+                        }
+
                         let body = FunctionBody::new(false, false, "method definition")
                             .parse(cursor, interner)?;
 
@@ -1046,6 +1055,16 @@ where
                         cursor.set_strict(true);
                         let params =
                             UniqueFormalParameters::new(false, false).parse(cursor, interner)?;
+
+                        // `PropertySetParameterList` is defined as exactly one `FormalParameter`:
+                        // https://tc39.es/ecma262/multipage/ecmascript-language-functions-and-classes.html#prod-PropertySetParameterList
+                        if params.as_ref().len() != 1 || params.has_rest_parameter() {
+                            return Err(Error::lex(LexError::Syntax(
+                                "setter must have exactly one parameter".into(),
+                                start,
+                            )));
+                        }
+
                         let body = FunctionBody::new(false, false, "method definition")
                             .parse(cursor, interner)?;
 
