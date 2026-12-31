@@ -8,11 +8,17 @@ mod class;
 mod control_flow;
 mod env;
 mod function;
+pub(crate) mod gc;
+mod gc_nested_runs;
+mod gc_rooted_builtins;
+mod gc_rooted_embedder;
+mod gc_rooted_records;
 mod generators;
 mod iterators;
 mod job;
 mod operators;
 mod promise;
+mod safepoint;
 mod spread;
 mod to_string;
 
