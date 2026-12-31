@@ -354,6 +354,11 @@ impl WeakMap {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
         let object = this.as_object();
+        if !object.as_ref().is_some_and(JsObject::is::<Self>) {
+            return Err(internal_js_error!(TypeError:
+                "object does not contain required internal slot `WeakMap`",
+            ));
+        }
 
         // 3. If CanBeHeldWeakly(key) is false, throw a TypeError exception.
         // TODO: Implement proper CanBeHeldWeakly once available. For now, only
@@ -367,22 +372,20 @@ impl WeakMap {
             ));
         };
 
-        if let Some(map) = object.as_ref().and_then(JsObject::downcast_ref::<Self>) {
-            if let Some(existing) = map.0.get(context.mc(), *key_obj.inner()) {
-                return Ok(existing);
-            }
-        } else {
-            return Err(internal_js_error!(TypeError:
-                "object does not contain required internal slot `WeakMap`",
-            ));
-        }
-
         // 4. If IsCallable(callback) is false, throw a TypeError exception.
         let Some(callback_fn) = args.get_or_undefined(1).as_callable() else {
             return Err(internal_js_error!(TypeError:
                 "Method WeakMap.prototype.getOrInsertComputed called with non-callable callback function"
             ));
         };
+
+        // 5. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]]
+        //   a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
+        if let Some(map) = object.as_ref().and_then(JsObject::downcast_ref::<Self>)
+            && let Some(existing) = map.0.get(context.mc(), *key_obj.inner())
+        {
+            return Ok(existing);
+        }
 
         // 6. Let value be ? Call(callback, undefined, « key »).
         // 7. NOTE: The WeakMap may have been modified during execution of callback.
