@@ -50,6 +50,7 @@ boa_wintertc = { version = "~0.23.0", path = "core/wintertc" }
 # Utility Repo Crates
 tag_ptr = { version = "~0.1.0", path = "utils/tag_ptr" }
 small_btree = { version = "~0.1.0", path = "utils/small_btree" }
+test262 = { version = "~0.1.0", path = "utils/test262" }
 
 # Shared deps
 arbitrary = "1"
@@ -73,6 +74,7 @@ mimalloc-safe = "0.2.1"
 lz4_flex = "1.0.0"
 num-bigint = "0.5.1"
 num-traits = "0.2.19"
+ordered-float = { version = "5.5.1", default-features = false }
 once_cell = { version = "1.21.4", default-features = false }
 oneshot = "0.2.1"
 phf = { version = "0.14.0", default-features = false }

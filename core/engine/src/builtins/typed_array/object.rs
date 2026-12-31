@@ -86,7 +86,7 @@ impl TypedArray {
 
     /// Abstract operation [`IsTypedArrayOutOfBounds ( taRecord )`][spec].
     ///
-    /// [spec]: https://tc39.es/ecma262/sec-istypedarrayoutofbounds
+    /// [spec]: https://tc39.es/ecma262/#sec-istypedarrayoutofbounds
     pub(crate) fn is_out_of_bounds(&self, buf_byte_len: usize) -> bool {
         // Checks when allocating the buffer ensure the length fits inside an `u64`.
         let buf_byte_len = buf_byte_len as u64;
@@ -201,7 +201,7 @@ impl TypedArray {
 
     /// Abstract operation [`ValidateTypedArray ( O, order )`][spec].
     ///
-    /// [spec]: https://tc39.es/ecma262/sec-validatetypedarray
+    /// [spec]: https://tc39.es/ecma262/#sec-validatetypedarray
     pub(crate) fn validate(this: &JsValue, order: Ordering) -> JsResult<(JsObject<Self>, usize)> {
         // 1. Perform ? RequireInternalSlot(O, [[TypedArrayName]]).
         let obj = this.require_internal_slot::<Self>()?;
@@ -304,7 +304,7 @@ impl TypedArray {
 }
 
 // Integer-Indexed Exotic Objects [[PreventExtensions]] ( O )
-// https://tc39.es/ecma262/#sec-integer-indexed-exotic-objects-preventextensions
+// https://tc39.es/ecma262/#sec-typedarray-preventextensions
 //
 // 1. If IsTypedArrayFixedLength(O) is false, return false.
 // 2. Return OrdinaryPreventExtensions(O).
@@ -679,7 +679,7 @@ pub(crate) fn typed_array_exotic_own_property_keys(
 /// More information:
 ///  - [ECMAScript reference][spec]
 ///
-/// [spec]: https://tc39.es/ecma262/sec-typedarraygetelement
+/// [spec]: https://tc39.es/ecma262/#sec-typedarraygetelement
 fn typed_array_get_element(obj: &JsObject, index: f64) -> JsResult<Option<JsValue>> {
     let inner = obj
         .downcast_ref::<TypedArray>()

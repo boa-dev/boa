@@ -96,6 +96,30 @@ fn bigint_function_conversion_from_string() {
         TestAction::assert_eq("BigInt('0b1111')", JsBigInt::from(15)),
         TestAction::assert_eq("BigInt('0o70')", JsBigInt::from(56)),
         TestAction::assert_eq("BigInt('0xFF')", JsBigInt::from(255)),
+        TestAction::assert_eq("BigInt('-1000')", JsBigInt::from(-1000)),
+        TestAction::assert_eq("BigInt('+1000')", JsBigInt::from(1000)),
+    ]);
+}
+
+#[test]
+fn bigint_function_conversion_from_invalid_string() {
+    run_test_actions([
+        TestAction::assert_native_error(
+            "BigInt('1_000')",
+            JsNativeErrorKind::Syntax,
+            "cannot convert string '1_000' to bigint primitive",
+        ),
+        TestAction::assert_native_error(
+            "BigInt('0x1_f')",
+            JsNativeErrorKind::Syntax,
+            "cannot convert string '0x1_f' to bigint primitive",
+        ),
+        TestAction::assert_native_error(
+            "BigInt('0x-1')",
+            JsNativeErrorKind::Syntax,
+            "cannot convert string '0x-1' to bigint primitive",
+        ),
+        TestAction::assert("!(1000n == '1_000')"),
     ]);
 }
 

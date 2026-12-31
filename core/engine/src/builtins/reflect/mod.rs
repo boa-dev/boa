@@ -143,7 +143,7 @@ impl Reflect {
     ///  - [ECMAScript reference][spec]
     ///  - [MDN documentation][mdn]
     ///
-    /// [spec]: https://tc39.es/ecma262/#sec-reflect.defineProperty
+    /// [spec]: https://tc39.es/ecma262/#sec-reflect.defineproperty
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Reflect/defineProperty
     pub(crate) fn define_property(
         _: &JsValue,

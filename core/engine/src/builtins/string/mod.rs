@@ -1729,8 +1729,8 @@ impl String {
     /// More information:
     ///  - [MDN documentation][mdn]
     ///
-    /// [upper]: https://tc39.es/ecma262/#sec-string.prototype.toUppercase
-    /// [lower]: https://tc39.es/ecma262/#sec-string.prototype.toLowercase
+    /// [upper]: https://tc39.es/ecma262/#sec-string.prototype.touppercase
+    /// [lower]: https://tc39.es/ecma262/#sec-string.prototype.tolowercase
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/toUpperCase
     pub(crate) fn to_case<const UPPER: bool>(
         this: &JsValue,
@@ -2062,7 +2062,7 @@ impl String {
     ///  - [ECMAScript reference][spec]
     ///  - [MDN documentation][mdn]
     ///
-    /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.value_of
+    /// [spec]: https://tc39.es/ecma262/#sec-string.prototype.valueof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/valueOf
     pub(crate) fn value_of(
         this: &JsValue,

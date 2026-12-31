@@ -5,6 +5,7 @@ use fixed_decimal::{Decimal, FloatPrecision, SignDisplay};
 use icu_decimal::{
     CompactDecimalFormatter, DecimalFormatter, DecimalFormatterPreferences, FormattedDecimal,
     options::{DecimalFormatterOptions, GroupingStrategy},
+    parts::DECIMAL,
     preferences::NumberingSystem,
     provider::{DecimalDigitsV1, DecimalSymbolsV1},
 };
@@ -13,7 +14,7 @@ use icu_locale::{Locale, extensions::unicode::Value};
 use icu_provider::{DataMarker, DataMarkerAttributes, DynamicDataProvider, buf::BufferMarker};
 use num_bigint::BigInt;
 use num_traits::Num;
-use writeable::{PartsWrite, Writeable, adapters::CoreWriteAsPartsWrite};
+use writeable::{Part, PartsWrite, Writeable};
 
 use super::{
     Service,
@@ -644,32 +645,61 @@ impl NumberFormat {
         args: &[JsValue],
         context: &mut Context,
     ) -> JsResult<JsValue> {
+        const LITERAL: Part = Part {
+            category: "literal",
+            value: "literal",
+        };
+
         #[derive(Debug, Clone)]
-        struct PartsCollector(Vec<(&'static str, String)>);
+        struct PartsCollector(Vec<(Part, String)>);
+
+        impl PartsCollector {
+            fn push(&mut self, part: Part, value: String) {
+                if value.is_empty() {
+                    return;
+                }
+
+                if let Some((last_part, last_value)) = self.0.last_mut()
+                    && *last_part == part
+                {
+                    last_value.push_str(&value);
+                } else {
+                    self.0.push((part, value));
+                }
+            }
+        }
 
         impl fmt::Write for PartsCollector {
-            // TODO: is this the correct way to catch literals?
             fn write_str(&mut self, s: &str) -> fmt::Result {
-                self.0.push(("literal", String::from(s)));
+                self.push(LITERAL, String::from(s));
                 Ok(())
             }
         }
 
         impl PartsWrite for PartsCollector {
-            type SubPartsWrite = CoreWriteAsPartsWrite<String>;
+            type SubPartsWrite = Self;
 
             fn with_part(
                 &mut self,
-                part: writeable::Part,
+                part: Part,
                 mut f: impl FnMut(&mut Self::SubPartsWrite) -> fmt::Result,
             ) -> fmt::Result {
-                let mut string = CoreWriteAsPartsWrite(String::new());
-                f(&mut string)?;
-                if string.0.is_empty() || (part.category != "decimal") {
-                    return Ok(());
+                if part.category != DECIMAL.category {
+                    return f(self);
                 }
 
-                self.0.push((part.value, string.0));
+                let mut nested = Self(Vec::new());
+                f(&mut nested)?;
+                for (nested_part, value) in nested.0 {
+                    self.push(
+                        if nested_part == LITERAL {
+                            part
+                        } else {
+                            nested_part
+                        },
+                        value,
+                    );
+                }
 
                 Ok(())
             }
@@ -710,7 +740,11 @@ impl NumberFormat {
                 .create(OrdinaryObject, vec![]);
             // b. Perform ! CreateDataPropertyOrThrow(partObj, "type", part.[[Type]]).
             part_obj
-                .create_data_property_or_throw(js_string!("type"), JsString::from(typ), context)
+                .create_data_property_or_throw(
+                    js_string!("type"),
+                    JsString::from(typ.value),
+                    context,
+                )
                 .js_expect("cannot fail to create property on new ordinary object")?;
             // c. Perform ! CreateDataPropertyOrThrow(partObj, "value", part.[[Value]]).
             part_obj

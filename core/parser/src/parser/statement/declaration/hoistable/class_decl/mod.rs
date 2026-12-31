@@ -584,7 +584,10 @@ where
 
         let position = token.span().start();
         let element = match token.kind() {
-            TokenKind::IdentifierName((Sym::CONSTRUCTOR, _)) if !r#static => {
+            TokenKind::IdentifierName((Sym::CONSTRUCTOR, _))
+            | TokenKind::StringLiteral((Sym::CONSTRUCTOR, _))
+                if !r#static =>
+            {
                 cursor.advance(interner);
                 let strict = cursor.strict();
                 cursor.set_strict(true);
@@ -705,7 +708,9 @@ where
             TokenKind::Punctuator(Punctuator::Mul) => {
                 let token = cursor.peek(1, interner).or_abrupt()?;
                 let name_position = token.span().start();
-                if !r#static && let TokenKind::IdentifierName((Sym::CONSTRUCTOR, _)) = token.kind()
+                if !r#static
+                    && let TokenKind::IdentifierName((Sym::CONSTRUCTOR, _))
+                    | TokenKind::StringLiteral((Sym::CONSTRUCTOR, _)) = token.kind()
                 {
                     return Err(Error::general(
                         "class constructor may not be a generator method",
@@ -769,7 +774,10 @@ where
                                     token.span().start(),
                                 ));
                             }
-                            TokenKind::IdentifierName((Sym::CONSTRUCTOR, _)) if !r#static => {
+                            TokenKind::IdentifierName((Sym::CONSTRUCTOR, _))
+                            | TokenKind::StringLiteral((Sym::CONSTRUCTOR, _))
+                                if !r#static =>
+                            {
                                 return Err(Error::general(
                                     "class constructor may not be a generator method",
                                     token.span().start(),
@@ -810,7 +818,10 @@ where
                             start_linear_pos,
                         ))
                     }
-                    TokenKind::IdentifierName((Sym::CONSTRUCTOR, _)) if !r#static => {
+                    TokenKind::IdentifierName((Sym::CONSTRUCTOR, _))
+                    | TokenKind::StringLiteral((Sym::CONSTRUCTOR, _))
+                        if !r#static =>
+                    {
                         return Err(Error::general(
                             "class constructor may not be an async method",
                             token.span().start(),
@@ -881,10 +892,20 @@ where
                         let name = *name;
                         let name_span = token.span();
                         cursor.advance(interner);
+                        cursor.expect(
+                            TokenKind::Punctuator(Punctuator::OpenParen),
+                            "class getter",
+                            interner,
+                        )?;
+                        cursor.expect(
+                            TokenKind::Punctuator(Punctuator::CloseParen),
+                            "class getter",
+                            interner,
+                        )?;
+
                         let strict = cursor.strict();
                         cursor.set_strict(true);
-                        let params =
-                            UniqueFormalParameters::new(false, false).parse(cursor, interner)?;
+                        let params = FormalParameterList::default();
                         let body = FunctionBody::new(false, false, "method definition")
                             .parse(cursor, interner)?;
 
@@ -907,7 +928,10 @@ where
                             start_linear_pos,
                         ))
                     }
-                    TokenKind::IdentifierName((Sym::CONSTRUCTOR, _)) if !r#static => {
+                    TokenKind::IdentifierName((Sym::CONSTRUCTOR, _))
+                    | TokenKind::StringLiteral((Sym::CONSTRUCTOR, _))
+                        if !r#static =>
+                    {
                         return Err(Error::general(
                             "class constructor may not be a getter method",
                             token.span().start(),
@@ -988,6 +1012,15 @@ where
                         let params =
                             UniqueFormalParameters::new(false, false).parse(cursor, interner)?;
 
+                        // `PropertySetParameterList` is defined as exactly one `FormalParameter`:
+                        // https://tc39.es/ecma262/multipage/ecmascript-language-functions-and-classes.html#prod-PropertySetParameterList
+                        if params.as_ref().len() != 1 || params.has_rest_parameter() {
+                            return Err(Error::lex(LexError::Syntax(
+                                "setter must have exactly one parameter".into(),
+                                start,
+                            )));
+                        }
+
                         let body = FunctionBody::new(false, false, "method definition")
                             .parse(cursor, interner)?;
 
@@ -1010,7 +1043,10 @@ where
                             start_linear_pos,
                         ))
                     }
-                    TokenKind::IdentifierName((Sym::CONSTRUCTOR, _)) if !r#static => {
+                    TokenKind::IdentifierName((Sym::CONSTRUCTOR, _))
+                    | TokenKind::StringLiteral((Sym::CONSTRUCTOR, _))
+                        if !r#static =>
+                    {
                         return Err(Error::general(
                             "class constructor may not be a setter method",
                             start,
@@ -1029,6 +1065,16 @@ where
                         cursor.set_strict(true);
                         let params =
                             UniqueFormalParameters::new(false, false).parse(cursor, interner)?;
+
+                        // `PropertySetParameterList` is defined as exactly one `FormalParameter`:
+                        // https://tc39.es/ecma262/multipage/ecmascript-language-functions-and-classes.html#prod-PropertySetParameterList
+                        if params.as_ref().len() != 1 || params.has_rest_parameter() {
+                            return Err(Error::lex(LexError::Syntax(
+                                "setter must have exactly one parameter".into(),
+                                start,
+                            )));
+                        }
+
                         let body = FunctionBody::new(false, false, "method definition")
                             .parse(cursor, interner)?;
 
@@ -1087,9 +1133,9 @@ where
                         cursor.advance(interner);
                         let strict = cursor.strict();
                         cursor.set_strict(true);
-                        let mut rhs =
-                            AssignmentExpression::new(true, self.allow_yield, self.allow_await)
-                                .parse(cursor, interner)?;
+                        // Initializer[+In, ~Yield, ~Await]
+                        let mut rhs = AssignmentExpression::new(true, false, false)
+                            .parse(cursor, interner)?;
                         cursor.expect_semicolon("expected semicolon", interner)?;
                         cursor.set_strict(strict);
                         let function_name = interner.get_or_intern(
@@ -1180,9 +1226,9 @@ where
                         cursor.advance(interner);
                         let strict = cursor.strict();
                         cursor.set_strict(true);
-                        let mut rhs =
-                            AssignmentExpression::new(true, self.allow_yield, self.allow_await)
-                                .parse(cursor, interner)?;
+                        // Initializer[+In, ~Yield, ~Await]
+                        let mut rhs = AssignmentExpression::new(true, false, false)
+                            .parse(cursor, interner)?;
                         cursor.expect_semicolon("expected semicolon", interner)?;
                         cursor.set_strict(strict);
                         if let Some(name) = name.literal() {

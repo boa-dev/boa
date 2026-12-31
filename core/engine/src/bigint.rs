@@ -150,6 +150,17 @@ impl JsBigInt {
             string = &string[2..];
         }
 
+        // `parse_bytes` skips underscores and takes a sign after the radix prefix,
+        // `StrIntegerLiteral` allows neither.
+        let digits = if radix == 10 {
+            string.strip_prefix(['+', '-']).unwrap_or(string)
+        } else {
+            string
+        };
+        if !digits.chars().all(|c| c.is_digit(radix)) {
+            return None;
+        }
+
         Self::from_string_radix(string, radix)
     }
 

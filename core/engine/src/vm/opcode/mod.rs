@@ -12,7 +12,7 @@
 //! bytecode is treated as an engine bug and may trip an assertion instead of returning a
 //! recoverable JavaScript exception.
 //!
-//! [spec]: https://tc39.es/ecma262/#sec-runtime-semantics-evaluation
+//! [spec]: https://tc39.es/ecma262/#sec-evaluation
 use super::bytecode::{Address, Argument, IndexOperand, RegisterOperand, for_each_opcode};
 use crate::{
     Context,

@@ -158,62 +158,24 @@ impl ConstantFolding {
 
         let span = binary.span();
 
-        // Do the following optimizations if it's a logical binary expression:
-        //
-        // falsy              && call() --> falsy
-        // truthy             || call() --> truthy
-        // null/undefined     ?? call() --> call()
-        //
-        // The following **only** apply if the left-hand side is a pure expression (without side-effects):
-        //
-        // NOTE: The left-hand side is always pure because we check that it is a literal, above.
-        //
-        // falsy              || call() --> call()
-        // truthy             && call() --> call()
-        // non-null/undefined ?? call() --> non-null/undefined
         if let BinaryOp::Logical(op) = binary.op() {
-            let expr = match op {
-                LogicalOp::And => {
-                    if lhs.to_boolean() {
-                        std::mem::replace(
-                            binary.rhs_mut(),
-                            Literal::new(LiteralKind::Undefined, span).into(),
-                        )
-                    } else {
-                        std::mem::replace(
-                            binary.lhs_mut(),
-                            Literal::new(LiteralKind::Undefined, span).into(),
-                        )
-                    }
-                }
-                LogicalOp::Or => {
-                    if lhs.to_boolean() {
-                        std::mem::replace(
-                            binary.lhs_mut(),
-                            Literal::new(LiteralKind::Undefined, span).into(),
-                        )
-                    } else {
-                        std::mem::replace(
-                            binary.rhs_mut(),
-                            Literal::new(LiteralKind::Undefined, span).into(),
-                        )
-                    }
-                }
-                LogicalOp::Coalesce => {
-                    if lhs.is_null_or_undefined() {
-                        std::mem::replace(
-                            binary.rhs_mut(),
-                            Literal::new(LiteralKind::Undefined, span).into(),
-                        )
-                    } else {
-                        std::mem::replace(
-                            binary.lhs_mut(),
-                            Literal::new(LiteralKind::Undefined, span).into(),
-                        )
-                    }
-                }
+            let selects_rhs = match op {
+                LogicalOp::And => lhs.to_boolean(),
+                LogicalOp::Or => !lhs.to_boolean(),
+                LogicalOp::Coalesce => lhs.is_null_or_undefined(),
             };
-            return PassAction::Replace(expr);
+            let undefined: Expression = Literal::new(LiteralKind::Undefined, span).into();
+            if !selects_rhs {
+                return PassAction::Replace(std::mem::replace(binary.lhs_mut(), undefined));
+            }
+
+            let rhs = std::mem::replace(binary.rhs_mut(), undefined.clone());
+            if matches!(rhs, Expression::Literal(_)) {
+                return PassAction::Replace(rhs);
+            }
+
+            // Keep the value semantics of the logical expression, including indirect calls and function names.
+            return PassAction::Replace(Binary::new(BinaryOp::Comma, undefined, rhs).into());
         }
 
         let Expression::Literal(rhs_literal) = binary.rhs() else {
@@ -264,5 +226,35 @@ impl ConstantFolding {
         PassAction::Replace(
             Literal::new(js_value_to_literal_kind(&value, context), binary.span()).into(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{JsNativeErrorKind, TestAction, run_test_actions};
+
+    #[test]
+    fn logical_folding_preserves_indirect_eval() {
+        run_test_actions(["true &&", "false ||", "null ??", "void 0 ??"].map(|op| {
+            TestAction::assert_native_error(
+                format!("(() => {{ const local = 1; return ({op} eval)('local'); }})();"),
+                JsNativeErrorKind::Reference,
+                "local is not defined",
+            )
+        }));
+    }
+
+    #[test]
+    fn logical_folding_preserves_anonymous_names() {
+        run_test_actions([TestAction::assert(indoc::indoc! {r#"
+            const object = { ["method"]: false || function () {} };
+            class Example {
+                field = true && (() => {});
+                static ["field"] = null ?? class {};
+            }
+            object.method.name === "" &&
+                new Example().field.name === "" &&
+                Example.field.name === "";
+        "#})]);
     }
 }

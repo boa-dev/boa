@@ -271,3 +271,90 @@ fn generator_return_value_survives_iterator_close() {
         TestAction::assert_eq("run(loop, missing)", 777),
     ]);
 }
+
+#[test]
+fn generator_surfaces_inner_iterator_exception_on_return() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            function inner() {
+              const it = { next() { return { done: false }; } };
+              return {
+                [Symbol.iterator]() {
+                  return new Proxy(it, {
+                    get(t, k) {
+                      if (k === "return") {
+                        throw "lookup"
+                      }
+                      return t[k]
+                    },
+                  });
+                },
+              };
+            }
+
+            function* loop(i) {
+              for (const x of i) yield x;
+            }
+
+            const g = loop(inner());
+        "#}),
+        TestAction::assert_opaque_error("g.next(); g.return();", js_str!("lookup")),
+    ]);
+}
+
+#[test]
+fn generator_throws_overrides_iterator_return_throws() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var called = false;
+            function inner() {
+              const it = { next() { return { done: false }; } };
+              return {
+                [Symbol.iterator]() {
+                  return new Proxy(it, {
+                    get(t, k) {
+                      if (k === "return") {
+                        called = true;
+                        throw "inner"
+                      }
+                      return t[k]
+                    },
+                  });
+                },
+              };
+            }
+
+            function* loop(i) {
+              for (const x of i) {
+                throw "outer";
+              }
+            }
+
+            const g = loop(inner());
+        "#}),
+        TestAction::assert_opaque_error("g.next()", js_str!("outer")),
+        TestAction::assert("called"),
+    ]);
+}
+
+#[test]
+fn async_generator_return_value_survives_iterator_close() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var output;
+            const it = {
+                [Symbol.asyncIterator]() { return this; },
+                async next() { return { done: false }; },
+                async return() { return { done: true, value: 776}; },
+            };
+            async function* loop(i) { for await (const x of it) yield x; }
+            (async () => {
+                const gen = loop();
+                await gen.next();
+                output = (await gen.return(777)).value
+            })();
+        "#}),
+        TestAction::inspect_context(|ctx| ctx.run_jobs().expect("no errors")),
+        TestAction::assert_eq("output", 777),
+    ]);
+}

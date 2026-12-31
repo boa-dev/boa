@@ -119,3 +119,31 @@ fn private_identifier_early_error() {
     check_invalid_script("this?.a?.#a");
     check_invalid_script("this.a.#a");
 }
+
+#[test]
+fn new_without_arguments_early_error() {
+    check_invalid_script("new a?.b");
+    check_invalid_script("new a?.b()");
+    check_invalid_script("new a?.()");
+    check_invalid_script("new a?.[0]");
+    check_invalid_script("new a.b?.c()");
+    check_invalid_script("new a\n?.b");
+    check_invalid_script("new new a?.b()");
+    check_invalid_script("new new a()?.b");
+}
+
+#[test]
+fn delete_private_field_early_error() {
+    for expression in [
+        "this.#a",
+        "(this.#a)",
+        "this?.#a",
+        "((this?.#a))",
+        "this?.x.#a",
+        "this.x?.y.#a",
+        "this.#a?.#a",
+        "this?.x()[0].#a",
+    ] {
+        check_invalid_script(&format!("class A {{ #a; b() {{ delete {expression}; }} }}"));
+    }
+}
