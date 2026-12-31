@@ -6,8 +6,11 @@
 
 // You can execute this example with `cargo run --example gcd`
 
-use boa_engine::{Context, Module, js_string};
+mod common;
+
+use boa_engine::{Module, js_string};
 use boa_parser::Source;
+use common::new_context;
 use std::path::PathBuf;
 
 #[test]
@@ -16,7 +19,7 @@ fn gcd() {
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("tests/assets");
 
     // Create the engine.
-    let context = &mut Context::default();
+    let context = &mut new_context();
 
     // Load the JavaScript code.
     let gcd_path = assets_dir.join("gcd.js");

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use boa_engine::builtins::promise::PromiseState;
 use boa_engine::module::SimpleModuleLoader;
-use boa_engine::{Context, JsString, JsValue, Source, js_string};
+use boa_engine::{Context, JsString, JsValue, Module, Source, js_string};
 
 /// Test that relative imports work with the simple module loader.
 #[test]
@@ -15,12 +15,13 @@ fn subdirectories() {
 
     let loader = Rc::new(SimpleModuleLoader::new(assets_dir).unwrap());
     let mut context = Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
         .module_loader(loader.clone())
         .build()
         .unwrap();
 
     let source = Source::from_bytes(b"export { file1 } from 'file1.js';");
-    let module = boa_engine::Module::parse(source, None, &mut context).unwrap();
+    let module = Module::parse(source, None, &mut context).unwrap();
     let result = module.load_link_evaluate(&mut context);
 
     context.run_jobs().unwrap();
@@ -53,6 +54,7 @@ fn json_import_attributes_are_part_of_the_cache_key() {
 
     let loader = Rc::new(SimpleModuleLoader::new(assets_dir).unwrap());
     let mut context = Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
         .module_loader(loader.clone())
         .build()
         .unwrap();
@@ -64,7 +66,7 @@ fn json_import_attributes_are_part_of_the_cache_key() {
         export let p = import('data.json');
     ",
     );
-    let module = boa_engine::Module::parse(source, None, &mut context).unwrap();
+    let module = Module::parse(source, None, &mut context).unwrap();
     let result = module.load_link_evaluate(&mut context);
 
     context.run_jobs().unwrap();

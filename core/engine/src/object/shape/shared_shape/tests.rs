@@ -1,5 +1,9 @@
+//! Forward transitions hold their target shapes weakly, and every 256th
+//! insertion prunes the targets that were collected.
+
 use crate::{
-    JsObject, JsSymbol,
+    Context, JsObject, JsSymbol,
+    context::Collected,
     object::{WeakJsObject, shape::slot::SlotAttributes},
     property::PropertyKey,
 };
@@ -8,7 +12,9 @@ use super::{SharedShape, TransitionKey};
 
 #[test]
 fn test_prune_property_on_counter_limit() {
-    let shape = SharedShape::root();
+    let context = &mut Context::default();
+    let shape = SharedShape::root(context.mc());
+    let _root = context.mc().root(shape.inner);
 
     for i in 0..255 {
         assert_eq!(
@@ -16,10 +22,13 @@ fn test_prune_property_on_counter_limit() {
             (i, i as u8)
         );
 
-        shape.insert_property_transition(TransitionKey {
-            property_key: PropertyKey::Symbol(JsSymbol::new(None).unwrap()),
-            attributes: SlotAttributes::all(),
-        });
+        shape.insert_property_transition(
+            context.mc(),
+            TransitionKey {
+                property_key: PropertyKey::Symbol(JsSymbol::new(None).unwrap()),
+                attributes: SlotAttributes::all(),
+            },
+        );
     }
 
     assert_eq!(
@@ -27,13 +36,16 @@ fn test_prune_property_on_counter_limit() {
         (255, 255)
     );
 
-    boa_gc::force_collect();
+    assert_eq!(context.collect(), Collected::Ran);
 
     {
-        shape.insert_property_transition(TransitionKey {
-            property_key: PropertyKey::Symbol(JsSymbol::new(None).unwrap()),
-            attributes: SlotAttributes::all(),
-        });
+        shape.insert_property_transition(
+            context.mc(),
+            TransitionKey {
+                property_key: PropertyKey::Symbol(JsSymbol::new(None).unwrap()),
+                attributes: SlotAttributes::all(),
+            },
+        );
     }
 
     assert_eq!(
@@ -42,10 +54,13 @@ fn test_prune_property_on_counter_limit() {
     );
 
     {
-        shape.insert_property_transition(TransitionKey {
-            property_key: PropertyKey::Symbol(JsSymbol::new(None).unwrap()),
-            attributes: SlotAttributes::all(),
-        });
+        shape.insert_property_transition(
+            context.mc(),
+            TransitionKey {
+                property_key: PropertyKey::Symbol(JsSymbol::new(None).unwrap()),
+                attributes: SlotAttributes::all(),
+            },
+        );
     }
 
     assert_eq!(
@@ -53,7 +68,8 @@ fn test_prune_property_on_counter_limit() {
         (2, 1)
     );
 
-    boa_gc::force_collect();
+    // A collection alone does not prune.
+    assert_eq!(context.collect(), Collected::Ran);
 
     assert_eq!(
         shape.forward_transitions().property_transitions_count(),
@@ -63,7 +79,9 @@ fn test_prune_property_on_counter_limit() {
 
 #[test]
 fn test_prune_prototype_on_counter_limit() {
-    let shape = SharedShape::root();
+    let context = &mut Context::default();
+    let shape = SharedShape::root(context.mc());
+    let _root = context.mc().root(shape.inner);
 
     assert_eq!(
         shape.forward_transitions().prototype_transitions_count(),
@@ -80,12 +98,12 @@ fn test_prune_prototype_on_counter_limit() {
             (i, i as u8)
         );
 
-        let prototype = JsObject::with_null_proto();
+        let prototype = JsObject::with_null_proto(context);
         kept_alive.push(prototype.clone());
-        shape.change_prototype_transition(Some(prototype));
+        shape.change_prototype_transition(context.mc(), Some(prototype.raw_in(context)));
     }
 
-    boa_gc::force_collect();
+    assert_eq!(context.collect(), Collected::Ran);
 
     assert_eq!(
         shape.forward_transitions().prototype_transitions_count(),
@@ -95,32 +113,32 @@ fn test_prune_prototype_on_counter_limit() {
     // The prototypes are unreachable now, but they are pruned on the next
     // insertion, when the counter limit is reached.
     kept_alive.clear();
-    boa_gc::force_collect();
+    assert_eq!(context.collect(), Collected::Ran);
 
     assert_eq!(
         shape.forward_transitions().prototype_transitions_count(),
         (255, 255)
     );
 
-    let prototype = JsObject::with_null_proto();
+    let prototype = JsObject::with_null_proto(context);
     kept_alive.push(prototype.clone());
-    shape.change_prototype_transition(Some(prototype));
+    shape.change_prototype_transition(context.mc(), Some(prototype.raw_in(context)));
 
     assert_eq!(
         shape.forward_transitions().prototype_transitions_count(),
         (1, 0)
     );
 
-    let prototype = JsObject::with_null_proto();
+    let prototype = JsObject::with_null_proto(context);
     kept_alive.push(prototype.clone());
-    shape.change_prototype_transition(Some(prototype));
+    shape.change_prototype_transition(context.mc(), Some(prototype.raw_in(context)));
 
     assert_eq!(
         shape.forward_transitions().prototype_transitions_count(),
         (2, 1)
     );
 
-    boa_gc::force_collect();
+    assert_eq!(context.collect(), Collected::Ran);
 
     assert_eq!(
         shape.forward_transitions().prototype_transitions_count(),
@@ -130,30 +148,34 @@ fn test_prune_prototype_on_counter_limit() {
 
 #[test]
 fn test_prototype_transition_is_reused() {
-    let shape = SharedShape::root();
-    let prototype = JsObject::with_null_proto();
+    let context = &mut Context::default();
+    let shape = SharedShape::root(context.mc());
+    let _root = context.mc().root(shape.inner);
+    let prototype = JsObject::with_null_proto(context);
 
-    let first = shape.change_prototype_transition(Some(prototype.clone()));
-    let second = shape.change_prototype_transition(Some(prototype));
+    let first = shape.change_prototype_transition(context.mc(), Some(prototype.raw_in(context)));
+    let second = shape.change_prototype_transition(context.mc(), Some(prototype.raw_in(context)));
 
     assert_eq!(first.to_addr_usize(), second.to_addr_usize());
 }
 
 #[test]
 fn test_prototype_transition_does_not_keep_prototype_alive() {
-    let shape = SharedShape::root();
+    let context = &mut Context::default();
+    let shape = SharedShape::root(context.mc());
+    let _root = context.mc().root(shape.inner);
 
     let weak_prototype = {
-        let prototype = JsObject::with_null_proto();
-        let weak_prototype = WeakJsObject::new(&prototype);
-        shape.change_prototype_transition(Some(prototype));
+        let prototype = JsObject::with_null_proto(context);
+        let weak_prototype = WeakJsObject::new(&prototype, context);
+        shape.change_prototype_transition(context.mc(), Some(prototype.raw_in(context)));
         weak_prototype
     };
 
-    boa_gc::force_collect();
+    assert_eq!(context.collect(), Collected::Ran);
 
     assert!(
-        weak_prototype.upgrade().is_none(),
+        weak_prototype.upgrade(context).is_none(),
         "the prototype transition should not keep the prototype alive"
     );
 }

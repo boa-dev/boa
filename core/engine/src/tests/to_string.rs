@@ -2,6 +2,7 @@
 
 use std::fmt::Debug;
 
+use crate::JsValue;
 use crate::{Context, value::TryFromJs};
 use boa_parser::Source;
 
@@ -451,7 +452,7 @@ struct ExpectedOne {
 #[allow(clippy::needless_pass_by_value)]
 fn assert_helper<T>(code: &str, expected: T)
 where
-    T: TryFromJs + Debug + Eq,
+    T: TryFromJs<JsValue> + Debug + Eq,
 {
     let context = &mut Context::default();
     let js = context.eval(Source::from_bytes(code)).unwrap();

@@ -2,9 +2,12 @@
 
 #![allow(unused_crate_dependencies)]
 
+mod common;
+
 use boa_engine::value::TryFromJs;
 use boa_engine::{Context, JsResult, JsValue, Source, js_string};
 use boa_string::JsString;
+use common::new_context;
 
 #[test]
 fn try_from_js_derive() {
@@ -22,12 +25,12 @@ fn try_from_js_derive() {
         Ok(v / 2)
     }
 
-    let mut context = Context::default();
+    let mut context = new_context();
     let obj = context
         .eval(Source::from_bytes(br#"({ a: "hello", bBB: 42, c: 120 })"#))
         .unwrap();
 
-    let result = TryFromJsTest::try_from_js(&obj, &mut context).unwrap();
+    let result = obj.try_js_into::<TryFromJsTest>(&mut context).unwrap();
     assert_eq!(
         result,
         TryFromJsTest {

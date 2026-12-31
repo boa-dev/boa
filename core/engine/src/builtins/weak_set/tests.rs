@@ -1,4 +1,6 @@
-use crate::{JsNativeErrorKind, TestAction, run_test_actions};
+use indoc::indoc;
+
+use crate::{JsNativeErrorKind, TestAction, collect_all, run_test_actions};
 
 #[test]
 fn weakset_add_and_has() {
@@ -90,5 +92,22 @@ fn weakset_add_duplicate() {
         TestAction::assert("ws.has(obj) === true"),
         TestAction::run("ws.add(obj);"),
         TestAction::assert("ws.has(obj) === true"),
+    ]);
+}
+
+#[test]
+fn weakset_does_not_keep_members_alive() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            const ws = new WeakSet();
+            let member = {};
+            ws.add(member);
+            const ref = new WeakRef(member);
+        "#}),
+        TestAction::inspect_context(collect_all),
+        TestAction::assert("ref.deref() === member && ws.has(member)"),
+        TestAction::run("member = undefined;"),
+        TestAction::inspect_context(collect_all),
+        TestAction::assert("ref.deref() === undefined"),
     ]);
 }

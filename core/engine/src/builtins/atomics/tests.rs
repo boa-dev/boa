@@ -1,12 +1,12 @@
 use std::{rc::Rc, time::Duration};
 
 use crate::{
-    Context, JsValue,
+    Context,
     builtins::atomics::Atomics,
     js_string,
     module::IdleModuleLoader,
     object::{JsInt32Array, JsPromise, JsSharedArrayBuffer},
-    value::TryFromJs,
+    value::{TryFromJs, internal::JsValue},
 };
 
 #[test]
@@ -63,6 +63,7 @@ fn waiterlist_block_indexedposition_wake() {
                 )
                 .unwrap();
 
+                let promise = crate::handles::IntoRooted::into_rooted(promise, context);
                 assert_eq!(
                     promise
                         .await_blocking(context)
