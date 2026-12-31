@@ -42,8 +42,6 @@ use std::{
     io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
     rc::Rc,
-    str::FromStr,
-    sync::LazyLock,
     thread,
 };
 use temporal_rs::options::ToStringRoundingOptions;
@@ -87,11 +85,11 @@ static ALLOC: dhat::Alloc = dhat::Alloc;
 /// CLI configuration for Boa.
 static CLI_HISTORY: &str = ".boa_history";
 
-/// Version of the CLI.
+/// Returns the version of the CLI.
 ///
 /// Our CI sets the `BOA_*` variables when building the published binaries. Any other build only
 /// has the package version.
-static VERSION: LazyLock<String> = LazyLock::new(|| {
+fn version() -> String {
     let mut version = env!("CARGO_PKG_VERSION").to_owned();
     if option_env!("BOA_NIGHTLY") == Some("true") {
         version.push_str("-nightly");
@@ -106,11 +104,12 @@ static VERSION: LazyLock<String> = LazyLock::new(|| {
         version = format!("{version} ({hash} {timestamp})");
     }
     version
-});
+}
 
-/// Formats an ISO 8601 timestamp as the default ISO 8601 format of `temporal`, in UTC.
+/// Formats a Unix timestamp in seconds with the default ISO 8601 format of `temporal`, in UTC.
 fn format_timestamp(timestamp: &str) -> Option<String> {
-    temporal_rs::Instant::from_str(timestamp)
+    let seconds = timestamp.parse::<i64>().ok()?;
+    temporal_rs::Instant::from_epoch_milliseconds(seconds.checked_mul(1000)?)
         .ok()?
         .to_ixdtf_string_with_provider(
             None,
@@ -124,7 +123,7 @@ fn format_timestamp(timestamp: &str) -> Option<String> {
 // is an optional argument that optionally takes a value ([--opt=[val]]).
 // https://docs.rs/structopt/0.3.11/structopt/#type-magic
 #[derive(Debug, Parser)]
-#[command(author, version = VERSION.as_str(), about, name = "boa")]
+#[command(author, version = version(), about, name = "boa")]
 #[allow(clippy::struct_excessive_bools)] // NOTE: Allow having more than 3 bools in struct
 struct Opt {
     /// The JavaScript file(s) to be evaluated.
@@ -883,17 +882,15 @@ mod tests {
 
     #[test]
     fn format_timestamp_in_utc() {
-        for timestamp in ["2026-12-30T19:30:10Z", "2026-12-31T01:00:10+05:30"] {
-            assert_eq!(
-                format_timestamp(timestamp).as_deref(),
-                Some("2026-12-30T19:30:10Z")
-            );
-        }
+        assert_eq!(
+            format_timestamp("1798659010").as_deref(),
+            Some("2026-12-30T19:30:10Z")
+        );
     }
 
     #[test]
     fn format_invalid_timestamp() {
-        for timestamp in ["", "2026-12-30", "1798659010", "invalid"] {
+        for timestamp in ["", "2026-12-30T19:30:10Z", "9223372036854775807", "invalid"] {
             assert_eq!(format_timestamp(timestamp), None);
         }
     }

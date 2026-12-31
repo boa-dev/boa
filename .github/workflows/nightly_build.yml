@@ -46,7 +46,7 @@ jobs:
 
       - name: Set commit info
         shell: bash
-        run: TZ=UTC0 git log -1 --date='format-local:%Y-%m-%dT%H:%M:%SZ' --format='BOA_COMMIT_HASH=%H%nBOA_COMMIT_TIMESTAMP=%cd' >> "$GITHUB_ENV"
+        run: TZ=UTC0 git log -1 --format='BOA_COMMIT_HASH=%H%nBOA_COMMIT_TIMESTAMP=%ct' >> "$GITHUB_ENV"
 
       - name: Build
         env:
