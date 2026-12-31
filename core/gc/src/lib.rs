@@ -25,6 +25,8 @@ pub mod context;
 pub use context::GcContext;
 
 pub mod config;
+#[cfg(feature = "diagnostics")]
+mod diagnostics;
 pub use config::{CollectTrigger, GcConfig};
 
 pub use boa_macros::{Finalize, Trace};
@@ -35,7 +37,7 @@ pub(crate) use oscars::collectors::windowed as backend;
 // it also re-exports derive macros under the same names, which would collide
 // with `boa_macros`'.
 pub use backend::{
-    EdgeStack, Ephemeron, Finalize, Gc, GcCell, GcRef, GcRefCell, GcRefMut, HeapId,
+    EdgeStack, Ephemeron, Finalize, Gc, GcCell, GcRef, GcRefCell, GcRefMut, GcStats, HeapId,
     MutationContext, ObjectId, PersistentRoot, PersistentWeak, Relocator, Root, RootHandle,
     RootPin, Rootable, Trace, TracedRef, Tracer, Weak as WeakGc, WeakMap, WeakSet, Write, field,
     unsize, variant,

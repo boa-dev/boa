@@ -96,6 +96,12 @@ impl GcContext {
         self.heap.heap().collect_requested()
     }
 
+    /// Collection counts, pauses and heap size.
+    #[must_use]
+    pub fn gc_stats(&self) -> crate::GcStats {
+        self.heap.heap().gc_stats()
+    }
+
     /// Number of collections run so far.
     #[must_use]
     pub fn collection_count(&self) -> usize {
@@ -106,5 +112,14 @@ impl GcContext {
     #[must_use]
     pub fn root_count(&self) -> usize {
         self.heap.heap().root_count()
+    }
+}
+
+/// Prints the collector's report. The heap drops after it, and is leaked
+/// instead while a pinned root is alive.
+#[cfg(feature = "diagnostics")]
+impl Drop for GcContext {
+    fn drop(&mut self) {
+        crate::diagnostics::print_report(self.heap.heap());
     }
 }

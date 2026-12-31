@@ -21,6 +21,10 @@ boa_string = ["dep:boa_string", "boa_string/oscars"]
 either = ["oscars/either"]
 # Enable default implementations of trace and finalize for the arrayvec crate
 arrayvec = ["oscars/arrayvec"]
+# Print the collector's report when a `GcContext` drops: pauses, pacing,
+# conservative-scan counts and, on `windowed`, fragmentation, occupancy and
+# edge locality. Diagnostic: the accounting slows collections.
+diagnostics = ["oscars/scan-stats", "oscars/heap-stats"]
 # Back the collector with oscars' Immix block allocator instead of its
 # size-class slabs. Experimental.
 immix = ["oscars/immix"]

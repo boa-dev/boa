@@ -83,6 +83,14 @@ impl Context {
         }
     }
 
+    /// The collector's statistics for this context's heap: collection counts
+    /// and pauses. Their `Display` is the `[gc-pause]` report.
+    #[inline]
+    #[must_use]
+    pub fn gc_stats(&self) -> boa_gc::GcStats {
+        self.gc.gc_stats()
+    }
+
     /// The GC config this context's heap was built with, for building
     /// sibling contexts (such as agents) the same way.
     #[inline]
