@@ -149,6 +149,9 @@ impl NumberFormat {
         // TODO: Missing support from ICU4X for Percent/Currency/Unit formatting.
         // TODO: Missing support from ICU4X for Scientific/Engineering notation.
 
+        if self.unit_options.style() == Style::Percent {
+            value.multiply_pow10(2);
+        }
         self.digit_options.format_fixed_decimal(value);
         value.apply_sign_display(self.sign_display);
 
@@ -621,7 +624,13 @@ impl NumberFormat {
                         let mut x = to_intl_mathematical_value(value, context)?;
 
                         // 5. Return FormatNumeric(nf, x).
-                        Ok(js_string!(nf.borrow().data().format(&mut x).write_to_string()).into())
+                        let nf = nf.borrow();
+                        let nf = nf.data();
+                        let mut result = nf.format(&mut x).write_to_string().into_owned();
+                        if nf.unit_options.style() == Style::Percent {
+                            result.push('%');
+                        }
+                        Ok(JsString::from(result).into())
                     },
                     nf_clone,
                 ),
@@ -648,6 +657,10 @@ impl NumberFormat {
         const LITERAL: Part = Part {
             category: "literal",
             value: "literal",
+        };
+        const PERCENT_SIGN: Part = Part {
+            category: "percentSign",
+            value: "percentSign",
         };
 
         #[derive(Debug, Clone)]
@@ -731,7 +744,11 @@ impl NumberFormat {
         // 3. Let n be 0.
         // 4. For each Record { [[Type]], [[Value]] } part of parts, do
         //     e. Set n to n + 1.
-        for (n, (typ, value)) in collector.0.into_iter().enumerate() {
+        let mut collected_parts = collector.0;
+        if nf.data().unit_options.style() == Style::Percent {
+            collected_parts.push((PERCENT_SIGN, "%".to_owned()));
+        }
+        for (n, (typ, value)) in collected_parts.into_iter().enumerate() {
             // a. Let partObj be OrdinaryObjectCreate(%Object.prototype%).
             let part_obj = context
                 .intrinsics()

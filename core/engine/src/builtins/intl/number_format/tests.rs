@@ -25,6 +25,40 @@ fn format_to_parts_preserves_group_parts() {
     );
 }
 
+#[cfg(feature = "intl_bundled")]
+#[test]
+fn percent_style_scales_and_adds_percent_sign() {
+    let mut context = Context::default();
+
+    run_test_actions_with(
+        [
+            TestAction::run(indoc! {"
+                const formatter = new Intl.NumberFormat('en-US', { style: 'percent' });
+                const result = formatter.format(0.5);
+                const rounded = formatter.format(1.234);
+                const negative = formatter.format(-0.5);
+                const parts = formatter.formatToParts(0.5);
+                const precise = new Intl.NumberFormat('en-US', {
+                    style: 'percent', maximumFractionDigits: 1,
+                }).format(0.1234);
+                const signed = new Intl.NumberFormat('en-US', {
+                    style: 'percent', signDisplay: 'always',
+                }).format(0.5);
+            "}),
+            TestAction::assert_eq("result", js_string!("50%")),
+            TestAction::assert_eq("rounded", js_string!("123%")),
+            TestAction::assert_eq("negative", js_string!("-50%")),
+            TestAction::assert_eq("precise", js_string!("12.3%")),
+            TestAction::assert_eq("signed", js_string!("+50%")),
+            TestAction::assert_eq("parts[0].type", js_string!("integer")),
+            TestAction::assert_eq("parts[0].value", js_string!("50")),
+            TestAction::assert_eq("parts[1].type", js_string!("percentSign")),
+            TestAction::assert_eq("parts[1].value", js_string!("%")),
+        ],
+        &mut context,
+    );
+}
+
 #[test]
 fn u16_to_rounding_increment_sunny_day() {
     #[rustfmt::skip]
