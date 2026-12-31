@@ -5,7 +5,7 @@
 //!
 //! [spec]: https://tc39.es/proposal-explicit-resource-management/#sec-asyncdisposablestack-objects
 
-use boa_gc::{Finalize, Gc, GcRefCell, Trace};
+use boa_gc::{Finalize, Trace};
 use boa_macros::JsData;
 
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         explicit_resource_management::{
-            DisposeCapability, DisposeHint, add_disposable_resource, create_adopt_closure,
+            DisposableState, DisposeHint, add_disposable_resource, create_adopt_closure,
             dispose_resources_async,
         },
     },
@@ -25,24 +25,11 @@ use crate::{
     string::StaticJsStrings,
 };
 
-/// The `[[AsyncDisposableState]]` internal slot of an `AsyncDisposableStack`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Trace, Finalize)]
-// Safety: this enum does not contain any traceable types.
-#[boa_gc(unsafe_empty_trace)]
-pub(crate) enum AsyncDisposableState {
-    /// `~pending~`
-    Pending,
-    /// `~disposed~`
-    Disposed,
-}
-
 /// The `AsyncDisposableStack` object.
 #[derive(Debug, Trace, Finalize, JsData)]
 pub(crate) struct AsyncDisposableStack {
-    /// `[[AsyncDisposableState]]`
-    state: AsyncDisposableState,
-    /// `[[DisposeCapability]]`
-    capability: Gc<GcRefCell<DisposeCapability>>,
+    /// `[[AsyncDisposableState]]` and `[[DisposeCapability]]`
+    state: DisposableState,
 }
 
 impl IntrinsicObject for AsyncDisposableStack {
@@ -124,8 +111,7 @@ impl BuiltInConstructor for AsyncDisposableStack {
             context.root_shape(),
             prototype,
             Self {
-                state: AsyncDisposableState::Pending,
-                capability: Gc::new(GcRefCell::new(DisposeCapability::new())),
+                state: DisposableState::new_pending(),
             },
         )
         .upcast();
@@ -148,15 +134,9 @@ impl AsyncDisposableStack {
         let stack = this.require_internal_slot::<Self>()?;
 
         // 3. If asyncDisposableStack.[[AsyncDisposableState]] is ~disposed~, throw a ReferenceError exception.
-        let capability = {
-            let stack = stack.borrow();
-            if stack.data().state == AsyncDisposableState::Disposed {
-                return Err(js_error!(
-                    ReferenceError: "cannot add a resource to a disposed `AsyncDisposableStack`"
-                ));
-            }
-            stack.data().capability.clone()
-        };
+        let capability = stack.borrow().data().state.capability().ok_or_else(|| {
+            js_error!(ReferenceError: "cannot add a resource to a disposed `AsyncDisposableStack`")
+        })?;
 
         // 4. If IsCallable(onDisposeAsync) is false, throw a TypeError exception.
         let value = args.get_or_undefined(0).clone();
@@ -195,15 +175,9 @@ impl AsyncDisposableStack {
         let stack = this.require_internal_slot::<Self>()?;
 
         // 3. If asyncDisposableStack.[[AsyncDisposableState]] is ~disposed~, throw a ReferenceError exception.
-        let capability = {
-            let stack = stack.borrow();
-            if stack.data().state == AsyncDisposableState::Disposed {
-                return Err(js_error!(
-                    ReferenceError: "cannot add a resource to a disposed `AsyncDisposableStack`"
-                ));
-            }
-            stack.data().capability.clone()
-        };
+        let capability = stack.borrow().data().state.capability().ok_or_else(|| {
+            js_error!(ReferenceError: "cannot add a resource to a disposed `AsyncDisposableStack`")
+        })?;
 
         // 4. If IsCallable(onDisposeAsync) is false, throw a TypeError exception.
         let Some(on_dispose_async) = args.get_or_undefined(0).as_callable() else {
@@ -250,28 +224,21 @@ impl AsyncDisposableStack {
             return Ok(promise.into());
         };
 
-        let resources = {
-            let mut stack = stack.borrow_mut();
+        // 4. If asyncDisposableStack.[[AsyncDisposableState]] is ~disposed~, then
+        //    a. Perform ! Call(promiseCapability.[[Resolve]], undefined, « undefined »).
+        //    b. Return promiseCapability.[[Promise]].
+        // 5. Set asyncDisposableStack.[[AsyncDisposableState]] to ~disposed~.
+        let Some(capability) = stack.borrow_mut().data_mut().state.take_capability() else {
+            resolvers
+                .resolve
+                .call(&JsValue::undefined(), &[JsValue::undefined()], context)
+                .js_expect("default resolve function cannot throw")?;
 
-            // 4. If asyncDisposableStack.[[AsyncDisposableState]] is ~disposed~, then
-            //    a. Perform ! Call(promiseCapability.[[Resolve]], undefined, « undefined »).
-            //    b. Return promiseCapability.[[Promise]].
-            if stack.data().state == AsyncDisposableState::Disposed {
-                resolvers
-                    .resolve
-                    .call(&JsValue::undefined(), &[JsValue::undefined()], context)
-                    .js_expect("default resolve function cannot throw")?;
-
-                return Ok(promise.into());
-            }
-
-            // 5. Set asyncDisposableStack.[[AsyncDisposableState]] to ~disposed~.
-            let data = stack.data_mut();
-            data.state = AsyncDisposableState::Disposed;
-
-            // 6. Let result be DisposeResources(asyncDisposableStack.[[DisposeCapability]], NormalCompletion(undefined)).
-            data.capability.borrow_mut().take()
+            return Ok(promise.into());
         };
+
+        // 6. Let result be DisposeResources(asyncDisposableStack.[[DisposeCapability]], NormalCompletion(undefined)).
+        let resources = capability.borrow_mut().take();
 
         // 7. IfAbruptRejectPromise(result, promiseCapability).
         // 8. Perform ! Call(promiseCapability.[[Resolve]], undefined, « result »).
@@ -300,7 +267,7 @@ impl AsyncDisposableStack {
 
         // 3. If asyncDisposableStack.[[AsyncDisposableState]] is ~disposed~, return true.
         // 4. Otherwise, return false.
-        Ok((stack.borrow().data().state == AsyncDisposableState::Disposed).into())
+        Ok(stack.borrow().data().state.is_disposed().into())
     }
 
     /// `AsyncDisposableStack.prototype.move ( )`
@@ -314,27 +281,17 @@ impl AsyncDisposableStack {
         // 2. Perform ? RequireInternalSlot(asyncDisposableStack, [[AsyncDisposableState]]).
         let stack = this.require_internal_slot::<Self>()?;
 
-        let capability = {
-            let mut stack = stack.borrow_mut();
-
-            // 3. If asyncDisposableStack.[[AsyncDisposableState]] is ~disposed~, throw a ReferenceError exception.
-            if stack.data().state == AsyncDisposableState::Disposed {
-                return Err(js_error!(
-                    ReferenceError: "cannot move a disposed `AsyncDisposableStack`"
-                ));
-            }
-
-            // 6. Set newAsyncDisposableStack.[[DisposeCapability]] to asyncDisposableStack.[[DisposeCapability]].
-            // 7. Set asyncDisposableStack.[[DisposeCapability]] to NewDisposeCapability().
-            // 8. Set asyncDisposableStack.[[AsyncDisposableState]] to ~disposed~.
-            let data = stack.data_mut();
-            data.state = AsyncDisposableState::Disposed;
-
-            std::mem::replace(
-                &mut data.capability,
-                Gc::new(GcRefCell::new(DisposeCapability::new())),
-            )
-        };
+        // 3. If asyncDisposableStack.[[AsyncDisposableState]] is ~disposed~, throw a ReferenceError exception.
+        // 6. Set newAsyncDisposableStack.[[DisposeCapability]] to asyncDisposableStack.[[DisposeCapability]].
+        // 7-8. Set asyncDisposableStack.[[AsyncDisposableState]] to ~disposed~.
+        let capability = stack
+            .borrow_mut()
+            .data_mut()
+            .state
+            .take_capability()
+            .ok_or_else(
+                || js_error!(ReferenceError: "cannot move a disposed `AsyncDisposableStack`"),
+            )?;
 
         // 4. Let newAsyncDisposableStack be ? OrdinaryCreateFromConstructor(%AsyncDisposableStack%, "%AsyncDisposableStack.prototype%", « [[AsyncDisposableState]], [[DisposeCapability]] »).
         // 5. Set newAsyncDisposableStack.[[AsyncDisposableState]] to ~pending~.
@@ -347,8 +304,7 @@ impl AsyncDisposableStack {
             context.root_shape(),
             prototype,
             Self {
-                state: AsyncDisposableState::Pending,
-                capability,
+                state: DisposableState::Pending(capability),
             },
         )
         .upcast();
@@ -369,15 +325,9 @@ impl AsyncDisposableStack {
         let stack = this.require_internal_slot::<Self>()?;
 
         // 3. If asyncDisposableStack.[[AsyncDisposableState]] is ~disposed~, throw a ReferenceError exception.
-        let capability = {
-            let stack = stack.borrow();
-            if stack.data().state == AsyncDisposableState::Disposed {
-                return Err(js_error!(
-                    ReferenceError: "cannot add a resource to a disposed `AsyncDisposableStack`"
-                ));
-            }
-            stack.data().capability.clone()
-        };
+        let capability = stack.borrow().data().state.capability().ok_or_else(|| {
+            js_error!(ReferenceError: "cannot add a resource to a disposed `AsyncDisposableStack`")
+        })?;
 
         // 4. Perform ? AddDisposableResource(asyncDisposableStack.[[DisposeCapability]], value, ~async-dispose~).
         let value = args.get_or_undefined(0).clone();

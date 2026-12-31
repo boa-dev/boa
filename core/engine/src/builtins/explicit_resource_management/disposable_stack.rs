@@ -5,7 +5,7 @@
 //!
 //! [spec]: https://tc39.es/proposal-explicit-resource-management/#sec-disposablestack-objects
 
-use boa_gc::{Finalize, Gc, GcRefCell, Trace};
+use boa_gc::{Finalize, Trace};
 use boa_macros::JsData;
 
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         explicit_resource_management::{
-            DisposeCapability, DisposeHint, add_disposable_resource, create_adopt_closure,
+            DisposableState, DisposeHint, add_disposable_resource, create_adopt_closure,
             dispose_resources_sync,
         },
     },
@@ -25,24 +25,11 @@ use crate::{
     string::StaticJsStrings,
 };
 
-/// The `[[DisposableState]]` internal slot of a `DisposableStack`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Trace, Finalize)]
-// Safety: this enum does not contain any traceable types.
-#[boa_gc(unsafe_empty_trace)]
-pub(crate) enum DisposableState {
-    /// `~pending~`
-    Pending,
-    /// `~disposed~`
-    Disposed,
-}
-
 /// The `DisposableStack` object.
 #[derive(Debug, Trace, Finalize, JsData)]
 pub(crate) struct DisposableStack {
-    /// `[[DisposableState]]`
+    /// `[[DisposableState]]` and `[[DisposeCapability]]`
     state: DisposableState,
-    /// `[[DisposeCapability]]`
-    capability: Gc<GcRefCell<DisposeCapability>>,
 }
 
 impl IntrinsicObject for DisposableStack {
@@ -124,8 +111,7 @@ impl BuiltInConstructor for DisposableStack {
             context.root_shape(),
             prototype,
             Self {
-                state: DisposableState::Pending,
-                capability: Gc::new(GcRefCell::new(DisposeCapability::new())),
+                state: DisposableState::new_pending(),
             },
         )
         .upcast();
@@ -148,15 +134,9 @@ impl DisposableStack {
         let stack = this.require_internal_slot::<Self>()?;
 
         // 3. If disposableStack.[[DisposableState]] is ~disposed~, throw a ReferenceError exception.
-        let capability = {
-            let stack = stack.borrow();
-            if stack.data().state == DisposableState::Disposed {
-                return Err(js_error!(
-                    ReferenceError: "cannot add a resource to a disposed `DisposableStack`"
-                ));
-            }
-            stack.data().capability.clone()
-        };
+        let capability = stack.borrow().data().state.capability().ok_or_else(
+            || js_error!(ReferenceError: "cannot add a resource to a disposed `DisposableStack`"),
+        )?;
 
         // 4. If IsCallable(onDispose) is false, throw a TypeError exception.
         let value = args.get_or_undefined(0).clone();
@@ -195,15 +175,9 @@ impl DisposableStack {
         let stack = this.require_internal_slot::<Self>()?;
 
         // 3. If disposableStack.[[DisposableState]] is ~disposed~, throw a ReferenceError exception.
-        let capability = {
-            let stack = stack.borrow();
-            if stack.data().state == DisposableState::Disposed {
-                return Err(js_error!(
-                    ReferenceError: "cannot add a resource to a disposed `DisposableStack`"
-                ));
-            }
-            stack.data().capability.clone()
-        };
+        let capability = stack.borrow().data().state.capability().ok_or_else(
+            || js_error!(ReferenceError: "cannot add a resource to a disposed `DisposableStack`"),
+        )?;
 
         // 4. If IsCallable(onDispose) is false, throw a TypeError exception.
         let Some(on_dispose) = args.get_or_undefined(0).as_callable() else {
@@ -234,22 +208,14 @@ impl DisposableStack {
         // 2. Perform ? RequireInternalSlot(disposableStack, [[DisposableState]]).
         let stack = this.require_internal_slot::<Self>()?;
 
-        let resources = {
-            let mut stack = stack.borrow_mut();
-
-            // 3. If disposableStack.[[DisposableState]] is ~disposed~, return undefined.
-            if stack.data().state == DisposableState::Disposed {
-                return Ok(JsValue::undefined());
-            }
-
-            // 4. Set disposableStack.[[DisposableState]] to ~disposed~.
-            let data = stack.data_mut();
-            data.state = DisposableState::Disposed;
-
-            // 5. Return DisposeResources(disposableStack.[[DisposeCapability]], NormalCompletion(undefined)).
-            data.capability.borrow_mut().take()
+        // 3. If disposableStack.[[DisposableState]] is ~disposed~, return undefined.
+        // 4. Set disposableStack.[[DisposableState]] to ~disposed~.
+        let Some(capability) = stack.borrow_mut().data_mut().state.take_capability() else {
+            return Ok(JsValue::undefined());
         };
 
+        // 5. Return DisposeResources(disposableStack.[[DisposeCapability]], NormalCompletion(undefined)).
+        let resources = capability.borrow_mut().take();
         dispose_resources_sync(resources, context)?;
 
         Ok(JsValue::undefined())
@@ -268,7 +234,7 @@ impl DisposableStack {
 
         // 3. If disposableStack.[[DisposableState]] is ~disposed~, return true.
         // 4. Otherwise, return false.
-        Ok((stack.borrow().data().state == DisposableState::Disposed).into())
+        Ok(stack.borrow().data().state.is_disposed().into())
     }
 
     /// `DisposableStack.prototype.move ( )`
@@ -282,27 +248,15 @@ impl DisposableStack {
         // 2. Perform ? RequireInternalSlot(disposableStack, [[DisposableState]]).
         let stack = this.require_internal_slot::<Self>()?;
 
-        let capability = {
-            let mut stack = stack.borrow_mut();
-
-            // 3. If disposableStack.[[DisposableState]] is ~disposed~, throw a ReferenceError exception.
-            if stack.data().state == DisposableState::Disposed {
-                return Err(js_error!(
-                    ReferenceError: "cannot move a disposed `DisposableStack`"
-                ));
-            }
-
-            // 6. Set newDisposableStack.[[DisposeCapability]] to disposableStack.[[DisposeCapability]].
-            // 7. Set disposableStack.[[DisposeCapability]] to NewDisposeCapability().
-            // 8. Set disposableStack.[[DisposableState]] to ~disposed~.
-            let data = stack.data_mut();
-            data.state = DisposableState::Disposed;
-
-            std::mem::replace(
-                &mut data.capability,
-                Gc::new(GcRefCell::new(DisposeCapability::new())),
-            )
-        };
+        // 3. If disposableStack.[[DisposableState]] is ~disposed~, throw a ReferenceError exception.
+        // 6. Set newDisposableStack.[[DisposeCapability]] to disposableStack.[[DisposeCapability]].
+        // 7-8. Set disposableStack.[[DisposableState]] to ~disposed~.
+        let capability = stack
+            .borrow_mut()
+            .data_mut()
+            .state
+            .take_capability()
+            .ok_or_else(|| js_error!(ReferenceError: "cannot move a disposed `DisposableStack`"))?;
 
         // 4. Let newDisposableStack be ? OrdinaryCreateFromConstructor(%DisposableStack%, "%DisposableStack.prototype%", « [[DisposableState]], [[DisposeCapability]] »).
         // 5. Set newDisposableStack.[[DisposableState]] to ~pending~.
@@ -315,8 +269,7 @@ impl DisposableStack {
             context.root_shape(),
             prototype,
             Self {
-                state: DisposableState::Pending,
-                capability,
+                state: DisposableState::Pending(capability),
             },
         )
         .upcast();
@@ -337,15 +290,9 @@ impl DisposableStack {
         let stack = this.require_internal_slot::<Self>()?;
 
         // 3. If disposableStack.[[DisposableState]] is ~disposed~, throw a ReferenceError exception.
-        let capability = {
-            let stack = stack.borrow();
-            if stack.data().state == DisposableState::Disposed {
-                return Err(js_error!(
-                    ReferenceError: "cannot add a resource to a disposed `DisposableStack`"
-                ));
-            }
-            stack.data().capability.clone()
-        };
+        let capability = stack.borrow().data().state.capability().ok_or_else(
+            || js_error!(ReferenceError: "cannot add a resource to a disposed `DisposableStack`"),
+        )?;
 
         // 4. Perform ? AddDisposableResource(disposableStack.[[DisposeCapability]], value, ~sync-dispose~).
         let value = args.get_or_undefined(0).clone();
