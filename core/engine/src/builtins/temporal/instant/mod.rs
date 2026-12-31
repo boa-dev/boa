@@ -31,6 +31,9 @@ use temporal_rs::{
     options::{RoundingIncrement, RoundingMode, RoundingOptions},
 };
 
+#[cfg(test)]
+mod tests;
+
 /// The `Temporal.Instant` built-in implementation
 ///
 /// More information:
@@ -609,10 +612,27 @@ impl Instant {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.instant.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/Instant/toLocaleString
-    fn to_locale_string(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        // TODO: Update for ECMA-402 compliance
+    fn to_locale_string(
+        this: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         let instant = this.require_internal_slot::<Self>()?;
 
+        #[cfg(not(feature = "intl"))]
+        let _ = args;
+
+        #[cfg(feature = "intl")]
+        return super::format_temporal_to_locale_string(
+            args.get_or_undefined(0),
+            args.get_or_undefined(1),
+            instant.borrow().data().inner.epoch_nanoseconds().as_i128(),
+            crate::builtins::intl::date_time_format::FormatType::Any,
+            crate::builtins::intl::date_time_format::FormatDefaults::All,
+            context,
+        );
+
+        #[cfg(not(feature = "intl"))]
         let ixdtf = instant
             .borrow()
             .data()
@@ -622,6 +642,7 @@ impl Instant {
                 ToStringRoundingOptions::default(),
                 context.timezone_provider(),
             )?;
+        #[cfg(not(feature = "intl"))]
         Ok(JsString::from(ixdtf).into())
     }
 

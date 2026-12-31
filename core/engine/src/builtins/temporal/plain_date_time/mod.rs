@@ -1300,15 +1300,33 @@ impl PlainDateTime {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindatetime.prototype.with
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDateTime/with
-    fn to_locale_string(this: &JsValue, _args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-        // TODO: Update for ECMA-402 compliance
+    fn to_locale_string(
+        this: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         let dt = this.require_internal_slot::<Self>()?;
 
+        #[cfg(not(feature = "intl"))]
+        let _ = (&args, &context);
+
+        #[cfg(feature = "intl")]
+        return super::format_temporal_to_locale_string(
+            args.get_or_undefined(0),
+            args.get_or_undefined(1),
+            dt.borrow().data().inner.epoch_ns_for_utc().as_i128(),
+            crate::builtins::intl::date_time_format::FormatType::Any,
+            crate::builtins::intl::date_time_format::FormatDefaults::All,
+            context,
+        );
+
+        #[cfg(not(feature = "intl"))]
         let ixdtf = dt
             .borrow()
             .data()
             .inner
             .to_ixdtf_string(ToStringRoundingOptions::default(), DisplayCalendar::Auto)?;
+        #[cfg(not(feature = "intl"))]
         Ok(JsString::from(ixdtf).into())
     }
 

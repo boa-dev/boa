@@ -1,4 +1,4 @@
-use crate::{JsNativeErrorKind, TestAction, run_test_actions};
+use crate::{JsNativeErrorKind, TestAction, js_string, run_test_actions};
 
 #[test]
 fn property_bag_null_option_value() {
@@ -43,4 +43,19 @@ fn string_null_option_value() {
         JsNativeErrorKind::Range,
         "RangeError: Unexpected character found after parsing was completed.",
     )]);
+}
+
+#[cfg(feature = "intl_bundled")]
+#[test]
+fn to_locale_string_uses_locale_and_options() {
+    run_test_actions([
+        TestAction::assert_eq(
+            "new Temporal.PlainDate(1976, 11, 18).toLocaleString('en-US')",
+            js_string!("11/18/1976"),
+        ),
+        TestAction::assert_eq(
+            "new Temporal.PlainDate(1976, 11, 18).toLocaleString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })",
+            js_string!("November 18, 1976"),
+        ),
+    ]);
 }
