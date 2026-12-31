@@ -556,6 +556,20 @@ fn expression_to_formal_parameters(
     span: Span,
 ) -> ParseResult<()> {
     match node {
+        // `ArrowFormalParameters` have to match `UniqueFormalParameters`, where the only targets are
+        // binding identifiers.
+        //
+        // https://tc39.es/ecma262/#sec-arrow-function-definitions-static-semantics-early-errors
+        ast::Expression::Assign(_)
+        | ast::Expression::ArrayLiteral(_)
+        | ast::Expression::ObjectLiteral(_)
+            if !node.only_binds_names() =>
+        {
+            return Err(Error::general(
+                "invalid assignment target in formal parameter list",
+                span.start(),
+            ));
+        }
         ast::Expression::Identifier(identifier) if strict && *identifier == Sym::EVAL => {
             return Err(Error::general(
                 "parameter name 'eval' not allowed in strict mode",

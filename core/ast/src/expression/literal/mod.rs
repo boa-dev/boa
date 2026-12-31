@@ -18,12 +18,31 @@ pub use template::{TemplateElement, TemplateLiteral};
 
 use crate::{
     LinearSpan, LinearSpanIgnoreEq, Span, Spanned,
+    expression::operator::assign::{AssignOp, AssignTarget},
     visitor::{VisitWith, Visitor, VisitorMut},
 };
 use boa_interner::{Interner, Sym, ToInternedString};
 use num_bigint::BigInt;
 
 use super::Expression;
+
+/// Splits an element of an array or object literal into the target of an element of a pattern and
+/// its default initializer. Returns `None` if the element cannot be part of a pattern.
+fn split_initializer(
+    element: &Expression,
+    strict: bool,
+) -> Option<(AssignTarget, Option<Expression>)> {
+    let Expression::Assign(assign) = element else {
+        return Some((AssignTarget::from_pattern_element(element, strict)?, None));
+    };
+
+    // The parser already checked that the target is valid for an assignment, and gave a name to
+    // the anonymous functions.
+    if assign.op() != AssignOp::Assign {
+        return None;
+    }
+    Some((assign.lhs().clone(), Some(assign.rhs().clone())))
+}
 
 /// Literals represent values in ECMAScript.
 ///

@@ -36,6 +36,7 @@ pub struct Assign {
     op: AssignOp,
     lhs: Box<AssignTarget>,
     rhs: Box<Expression>,
+    binding: bool,
 }
 
 impl Assign {
@@ -45,9 +46,29 @@ impl Assign {
     pub fn new(op: AssignOp, lhs: AssignTarget, rhs: Expression) -> Self {
         Self {
             op,
+            binding: op == AssignOp::Assign
+                && matches!(lhs, AssignTarget::Identifier(_) | AssignTarget::Pattern(_)),
             lhs: Box::new(lhs),
             rhs: Box::new(rhs),
         }
+    }
+
+    /// Marks this assignment as one that cannot be a parameter with a default value.
+    ///
+    /// [`AssignTarget`] doesn't keep the parentheses of `(a) = 1` or `[(a)] = []`, but they are not
+    /// allowed in the parameters of an arrow function.
+    #[inline]
+    #[must_use]
+    pub fn without_binding(mut self) -> Self {
+        self.binding = false;
+        self
+    }
+
+    /// Returns `true` if this assignment can also be a parameter with a default value.
+    #[inline]
+    #[must_use]
+    pub const fn is_binding(&self) -> bool {
+        self.binding
     }
 
     /// Gets the operator of the assignment operation.
@@ -189,6 +210,20 @@ impl AssignTarget {
             Expression::PropertyAccess(access) => Some(Self::Access(access.clone())),
             Expression::Parenthesized(p) => Self::from_expression_simple(p.expression(), strict),
             _ => None,
+        }
+    }
+
+    /// Converts an element of an array or object literal into the target of an element of a pattern.
+    /// Returns `None` if the element is not a valid target.
+    pub(crate) fn from_pattern_element(expression: &Expression, strict: bool) -> Option<Self> {
+        match expression {
+            Expression::ObjectLiteral(object) => {
+                Some(Self::Pattern(object.to_pattern(strict)?.into()))
+            }
+            Expression::ArrayLiteral(array) => {
+                Some(Self::Pattern(array.to_pattern(strict)?.into()))
+            }
+            e => Self::from_expression_simple(e, strict),
         }
     }
 }

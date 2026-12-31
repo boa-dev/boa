@@ -1106,6 +1106,90 @@ mod in_operator {
     }
 }
 
+#[test]
+fn destructuring_assignment_computed_names() {
+    run_test_actions([
+        TestAction::run("var k = 'z', a, b, o = {};"),
+        TestAction::assert_eq("({ [k]: a } = { z: 1 }); a", 1),
+        TestAction::assert_eq("({ [k]: a = 2 } = { z: 1 }); a", 1),
+        TestAction::assert_eq("({ [k]: a = 2 } = {}); a", 2),
+        TestAction::assert_eq("({ [k]: [a] } = { z: [3] }); a", 3),
+        TestAction::assert_eq("({ [k]: { a } } = { z: { a: 4 } }); a", 4),
+        TestAction::assert_eq("({ [k]: { a } = { a: 5 } } = {}); a", 5),
+        TestAction::assert_eq("({ [k]: o.p = 6 } = {}); o.p", 6),
+        TestAction::assert_eq("({ [k]: a = () => {} } = {}); a.name", js_str!("a")),
+        TestAction::assert_eq("(({ [k]: a = 7, ['y']: [b] }) => a + b)({ y: [1] })", 8),
+        // The name is evaluated once, and before the default value.
+        TestAction::assert_eq(
+            indoc! {r#"
+                var log = "";
+                ({ [(log += "k", "x")]: a = (log += "d", 1) } = {});
+                log
+            "#},
+            js_str!("kd"),
+        ),
+    ]);
+}
+
+#[test]
+fn destructuring_assignment_eval_and_arguments() {
+    run_test_actions([
+        // They are only invalid targets in strict mode.
+        TestAction::assert_eq("(function() { [arguments] = [1]; return arguments; })()", 1),
+        TestAction::assert_eq(
+            "(function() { ({ x: arguments = 2 } = {}); return arguments; })()",
+            2,
+        ),
+        TestAction::assert_eq(
+            "(function(eval) { ({ eval } = { eval: 3 }); return eval; })()",
+            3,
+        ),
+        TestAction::assert_native_error(
+            "(function() { 'use strict'; ({ x: arguments } = {}); })()",
+            JsNativeErrorKind::Syntax,
+            "Invalid left-hand side in assignment at line 1, col 47",
+        ),
+    ]);
+}
+
+#[test]
+fn arrow_function_destructured_parameters() {
+    run_test_actions([
+        TestAction::assert_eq("(([a, b = 1, ...[c, d]]) => a + b + c + d)([1, , 2, 3])", 7),
+        TestAction::assert_eq(
+            "(({ ['x']: { a } = { a: 1 }, ...b }) => a + b.y)({ y: 2 })",
+            3,
+        ),
+        TestAction::assert_eq("(([[a] = [1]] = []) => a)()", 1),
+        // The default values can have any assignment.
+        TestAction::assert_eq("var b; ((a = (b) = 4) => a + b)()", 8),
+        TestAction::assert_eq("var b; (([a = [(b)] = [5]] = []) => a[0] + b)()", 10),
+    ]);
+}
+
+#[test]
+fn destructuring_assignment_parenthesized_targets() {
+    run_test_actions([
+        TestAction::run("var a, b, o = {};"),
+        TestAction::assert_eq("[(a), ((b))] = [1, 2]; a + b", 3),
+        TestAction::assert_eq("[(a) = 4] = []; a", 4),
+        TestAction::assert_eq("[...(a)] = [1, 2, 3]; a.length", 3),
+        TestAction::assert_eq("[(o.p), (o['q'])] = [5, 6]; o.p + o.q", 11),
+        TestAction::assert_eq("({ x: (a) } = { x: 7 }); a", 7),
+        TestAction::assert_eq("({ x: (a) = 8 } = {}); a", 8),
+        // Only a target without parentheses gives its name to an anonymous function.
+        TestAction::assert_eq("[a = () => {}] = []; a.name", js_str!("a")),
+        TestAction::assert_eq("[(a) = () => {}] = []; a.name", js_str!("")),
+        TestAction::assert_eq("({ x: (a) = class {} } = {}); a.name", js_str!("")),
+        TestAction::assert_eq("({ x: ((o).p) } = { x: 9 }); o.p", 9),
+        TestAction::assert_eq("({ ['x']: (a) } = { x: 10 }); a", 10),
+        TestAction::assert_eq("({ ...(a) } = { x: 11 }); a.x", 11),
+        TestAction::assert_eq("({ ...(o.p) } = { x: 12 }); o.p.x", 12),
+        TestAction::assert_eq("for ([(a)] of [[13]]); a", 13),
+        TestAction::assert_eq("for ({ x: (a) } of [{ x: 14 }]); a", 14),
+    ]);
+}
+
 /// `NaN` comparison, both via numeric literals (fast path) and
 /// via `Number` object properties (slow path through `abstract_relation`).
 ///
