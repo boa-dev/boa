@@ -455,16 +455,25 @@ impl ByteCompiler<'_> {
             let exit = self.jump();
             self.patch_handler(handler_index);
 
-            let error = self.register_allocator.alloc();
-            self.bytecode.emit_exception(error.variable());
+            let has_exc = self.register_allocator.alloc();
+            let exc = self.register_allocator.alloc();
+            self.bytecode
+                .emit_maybe_exception(has_exc.variable(), exc.variable());
 
-            // NOTE: Capture throw of the iterator close and ignore it.
+            // NOTE: the handler ensures we don't automatically throw an error generated
+            // by the call to `return`, since we want to check first if we already
+            // have an error on `exc`.
             let handler_index = self.push_handler();
             self.iterator_close(for_of_loop.r#await());
             self.patch_handler(handler_index);
 
-            self.bytecode.emit_throw(error.variable());
-            self.register_allocator.dealloc(error);
+            let rethrow = self.jump_if_false(&has_exc);
+            self.bytecode.emit_throw(exc.variable());
+            self.patch_jump(rethrow);
+            self.bytecode.emit_re_throw();
+
+            self.register_allocator.dealloc(exc);
+            self.register_allocator.dealloc(has_exc);
             self.patch_jump(exit);
         }
 
