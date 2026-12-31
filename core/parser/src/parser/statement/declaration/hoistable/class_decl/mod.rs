@@ -892,10 +892,20 @@ where
                         let name = *name;
                         let name_span = token.span();
                         cursor.advance(interner);
+                        cursor.expect(
+                            TokenKind::Punctuator(Punctuator::OpenParen),
+                            "class getter",
+                            interner,
+                        )?;
+                        cursor.expect(
+                            TokenKind::Punctuator(Punctuator::CloseParen),
+                            "class getter",
+                            interner,
+                        )?;
+
                         let strict = cursor.strict();
                         cursor.set_strict(true);
-                        let params =
-                            UniqueFormalParameters::new(false, false).parse(cursor, interner)?;
+                        let params = FormalParameterList::default();
                         let body = FunctionBody::new(false, false, "method definition")
                             .parse(cursor, interner)?;
 

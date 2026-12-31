@@ -11,8 +11,8 @@ use boa_ast::{
         literal::Literal,
     },
     function::{
-        ClassDeclaration, ClassElement, ClassFieldDefinition, ClassMethodDefinition,
-        FormalParameterList, FunctionBody, FunctionExpression,
+        ClassDeclaration, ClassElement, ClassElementName, ClassFieldDefinition,
+        ClassMethodDefinition, FormalParameterList, FunctionBody, FunctionExpression, PrivateName,
     },
     property::MethodDefinitionKind,
 };
@@ -25,7 +25,7 @@ fn check_async_ordinary_method() {
     let interner = &mut Interner::default();
 
     let elements = vec![ClassElement::MethodDefinition(ClassMethodDefinition::new(
-        boa_ast::function::ClassElementName::PropertyName(
+        ClassElementName::PropertyName(
             Identifier::new(
                 interner.get_or_intern_static("async", utf16!("async")),
                 Span::new((2, 5), (2, 10)),
@@ -95,6 +95,82 @@ fn check_class_setter_single_parameter_forms() {
                 .is_ok(),
             "expected script to parse successfully: {source}"
         );
+    }
+}
+
+#[test]
+fn check_private_class_getters_without_parameters() {
+    let interner = &mut Interner::default();
+
+    let value = interner.get_or_intern_static("value", utf16!("value"));
+    let elements = vec![ClassElement::MethodDefinition(ClassMethodDefinition::new(
+        ClassElementName::PrivateName(PrivateName::new(value, Span::new((1, 21), (1, 27)))),
+        FormalParameterList::default(),
+        FunctionBody::new(StatementList::default(), Span::new((1, 30), (1, 32))),
+        MethodDefinitionKind::Get,
+        false,
+        boa_ast::LinearPosition::default(),
+    ))];
+
+    check_script_parser(
+        "class Example { get #value() {} }",
+        [Declaration::ClassDeclaration(
+            ClassDeclaration::new(
+                Identifier::new(
+                    interner.get_or_intern_static("Example", utf16!("Example")),
+                    Span::new((1, 7), (1, 14)),
+                ),
+                None,
+                None,
+                elements.into(),
+            )
+            .into(),
+        )
+        .into()],
+        interner,
+    );
+
+    let value = interner.get_or_intern_static("value", utf16!("value"));
+    let elements = vec![ClassElement::MethodDefinition(ClassMethodDefinition::new(
+        ClassElementName::PrivateName(PrivateName::new(value, Span::new((1, 28), (1, 34)))),
+        FormalParameterList::default(),
+        FunctionBody::new(StatementList::default(), Span::new((1, 37), (1, 39))),
+        MethodDefinitionKind::Get,
+        true,
+        boa_ast::LinearPosition::default(),
+    ))];
+
+    check_script_parser(
+        "class Example { static get #value() {} }",
+        [Declaration::ClassDeclaration(
+            ClassDeclaration::new(
+                Identifier::new(
+                    interner.get_or_intern_static("Example", utf16!("Example")),
+                    Span::new((1, 7), (1, 14)),
+                ),
+                None,
+                None,
+                elements.into(),
+            )
+            .into(),
+        )
+        .into()],
+        interner,
+    );
+}
+
+#[test]
+fn reject_private_class_getter_parameters() {
+    for source in [
+        "class Example { get #value(argument) {} }",
+        "class Example { get #value(argument = 1) {} }",
+        "class Example { get #value({ argument }) {} }",
+        "class Example { get #value(...arguments) {} }",
+        "class Example { get #value(,) {} }",
+        "class Example { static get #value(argument) {} }",
+        "class Example { static get #value(...arguments) {} }",
+    ] {
+        check_invalid_script(source);
     }
 }
 
