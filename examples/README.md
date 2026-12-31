@@ -14,7 +14,7 @@ are rooted: each one keeps its JavaScript value alive and follows it when the ga
 moves it, so you can keep them in Rust locals and structs across `eval`, `run_jobs` and any other
 call. Dropping the last handle lets the value be collected.
 
-A handle stored *inside* a value the collector manages (the data of a `#[boa_class]`, the
+A handle stored _inside_ a value the collector manages (the data of a `#[boa_class]`, the
 captures of a closure, a `JsData` field) must be a `Traced<T>` instead: the collector traces it
 through its owner, so a cycle through it can still be collected. Call `traced.root(context)` to
 use it. [closures.rs](./src/bin/closures.rs) and [classes.rs](./src/bin/classes.rs) show both.

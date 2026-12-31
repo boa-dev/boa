@@ -260,7 +260,12 @@ impl_native_tuple!(12, A, B, C, D, E, F, G, H, I, J, K, L);
 /// object as `tag | (addr & 0x0000_FFFF_FFFF_FFFF)`, so the raw word never
 /// matches a live slot and the untagged form is the one that does.
 fn trace_bytes(bytes: &[u8], tracer: &mut boa_gc::Tracer<'_>) {
+    #[cfg(target_pointer_width = "64")]
     const NAN_BOX_PAYLOAD: usize = 0x0000_FFFF_FFFF_FFFF;
+    // On 32-bit targets a NaN-boxed value keeps its tag in the other half, so
+    // the pointer word is already the bare address.
+    #[cfg(not(target_pointer_width = "64"))]
+    const NAN_BOX_PAYLOAD: usize = usize::MAX;
 
     let base = bytes.as_ptr() as usize;
     let align = align_of::<usize>();
