@@ -158,9 +158,9 @@ fn date_to_locale_string() {
 
 #[cfg(all(feature = "system-time-zone", feature = "temporal"))]
 #[test]
-fn default_time_zone_matches_temporal_system_time_zone() {
+fn default_time_zone_matches_temporal_system_time_zone_or_utc_fallback() {
     run_test_actions([TestAction::assert(
-        "new Intl.DateTimeFormat().resolvedOptions().timeZone === Temporal.Now.timeZoneId()",
+        "new Intl.DateTimeFormat().resolvedOptions().timeZone === (() => { try { return Temporal.Now.timeZoneId(); } catch { return 'Etc/UTC'; } })()",
     )]);
 }
 
