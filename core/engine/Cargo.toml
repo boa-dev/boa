@@ -36,6 +36,7 @@ intl_bundled = ["intl", "dep:boa_icu_provider"]
 # Prefer this over `intl_bundled` if you want to reduce the size of the final binary
 # by providing a smaller ICU4X data provider.
 intl = [
+    "system-time-zone",
     "boa_gc/icu",
     "icu_normalizer/serde",
     "dep:icu_locale",
