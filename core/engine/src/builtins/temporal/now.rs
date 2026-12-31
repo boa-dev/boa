@@ -10,7 +10,7 @@ use crate::{
     string::StaticJsStrings,
 };
 use temporal_rs::{
-    TemporalError, TemporalResult, TimeZone,
+    TemporalResult, TimeZone,
     host::{HostClock, HostHooks, HostTimeZone},
     now::Now as InnerNow,
     provider::TimeZoneProvider,
@@ -222,9 +222,7 @@ impl HostTimeZone for &Context {
         &self,
         provider: &(impl TimeZoneProvider + ?Sized),
     ) -> TemporalResult<TimeZone> {
-        self.host_hooks()
-            .system_time_zone_identifier()
-            .ok_or_else(|| TemporalError::range().with_message("Unable to fetch system time zone"))
-            .and_then(|id| TimeZone::try_from_str_with_provider(&id, provider))
+        let id = self.host_hooks().system_time_zone_identifier();
+        TimeZone::try_from_str_with_provider(&id, provider)
     }
 }

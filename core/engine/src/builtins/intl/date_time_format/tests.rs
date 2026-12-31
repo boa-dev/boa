@@ -5,15 +5,15 @@ use crate::{TestAction, js_string, run_test_actions};
 #[cfg(feature = "intl_bundled")]
 #[test]
 fn dtf_uses_host_time_zone_hook() {
-    use std::rc::Rc;
+    use std::{borrow::Cow, rc::Rc};
 
     use crate::{Context, context::HostHooks, run_test_actions_with};
 
     struct Hooks(&'static str);
 
     impl HostHooks for Hooks {
-        fn system_time_zone_identifier(&self) -> Option<String> {
-            Some(self.0.to_owned())
+        fn system_time_zone_identifier(&self) -> Cow<'static, str> {
+            Cow::Borrowed(self.0)
         }
     }
 
