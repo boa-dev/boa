@@ -211,7 +211,8 @@ impl JobExecutor for Executor {
                         let timeout = std::cmp::max(job.timeout().into(), MIN_TIMEOUT);
                         let timer = async {
                             smol::Timer::after(timeout).await;
-                            job.call(&mut context.borrow_mut())
+                            let context = &mut context.borrow_mut();
+                            job.call(context)
                         };
                         let cancel = async {
                             listener.await;
@@ -234,7 +235,8 @@ impl JobExecutor for Executor {
                             let mut interval = smol::Timer::interval(job.interval().into());
                             loop {
                                 interval.next().await;
-                                if let Err(err) = job.call(&mut context.borrow_mut()) {
+                                let context = &mut context.borrow_mut();
+                                if let Err(err) = job.call(context) {
                                     printer.print(uncaught_job_error(&err));
                                 }
                             }

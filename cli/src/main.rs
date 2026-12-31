@@ -356,9 +356,6 @@ fn generate_flowgraph<R: ReadChar>(
     direction: Option<FlowgraphDirection>,
 ) -> Result<String> {
     let script = Script::parse(src, None, context).map_err(|e| e.into_erased(context))?;
-    let code = script
-        .codeblock(context)
-        .map_err(|e| e.into_erased(context))?;
     let direction = match direction {
         Some(FlowgraphDirection::TopToBottom) | None => Direction::TopToBottom,
         Some(FlowgraphDirection::BottomToTop) => Direction::BottomToTop,
@@ -366,7 +363,11 @@ fn generate_flowgraph<R: ReadChar>(
         Some(FlowgraphDirection::RightToLeft) => Direction::RightToLeft,
     };
     let mut graph = Graph::new(direction);
-    code.to_graph(graph.subgraph(String::default()));
+    script
+        .with_codeblock(context, |code| {
+            code.to_graph(graph.subgraph(String::default()));
+        })
+        .map_err(|e| e.into_erased(context))?;
     let result = match format {
         FlowgraphFormat::Graphviz => graph.to_graphviz_format(),
         FlowgraphFormat::Mermaid => graph.to_mermaid_format(),
@@ -567,7 +568,9 @@ fn main() -> Result<()> {
 
     let executor = Rc::new(Executor::new(printer.clone()));
     let loader = Rc::new(SimpleModuleLoader::new(&args.root).map_err(|e| eyre!(e.to_string()))?);
+    let gc_config = boa_gc::GcConfig::from_env().map_err(|e| eyre!(e.to_string()))?;
     let context = &mut ContextBuilder::new()
+        .gc_config(gc_config)
         .job_executor(executor.clone())
         .module_loader(loader.clone())
         .can_block(!args.no_can_block)
@@ -584,6 +587,9 @@ fn main() -> Result<()> {
     context.set_trace(args.trace);
 
     if args.debug_object {
+        // `$boa.function.traceable` and `$boa.function.trace` mark code
+        // blocks traceable while the script runs.
+        context.set_trace_marked(true);
         init_boa_debug_object(context);
     }
 
