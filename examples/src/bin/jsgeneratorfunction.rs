@@ -10,7 +10,7 @@ fn main() {
         ))
         .unwrap();
 
-    let obj = result.as_object().unwrap().clone();
+    let obj = result.as_object().unwrap();
     let gen_fn = JsGeneratorFunction::from_object(obj).unwrap();
 
     // Call the generator function to obtain a generator instance

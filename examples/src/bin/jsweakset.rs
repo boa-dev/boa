@@ -9,7 +9,7 @@ fn main() {
 
     // Create an object to use as a value
     let val = context.eval(Source::from_bytes("({})")).unwrap();
-    let val_obj = val.as_object().unwrap().clone();
+    let val_obj = val.as_object().unwrap();
 
     // Add the object
     weak_set.add(&val_obj, &mut context).unwrap();

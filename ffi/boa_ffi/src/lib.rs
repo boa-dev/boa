@@ -2,6 +2,14 @@
 //!
 //! The C API and its ownership rules are documented in the crate's README.
 //! Rust applications should use `boa_engine` directly.
+//!
+//! Each [`ffi::BoaContext`] owns its own garbage-collected heap. A value or
+//! error handle that holds an object keeps it rooted in that heap for as long
+//! as C holds the handle. Once the context is destroyed the heap is gone: the
+//! handle can still be destroyed and inspected through the getters that read
+//! no object (they are written so that they never dereference one), but any
+//! call that must read the object, or that pairs it with a different context,
+//! panics, which aborts the process at the C boundary.
 #![cfg_attr(
     not(test),
     forbid(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)
@@ -18,17 +26,22 @@ pub mod ffi {
     use std::rc::Rc;
 
     use boa_engine::{
-        Context, JsError as BoaJsError, JsNativeError as BoaJsNativeError,
-        JsNativeErrorKind as BoaJsNativeErrorKind, JsValue as BoaJsValue, Source,
-        context::ContextBuilder, error::TryNativeError, job::IdleJobExecutor, value::Type,
+        Context, JsError as BoaJsError, JsNativeErrorKind as BoaJsNativeErrorKind,
+        JsValue as BoaJsValue, Source, context::ContextBuilder, error::TryNativeError,
+        job::IdleJobExecutor, value::Type,
     };
     use diplomat_runtime::{DiplomatOption, DiplomatStr, DiplomatUtf8StrSlice};
+
+    type BoaJsNativeError = boa_engine::JsNativeError;
 
     /// An owned Boa context, exposed as an opaque C handle.
     ///
     /// Keep the handle on the thread that created it. Destroy it exactly once
     /// with `boa_BoaContext_destroy`; copying the pointer does not copy ownership.
     /// The destructor requires a live, non-null handle. Do not call `free` on it.
+    ///
+    /// The context owns the heap of every object its calls return. Handles to
+    /// those objects may outlive it; see the crate documentation.
     #[derive(Debug)]
     #[diplomat::opaque_mut]
     pub struct BoaContext {
@@ -109,6 +122,10 @@ pub mod ffi {
     /// Keep it on its creating thread and destroy it exactly once with
     /// `boa_JsValue_destroy`. Getters borrow a live, non-null handle without
     /// transferring ownership. Do not call `free` on it.
+    ///
+    /// An object value keeps its object rooted in its context's heap while the
+    /// handle lives. The getters here never read the object, so they and the
+    /// destructor stay valid after that context is destroyed.
     #[derive(Debug)]
     #[diplomat::opaque]
     pub struct JsValue(BoaJsValue);
@@ -135,6 +152,11 @@ pub mod ffi {
         /// Returns the language type without conversion or JavaScript execution.
         #[must_use]
         pub fn get_type(&self) -> JsValueType {
+            // Answered without reading the object, whose heap may already have
+            // been dropped with its context.
+            if self.0.is_object() {
+                return JsValueType::Object;
+            }
             self.0.get_type().into()
         }
 
@@ -144,6 +166,10 @@ pub mod ffi {
         /// `NaN` is a number and produces a present result.
         #[must_use]
         pub fn as_number(&self) -> DiplomatOption<f64> {
+            // As in `get_type`, an object is never read.
+            if self.0.is_object() {
+                return None.into();
+            }
             self.0.as_number().into()
         }
     }
@@ -246,6 +272,8 @@ pub mod ffi {
         /// Retains a borrowed value in a new owned opaque error.
         ///
         /// The caller keeps the input handle. Object identity is preserved.
+        /// An object value is read to capture its backtrace, so its context
+        /// must still be alive.
         #[must_use]
         pub fn from_opaque(value: &JsValue) -> Box<JsError> {
             Box::new(Self(BoaJsError::from_opaque(value.0.clone())))
@@ -306,7 +334,8 @@ pub mod ffi {
         /// Error object, the category comes from its internal type. Reading its
         /// message, cause and aggregate members can run JavaScript getters.
         ///
-        /// Pass the object's original context when reading an Error object.
+        /// Pass the object's original context when reading an Error object;
+        /// any other context, or a destroyed one, aborts the process.
         /// A native error can be copied with any live context on its creating
         /// thread. In C, check `is_ok` and destroy the returned handle with
         /// `boa_JsError_destroy` independently of the original.
@@ -354,9 +383,23 @@ pub mod ffi {
         };
         use boa_engine::{
             Source,
+            context::CollectKind,
             error::{EngineError, PanicError, RuntimeLimitError},
-            gc, js_string,
+            js_string,
         };
+
+        /// Runs a full collection in `context`'s heap.
+        ///
+        /// Each context owns its heap and collects only at its safepoints, so
+        /// there is no global `force_collect`: request one, then reach a
+        /// safepoint with a trivial script. It may also move objects, which
+        /// checks that the handles follow them.
+        fn collect(context: &mut Context) {
+            context.request_collect(CollectKind::Full);
+            context
+                .eval(Source::from_bytes("0"))
+                .expect("trivial script should evaluate");
+        }
 
         #[test]
         fn initialization_failure_returns_none() {
@@ -474,7 +517,7 @@ pub mod ffi {
             let retained = Box::new(JsValue(original.0.clone()));
             assert!(BoaJsValue::same_value(&original.0, &retained.0));
             drop(original);
-            gc::force_collect();
+            collect(&mut context);
 
             assert_eq!(retained.get_type(), JsValueType::Object);
             assert!(retained.as_number().into_option().is_none());
@@ -556,7 +599,7 @@ pub mod ffi {
                 assert!(BoaJsValue::same_value(&payload.0, &original.0));
                 drop(original);
                 drop(error);
-                gc::force_collect();
+                collect(&mut context);
 
                 let value = payload
                     .0
@@ -587,7 +630,7 @@ pub mod ffi {
                     .with_cause(cause)
                     .into(),
             );
-            gc::force_collect();
+            collect(&mut context);
 
             let info = error.as_native().expect("native details");
             assert_eq!(info.kind, JsNativeErrorKind::Aggregate);
@@ -616,16 +659,13 @@ pub mod ffi {
                 EngineError::from(RuntimeLimitError::LoopIteration),
                 EngineError::from(RuntimeLimitError::Recursion),
                 EngineError::from(RuntimeLimitError::StackSize),
-                EngineError::from(
-                    PanicError::new("engine panic")
-                        .with_source(BoaJsNativeError::error().with_message("source")),
-                ),
+                EngineError::from(PanicError::new("engine panic")),
             ] {
                 let error = JsError(original.clone().into());
                 assert_eq!(error.get_representation(), JsErrorRepresentation::Engine);
                 assert!(error.as_native().is_none());
                 assert!(error.as_opaque().is_none());
-                assert_eq!(error.0.as_engine(), Some(&original));
+                assert_eq!(error.0.as_engine(), Some(original));
             }
         }
 
@@ -754,7 +794,7 @@ pub mod ffi {
             assert!(error.as_opaque().is_none());
             assert_eq!(
                 error.0.as_engine(),
-                Some(&EngineError::from(RuntimeLimitError::Recursion))
+                Some(EngineError::from(RuntimeLimitError::Recursion))
             );
 
             assert_eq!(eval_number(&mut context, "1 + 2"), Some(3.0));
@@ -773,15 +813,17 @@ pub mod ffi {
                 .eval(b"throw new Error('boom')")
                 .expect_err("source should throw");
             let payload = error.as_opaque().expect("opaque payload");
+            // The heap is dropped with its context, so there is nothing left to
+            // collect. The handles keep no dangling root: the getters below
+            // read no object, and dropping them afterwards is allowed.
             drop(context);
-            gc::force_collect();
 
             assert_eq!(object.get_type(), JsValueType::Object);
+            assert!(object.as_number().into_option().is_none());
             assert_eq!(function.get_type(), JsValueType::Object);
             assert_eq!(error.get_representation(), JsErrorRepresentation::Opaque);
             assert_eq!(payload.get_type(), JsValueType::Object);
             drop((object, function, error, payload));
-            gc::force_collect();
         }
 
         #[test]
@@ -859,7 +901,7 @@ pub mod ffi {
 
             // The converted error does not depend on the original.
             drop((error, payload, thrown));
-            gc::force_collect();
+            collect(&mut context.context);
             let info = native.as_native().expect("native details");
             assert_eq!(info.message.as_bytes(), b"boom");
         }
@@ -878,17 +920,39 @@ pub mod ffi {
                 JsError::from_native(JsNativeErrorKind::Range, b"out of range")
                     .expect("known category"),
             ];
-            drop(context);
             let mut other_context = BoaContext::new().expect("context should initialize");
-            for error in errors {
+            let copies = errors.map(|error| {
                 let copy = error
                     .try_native(&mut other_context)
                     .expect("native error should convert");
                 assert_eq!(copy.get_representation(), JsErrorRepresentation::Native);
+                // Equality and `Display` read the handles an engine-thrown
+                // error holds, which live in the original context's heap, so
+                // they are checked before that context is dropped.
                 assert_eq!(copy.0, error.0);
                 // Boa ignores backtraces when comparing errors for equality.
                 assert_eq!(copy.0.to_string(), error.0.to_string());
+                (error, copy)
+            });
+
+            // Copies outlive the original context, as C sees them.
+            drop(context);
+            for (error, copy) in copies {
+                let original = error.as_native().expect("native details");
+                let duplicate = copy.as_native().expect("native details");
+                assert_eq!(duplicate.kind, original.kind);
+                assert_eq!(duplicate.message.as_bytes(), original.message.as_bytes());
             }
+        }
+
+        #[test]
+        #[should_panic(expected = "root used in a different GcContext")]
+        fn try_native_rejects_an_error_object_from_another_context() {
+            let mut context = BoaContext::new().expect("context should initialize");
+            let error = eval_error(&mut context, "throw new Error('boom')");
+            let mut other_context = BoaContext::new().expect("context should initialize");
+            // The object lives in `context`'s heap. Through C, the panic aborts.
+            drop(error.try_native(&mut other_context));
         }
 
         #[test]

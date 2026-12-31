@@ -1,7 +1,7 @@
 // This example shows how to manipulate a Javascript array using Rust code.
 
 use boa_engine::{
-    Context, JsNativeError, JsResult, JsValue, js_string,
+    Context, JsNativeError, JsObject, JsResult, JsValue, Traced, js_string,
     native_function::NativeFunction,
     object::{
         FunctionObjectBuilder,
@@ -9,7 +9,6 @@ use boa_engine::{
     },
     property::Attribute,
 };
-use boa_gc::{Gc, GcRefCell};
 
 fn main() -> JsResult<()> {
     // We create a new `Context` to create a new Javascript executor.
@@ -29,7 +28,7 @@ fn main() -> JsResult<()> {
     }
 
     let callback = FunctionObjectBuilder::new(
-        context.realm(),
+        &context.realm(),
         NativeFunction::from_fn_ptr(|_this, args, context| {
             let accumulator = args.first().cloned().unwrap_or_default();
             let value = args.get(1).cloned().unwrap_or_default();
@@ -37,7 +36,7 @@ fn main() -> JsResult<()> {
             accumulator.add(&value, context)
         }),
     )
-    .build();
+    .build(context);
 
     assert_eq!(
         array.reduce(callback, Some(JsValue::new(0)), context)?,
@@ -45,7 +44,7 @@ fn main() -> JsResult<()> {
     );
 
     let greater_than_10_predicate = FunctionObjectBuilder::new(
-        context.realm(),
+        &context.realm(),
         NativeFunction::from_fn_ptr(|_this, args, _context| {
             let element = args
                 .first()
@@ -56,7 +55,7 @@ fn main() -> JsResult<()> {
             Ok(JsValue::from(element > 10.0))
         }),
     )
-    .build();
+    .build(context);
 
     assert_eq!(
         array.find_index(greater_than_10_predicate, None, context),
@@ -64,7 +63,7 @@ fn main() -> JsResult<()> {
     );
 
     let lower_than_200_predicate = FunctionObjectBuilder::new(
-        context.realm(),
+        &context.realm(),
         NativeFunction::from_fn_ptr(|_this, args, _context| {
             let element = args
                 .first()
@@ -75,7 +74,7 @@ fn main() -> JsResult<()> {
             Ok(JsValue::from(element < 200.0))
         }),
     )
-    .build();
+    .build(context);
 
     assert_eq!(
         array.find_last(lower_than_200_predicate.clone(), None, context),
@@ -92,11 +91,13 @@ fn main() -> JsResult<()> {
 
     // forEach
     let array = JsUint8Array::from_iter(vec![1, 2, 3, 4, 5], context)?;
-    let num_to_modify = Gc::new(GcRefCell::new(0u8));
+    let num_to_modify = JsObject::with_null_proto(context);
+    num_to_modify.set(js_string!("sum"), 0, true, context)?;
 
     let js_function = FunctionObjectBuilder::new(
-        context.realm(),
+        &context.realm(),
         NativeFunction::from_copy_closure_with_captures(
+            context,
             |_, args, captures, inner_context| {
                 let element = args
                     .first()
@@ -105,18 +106,27 @@ fn main() -> JsResult<()> {
                     .to_uint8(inner_context)
                     .expect("error at number conversion");
 
-                *captures.borrow_mut() += element;
+                let counter = captures.root(inner_context);
+                let sum = counter
+                    .get(js_string!("sum"), inner_context)?
+                    .to_u32(inner_context)?;
+                counter.set(
+                    js_string!("sum"),
+                    sum + u32::from(element),
+                    true,
+                    inner_context,
+                )?;
                 Ok(JsValue::undefined())
             },
-            Gc::clone(&num_to_modify),
+            Traced::new(&num_to_modify, context),
         ),
     )
-    .build();
+    .build(context);
 
     let _unused = array.for_each(js_function, None, context);
 
-    let borrow = *num_to_modify.borrow();
-    assert_eq!(borrow, 15u8);
+    let borrow = num_to_modify.get(js_string!("sum"), context)?;
+    assert_eq!(borrow, JsValue::new(15));
 
     // includes
     assert_eq!(array.includes(JsValue::new(2), None, context), Ok(true));

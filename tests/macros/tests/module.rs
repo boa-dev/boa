@@ -76,11 +76,13 @@ const ASSERT_DECL: &str = r"
 fn boa_module() {
     let module_loader = Rc::new(MapModuleLoader::new());
     let mut context = Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
         .module_loader(module_loader.clone())
         .build()
         .expect("Could not create context.");
 
-    module_loader.insert("/hello.js", hello::boa_module(None, &mut context));
+    let hello = hello::boa_module(None, &mut context);
+    module_loader.insert("/hello.js", hello);
 
     context
         .eval(Source::from_bytes(ASSERT_DECL))

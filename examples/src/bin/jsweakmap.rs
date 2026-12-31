@@ -1,5 +1,6 @@
 //! Example demonstrating the `JsWeakMap` API wrapper.
-use boa_engine::{Context, js_string, object::builtins::JsWeakMap};
+
+use boa_engine::{Context, Source, js_string, object::builtins::JsWeakMap};
 
 fn main() {
     let mut context = Context::default();
@@ -8,10 +9,8 @@ fn main() {
     let weak_map = JsWeakMap::new(&mut context);
 
     // Create an object to use as a key
-    let key = context
-        .eval(boa_engine::Source::from_bytes("({})"))
-        .unwrap();
-    let key_obj = key.as_object().unwrap().clone();
+    let key = context.eval(Source::from_bytes("({})")).unwrap();
+    let key_obj = key.as_object().unwrap();
 
     // Set a value
     weak_map

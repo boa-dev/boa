@@ -1,7 +1,7 @@
 use std::{error::Error, path::Path, rc::Rc};
 
 use boa_engine::{
-    Context, JsError, JsNativeError, JsValue, Module, NativeFunction,
+    Context, JsError, JsNativeError, JsValue, Module, NativeFunction, Traced,
     builtins::promise::PromiseState, js_string, module::SimpleModuleLoader,
 };
 use boa_parser::Source;
@@ -47,6 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // This does the full version for demonstration purposes.
     //
     // parse -> load -> link -> evaluate
+    let realm = context.realm();
     let promise_result = module
         // Initial load that recursively loads the module's dependencies.
         // This returns a `JsPromise` that will be resolved when loading finishes,
@@ -55,17 +56,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         .then(
             Some(
                 NativeFunction::from_copy_closure_with_captures(
+                    context,
                     |_, _, module, context| {
                         // After loading, link all modules by resolving the imports
                         // and exports on the full module graph, initializing module
                         // environments. This returns a plain `Err` since all modules
                         // must link at the same time.
-                        module.link(context)?;
+                        module.root(context).link(context)?;
                         Ok(JsValue::undefined())
                     },
-                    module.clone(),
+                    Traced::new(&module, context),
                 )
-                .to_js_function(context.realm()),
+                .to_js_function(&realm, context),
             ),
             None,
             context,
@@ -74,14 +76,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         .then(
             Some(
                 NativeFunction::from_copy_closure_with_captures(
+                    context,
                     // Finally, evaluate the root module.
                     // This returns a `JsPromise` since a module could have
                     // top-level await statements, which defers module execution to the
                     // job queue.
-                    |_, _, module, context| Ok(module.evaluate(context)?.into()),
-                    module.clone(),
+                    |_, _, module, context| Ok(module.root(context).evaluate(context)?.into()),
+                    Traced::new(&module, context),
                 )
-                .to_js_function(context.realm()),
+                .to_js_function(&realm, context),
             ),
             None,
             context,

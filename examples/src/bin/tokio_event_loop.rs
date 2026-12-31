@@ -118,7 +118,7 @@ impl JobExecutor for Queue {
         let mut group = FutureGroup::new();
         loop {
             for job in std::mem::take(&mut *self.async_jobs.borrow_mut()) {
-                group.insert(job.call(context));
+                group.insert(async move { job.call(context).await });
             }
 
             if group.is_empty()
@@ -175,22 +175,22 @@ fn interval(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult
     let delay = args.get_or_undefined(1).to_u32(context)?;
     let args = args.get(2..).unwrap_or_default().to_vec();
 
-    context.enqueue_job(
-        NativeAsyncJob::with_realm(
-            async move |context: &RefCell<&mut Context>| {
-                let mut timer = time::interval(Duration::from_millis(u64::from(delay)));
-                for _ in 0..10 {
-                    timer.tick().await;
-                    if let Err(err) = function.call(&this, &args, &mut context.borrow_mut()) {
-                        eprintln!("Uncaught {err}");
-                    }
+    // `function`, `this` and `args` are rooted handles, so the future can hold
+    // them across its awaits.
+    let job = NativeAsyncJob::with_realm(
+        async move |context: &RefCell<&mut Context>| {
+            let mut timer = time::interval(Duration::from_millis(u64::from(delay)));
+            for _ in 0..10 {
+                timer.tick().await;
+                if let Err(err) = function.call(&this, &args, &mut context.borrow_mut()) {
+                    eprintln!("Uncaught {err}");
                 }
-                Ok(JsValue::undefined())
-            },
-            context.realm().clone(),
-        )
-        .into(),
+            }
+            Ok(JsValue::undefined())
+        },
+        context.realm(),
     );
+    context.enqueue_job(job.into());
 
     Ok(JsValue::undefined())
 }
@@ -208,7 +208,7 @@ fn add_runtime(context: &mut Context) {
         .register_global_builtin_callable(
             js_string!("delay"),
             1,
-            NativeFunction::from_async_fn(delay),
+            NativeFunction::from_async_fn(context, delay),
         )
         .expect("the delay builtin shouldn't exist");
 

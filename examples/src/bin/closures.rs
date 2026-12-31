@@ -4,12 +4,12 @@
 use std::cell::{Cell, RefCell};
 
 use boa_engine::{
-    Context, JsError, JsNativeError, JsString, JsValue, Source, js_string,
+    Context, JsError, JsNativeError, JsString, JsValue, Source, Traced, js_string,
     native_function::NativeFunction,
     object::{FunctionObjectBuilder, JsObject, builtins::JsArray},
     property::{Attribute, PropertyDescriptor},
 };
-use boa_gc::{Finalize, GcRefCell, Trace};
+use boa_gc::{Finalize, Trace};
 
 fn main() -> Result<(), JsError> {
     // We create a new `Context` to create a new Javascript executor.
@@ -24,7 +24,7 @@ fn main() -> Result<(), JsError> {
         .register_global_callable(
             JsString::from("closure"),
             0,
-            NativeFunction::from_copy_closure(move |_, _, _| {
+            NativeFunction::from_copy_closure(&context, move |_, _, _| {
                 println!("Called `closure`");
                 // `variable` is captured from the main function.
                 println!("variable = {variable}");
@@ -41,15 +41,18 @@ fn main() -> Result<(), JsError> {
     // We have created a closure with moved variables and executed that closure
     // inside Javascript!
 
-    // This struct is passed to a closure as a capture.
+    // This struct is passed to a closure as a capture. A capture is traced by the closure that
+    // holds it, so it holds the object through a `Traced` handle rather than a rooted one.
     #[derive(Debug, Clone, Trace, Finalize)]
     struct BigStruct {
-        greeting: JsString,
-        object: JsObject,
+        // A `JsString` holds no GC pointer, so a plain `RefCell` can make it mutable.
+        #[unsafe_ignore_trace]
+        greeting: RefCell<JsString>,
+        object: Traced<JsObject>,
     }
 
     // We create a new `JsObject` with some data
-    let object = JsObject::with_object_proto(context.intrinsics());
+    let object = JsObject::with_object_proto(&context);
     object.define_property_or_throw(
         js_string!("name"),
         PropertyDescriptor::builder()
@@ -62,18 +65,19 @@ fn main() -> Result<(), JsError> {
 
     // Now, we execute some operations that return a `Clone` type
     let clone_variable = BigStruct {
-        greeting: JsString::from("Hello!"),
-        object,
+        greeting: RefCell::new(JsString::from("Hello!")),
+        object: Traced::new(&object, &context),
     };
 
     // We can use `FunctionBuilder` to define a closure with additional captures and custom property
     // attributes.
     let js_function = FunctionObjectBuilder::new(
-        context.realm(),
+        &context.realm(),
         NativeFunction::from_copy_closure_with_captures(
+            &context,
             |_, _, captures, context| {
-                let mut captures = captures.borrow_mut();
-                let BigStruct { greeting, object } = &mut *captures;
+                let BigStruct { greeting, object } = captures;
+                let object = object.root(context);
                 println!("Called `createMessage`");
                 // We obtain the `name` property of `captures.object`
                 let name = object.get(js_string!("name"), context)?;
@@ -83,11 +87,11 @@ fn main() -> Result<(), JsError> {
                     &js_string!("message from `"),
                     &name.to_string(context)?,
                     &js_string!("`: "),
-                    &*greeting
+                    &*greeting.borrow()
                 );
 
                 // We can also mutate the moved data inside the closure.
-                captures.greeting = js_string!(&*greeting, &js_string!(" Hello!"));
+                greeting.replace_with(|greeting| js_string!(&*greeting, &js_string!(" Hello!")));
 
                 println!("{}", message.to_std_string_escaped());
                 println!();
@@ -96,14 +100,14 @@ fn main() -> Result<(), JsError> {
                 Ok(message.into())
             },
             // Here is where we move `clone_variable` into the closure.
-            GcRefCell::new(clone_variable),
+            clone_variable,
         ),
     )
     // And here we assign `createMessage` to the `name` property of the closure.
     .name(js_string!("createMessage"))
     // By default all `FunctionBuilder`s set the `length` property to `0` and
     // the `constructable` property to `false`.
-    .build();
+    .build(&context);
 
     // We bind the newly constructed closure as a global property in Javascript.
     context
@@ -148,7 +152,7 @@ fn main() -> Result<(), JsError> {
             // Note that it is required to use `unsafe` code, since the compiler cannot verify that the
             // types captured by the closure are not traceable.
             unsafe {
-                NativeFunction::from_closure(move |_, _, context| {
+                NativeFunction::from_closure(&context, move |_, _, context| {
                     println!("Called `enumerate`");
                     // `index` is captured from the main function.
                     println!("index = {}", index.get());

@@ -11,6 +11,7 @@ use boa_engine::{Context, JsString, JsValue, Module, Source, js_string};
 
 fn load_module_and_test(module_loader: &Rc<EmbeddedModuleLoader>) {
     let mut context = Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
         .module_loader(module_loader.clone())
         .build()
         .unwrap();

@@ -9,6 +9,7 @@ use crate::{
 use boa_engine::{
     Context, JsArgs, JsError, JsNativeErrorKind, JsResult, JsValue, Source,
     builtins::promise::PromiseState,
+    gc::GcConfig,
     js_str,
     module::{Module, SimpleModuleLoader},
     native_function::NativeFunction,
@@ -360,7 +361,10 @@ impl Test {
                     self.path.display()
                 );
 
-                let context = &mut Context::default();
+                let context = &mut Context::builder()
+                    .gc_config(GcConfig::from_env().expect("checked at startup"))
+                    .build()
+                    .expect("context should build");
 
                 if self.is_module() {
                     match Module::parse(source, None, context) {
@@ -532,6 +536,7 @@ impl Test {
                 .expect("test path should be canonicalizable"),
         );
         let mut context = Context::builder()
+            .gc_config(GcConfig::from_env().expect("checked at startup"))
             .module_loader(loader.clone())
             .can_block(!self.flags.contains(TestFlags::CAN_BLOCK_IS_FALSE))
             .build()
@@ -624,10 +629,10 @@ fn is_error_type(error: &JsError, target_type: ErrorType, context: &mut Context)
 fn register_print_fn(context: &mut Context, async_result: AsyncResult) {
     // We use `FunctionBuilder` to define a closure with additional captures.
     let js_function = FunctionObjectBuilder::new(
-        context.realm(),
+        &context.realm(),
         // SAFETY: `AsyncResult` has only non-traceable captures, making this safe.
         unsafe {
-            NativeFunction::from_closure(move |_, args, context| {
+            NativeFunction::from_closure(context, move |_, args, context| {
                 let message = args
                     .get_or_undefined(0)
                     .to_string(context)?
@@ -651,7 +656,7 @@ fn register_print_fn(context: &mut Context, async_result: AsyncResult) {
     )
     .name("print")
     .length(1)
-    .build();
+    .build(context);
 
     context
         .register_global_property(

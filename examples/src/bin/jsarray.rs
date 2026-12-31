@@ -64,15 +64,15 @@ fn main() -> JsResult<()> {
     assert_eq!(&joined_array, "14::false::false::false::10");
 
     let filter_callback = FunctionObjectBuilder::new(
-        context.realm(),
+        &context.realm(),
         NativeFunction::from_fn_ptr(|_this, args, _context| {
             Ok(args.first().cloned().unwrap_or_default().is_number().into())
         }),
     )
-    .build();
+    .build(context);
 
     let map_callback = FunctionObjectBuilder::new(
-        context.realm(),
+        &context.realm(),
         NativeFunction::from_fn_ptr(|_this, args, context| {
             args.first()
                 .cloned()
@@ -80,7 +80,7 @@ fn main() -> JsResult<()> {
                 .pow(&JsValue::new(2), context)
         }),
     )
-    .build();
+    .build(context);
 
     let mut data = Vec::new();
     for i in 1..=5 {
@@ -98,7 +98,7 @@ fn main() -> JsResult<()> {
     assert_eq!(&chained_array.join(None, context)?, "196,1,2,3");
 
     let reduce_callback = FunctionObjectBuilder::new(
-        context.realm(),
+        &context.realm(),
         NativeFunction::from_fn_ptr(|_this, args, context| {
             let accumulator = args.first().cloned().unwrap_or_default();
             let value = args.get(1).cloned().unwrap_or_default();
@@ -106,7 +106,7 @@ fn main() -> JsResult<()> {
             accumulator.add(&value, context)
         }),
     )
-    .build();
+    .build(context);
 
     assert_eq!(
         chained_array.reduce(reduce_callback, Some(JsValue::new(0)), context)?,

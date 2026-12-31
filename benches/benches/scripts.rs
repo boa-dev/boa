@@ -14,15 +14,16 @@ static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 #[global_allocator]
 static ALLOC: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
+/// `function` comes first so that it drops before its context.
 struct PreparedScriptBench {
-    context: Context,
     function: JsObject,
+    context: Context,
 }
 
 fn prepare_script_bench(path: &Path) -> PreparedScriptBench {
     let code = std::fs::read_to_string(path).unwrap();
 
-    let mut context = Context::default();
+    let mut context = new_context();
     context.set_optimizer_options(OptimizerOptions::empty());
 
     boa_runtime::register(
@@ -33,7 +34,7 @@ fn prepare_script_bench(path: &Path) -> PreparedScriptBench {
     .expect("Runtime registration failed");
 
     let script = Script::parse(Source::from_bytes(&code), None, &mut context).unwrap();
-    script.codeblock(&mut context).unwrap();
+    script.compile(&mut context).unwrap();
     script.evaluate(&mut context).unwrap();
 
     let function = context
@@ -44,7 +45,7 @@ fn prepare_script_bench(path: &Path) -> PreparedScriptBench {
         .unwrap_or_else(|| panic!("'main' is not a function in script: {}", path.display()))
         .clone();
 
-    PreparedScriptBench { context, function }
+    PreparedScriptBench { function, context }
 }
 
 fn bench_scripts(c: &mut Criterion) {
@@ -105,3 +106,11 @@ fn bench_scripts(c: &mut Criterion) {
 
 criterion_group!(benches, bench_scripts);
 criterion_main!(benches);
+
+/// A context with the environment's GC config (`BOA_GC_*`, `OSCARS_*`).
+fn new_context() -> Context {
+    Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
+        .build()
+        .expect("context should build")
+}

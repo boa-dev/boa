@@ -38,6 +38,7 @@ use self::{
     read::{MetaData, Negative, TestFlag, read_harness, read_suite, read_test},
     results::{compare_results, write_json},
 };
+use boa_engine::gc::GcConfig;
 
 mod edition;
 mod exec;
@@ -198,6 +199,7 @@ fn main() -> Result<()> {
             versioned,
             console,
         } => {
+            GcConfig::from_env()?;
             let config: Config = {
                 let input = std::fs::read_to_string(&config_path).wrap_err_with(|| {
                     eyre!("could not read config file `{}`", config_path.display())

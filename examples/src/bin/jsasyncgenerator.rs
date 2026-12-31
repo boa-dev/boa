@@ -13,7 +13,7 @@ fn main() {
         ))
         .unwrap();
 
-    let obj = result.as_object().unwrap().clone();
+    let obj = result.as_object().unwrap();
     let async_gen = JsAsyncGenerator::from_object(obj).unwrap();
 
     // next() returns a Promise; run_jobs() is required to resolve it

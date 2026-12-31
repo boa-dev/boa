@@ -1,9 +1,12 @@
 //! Test for the class proc-macro.
 #![allow(unused_crate_dependencies)]
 
+mod common;
+
 use boa_engine::{
     Context, Finalize, JsData, JsObject, JsString, JsValue, Source, Trace, boa_class, js_string,
 };
+use common::new_context;
 
 #[derive(Clone, Trace, Finalize, JsData)]
 enum AnimalType {
@@ -46,7 +49,7 @@ impl Animal {
     #[boa(method)]
     #[boa(length = 11)]
     fn method(context: &mut Context) -> JsObject {
-        let obj = JsObject::with_null_proto();
+        let obj = JsObject::with_null_proto(context);
         obj.set(js_string!("key"), 43, false, context).unwrap();
         obj
     }
@@ -117,7 +120,7 @@ const ASSERT_DECL: &str = r"
 
 #[test]
 fn boa_class() {
-    let mut context = Context::default();
+    let mut context = new_context();
 
     context.register_global_class::<Animal>().unwrap();
 
@@ -153,7 +156,7 @@ fn boa_class() {
 
 #[test]
 fn boa_class_symbol_methods() {
-    let mut context = Context::default();
+    let mut context = new_context();
 
     context.register_global_class::<Pair>().unwrap();
 
