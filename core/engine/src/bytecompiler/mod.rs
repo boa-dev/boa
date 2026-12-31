@@ -490,6 +490,14 @@ impl<'a> BorrowMut<ByteCompiler<'a>> for SourcePositionGuard<'_, 'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct McWrapper<'ctx>(pub(crate) &'ctx boa_gc::MutationContext<'static>);
+impl std::fmt::Debug for McWrapper<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("MutationContext").finish()
+    }
+}
+
 /// The [`ByteCompiler`] is used to compile ECMAScript AST from [`boa_ast`] to bytecode.
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)]
@@ -565,6 +573,7 @@ pub struct ByteCompiler<'ctx> {
     pub(crate) emitted_mapped_arguments_object_opcode: bool,
 
     pub(crate) interner: &'ctx mut Interner,
+    pub(crate) mc: McWrapper<'ctx>,
     spanned_source_text: SpannedSourceText,
 
     pub(crate) global_lexs: Vec<u32>,
@@ -612,6 +621,7 @@ impl<'ctx> ByteCompiler<'ctx> {
         is_async: bool,
         is_generator: bool,
         interner: &'ctx mut Interner,
+        mc: &'ctx boa_gc::MutationContext<'static>,
         in_with: bool,
         spanned_source_text: SpannedSourceText,
         source_path: SourcePath,
@@ -684,6 +694,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             variable_scope,
             lexical_scope,
             interner,
+            mc: McWrapper(mc),
             spanned_source_text,
             source_path,
 
@@ -840,7 +851,7 @@ impl<'ctx> ByteCompiler<'ctx> {
 
     #[inline]
     #[must_use]
-    pub(crate) fn push_function_to_constants(&mut self, function: Gc<CodeBlock>) -> u32 {
+    pub(crate) fn push_function_to_constants(&mut self, function: Gc<'static, CodeBlock>) -> u32 {
         let index = self.constants.len() as u32;
         self.constants.push(Constant::Function(function));
         index
@@ -1054,12 +1065,11 @@ impl<'ctx> ByteCompiler<'ctx> {
         value: &Register,
         ident: Sym,
     ) {
-        let ic_index = self.ic.len() as u32;
-
         let name_index = self.get_or_insert_name(ident);
-        let Constant::String(ref name) = self.constants[name_index as usize].clone() else {
+        let Constant::String(name) = self.constants[name_index as usize].clone() else {
             unreachable!("there should be a string at index")
         };
+        let ic_index = self.ic.len() as u32;
         self.ic.push(InlineCache::new(name.clone()));
 
         if let Some(receiver) = receiver {
@@ -1069,7 +1079,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                 value.variable(),
                 ic_index.into(),
             );
-        } else if name == &StaticJsStrings::LENGTH {
+        } else if name == StaticJsStrings::LENGTH {
             self.bytecode.emit_get_length_property(
                 dst.variable(),
                 value.variable(),
@@ -1091,13 +1101,12 @@ impl<'ctx> ByteCompiler<'ctx> {
         object: &Register,
         ident: Sym,
     ) {
-        let ic_index = self.ic.len() as u32;
-
         let name_index = self.get_or_insert_name(ident);
-        let Constant::String(ref name) = self.constants[name_index as usize].clone() else {
+        let Constant::String(name) = self.constants[name_index as usize].clone() else {
             unreachable!("there should be a string at index")
         };
-        self.ic.push(InlineCache::new(name.clone()));
+        let ic_index = self.ic.len() as u32;
+        self.ic.push(InlineCache::new(name));
 
         if let Some(receiver) = receiver {
             self.bytecode.emit_set_property_by_name_with_this(
@@ -2671,6 +2680,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                 scopes,
                 function.contains_direct_eval,
                 self.interner,
+                self.mc.0,
             );
 
         self.push_function_to_constants(code)
@@ -2752,6 +2762,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                 scopes,
                 function.contains_direct_eval,
                 self.interner,
+                self.mc.0,
             );
 
         let index = self.push_function_to_constants(code);
@@ -2802,6 +2813,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                 scopes,
                 function.contains_direct_eval,
                 self.interner,
+                self.mc.0,
             );
 
         let index = self.push_function_to_constants(code);
@@ -2983,13 +2995,15 @@ impl<'ctx> ByteCompiler<'ctx> {
 
         let source_map_entries = self.source_map_builder.build(final_bytecode_len.as_u32());
 
+        let bytecode = self.bytecode.into_bytecode();
+
         CodeBlock {
             length: self.length,
             register_count,
             this_mode: self.this_mode,
             parameter_length: self.params.as_ref().len() as u32,
             mapped_arguments_binding_indices,
-            bytecode: self.bytecode.into_bytecode(),
+            bytecode,
             constants: self.constants,
             bindings: self.bindings.into_boxed_slice(),
             handlers: self.handlers,

@@ -9,9 +9,12 @@
 // https://github.com/tc39/proposal-temporal/blob/main/polyfill/index.d.ts
 
 use crate::{
-    Context, JsNativeError, JsObject, JsResult, JsString, JsValue,
+    Context, JsString,
     builtins::options::{OptionType, ParsableOptionType, get_option},
+    error::internal::{JsNativeError, JsResult},
     js_string,
+    object::internal::JsObject,
+    value::internal::JsValue,
 };
 use temporal_rs::{
     options::{

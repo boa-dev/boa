@@ -8,17 +8,19 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AggregateError
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsString, JsValue,
+    Context, JsArgs, JsExpect, JsString,
     builtins::{
         Array, BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         iterable::IteratorHint,
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::JsResult,
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::{Attribute, PropertyDescriptorBuilder},
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
 use super::{Error, ErrorKind};
@@ -27,9 +29,9 @@ use super::{Error, ErrorKind};
 pub(crate) struct AggregateError;
 
 impl IntrinsicObject for AggregateError {
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         let attribute = Attribute::WRITABLE | Attribute::NON_ENUMERABLE | Attribute::CONFIGURABLE;
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .prototype(realm.intrinsics().constructors().error().constructor())
             .inherits(Some(realm.intrinsics().constructors().error().prototype()))
             .property(js_string!("name"), Self::NAME, attribute)
@@ -70,7 +72,7 @@ impl BuiltInConstructor for AggregateError {
                 .active_function_object()
                 .unwrap_or_else(|| {
                     context
-                        .intrinsics()
+                        .internal_intrinsics()
                         .constructors()
                         .aggregate_error()
                         .constructor()
@@ -86,6 +88,7 @@ impl BuiltInConstructor for AggregateError {
             context,
         )?;
         let o = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             Error::with_caller_position(ErrorKind::Aggregate, context),

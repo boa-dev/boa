@@ -115,7 +115,7 @@ impl JsHeaders {
                     h.insert(key, value.clone());
                 }
             }
-        } else if let Ok(init) = Vec::<(String, Convert<String>)>::try_from_js(&init, context) {
+        } else if let Ok(init) = init.try_js_into::<Vec<(String, Convert<String>)>>(context) {
             for (k, v) in init {
                 let key = to_header_name(k)?;
                 let value = to_header_value(&v.0)?;
@@ -125,7 +125,7 @@ impl JsHeaders {
                     h.insert(key, value);
                 }
             }
-        } else if let Ok(init) = BTreeMap::<String, Convert<String>>::try_from_js(&init, context) {
+        } else if let Ok(init) = init.try_js_into::<BTreeMap<String, Convert<String>>>(context) {
             for (k, v) in init {
                 let key = to_header_name(k)?;
                 let value = to_header_value(&v.0)?;
@@ -174,7 +174,7 @@ impl JsHeaders {
     /// Returns an error if the headers iterator cannot be created.
     #[boa(method)]
     pub fn entries(this: JsClass<Self>, context: &mut Context) -> JsResult<JsValue> {
-        HeadersIterator::create_headers_iterator(this.inner(), IterationKind::KeyAndValue, context)
+        HeadersIterator::create_headers_iterator(&this.inner(), IterationKind::KeyAndValue, context)
     }
 
     /// Executes a provided function once for each key/value pair in the Headers object.
@@ -206,7 +206,7 @@ impl JsHeaders {
     /// # Errors
     /// If the key is not valid ASCII, an error is returned.
     pub fn get(&self, key: JsValue, context: &mut Context) -> JsResult<JsValue> {
-        let key: Convert<String> = Convert::try_from_js(&key, context)?;
+        let key: Convert<String> = key.try_js_into(context)?;
         let name = to_header_name(key.as_ref())?;
         let value = self
             .headers
@@ -258,7 +258,7 @@ impl JsHeaders {
     /// Returns an error if the headers iterator cannot be created.
     #[boa(method)]
     fn keys(this: JsClass<Self>, context: &mut Context) -> JsResult<JsValue> {
-        HeadersIterator::create_headers_iterator(this.inner(), IterationKind::Key, context)
+        HeadersIterator::create_headers_iterator(&this.inner(), IterationKind::Key, context)
     }
 
     /// Sets a new value for an existing header inside a Headers object, or adds the
@@ -278,7 +278,7 @@ impl JsHeaders {
     /// Returns an error if the headers iterator cannot be created.
     #[boa(method)]
     fn values(this: JsClass<Self>, context: &mut Context) -> JsResult<JsValue> {
-        HeadersIterator::create_headers_iterator(this.inner(), IterationKind::Value, context)
+        HeadersIterator::create_headers_iterator(&this.inner(), IterationKind::Value, context)
     }
 
     /// `[Symbol.iterator]()` is an alias for `entries()`
@@ -288,6 +288,6 @@ impl JsHeaders {
     /// Returns an error if the headers iterator cannot be created.
     #[boa(symbol = "iterator")]
     fn symbol_iterator(this: JsClass<Self>, context: &mut Context) -> JsResult<JsValue> {
-        HeadersIterator::create_headers_iterator(this.inner(), IterationKind::KeyAndValue, context)
+        HeadersIterator::create_headers_iterator(&this.inner(), IterationKind::KeyAndValue, context)
     }
 }

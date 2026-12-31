@@ -1,5 +1,9 @@
 use super::RegisterOperand;
-use crate::{Context, JsResult, error::JsNativeError, vm::opcode::Operation};
+use crate::{
+    Context,
+    error::internal::{JsNativeError, JsResult},
+    vm::opcode::Operation,
+};
 
 /// `ValueNotNullOrUndefined` implements the Opcode Operation for `Opcode::ValueNotNullOrUndefined`
 ///

@@ -1,0 +1,350 @@
+//! The public handle types: rooted handles over the engine's internal ones.
+//!
+//! The engine runs on internal handles (`crate::value::internal::JsValue`,
+//! `crate::object::internal::JsObject`, …): heap pointers that stay valid only until the next
+//! collection. They are crate-private, in an `internal` child of the module that names them. The
+//! public API uses the rooted handles of this module ([`JsValue`], [`JsObject`], …) and
+//! [`Traced`], re-exported under the original public paths (`boa_engine::JsValue`,
+//! `boa_engine::object::builtins::JsArray`, `boa_engine::realm::Realm`, …).
+//!
+//! Each public method reads the internal handle, checking that it belongs to the context, calls
+//! the internal method of the same name and roots the result ([`IntoRooted`]). Callbacks the
+//! engine calls (native functions, host hooks, module loaders, job executors) get rooted
+//! arguments and hand back unrooted results.
+//!
+//! TODO: rename the internal unrooted handle types to `UnrootedJsValue`, `UnrootedJsObject`, …
+//! so they cannot be confused with the public rooted handles of the same name.
+
+use crate::{
+    Context, JsBigInt, JsString, JsSymbol,
+    builtins::{
+        array_buffer::{AlignedVec, SharedArrayBuffer},
+        iterable::IteratorHint,
+        promise::{PromiseState, ResolvingFunctions},
+    },
+    object::{IntegrityLevel, NativeObject},
+    property::{Attribute, PropertyKey, PropertyNameKind},
+    value::{AbstractRelation, IntegerOrInfinity, JsVariant, Numeric, PreferredType, Type},
+};
+use crate::{
+    builtins::iterable::{IteratorRecord, IteratorResult},
+    context::intrinsics::StandardConstructor,
+    interop::JsClass,
+    module::Module,
+    object::builtins::{JsFuture, TryIntoJsArguments, TypedJsFunction},
+    realm::Realm,
+    script::Script,
+    vm::ActiveRunnable,
+};
+use smallvec::SmallVec;
+
+macro_rules! forward {
+    (
+        $cx:ident;
+        $(
+            $(#[$attr:meta])*
+            fn $name:ident $(<$($gen:ident: $bound:path),+>)?
+                ($($arg:ident: $ty:ty $(as $conv:ty)?),* $(,)?) -> $ret:ty
+                => ($($e:expr),* $(,)?);
+        )*
+    ) => {
+        $(
+            $(#[$attr])*
+            pub fn $name $(<$($gen: $bound),+>)? (
+                &self,
+                $($arg: $ty,)*
+                $cx: &mut $crate::Context,
+            ) -> $ret {
+                let raw = self.raw_in($cx);
+                $(
+                    let $arg = $(::core::convert::Into::<$conv>::into)? ($arg);
+                    let $arg = $crate::handles::IntoRaw::into_raw(&$arg, $cx);
+                )*
+                $crate::handles::IntoRooted::into_rooted(raw.$name($($e,)* $cx), $cx)
+            }
+        )*
+    };
+}
+
+pub(crate) mod no_trace {
+    /// Never implemented: a rooted handle's `Trace` impl requires it, so a
+    /// `#[derive(Trace)]` type holding a rooted handle fails to compile with
+    /// this message.
+    #[diagnostic::on_unimplemented(
+        message = "a rooted handle cannot be stored in a `Trace` type",
+        label = "a rooted handle is a root, not a traced edge",
+        note = "hold a `boa_engine::Traced` of the handle instead, and call `Traced::root` to use it",
+        note = "a root inside a GC-managed value keeps alive any cycle through it; `#[unsafe_ignore_trace]` opts the field out of tracing and leaks such cycles"
+    )]
+    pub trait UseTracedInstead {}
+}
+
+/// Makes `#[derive(Trace)]` reject the rooted handle types with an error
+/// pointing to [`Traced`]: their `Trace` impls require a trait nothing
+/// implements. The bound is higher-ranked so that it is not a trivially
+/// false bound, which the compiler would reject at the impl itself.
+macro_rules! reject_trace {
+    ($([$($gen:tt)*] $t:ty),* $(,)?) => {
+        $(
+            // SAFETY: never used: the bound does not hold.
+            unsafe impl<$($gen)*> boa_gc::Trace for $t
+            where
+                for<'a> &'a $t: $crate::handles::no_trace::UseTracedInstead,
+            {
+                fn trace(&self, _: &mut boa_gc::Tracer<'_>) {
+                    unreachable!("a rooted handle is never traced")
+                }
+            }
+        )*
+    };
+}
+
+pub(crate) use reject_trace;
+
+mod conversions;
+mod error;
+mod native_error;
+mod object;
+mod property;
+pub(crate) mod record;
+mod traced;
+mod value;
+mod value_handle;
+mod wrapper;
+
+pub(crate) use crate::property::PropertyDescriptor;
+pub(crate) use crate::{
+    error::TryNativeError, job::NativeAsyncJob, native_function::NativeFunction,
+};
+pub use error::{JsError, JsResult};
+pub use native_error::JsNativeError;
+pub use object::{JsObject, Ref, RefMut};
+pub use traced::{Traced, TracedHandle};
+pub use value::JsValue;
+pub use value_handle::ValueHandle;
+pub(crate) use wrapper::{restore_error, wrapper};
+
+pub(crate) trait IntoRaw {
+    type Raw;
+
+    /// Valid until the next collection.
+    #[allow(clippy::wrong_self_convention)]
+    fn into_raw(&self, context: &Context) -> Self::Raw;
+    fn into_raw_owned(self, context: &Context) -> Self::Raw
+    where
+        Self: Sized,
+    {
+        self.into_raw(context)
+    }
+}
+
+impl<T: IntoRaw + ?Sized> IntoRaw for &T {
+    type Raw = T::Raw;
+
+    #[inline]
+    fn into_raw(&self, context: &Context) -> T::Raw {
+        (**self).into_raw(context)
+    }
+}
+
+impl IntoRaw for JsValue {
+    type Raw = crate::value::internal::JsValue;
+
+    #[inline]
+    fn into_raw(&self, context: &Context) -> crate::value::internal::JsValue {
+        self.raw_in(context)
+    }
+}
+
+impl<T: NativeObject> IntoRaw for JsObject<T> {
+    type Raw = crate::object::internal::JsObject<T>;
+
+    #[inline]
+    fn into_raw(&self, context: &Context) -> crate::object::internal::JsObject<T> {
+        self.raw_in(context)
+    }
+}
+
+impl<T: IntoRaw> IntoRaw for Option<T> {
+    type Raw = Option<T::Raw>;
+
+    #[inline]
+    fn into_raw(&self, context: &Context) -> Self::Raw {
+        self.as_ref().map(|value| value.into_raw(context))
+    }
+}
+
+impl IntoRaw for [JsValue] {
+    type Raw = SmallVec<[crate::value::internal::JsValue; 8]>;
+
+    #[inline]
+    fn into_raw(&self, context: &Context) -> Self::Raw {
+        self.iter().map(|value| value.raw_in(context)).collect()
+    }
+}
+
+pub(crate) trait IntoRooted {
+    type Rooted;
+
+    fn into_rooted(self, context: &Context) -> Self::Rooted;
+}
+
+impl IntoRooted for crate::value::internal::JsValue {
+    type Rooted = JsValue;
+
+    #[inline]
+    fn into_rooted(self, context: &Context) -> JsValue {
+        self.root(context)
+    }
+}
+
+impl<T: NativeObject> IntoRooted for crate::object::internal::JsObject<T> {
+    type Rooted = JsObject<T>;
+
+    #[inline]
+    fn into_rooted(self, context: &Context) -> JsObject<T> {
+        self.root(context)
+    }
+}
+
+impl IntoRooted for crate::error::internal::JsError {
+    type Rooted = JsError;
+
+    #[inline]
+    fn into_rooted(self, context: &Context) -> JsError {
+        self.root(context)
+    }
+}
+
+impl<T: IntoRooted> IntoRooted for Option<T> {
+    type Rooted = Option<T::Rooted>;
+
+    #[inline]
+    fn into_rooted(self, context: &Context) -> Self::Rooted {
+        self.map(|value| value.into_rooted(context))
+    }
+}
+
+impl<T: IntoRooted> IntoRooted for Vec<T> {
+    type Rooted = Vec<T::Rooted>;
+
+    #[inline]
+    fn into_rooted(self, context: &Context) -> Self::Rooted {
+        self.into_iter()
+            .map(|value| value.into_rooted(context))
+            .collect()
+    }
+}
+
+impl<T: IntoRooted, E: IntoRooted> IntoRooted for Result<T, E> {
+    type Rooted = Result<T::Rooted, E::Rooted>;
+
+    #[inline]
+    fn into_rooted(self, context: &Context) -> Self::Rooted {
+        match self {
+            Ok(value) => Ok(value.into_rooted(context)),
+            Err(err) => Err(err.into_rooted(context)),
+        }
+    }
+}
+
+macro_rules! pass_as_itself {
+    ($($t:ty),* $(,)?) => {
+        $(
+            impl IntoRooted for $t {
+                type Rooted = Self;
+
+                #[inline]
+                fn into_rooted(self, _: &Context) -> Self {
+                    self
+                }
+            }
+
+            impl IntoRaw for $t {
+                type Raw = Self;
+
+                #[inline]
+                fn into_raw(&self, _: &Context) -> Self {
+                    Self::clone(self)
+                }
+            }
+        )*
+    };
+}
+
+pass_as_itself!(
+    (),
+    bool,
+    i8,
+    u8,
+    i16,
+    u16,
+    i32,
+    u32,
+    i64,
+    u64,
+    isize,
+    usize,
+    i128,
+    u128,
+    num_bigint::BigInt,
+    f32,
+    f64,
+    &'static str,
+    String,
+    JsString,
+    JsSymbol,
+    JsBigInt,
+    PropertyKey,
+    PropertyNameKind,
+    IntegrityLevel,
+    IteratorHint,
+    IntegerOrInfinity,
+    Numeric,
+    Type,
+    AbstractRelation,
+    serde_json::Value,
+    PreferredType,
+    Attribute,
+    SharedArrayBuffer,
+    AlignedVec<u8>,
+);
+
+#[cfg(feature = "float16")]
+pass_as_itself!(float16::f16);
+
+pub(crate) fn root_args(
+    args: &[crate::value::internal::JsValue],
+    context: &Context,
+) -> SmallVec<[JsValue; 8]> {
+    args.iter().map(|arg| arg.root(context)).collect()
+}
+
+pub(crate) fn unroot(
+    result: JsResult<JsValue>,
+    context: &Context,
+) -> crate::error::internal::JsResult<crate::value::internal::JsValue> {
+    result
+        .map(|value| value.raw_in(context))
+        .map_err(|err| err.raw_in(context))
+}
+
+reject_trace!(
+    [T: NativeObject] JsObject<T>,
+    [] JsValue,
+    [] JsVariant,
+    [] JsError,
+    [] JsNativeError,
+    [] Module,
+    [] Script,
+    [] Realm,
+    [] ActiveRunnable,
+    [] IteratorRecord,
+    [] IteratorResult,
+    [] StandardConstructor,
+    [] ResolvingFunctions,
+    [] PromiseState,
+    [] JsFuture,
+    [T: NativeObject] JsClass<T>,
+    [A: TryIntoJsArguments, R: crate::value::TryFromJs] TypedJsFunction<A, R>,
+);

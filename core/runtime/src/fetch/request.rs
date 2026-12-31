@@ -8,7 +8,7 @@ use super::headers::JsHeaders;
 use boa_engine::object::builtins::JsPromise;
 use boa_engine::value::{Convert, TryFromJs};
 use boa_engine::{
-    Context, Finalize, JsData, JsNativeError, JsObject, JsResult, JsString, JsValue, Trace,
+    Context, Finalize, JsData, JsNativeError, JsObject, JsResult, JsString, JsValue, Trace, Traced,
     boa_class, js_error,
 };
 use either::Either;
@@ -19,7 +19,7 @@ use std::mem;
 ///
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/API/RequestInit
 // TODO: This class does not contain all fields that are defined in the spec.
-#[derive(Debug, Clone, TryFromJs, Trace, Finalize)]
+#[derive(Debug, Clone, TryFromJs)]
 pub struct RequestInit {
     body: Option<JsValue>,
     headers: Option<JsHeaders>,
@@ -128,7 +128,7 @@ impl RequestInit {
 pub struct JsRequest {
     #[unsafe_ignore_trace]
     inner: HttpRequest<Option<Vec<u8>>>,
-    signal: Option<JsObject>,
+    signal: Option<Traced<JsObject>>,
 }
 
 impl JsRequest {
@@ -138,7 +138,7 @@ impl JsRequest {
     }
 
     /// Split this request into its HTTP request and abort signal.
-    fn into_parts(mut self) -> (HttpRequest<Option<Vec<u8>>>, Option<JsObject>) {
+    fn into_parts(mut self) -> (HttpRequest<Option<Vec<u8>>>, Option<Traced<JsObject>>) {
         let request = mem::replace(&mut self.inner, HttpRequest::new(None));
         let signal = self.signal.take();
         (request, signal)
@@ -150,8 +150,8 @@ impl JsRequest {
     }
 
     /// Get the abort signal associated with this request, if any.
-    pub(crate) fn signal(&self) -> Option<JsObject> {
-        self.signal.clone()
+    pub(crate) fn signal(&self, context: &Context) -> Option<JsObject> {
+        self.signal.as_ref().map(|signal| signal.root(context))
     }
 
     /// Get the URI of the request.
@@ -167,6 +167,7 @@ impl JsRequest {
     pub fn create_from_js(
         input: Either<JsString, JsRequest>,
         options: Option<RequestInit>,
+        context: &mut Context,
     ) -> JsResult<Self> {
         let (request, signal) = match input {
             Either::Left(uri) => {
@@ -185,7 +186,10 @@ impl JsRequest {
         };
 
         if let Some(mut options) = options {
-            let signal = options.take_signal().or(signal);
+            let signal = options
+                .take_signal()
+                .map(|signal| Traced::new(&signal, context))
+                .or(signal);
             let inner = options.into_request_builder(Some(request))?;
             Ok(Self { inner, signal })
         } else {
@@ -216,6 +220,7 @@ impl JsRequest {
     pub fn constructor(
         input: Either<JsString, JsObject>,
         options: Option<RequestInit>,
+        context: &mut Context,
     ) -> JsResult<Self> {
         // Need to use a match as `Either::map_right` does not have an equivalent
         // `Either::map_right_ok`.
@@ -229,7 +234,7 @@ impl JsRequest {
             ),
             Either::Left(i) => Either::Left(i),
         };
-        JsRequest::create_from_js(input, options)
+        JsRequest::create_from_js(input, options, context)
     }
 
     #[boa(rename = "clone")]
@@ -329,7 +334,7 @@ impl JsRequest {
                 }
 
                 let ctx = &mut context.borrow_mut();
-                let form_obj = JsObject::default(ctx.intrinsics());
+                let form_obj = JsObject::default(ctx);
 
                 for (key, value) in url::form_urlencoded::parse(&body) {
                     form_obj.set(

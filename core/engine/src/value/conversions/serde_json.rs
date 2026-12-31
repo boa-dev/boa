@@ -2,11 +2,11 @@
 
 use super::JsValue;
 use crate::{
-    Context, JsResult, JsVariant,
+    Context, JsVariant,
     builtins::Array,
-    error::JsNativeError,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::JsObject,
+    object::internal::JsObject,
     property::{CompletePropertyDescriptor, PropertyKey},
 };
 use serde_json::{Map, Value};
@@ -14,30 +14,7 @@ use std::collections::HashSet;
 
 impl JsValue {
     /// Converts a [`serde_json::Value`] to a `JsValue`.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue};
-    ///
-    /// let data = r#"
-    ///     {
-    ///         "name": "John Doe",
-    ///         "age": 43,
-    ///         "phones": [
-    ///             "+44 1234567",
-    ///             "+44 2345678"
-    ///         ]
-    ///      }"#;
-    ///
-    /// let json: serde_json::Value = serde_json::from_str(data).unwrap();
-    ///
-    /// let mut context = Context::default();
-    /// let value = JsValue::from_json(&json, &mut context).unwrap();
-    /// #
-    /// # assert_eq!(Some(json), value.to_json(&mut context).unwrap());
-    /// ```
-    pub fn from_json(json: &Value, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn from_json(json: &Value, context: &mut Context) -> JsResult<Self> {
         /// Biggest possible integer, as i64.
         const MAX_INT: i64 = i32::MAX as i64;
 
@@ -66,7 +43,8 @@ impl JsValue {
                 Ok(Array::create_array_from_list(arr, context).into())
             }
             Value::Object(obj) => {
-                let js_obj = JsObject::with_object_proto(context.intrinsics());
+                let js_obj =
+                    JsObject::with_object_proto(context.mc(), context.internal_intrinsics());
                 for (key, value) in obj {
                     let property = CompletePropertyDescriptor::Data {
                         value: Self::from_json(value, context)?,
@@ -76,7 +54,7 @@ impl JsValue {
                     };
                     js_obj
                         .borrow_mut()
-                        .insert(js_string!(key.clone()), property);
+                        .insert(context.mc(), js_string!(key.clone()), property);
                 }
 
                 Ok(js_obj.into())
@@ -88,32 +66,7 @@ impl JsValue {
     ///
     /// If the `JsValue` is `Undefined`, this method will return `None`.
     /// Otherwise it will return the corresponding `serde_json::Value`.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use boa_engine::{Context, JsValue};
-    ///
-    /// let data = r#"
-    ///     {
-    ///         "name": "John Doe",
-    ///         "age": 43,
-    ///         "phones": [
-    ///             "+44 1234567",
-    ///             "+44 2345678"
-    ///         ]
-    ///      }"#;
-    ///
-    /// let json: serde_json::Value = serde_json::from_str(data).unwrap();
-    ///
-    /// let mut context = Context::default();
-    /// let value = JsValue::from_json(&json, &mut context).unwrap();
-    ///
-    /// let back_to_json = value.to_json(&mut context).unwrap();
-    /// #
-    /// # assert_eq!(Some(json), back_to_json);
-    /// ```
-    pub fn to_json(&self, context: &mut Context) -> JsResult<Option<Value>> {
+    pub(crate) fn to_json(&self, context: &mut Context) -> JsResult<Option<Value>> {
         let mut seen_objects = HashSet::new();
         self.to_json_inner(context, &mut seen_objects)
     }
@@ -182,7 +135,7 @@ impl JsValue {
                         }
                     }
 
-                    for property_key in obj.borrow().properties().shape.keys() {
+                    for property_key in obj.borrow().shape().keys() {
                         let key = match &property_key {
                             PropertyKey::String(string) => string.to_std_string_escaped(),
                             PropertyKey::Index(i) => i.get().to_string(),
@@ -215,7 +168,10 @@ mod tests {
     use serde_json::json;
 
     use crate::{
-        Context, JsObject, JsValue, TestAction, js_string, object::JsArray, run_test_actions,
+        Context, TestAction, js_string,
+        object::{JsArray, internal::JsObject},
+        run_test_actions,
+        value::internal::JsValue,
     };
 
     #[test]
@@ -311,9 +267,10 @@ mod tests {
         let mut context = Context::default();
         context.runtime_limits_mut().set_recursion_limit(128);
         // Built iteratively, so constructing it is not what gets limited.
-        let mut value = JsValue::from(JsObject::with_null_proto());
+        // No JS runs while it is built, so nothing collects the unrooted chain.
+        let mut value = JsValue::from(JsObject::with_null_proto(context.mc()));
         for _ in 0..100_000 {
-            let outer = JsObject::with_null_proto();
+            let outer = JsObject::with_null_proto(context.mc());
             outer
                 .set(js_string!("a"), value, true, &mut context)
                 .unwrap();
@@ -331,7 +288,7 @@ mod tests {
     #[test]
     fn to_json_cyclic() {
         let mut context = Context::default();
-        let obj = JsObject::with_null_proto();
+        let obj = JsObject::with_null_proto(context.mc());
         obj.create_data_property(js_string!("a"), obj.clone(), &mut context)
             .expect("should create data property");
 
@@ -362,7 +319,7 @@ mod tests {
             //     "outer_c": [2, undefined, 3, { "inner_a": undefined }]
             // }
 
-            let inner = JsObject::with_null_proto();
+            let inner = JsObject::with_null_proto(context.mc());
             inner
                 .create_data_property(js_string!("inner_a"), JsValue::undefined(), &mut context)
                 .expect("should add property");
@@ -375,7 +332,7 @@ mod tests {
             array.push(3, &mut context).expect("should push");
             array.push(inner, &mut context).expect("should push");
 
-            let outer = JsObject::with_null_proto();
+            let outer = JsObject::with_null_proto(context.mc());
             outer
                 .create_data_property(js_string!("outer_a"), JsValue::new(1), &mut context)
                 .expect("should add property");

@@ -11,20 +11,23 @@
 use std::collections::VecDeque;
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsString, JsVariant,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         iterable::iterator_helper::{self, IterableRecord},
         object::OrdinaryObject,
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
-    js_error, js_string,
-    object::{JsFunction, JsObject, PROTOTYPE, internal_methods::get_prototype_from_constructor},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
+    internal_js_error, js_string,
+    object::{
+        JsFunction, PROTOTYPE, internal::JsObject, internal_methods::get_prototype_from_constructor,
+    },
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Trace};
 
@@ -38,7 +41,7 @@ use super::{
     iterator_helper::{ZipMode, ZipResultKind},
 };
 
-use crate::{JsVariant, builtins::options::get_options_object, property::PropertyKey};
+use crate::{builtins::options::get_options_object, property::PropertyKey};
 
 /// [`IfAbruptCloseIterators ( value, iteratorRecords )`][spec]
 ///
@@ -82,9 +85,9 @@ macro_rules! if_abrupt_close_iterators {
 pub(crate) struct IteratorConstructor;
 
 impl IntrinsicObject for IteratorConstructor {
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         let iterator_prototype = realm.intrinsics().constructors().iterator().prototype();
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .inherits(Some(iterator_prototype.clone()))
             // Static methods
             .static_method(Self::from, js_string!("from"), 1)
@@ -127,7 +130,13 @@ impl BuiltInConstructor for IteratorConstructor {
             || new_target
                 == &context
                     .active_function_object()
-                    .unwrap_or_else(|| context.intrinsics().constructors().iterator().constructor())
+                    .unwrap_or_else(|| {
+                        context
+                            .internal_intrinsics()
+                            .constructors()
+                            .iterator()
+                            .constructor()
+                    })
                     .into()
         {
             return Err(JsNativeError::typ()
@@ -145,6 +154,7 @@ impl BuiltInConstructor for IteratorConstructor {
 
         // Create an ordinary object (Iterator instances have no internal data slots).
         Ok(JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             OrdinaryObject,
@@ -168,7 +178,11 @@ impl IteratorConstructor {
         let iterator_record = get_iterator_flattenable(o, true, context)?;
 
         // 2. Let hasInstance be ? OrdinaryHasInstance(%Iterator%, iteratorRecord.[[Iterator]]).
-        let iterator_constructor = context.intrinsics().constructors().iterator().constructor();
+        let iterator_constructor = context
+            .internal_intrinsics()
+            .constructors()
+            .iterator()
+            .constructor();
         let has_instance = JsValue::ordinary_has_instance(
             &iterator_constructor.clone().into(),
             &iterator_record.iterator().clone().into(),
@@ -185,9 +199,10 @@ impl IteratorConstructor {
         // 5. Set wrapper.[[Iterated]] to iteratorRecord.
         // 6. Return wrapper.
         let wrapper = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             context
-                .intrinsics()
+                .internal_intrinsics()
                 .objects()
                 .iterator_prototypes()
                 .wrap_for_valid_iterator(),
@@ -213,13 +228,15 @@ impl IteratorConstructor {
         for item in args {
             // a. If item is not an Object, throw a TypeError exception.
             let Some(item) = item.as_object() else {
-                return Err(js_error!(TypeError: "Iterator.concat requires iterable objects"));
+                return Err(
+                    internal_js_error!(TypeError: "Iterator.concat requires iterable objects"),
+                );
             };
 
             // b. Let method be ? GetMethod(item, %Symbol.iterator%).
             // c. If method is undefined, throw a TypeError exception.
             let method = item.get_method(JsSymbol::iterator(), context)?.ok_or_else(
-                || js_error!(TypeError: "Iterator.concat requires objects with @@iterator"),
+                || internal_js_error!(TypeError: "Iterator.concat requires objects with @@iterator"),
             )?;
 
             // d. Append the Record { [[OpenMethod]]: method, [[Iterable]]: item } to iterables.
@@ -234,7 +251,10 @@ impl IteratorConstructor {
         //    (implemented via IteratorHelperOp::Concat in execute_next)
         // 4-5. Let result be CreateIteratorFromClosure(closure, "Iterator Helper", ...)
         //      with [[UnderlyingIterators]] set to a new empty List.
-        let helper = IteratorHelper::create(iterator_helper::Concat::new(iterables), context);
+        let helper = IteratorHelper::create(
+            iterator_helper::Concat::new(context.mc(), iterables),
+            context,
+        );
 
         // 6. Return result.
         Ok(helper.into())
@@ -253,48 +273,59 @@ impl IteratorConstructor {
         let options = args.get_or_undefined(1);
 
         // 1. If iterables is not an Object, throw a TypeError exception.
-        let iterables = iterables
-            .as_object()
-            .ok_or_else(|| js_error!(TypeError: "Iterator.zip requires an iterable object"))?;
+        let iterables = iterables.as_object().ok_or_else(
+            || internal_js_error!(TypeError: "Iterator.zip requires an iterable object"),
+        )?;
 
         // 2 - 7 in options.
         let (mode, padding_option) = parse_options(options, context)?;
 
         // 8. Let iters be a new empty List.
-        let mut iters: Vec<super::IteratorRecord> = Vec::new();
+        let mut iters: Vec<super::internal::IteratorRecord> = Vec::new();
+        // `iters` accumulates iterator records while the loop below keeps
+        // calling into JS. Nothing traced owns them yet, so without this the
+        // underlying iterators are collected mid-build.
+        let padding = {
+            // SAFETY: `iters` stays in place, and is only borrowed mutably by
+            // `push`, until the guard is dropped before it is moved into the helper.
+            let mut iters_root =
+                unsafe { crate::vm::root_local_until_drop(context, &raw const iters) };
+            let context: &mut Context = &mut iters_root;
 
-        // 9. Let padding be a new empty List.
-        // (padding list built later in build_padding)
+            // 9. Let padding be a new empty List.
+            // (padding list built later in build_padding)
 
-        // 10. Let inputIter be ? GetIterator(iterables, sync).
-        let mut input_iter = iterables.get_iterator(IteratorHint::Sync, context)?;
+            // 10. Let inputIter be ? GetIterator(iterables, sync).
+            let mut input_iter =
+                JsValue::from(iterables.clone()).get_iterator(IteratorHint::Sync, context)?;
 
-        // 11. Let next be not-started.
-        // 12. Repeat, while next is not done,
-        // 12.a. Set next to Completion(IteratorStepValue(inputIter)).
-        // 12.b. IfAbruptCloseIterators(next, iters).
-        while let Some(next) =
-            if_abrupt_close_iterators!(input_iter.step_value(context), iters.iter(), context)
-        {
-            // 12.c. If next is not done, then
-            // 12.c.i. Let iter be Completion(GetIteratorFlattenable(next, reject-primitives)).
-            // 12.c.ii. IfAbruptCloseIterators(iter, the list-concatenation of « inputIter » and iters).
-            // 12.c.iii. Append iter to iters.
-            let iter = if_abrupt_close_iterators!(
-                get_iterator_flattenable(&next, false, context),
-                std::iter::once(&input_iter).chain(iters.iter()),
-                context
-            );
-            iters.push(iter);
-        }
+            // 11. Let next be not-started.
+            // 12. Repeat, while next is not done,
+            // 12.a. Set next to Completion(IteratorStepValue(inputIter)).
+            // 12.b. IfAbruptCloseIterators(next, iters).
+            while let Some(next) =
+                if_abrupt_close_iterators!(input_iter.step_value(context), iters.iter(), context)
+            {
+                // 12.c. If next is not done, then
+                // 12.c.i. Let iter be Completion(GetIteratorFlattenable(next, reject-primitives)).
+                // 12.c.ii. IfAbruptCloseIterators(iter, the list-concatenation of « inputIter » and iters).
+                // 12.c.iii. Append iter to iters.
+                let iter = if_abrupt_close_iterators!(
+                    get_iterator_flattenable(&next, false, context),
+                    std::iter::once(&input_iter).chain(iters.iter()),
+                    context
+                );
+                iters.push(iter);
+            }
 
-        // 13 - 14 in build_padding_zip
-        let padding = build_padding_zip(mode, padding_option, &iters, context)?;
+            // 13 - 14 in build_padding_zip
+            build_padding_zip(mode, padding_option, &iters, context)?
+        };
 
         // 15. Let finishResults be a new Abstract Closure ... (handled in ZipIterator::create_zip_iterator)
         // 16. Return ? IteratorZip(iters, mode, padding, finishResults).
         let helper = IteratorHelper::create(
-            iterator_helper::Zip::new(iters, mode, padding, ZipResultKind::Array),
+            iterator_helper::Zip::new(context.mc(), iters, mode, padding, ZipResultKind::Array),
             context,
         );
         Ok(helper.into())
@@ -311,70 +342,81 @@ impl IteratorConstructor {
         let options = args.get_or_undefined(1);
 
         // 1. If iterables is not an Object, throw a TypeError exception.
-        let iterables = iterables
-            .as_object()
-            .ok_or_else(|| js_error!(TypeError: "Iterator.zip requires an iterable object"))?;
+        let iterables = iterables.as_object().ok_or_else(
+            || internal_js_error!(TypeError: "Iterator.zip requires an iterable object"),
+        )?;
 
         // 2 - 7 in options.
         let (mode, padding_option) = parse_options(options, context)?;
 
         // 8. Let iters be a new empty List.
-        let mut iters: Vec<super::IteratorRecord> = Vec::new();
+        let mut iters: Vec<super::internal::IteratorRecord> = Vec::new();
+        // `iters` accumulates iterator records while the loop below keeps
+        // calling into JS. Nothing traced owns them yet, so without this the
+        // underlying iterators are collected mid-build.
+        let (keys, padding) = {
+            // SAFETY: `iters` stays in place, and is only borrowed mutably by
+            // `push`, until the guard is dropped before it is moved into the helper.
+            let mut iters_root =
+                unsafe { crate::vm::root_local_until_drop(context, &raw const iters) };
+            let context: &mut Context = &mut iters_root;
 
-        // 9. Let padding be a new empty List.
-        // (padding list built later in build_padding)
+            // 9. Let padding be a new empty List.
+            // (padding list built later in build_padding)
 
-        // 10. Let allKeys be ? iterables.[[OwnPropertyKeys]]().
-        let all_keys = iterables.own_property_keys(context)?;
+            // 10. Let allKeys be ? iterables.[[OwnPropertyKeys]]().
+            let all_keys = iterables.own_property_keys(context)?;
 
-        // 11. Let keys be a new empty List.
-        let mut keys = Vec::new();
-        // 12. For each element key of allKeys, do
-        for key in all_keys {
-            // 12.a. Let desc be Completion(iterables.[[GetOwnProperty]](key)).
-            // 12.b. IfAbruptCloseIterators(desc, iters).
-            let Some(desc) = if_abrupt_close_iterators!(
-                iterables.__get_own_property__(&key, &mut context.into()),
-                iters.iter(),
-                context
-            ) else {
-                continue;
-            };
+            // 11. Let keys be a new empty List.
+            let mut keys = Vec::new();
+            // 12. For each element key of allKeys, do
+            for key in all_keys {
+                // 12.a. Let desc be Completion(iterables.[[GetOwnProperty]](key)).
+                // 12.b. IfAbruptCloseIterators(desc, iters).
+                let Some(desc) = if_abrupt_close_iterators!(
+                    iterables.__get_own_property__(&key, &mut context.into()),
+                    iters.iter(),
+                    context
+                ) else {
+                    continue;
+                };
 
-            // 12.c. If desc is not undefined and desc.[[Enumerable]] is true, then
-            if !desc.enumerable() {
-                continue;
+                // 12.c. If desc is not undefined and desc.[[Enumerable]] is true, then
+                if !desc.enumerable() {
+                    continue;
+                }
+
+                // 12.c.i. Let value be Completion(Get(iterables, key)).
+                // 12.c.ii. IfAbruptCloseIterators(value, iters).
+                // 12.c.iii. If value is not undefined, then
+                let value = if_abrupt_close_iterators!(
+                    iterables.get(key.clone(), context),
+                    iters.iter(),
+                    context
+                );
+                if value.is_undefined() {
+                    continue;
+                }
+
+                // 12.c.iii.1. Append key to keys.
+                keys.push(key);
+
+                // 12.c.iii.2. Let iter be Completion(GetIteratorFlattenable(value, reject-primitives)).
+                // 12.c.iii.3. IfAbruptCloseIterators(iter, iters).
+                let iter = if_abrupt_close_iterators!(
+                    get_iterator_flattenable(&value, false, context),
+                    iters.iter(),
+                    context
+                );
+
+                // 12.c.iii.4. Append iter to iters.
+                iters.push(iter);
             }
 
-            // 12.c.i. Let value be Completion(Get(iterables, key)).
-            // 12.c.ii. IfAbruptCloseIterators(value, iters).
-            // 12.c.iii. If value is not undefined, then
-            let value = if_abrupt_close_iterators!(
-                iterables.get(key.clone(), context),
-                iters.iter(),
-                context
-            );
-            if value.is_undefined() {
-                continue;
-            }
-
-            // 12.c.iii.1. Append key to keys.
-            keys.push(key);
-
-            // 12.c.iii.2. Let iter be Completion(GetIteratorFlattenable(value, reject-primitives)).
-            // 12.c.iii.3. IfAbruptCloseIterators(iter, iters).
-            let iter = if_abrupt_close_iterators!(
-                get_iterator_flattenable(&value, false, context),
-                iters.iter(),
-                context
-            );
-
-            // 12.c.iii.4. Append iter to iters.
-            iters.push(iter);
-        }
-
-        // 13 - 14 in build_padding_zip_keyed
-        let padding = build_padding_zip_keyed(mode, padding_option, &iters, &keys, context)?;
+            // 13 - 14 in build_padding_zip_keyed
+            let padding = build_padding_zip_keyed(mode, padding_option, &iters, &keys, context)?;
+            (keys, padding)
+        };
 
         // 15. Let finishResults be a new Abstract Closure with parameters (results) that
         //     captures keys and iterCount and performs the following steps when called:
@@ -384,7 +426,13 @@ impl IteratorConstructor {
         // 15.b.c. Return obj.
         // All this is done within `Zip`.
         let helper = IteratorHelper::create(
-            iterator_helper::Zip::new(iters, mode, padding, ZipResultKind::Keyed(keys)),
+            iterator_helper::Zip::new(
+                context.mc(),
+                iters,
+                mode,
+                padding,
+                ZipResultKind::Keyed(keys),
+            ),
             context,
         );
 
@@ -399,7 +447,7 @@ fn parse_options(
     context: &mut Context,
 ) -> JsResult<(ZipMode, Option<JsObject>)> {
     // 2. Set options to ? GetOptionsObject(options).
-    let options = get_options_object(options)?;
+    let options = get_options_object(options, context.mc())?;
 
     // 3. Let mode be ? Get(options, "mode").
     let mode = options.get(js_string!("mode"), context)?;
@@ -411,7 +459,9 @@ fn parse_options(
         JsVariant::String(mode) if mode == "strict" => ZipMode::Strict,
         // 5. If mode is not one of "shortest", "longest", or "strict", throw a TypeError exception.
         _ => {
-            return Err(js_error!(TypeError: r#"mode must be "shortest", "longest", or "strict""#));
+            return Err(
+                internal_js_error!(TypeError: r#"mode must be "shortest", "longest", or "strict""#),
+            );
         }
     };
 
@@ -423,7 +473,7 @@ fn parse_options(
         match options.get(js_string!("padding"), context)?.variant() {
             JsVariant::Undefined => None,
             JsVariant::Object(o) => Some(o),
-            _ => return Err(js_error!(TypeError: "padding must be an object")),
+            _ => return Err(internal_js_error!(TypeError: "padding must be an object")),
         }
     } else {
         None
@@ -436,7 +486,7 @@ fn parse_options(
 fn build_padding_zip(
     mode: ZipMode,
     padding_option: Option<JsObject>,
-    iters: &[super::IteratorRecord],
+    iters: &[super::internal::IteratorRecord],
     context: &mut Context,
 ) -> JsResult<Vec<JsValue>> {
     // 13. Let iterCount be the number of elements in iters.
@@ -457,7 +507,7 @@ fn build_padding_zip(
     // 14.b.i. Let paddingIter be Completion(GetIterator(paddingOption, sync)).
     // 14.b.ii. IfAbruptCloseIterators(paddingIter, iters).
     let mut padding_iter = if_abrupt_close_iterators!(
-        padding_option.get_iterator(IteratorHint::Sync, context),
+        JsValue::from(padding_option.clone()).get_iterator(IteratorHint::Sync, context),
         iters.iter(),
         context
     );
@@ -509,7 +559,7 @@ fn build_padding_zip(
 fn build_padding_zip_keyed(
     mode: ZipMode,
     padding_option: Option<JsObject>,
-    iters: &[super::IteratorRecord],
+    iters: &[super::internal::IteratorRecord],
     keys: &[PropertyKey],
     context: &mut Context,
 ) -> JsResult<Vec<JsValue>> {

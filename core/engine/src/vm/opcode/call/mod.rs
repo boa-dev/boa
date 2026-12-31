@@ -1,16 +1,17 @@
-use std::{cell::RefCell, mem::MaybeUninit};
+use std::cell::RefCell;
 
+use boa_gc::{Gc, field};
 use boa_string::JsString;
-use dynify::Dynify;
 
 use super::{IndexOperand, RegisterOperand};
 use crate::{
-    Context, JsError, JsExpect, JsObject, JsResult, JsValue, NativeFunction,
+    Context, JsExpect, NativeFunction,
     builtins::{Promise, promise::PromiseCapability},
-    error::JsNativeError,
+    error::internal::{JsError, JsNativeError, JsResult},
     job::NativeAsyncJob,
-    module::{ImportAttribute, ModuleKind, ModuleRequest, Referrer},
-    object::FunctionObjectBuilder,
+    module::{ImportAttribute, ModuleRequest, SourceTextModule, internal::Referrer},
+    object::{FunctionObjectBuilder, internal::JsObject},
+    value::internal::JsValue,
     vm::opcode::Operation,
 };
 
@@ -45,7 +46,7 @@ impl CallEval {
         //
         // 6. If ref is a Reference Record, IsPropertyReference(ref) is false, and ref.[[ReferencedName]] is "eval", then
         //     a. If SameValue(func, %eval%) is true, then
-        let eval = context.intrinsics().objects().eval();
+        let eval = context.internal_intrinsics().objects().eval();
         if JsObject::equals(&object, &eval) {
             let arguments = context
                 .vm
@@ -90,6 +91,7 @@ impl CallEval {
 impl Operation for CallEval {
     const INSTRUCTION: &'static str = "INST - CallEval";
     const COST: u8 = 5;
+    const SAFEPOINT: bool = true;
 }
 
 /// `CallEvalSpread` implements the Opcode Operation for `Opcode::CallEvalSpread`
@@ -127,7 +129,7 @@ impl CallEvalSpread {
         //
         // 6. If ref is a Reference Record, IsPropertyReference(ref) is false, and ref.[[ReferencedName]] is "eval", then
         //     a. If SameValue(func, %eval%) is true, then
-        let eval = context.intrinsics().objects().eval();
+        let eval = context.internal_intrinsics().objects().eval();
         if JsObject::equals(&object, &eval) {
             let _func = context.vm.stack.pop();
             let _this = context.vm.stack.pop();
@@ -170,6 +172,7 @@ impl CallEvalSpread {
 impl Operation for CallEvalSpread {
     const INSTRUCTION: &'static str = "INST - CallEvalSpread";
     const COST: u8 = 5;
+    const SAFEPOINT: bool = true;
 }
 
 /// `Call` implements the Opcode Operation for `Opcode::Call`
@@ -208,6 +211,10 @@ impl Call {
 impl Operation for Call {
     const INSTRUCTION: &'static str = "INST - Call";
     const COST: u8 = 3;
+    // Polls once the call is set up: an ordinary callee's frame is pushed
+    // before its first instruction; a native callee has returned and its
+    // result is on the stack.
+    const SAFEPOINT: bool = true;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -252,6 +259,7 @@ impl CallSpread {
 impl Operation for CallSpread {
     const INSTRUCTION: &'static str = "INST - CallSpread";
     const COST: u8 = 3;
+    const SAFEPOINT: bool = true;
 }
 
 /// Parses the import attributes from the options object.
@@ -337,18 +345,22 @@ fn parse_import_attributes(
 /// [load]: https://tc39.es/ecma262/#sec-HostLoadImportedModule
 /// [finish]: https://tc39.es/ecma262/#sec-FinishLoadingImportedModule
 /// [continue]: https://tc39.es/ecma262/#sec-ContinueDynamicImport
+///
+/// `captures` holds the referrer, the request and the promise capability.
+/// The job keeps it pinned and the collector rewrites its fields in place, so
+/// they are read through it, never held across the loader's await.
 async fn load_dyn_import(
-    referrer: Referrer,
-    request: ModuleRequest,
-    cap: PromiseCapability,
+    captures: Gc<'_, (Referrer, ModuleRequest, PromiseCapability)>,
     phase: u32,
     context: &RefCell<&mut Context>,
 ) -> JsResult<()> {
-    let loader = context.borrow().module_loader();
-    let fut = loader.load_imported_module(referrer.clone(), request.clone(), context);
-    let mut stack = [MaybeUninit::<u8>::uninit(); 16];
-    let mut heap = Vec::<MaybeUninit<u8>>::new();
-    let completion = fut.init2(&mut stack, &mut heap).await;
+    let completion = {
+        let (referrer, request, _) = &*captures;
+        let loader = context.borrow().module_loader();
+        loader.internal_load_imported_module(referrer.clone(), request.clone(), context)
+    }
+    .await;
+    let (referrer, request, cap) = &*captures;
 
     // `ContinueDynamicImport ( promiseCapability, moduleCompletion )`
     // https://tc39.es/ecma262/#sec-ContinueDynamicImport
@@ -374,17 +386,17 @@ async fn load_dyn_import(
     // 1. If result is a normal completion, then
     match referrer {
         Referrer::Module(mod_ref) => {
-            let ModuleKind::SourceText(src) = mod_ref.kind() else {
+            let Some(src) = mod_ref.write_source_text() else {
                 panic!("referrer cannot be a synthetic module");
             };
 
-            let mut loaded_modules = src.loaded_modules().borrow_mut();
+            let mut loaded_modules = field!(src, SourceTextModule, loaded_modules).borrow_mut();
 
             //     a. If referrer.[[LoadedModules]] contains a Record whose [[Specifier]] is specifier, then
             //     b. Else,
             //         i. Append the Record { [[Specifier]]: specifier, [[Module]]: result.[[Value]] } to referrer.[[LoadedModules]].
             let entry = loaded_modules
-                .entry(request)
+                .entry(request.clone())
                 .or_insert_with(|| module.clone());
 
             //         i. Assert: That Record's [[Module]] is result.[[Value]].
@@ -393,14 +405,14 @@ async fn load_dyn_import(
             // Same steps apply to referrers below
         }
         Referrer::Realm(realm) => {
-            let mut loaded_modules = realm.loaded_modules().borrow_mut();
+            let mut loaded_modules = realm.write_loaded_modules().borrow_mut();
             let entry = loaded_modules
                 .entry(request.specifier().clone())
                 .or_insert_with(|| module.clone());
             debug_assert_eq!(&module, entry);
         }
         Referrer::Script(script) => {
-            let mut loaded_modules = script.loaded_modules().borrow_mut();
+            let mut loaded_modules = script.write_loaded_modules().borrow_mut();
             let entry = loaded_modules
                 .entry(request.specifier().clone())
                 .or_insert_with(|| module.clone());
@@ -440,13 +452,19 @@ async fn load_dyn_import(
 
     // 2. Let module be moduleCompletion.[[Value]].
     // 3. Let loadPromise be module.LoadRequestedModules().
-    let load = module.load(&mut context.borrow_mut());
+    // Nothing below awaits, so the context stays borrowed to the end.
+    let mut context = context.borrow_mut();
+    let context = &mut **context;
+    let load = module.load(context);
 
     // 4. Let rejectedClosure be a new Abstract Closure with parameters (reason) that captures promiseCapability and performs the following steps when called:
     // 5. Let onRejected be CreateBuiltinFunction(rejectedClosure, 1, "", « »).
-    let on_rejected = FunctionObjectBuilder::new(
-        context.borrow().realm(),
-        NativeFunction::from_copy_closure_with_captures(
+    let mc = *context.mc();
+    let on_rejected = FunctionObjectBuilder::internal_new(
+        context.internal_realm(),
+        context,
+        NativeFunction::internal_from_copy_closure_with_captures(
+            &mc,
             |_, args, cap, context| {
                 //     a. Perform ! Call(promiseCapability.[[Reject]], undefined, « reason »).
                 cap.reject()
@@ -459,13 +477,16 @@ async fn load_dyn_import(
             cap.clone(),
         ),
     )
-    .build();
+    .internal_build(context);
 
     // 6. Let linkAndEvaluateClosure be a new Abstract Closure with no parameters that captures module, promiseCapability, and onRejected and performs the following steps when called:
     // 7. Let linkAndEvaluate be CreateBuiltinFunction(linkAndEvaluateClosure, 0, "", « »).
-    let link_evaluate = FunctionObjectBuilder::new(
-        context.borrow().realm(),
-        NativeFunction::from_copy_closure_with_captures(
+    let mc = *context.mc();
+    let link_evaluate = FunctionObjectBuilder::internal_new(
+        context.internal_realm(),
+        context,
+        NativeFunction::internal_from_copy_closure_with_captures(
+            &mc,
             |_, _, (module, cap, on_rejected), context| {
                 // a. Let link be Completion(module.Link()).
                 // b. If link is an abrupt completion, then
@@ -484,9 +505,11 @@ async fn load_dyn_import(
 
                 // d. Let fulfilledClosure be a new Abstract Closure with no parameters that captures module and promiseCapability and performs the following steps when called:
                 // e. Let onFulfilled be CreateBuiltinFunction(fulfilledClosure, 0, "", « »).
-                let fulfill = FunctionObjectBuilder::new(
-                    context.realm(),
-                    NativeFunction::from_copy_closure_with_captures(
+                let fulfill = FunctionObjectBuilder::internal_new(
+                    context.internal_realm(),
+                    context,
+                    NativeFunction::internal_from_copy_closure_with_captures(
+                        context.mc(),
                         |_, _, (module, cap), context| {
                             // i. Let namespace be GetModuleNamespace(module).
                             let namespace = module.namespace(context);
@@ -502,7 +525,7 @@ async fn load_dyn_import(
                         (module.clone(), cap.clone()),
                     ),
                 )
-                .build();
+                .internal_build(context);
 
                 // f. Perform PerformPromiseThen(evaluatePromise, onFulfilled, onRejected).
                 Promise::perform_promise_then(
@@ -519,16 +542,10 @@ async fn load_dyn_import(
             (module.clone(), cap.clone(), on_rejected.clone()),
         ),
     )
-    .build();
+    .internal_build(context);
 
     // 8. Perform PerformPromiseThen(loadPromise, linkAndEvaluate, onRejected).
-    Promise::perform_promise_then(
-        &load,
-        Some(link_evaluate),
-        Some(on_rejected),
-        None,
-        &mut context.borrow_mut(),
-    );
+    Promise::perform_promise_then(&load, Some(link_evaluate), Some(on_rejected), None, context);
 
     // 9. Return unused.
     Ok(())
@@ -555,24 +572,26 @@ impl ImportCall {
 
         // 1. Let referrer be GetActiveScriptOrModule().
         // 2. If referrer is null, set referrer to the current Realm Record.
-        let referrer = context
-            .get_active_script_or_module()
-            .map_or_else(|| Referrer::Realm(context.realm().clone()), Into::into);
-
-        // 3. Let argRef be ? Evaluation of AssignmentExpression.
-        // 4. Let specifier be ? GetValue(argRef).
-        let specifier = context.vm.get_register(specifier_op.into()).clone();
-
-        // Get options if provided
-        let options = context.vm.get_register(options_op.into()).clone();
+        let referrer = context.internal_get_active_script_or_module().map_or_else(
+            || Referrer::Realm(context.internal_realm().clone()),
+            Into::into,
+        );
 
         // 5. Let promiseCapability be ! NewPromiseCapability(%Promise%).
         let cap = PromiseCapability::new(
-            &context.intrinsics().constructors().promise().constructor(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .promise()
+                .constructor(),
             context,
         )
         .expect("operation cannot fail for the %Promise% intrinsic");
         let promise = cap.promise().clone();
+
+        // 3. Let argRef be ? Evaluation of AssignmentExpression.
+        // 4. Let specifier be ? GetValue(argRef).
+        let specifier = context.vm.get_register(specifier_op.into()).clone();
 
         // 6. Let specifierString be Completion(ToString(specifier)).
         let specifier_str = match specifier.to_string(context) {
@@ -586,6 +605,7 @@ impl ImportCall {
             }
         };
 
+        let options = context.vm.get_register(options_op.into()).clone();
         let request = match parse_import_attributes(specifier_str, &options, context) {
             Ok(req) => req,
             Err(err) => {
@@ -597,14 +617,19 @@ impl ImportCall {
         };
 
         // 8. Perform HostLoadImportedModule(referrer, specifierString, empty, promiseCapability).
-        let job = NativeAsyncJob::with_realm(
-            async move |context| {
-                load_dyn_import(referrer, request, cap, phase, context).await?;
+        //
+        // The referrer and the capability are GC handles the future needs
+        // after the loader's await, so they are job captures.
+        let job = NativeAsyncJob::with_realm_and_captures(
+            context,
+            (referrer, request, cap),
+            async move |context, captures| {
+                load_dyn_import(captures, phase, context).await?;
                 Ok(JsValue::undefined())
             },
-            context.realm().clone(),
+            context.internal_realm(),
         );
-        context.enqueue_job(job.into());
+        context.internal_enqueue_job(job.into());
 
         // 9. Return promiseCapability.[[Promise]].
         context.vm.set_register(specifier_op.into(), promise.into());

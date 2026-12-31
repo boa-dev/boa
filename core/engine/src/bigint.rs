@@ -1,6 +1,10 @@
 //! Boa's implementation of ECMAScript's bigint primitive type.
 
-use crate::{JsData, JsResult, JsString, builtins::Number, error::JsNativeError};
+use crate::{
+    JsData, JsString,
+    builtins::Number,
+    error::internal::{JsNativeError, JsResult},
+};
 use boa_gc::{Finalize, Trace};
 use num_bigint::Sign;
 use num_integer::Integer;
@@ -193,8 +197,30 @@ impl JsBigInt {
     }
 
     /// Returns `x` to the power `y`.
+    ///
+    /// # Errors
+    ///
+    /// A `RangeError` if `y` is negative or the result is too large.
     #[inline]
-    pub fn pow(x: &Self, y: &Self) -> JsResult<Self> {
+    pub fn pow(x: &Self, y: &Self) -> crate::JsResult<Self> {
+        Self::internal_pow(x, y).map_err(crate::JsError::from_handle_free)
+    }
+
+    /// Performs the `>>` operation.
+    #[inline]
+    pub fn shift_right(x: &Self, y: &Self) -> crate::JsResult<Self> {
+        Self::internal_shift_right(x, y).map_err(crate::JsError::from_handle_free)
+    }
+
+    /// Performs the `<<` operation.
+    #[inline]
+    pub fn shift_left(x: &Self, y: &Self) -> crate::JsResult<Self> {
+        Self::internal_shift_left(x, y).map_err(crate::JsError::from_handle_free)
+    }
+
+    /// Returns `x` to the power `y`.
+    #[inline]
+    pub(crate) fn internal_pow(x: &Self, y: &Self) -> JsResult<Self> {
         let y = y
             .inner
             .to_biguint()
@@ -216,7 +242,7 @@ impl JsBigInt {
 
     /// Performs the `>>` operation.
     #[inline]
-    pub fn shift_right(x: &Self, y: &Self) -> JsResult<Self> {
+    pub(crate) fn internal_shift_right(x: &Self, y: &Self) -> JsResult<Self> {
         if x.is_zero() {
             return Ok(Self::zero());
         }
@@ -245,7 +271,7 @@ impl JsBigInt {
 
     /// Performs the `<<` operation.
     #[inline]
-    pub fn shift_left(x: &Self, y: &Self) -> JsResult<Self> {
+    pub(crate) fn internal_shift_left(x: &Self, y: &Self) -> JsResult<Self> {
         if x.is_zero() {
             return Ok(Self::zero());
         }

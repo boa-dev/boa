@@ -8,8 +8,11 @@ pub(crate) use global::GlobalEnvironment;
 pub(crate) use lexical::LexicalEnvironment;
 pub(crate) use module::ModuleEnvironment;
 
-use crate::{JsResult, JsValue};
-use boa_gc::{Finalize, Trace};
+use crate::{
+    JsString, error::internal::JsResult, module::internal::Module, object::internal::JsObject,
+    value::internal::JsValue,
+};
+use boa_gc::{Finalize, Gc, Trace, Write, field, variant};
 use std::cell::Cell;
 
 /// A declarative environment holds binding values at runtime.
@@ -86,13 +89,62 @@ impl DeclarativeEnvironment {
     ///
     /// Panics if the binding value is out of range.
     #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
-        self.kind.set(index, value);
+    pub(crate) fn set(this: Gc<'static, Self>, index: u32, value: JsValue) {
+        match Self::write_kind(&this) {
+            KindWrite::Lexical(env) => LexicalEnvironment::set(env, index, value),
+            KindWrite::Global(env) => GlobalEnvironment::set(env, index, value),
+            KindWrite::Function(env) => FunctionEnvironment::set(env, index, value),
+            KindWrite::Module(env) => ModuleEnvironment::set(env, index, value),
+        }
+    }
+
+    pub(crate) fn bind_this_value(this: Gc<'static, Self>, value: JsObject) -> JsResult<()> {
+        let KindWrite::Function(env) = Self::write_kind(&this) else {
+            panic!("BindThisValue needs a function environment");
+        };
+        FunctionEnvironment::bind_this_value(env, value)
     }
 
     #[track_caller]
-    pub(crate) fn delete_binding(&self, index: u32) -> bool {
-        self.kind.delete_binding(index)
+    pub(crate) fn set_indirect(
+        this: Gc<'static, Self>,
+        index: u32,
+        target_module: Module,
+        target_binding: JsString,
+    ) {
+        let KindWrite::Module(env) = Self::write_kind(&this) else {
+            panic!("indirect bindings live in module environments");
+        };
+        ModuleEnvironment::set_indirect(env, index, target_module, target_binding);
+    }
+
+    pub(crate) fn grow_global(this: Gc<'static, Self>, len: usize) {
+        let KindWrite::Global(env) = Self::write_kind(&this) else {
+            panic!("Realm should only store global environments");
+        };
+        GlobalEnvironment::grow(env, len);
+    }
+
+    #[track_caller]
+    pub(crate) fn delete_binding(this: Gc<'static, Self>, index: u32) -> bool {
+        match Self::write_kind(&this) {
+            KindWrite::Function(env) => FunctionEnvironment::delete_binding(env, index),
+            KindWrite::Lexical(_) | KindWrite::Global(_) | KindWrite::Module(_) => false,
+        }
+    }
+
+    fn write_kind<'a>(this: &'a Gc<'static, Self>) -> KindWrite<'a> {
+        use DeclarativeEnvironmentKind as Kind;
+        let kind = field!(this.write(), DeclarativeEnvironment, kind);
+        let matched = "the matched variant projects";
+        match &**kind {
+            Kind::Lexical(_) => KindWrite::Lexical(variant!(kind, Kind::Lexical).expect(matched)),
+            Kind::Global(_) => KindWrite::Global(variant!(kind, Kind::Global).expect(matched)),
+            Kind::Function(_) => {
+                KindWrite::Function(variant!(kind, Kind::Function).expect(matched))
+            }
+            Kind::Module(_) => KindWrite::Module(variant!(kind, Kind::Module).expect(matched)),
+        }
     }
 
     #[track_caller]
@@ -145,11 +197,21 @@ impl DeclarativeEnvironment {
     }
 
     /// Extends the environment with the bindings from the compile time environment.
-    pub(crate) fn extend_from_compile(&self) {
-        if let Some(env) = self.kind().as_function() {
-            env.extend_from_compile();
+    pub(crate) fn extend_from_compile(this: Gc<'static, Self>) {
+        if this.kind().as_function().is_none() {
+            return;
+        }
+        if let KindWrite::Function(env) = Self::write_kind(&this) {
+            FunctionEnvironment::extend_from_compile(env);
         }
     }
+}
+
+enum KindWrite<'a> {
+    Lexical(&'a Write<LexicalEnvironment>),
+    Global(&'a Write<GlobalEnvironment>),
+    Function(&'a Write<FunctionEnvironment>),
+    Module(&'a Write<ModuleEnvironment>),
 }
 
 /// The kind of the declarative environment.
@@ -169,15 +231,6 @@ impl DeclarativeEnvironmentKind {
     /// Unwraps the inner function environment if possible. Returns `None` otherwise.
     pub(crate) const fn as_function(&self) -> Option<&FunctionEnvironment> {
         if let Self::Function(fun) = &self {
-            Some(fun)
-        } else {
-            None
-        }
-    }
-
-    /// Unwraps the inner global environment if possible. Returns `None` otherwise.
-    pub(crate) const fn as_global(&self) -> Option<&GlobalEnvironment> {
-        if let Self::Global(fun) = &self {
             Some(fun)
         } else {
             None
@@ -205,29 +258,6 @@ impl DeclarativeEnvironmentKind {
             Self::Global(inner) => inner.get(index),
             Self::Function(inner) => inner.get(index),
             Self::Module(inner) => inner.get(index),
-        }
-    }
-
-    /// Sets the binding value from the environment by index.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the binding value is out of range.
-    #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
-        match self {
-            Self::Lexical(inner) => inner.set(index, value),
-            Self::Global(inner) => inner.set(index, value),
-            Self::Function(inner) => inner.set(index, value),
-            Self::Module(inner) => inner.set(index, value),
-        }
-    }
-
-    #[track_caller]
-    pub(crate) fn delete_binding(&self, index: u32) -> bool {
-        match self {
-            Self::Function(inner) => inner.delete_binding(index),
-            Self::Lexical(_) | Self::Global(_) | Self::Module(_) => false,
         }
     }
 

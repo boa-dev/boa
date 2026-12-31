@@ -1,10 +1,12 @@
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
-    error::JsNativeError,
+    Context, JsExpect,
+    error::internal::{JsNativeError, JsResult},
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::PropertyKey,
+    value::internal::JsValue,
     vm::{
-        inline_cache::Layout,
+        CodeBlock, InlineCache,
+        inline_cache::LookupStart,
         opcode::{IndexOperand, Operation, RegisterOperand},
     },
 };
@@ -57,12 +59,12 @@ impl GetNameGlobal {
         context.find_runtime_binding(&mut binding_locator)?;
 
         if binding_locator.is_global() {
-            let object = context.global_object();
+            let object = context.internal_global_object();
 
             let ic = &context.vm.frame().code_block().ic[usize::from(ic_index)];
 
             let object_borrowed = object.borrow();
-            if let Some((shape, slot)) = ic.get(object_borrowed.shape()) {
+            if let Some((shape, slot)) = ic.get(object_borrowed.shape(), context.mc().heap_id()) {
                 let mut result = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
                     let prototype = shape.prototype().js_expect("prototype should have value")?;
                     let prototype = prototype.borrow();
@@ -82,7 +84,7 @@ impl GetNameGlobal {
                 return Ok(());
             }
 
-            let before = Layout::of(object_borrowed.shape());
+            let start = LookupStart::new(object_borrowed.shape());
             drop(object_borrowed);
 
             let key: PropertyKey = ic.name.clone().into();
@@ -98,10 +100,10 @@ impl GetNameGlobal {
             // Cache the property.
             let slot = *context.slot();
             if slot.is_cacheable() {
-                let ic = &context.vm.frame().code_block.ic[usize::from(ic_index)];
+                let ic = CodeBlock::write_ic(&context.vm.frame().code_block, ic_index);
                 let object_borrowed = object.borrow();
                 let shape = object_borrowed.shape();
-                ic.set(shape, slot, before);
+                InlineCache::set(ic, context.mc(), shape, slot, &start);
             }
 
             context.vm.set_register(dst.into(), result);

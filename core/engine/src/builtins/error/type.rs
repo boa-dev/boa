@@ -16,16 +16,17 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/TypeError
 
 use crate::{
-    Context, JsResult, JsString, JsValue, NativeFunction,
+    Context, JsString, NativeFunction,
     builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
     native_function::NativeFunctionObject,
-    object::JsObject,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
 use super::{Error, ErrorKind};
@@ -35,9 +36,9 @@ use super::{Error, ErrorKind};
 pub(crate) struct TypeError;
 
 impl IntrinsicObject for TypeError {
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         let attribute = Attribute::WRITABLE | Attribute::NON_ENUMERABLE | Attribute::CONFIGURABLE;
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .prototype(realm.intrinsics().constructors().error().constructor())
             .inherits(Some(realm.intrinsics().constructors().error().prototype()))
             .property(js_string!("name"), Self::NAME, attribute)
@@ -82,8 +83,8 @@ impl BuiltInConstructor for TypeError {
 pub(crate) struct ThrowTypeError;
 
 impl IntrinsicObject for ThrowTypeError {
-    fn init(realm: &Realm) {
-        let obj = BuiltInBuilder::with_intrinsic::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        let obj = BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .prototype(realm.intrinsics().constructors().function().prototype())
             .static_property(StaticJsStrings::LENGTH, 0, Attribute::empty())
             .static_property(js_string!("name"), js_string!(), Attribute::empty())
@@ -93,7 +94,7 @@ impl IntrinsicObject for ThrowTypeError {
             let mut obj = obj
                 .downcast_mut::<NativeFunctionObject>()
                 .expect("`%ThrowTypeError%` must be a function");
-            obj.f = NativeFunction::from_fn_ptr(|_, _, _| {
+            obj.f = NativeFunction::internal_from_fn_ptr(|_, _, _| {
                 Err(JsNativeError::typ()
                     .with_message(
                         "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode \

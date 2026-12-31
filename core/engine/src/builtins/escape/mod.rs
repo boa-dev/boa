@@ -11,8 +11,9 @@
 //! [spec]: https://tc39.es/ecma262/#sec-additional-properties-of-the-global-object
 
 use crate::{
-    Context, JsArgs, JsObject, JsResult, JsString, JsValue, context::intrinsics::Intrinsics,
-    js_string, realm::Realm, string::StaticJsStrings,
+    Context, JsArgs, JsString, context::intrinsics::internal::Intrinsics,
+    error::internal::JsResult, js_string, object::internal::JsObject, realm::internal::Realm,
+    string::StaticJsStrings, value::internal::JsValue,
 };
 
 use super::{BuiltInBuilder, BuiltInObject, IntrinsicObject};
@@ -22,8 +23,8 @@ use super::{BuiltInBuilder, BuiltInObject, IntrinsicObject};
 pub(crate) struct Escape;
 
 impl IntrinsicObject for Escape {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, escape)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, escape, mc)
             .name(Self::NAME)
             .length(1)
             .build();
@@ -94,8 +95,8 @@ fn escape(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsVa
 pub(crate) struct Unescape;
 
 impl IntrinsicObject for Unescape {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, unescape)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, unescape, mc)
             .name(Self::NAME)
             .length(1)
             .build();

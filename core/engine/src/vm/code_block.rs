@@ -3,23 +3,24 @@
 //! This module is for the `CodeBlock` which implements a function representation in the VM
 
 use crate::{
-    Context, JsBigInt, JsString, JsValue, SpannedSourceText,
+    Context, JsBigInt, JsString, SpannedSourceText,
     builtins::{
         OrdinaryObject,
         function::{OrdinaryFunction, ThisMode},
     },
-    object::JsObject,
+    object::internal::JsObject,
+    value::internal::JsValue,
 };
 use bitflags::bitflags;
 use boa_ast::scope::{BindingLocator, Scope};
-use boa_gc::{Finalize, Gc, Trace, empty_trace};
+use boa_gc::{Finalize, Gc, Trace, Write, empty_trace, field};
 use itertools::Itertools;
 use std::{cell::Cell, fmt::Display, fmt::Write as _};
 use thin_vec::ThinVec;
 
 use super::{
     InlineCache,
-    bytecode::{Address, Bytecode, Instruction, InstructionIterator},
+    bytecode::{Address, Bytecode, IndexOperand, Instruction, InstructionIterator},
     source_info::{SourceInfo, SourceMap, SourcePath},
 };
 
@@ -102,7 +103,7 @@ impl Handler {
 pub(crate) enum Constant {
     /// Property field names and private names `[[description]]`s.
     String(JsString),
-    Function(Gc<CodeBlock>),
+    Function(Gc<'static, CodeBlock>),
     BigInt(#[unsafe_ignore_trace] JsBigInt),
 
     /// Declarative or function scope.
@@ -227,12 +228,25 @@ impl CodeBlock {
         self.flags.get().contains(CodeBlockFlags::TRACEABLE)
     }
     /// Enable or disable instruction tracing to `stdout`.
+    ///
+    /// Takes effect only while
+    /// [`Context::set_trace_marked`](crate::Context::set_trace_marked) is on.
     #[cfg(feature = "trace")]
     #[inline]
     pub fn set_traceable(&self, value: bool) {
         let mut flags = self.flags.get();
         flags.set(CodeBlockFlags::TRACEABLE, value);
         self.flags.set(flags);
+    }
+
+    pub(crate) fn write_ic<'a>(
+        this: &'a Gc<'static, Self>,
+        index: IndexOperand,
+    ) -> &'a Write<InlineCache> {
+        field!(this.write(), CodeBlock, ic)
+            .unbox()
+            .get(usize::from(index))
+            .expect("inline cache index in range")
     }
 
     /// Check if the function is a class constructor.
@@ -332,7 +346,8 @@ impl CodeBlock {
     ///
     /// If the type of the [`Constant`] is not [`Constant::Function`].
     /// Or `index` is greater or equal to length of `constants`.
-    pub(crate) fn constant_function(&self, index: usize) -> Gc<Self> {
+    #[allow(clippy::clone_on_copy)]
+    pub(crate) fn constant_function(&self, index: usize) -> Gc<'static, Self> {
         if let Some(Constant::Function(value)) = self.constants.get(index) {
             return value.clone();
         }
@@ -671,7 +686,7 @@ impl CodeBlock {
                 value,
                 ic_index,
             } => {
-                let ic = &self.ic[u32::from(*ic_index) as usize];
+                let ic = &self.ic[usize::from(*ic_index)];
                 format!("dst:{dst}, value:{value}, ic:{ic}")
             }
             Instruction::GetPropertyByNameWithThis {
@@ -680,7 +695,7 @@ impl CodeBlock {
                 value,
                 ic_index,
             } => {
-                let ic = &self.ic[u32::from(*ic_index) as usize];
+                let ic = &self.ic[usize::from(*ic_index)];
                 format!("dst:{dst}, receiver:{receiver}, value:{value}, ic:{ic}")
             }
             Instruction::SetPropertyByName {
@@ -688,7 +703,7 @@ impl CodeBlock {
                 object,
                 ic_index,
             } => {
-                let ic = &self.ic[u32::from(*ic_index) as usize];
+                let ic = &self.ic[usize::from(*ic_index)];
                 format!("object:{object}, value:{value}, ic:{ic}")
             }
             Instruction::SetPropertyByNameWithThis {
@@ -697,7 +712,7 @@ impl CodeBlock {
                 object,
                 ic_index,
             } => {
-                let ic = &self.ic[u32::from(*ic_index) as usize];
+                let ic = &self.ic[usize::from(*ic_index)];
                 format!("object:{object}, receiver:{receiver}, value:{value}, ic:{ic}")
             }
             Instruction::GetPropertyByValue {
@@ -834,9 +849,11 @@ impl CodeBlock {
             Instruction::IteratorDone { dst }
             | Instruction::IteratorValue { dst }
             | Instruction::IteratorResult { dst }
-            | Instruction::IteratorStackEmpty { dst }
-            | Instruction::StoreEmptyObject { dst } => {
+            | Instruction::IteratorStackEmpty { dst } => {
                 format!("dst:{dst}")
+            }
+            Instruction::StoreEmptyObject { dst, capacity } => {
+                format!("dst:{dst}, capacity:{capacity}")
             }
             Instruction::PushPrivateEnvironment {
                 class,
@@ -1109,14 +1126,14 @@ impl Display for CodeBlock {
 ///
 /// This is slower than direct object template construction that is done in [`create_function_object_fast`].
 pub(crate) fn create_function_object(
-    code: Gc<CodeBlock>,
+    code: Gc<'static, CodeBlock>,
     prototype: JsObject,
     context: &mut Context,
 ) -> JsObject {
     let name: JsValue = code.name().clone().into();
     let length: JsValue = code.length.into();
 
-    let script_or_module = context.get_active_script_or_module();
+    let script_or_module = context.internal_get_active_script_or_module();
 
     let is_async = code.is_async();
     let is_generator = code.is_generator();
@@ -1124,50 +1141,53 @@ pub(crate) fn create_function_object(
         code,
         context.vm.frame().environments.snapshot_for_closure(),
         script_or_module,
-        context.realm().clone(),
+        context.internal_realm().clone(),
     );
 
-    let templates = context.intrinsics().templates();
+    let templates = context.internal_intrinsics().templates();
 
     let (mut template, storage, constructor_prototype) = if is_generator {
         let prototype = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             if is_async {
-                context.intrinsics().objects().async_generator()
+                context.internal_intrinsics().objects().async_generator()
             } else {
-                context.intrinsics().objects().generator()
+                context.internal_intrinsics().objects().generator()
             },
             OrdinaryObject,
         );
 
         (
             templates.function_with_prototype_without_proto().clone(),
-            vec![length, name, prototype.into()],
+            [length, name, prototype.into()].into(),
             None,
         )
     } else if is_async {
         (
             templates.function_without_proto().clone(),
-            vec![length, name],
+            [length, name].into(),
             None,
         )
     } else {
-        let constructor_prototype = templates
-            .function_prototype()
-            .create(OrdinaryObject, vec![JsValue::undefined()]);
+        let constructor_prototype = templates.function_prototype().create(
+            context.mc(),
+            OrdinaryObject,
+            [JsValue::undefined()].into(),
+        );
 
         let template = templates.function_with_prototype_without_proto();
 
         (
             template.clone(),
-            vec![length, name, constructor_prototype.clone().into()],
+            [length, name, constructor_prototype.clone().into()].into(),
             Some(constructor_prototype),
         )
     };
 
-    template.set_prototype(prototype);
+    template.set_prototype(context.mc(), prototype);
 
-    let constructor = template.create(function, storage);
+    let constructor = template.create(context.mc(), function, storage);
 
     if let Some(constructor_prototype) = &constructor_prototype {
         constructor_prototype.borrow_mut().properties_mut().storage[0] = constructor.clone().into();
@@ -1180,11 +1200,14 @@ pub(crate) fn create_function_object(
 /// This is preferred over [`create_function_object`] if prototype is [`None`],
 /// because it constructs the function from a pre-initialized object template,
 /// with all the properties and prototype set.
-pub(crate) fn create_function_object_fast(code: Gc<CodeBlock>, context: &mut Context) -> JsObject {
+pub(crate) fn create_function_object_fast(
+    code: Gc<'static, CodeBlock>,
+    context: &mut Context,
+) -> JsObject {
     let name: JsValue = code.name().clone().into();
     let length: JsValue = code.length.into();
 
-    let script_or_module = context.get_active_script_or_module();
+    let script_or_module = context.internal_get_active_script_or_module();
 
     let is_async = code.is_async();
     let is_generator = code.is_generator();
@@ -1193,50 +1216,65 @@ pub(crate) fn create_function_object_fast(code: Gc<CodeBlock>, context: &mut Con
         code,
         context.vm.frame().environments.snapshot_for_closure(),
         script_or_module,
-        context.realm().clone(),
+        context.internal_realm().clone(),
     );
 
     if is_generator {
         let prototype = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             if is_async {
-                context.intrinsics().objects().async_generator()
+                context.internal_intrinsics().objects().async_generator()
             } else {
-                context.intrinsics().objects().generator()
+                context.internal_intrinsics().objects().generator()
             },
             OrdinaryObject,
         );
         let template = if is_async {
-            context.intrinsics().templates().async_generator_function()
+            context
+                .internal_intrinsics()
+                .templates()
+                .async_generator_function()
         } else {
-            context.intrinsics().templates().generator_function()
+            context
+                .internal_intrinsics()
+                .templates()
+                .generator_function()
         };
 
-        template.create(function, vec![length, name, prototype.into()])
+        template.create(
+            context.mc(),
+            function,
+            [length, name, prototype.into()].into(),
+        )
     } else if is_async {
         context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .async_function()
-            .create(function, vec![length, name])
+            .create(context.mc(), function, [length, name].into())
     } else if !has_prototype_property {
-        context
-            .intrinsics()
-            .templates()
-            .function()
-            .create(function, vec![length, name])
+        context.internal_intrinsics().templates().function().create(
+            context.mc(),
+            function,
+            [length, name].into(),
+        )
     } else {
         let prototype = context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .function_prototype()
-            .create(OrdinaryObject, vec![JsValue::undefined()]);
+            .create(context.mc(), OrdinaryObject, [JsValue::undefined()].into());
 
         let constructor = context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .function_with_prototype()
-            .create(function, vec![length, name, prototype.clone().into()]);
+            .create(
+                context.mc(),
+                function,
+                [length, name, prototype.clone().into()].into(),
+            );
 
         prototype.borrow_mut().properties_mut().storage[0] = constructor.clone().into();
 

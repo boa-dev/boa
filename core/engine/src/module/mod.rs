@@ -21,40 +21,33 @@
 //! [spec]: https://tc39.es/ecma262/#sec-modules
 //! [module]: https://tc39.es/ecma262/#sec-abstract-module-records
 
-use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::hash::Hash;
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-
-use rustc_hash::FxHashSet;
+use std::path::PathBuf;
 
 use boa_ast::declaration::ImportAttribute as AstImportAttribute;
-use boa_engine::js_string;
 use boa_engine::property::PropertyKey;
-use boa_engine::value::TryFromJs;
-use boa_gc::{Finalize, Gc, GcRefCell, Trace};
+use boa_gc::{Finalize, GcCell, GcRefCell, Trace};
 use boa_interner::Interner;
+use boa_parser::Source;
 use boa_parser::source::ReadChar;
-use boa_parser::{Parser, Source};
 
 pub use loader::*;
 pub use namespace::ModuleNamespace;
-use source::SourceTextModule;
-pub use synthetic::{SyntheticModule, SyntheticModuleInitializer};
+pub(crate) use source::SourceTextModule;
+pub use synthetic::SyntheticModule;
+pub use synthetic::SyntheticModuleInitializer;
 
+#[doc(inline)]
 use crate::bytecompiler::ToJsString;
-use crate::object::TypedJsFunction;
+use crate::handles::{IntoRaw, IntoRooted, Ref, record::RecordRoot};
+use crate::object::builtins::{TryIntoJsArguments, TypedJsFunction};
 use crate::spanned_source_text::SourceText;
 use crate::{
-    Context, HostDefined, JsError, JsNativeError, JsResult, JsString, JsValue, NativeFunction,
-    builtins,
-    builtins::promise::{PromiseCapability, PromiseState},
-    environments::DeclarativeEnvironment,
-    object::{JsObject, JsPromise},
-    realm::Realm,
-    vm::restore_frame_depth_on_drop,
+    Context, HostDefined, JsString, NativeFunction, builtins::promise::PromiseCapability,
+    object::internal::JsObject, realm::internal::Realm,
 };
+use std::fmt;
 
 mod loader;
 mod namespace;
@@ -166,26 +159,29 @@ impl ModuleRequest {
     }
 }
 
-/// ECMAScript's [**Abstract module record**][spec].
-///
-/// [spec]: https://tc39.es/ecma262/#sec-abstract-module-records
-#[derive(Clone, Trace, Finalize)]
-pub struct Module {
-    inner: Gc<ModuleRepr>,
-}
+pub(crate) mod internal;
 
-impl std::fmt::Debug for Module {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Module")
-            .field("realm", &self.inner.realm.addr())
-            .field("namespace", &self.inner.namespace)
-            .field("kind", &self.inner.kind)
-            .finish()
+/// A rooted handle to a module record.
+///
+/// Keeps the module alive and follows it when compaction moves it, like
+/// [`JsObject`](super::JsObject). `Eq` and `Hash` use the module's
+/// identity, so a module can key a map across collections.
+///
+/// # Panics
+///
+/// Every method panics once the handle's [`Context`] has been dropped, and a
+/// method taking a `Context` panics if it is another context.
+#[derive(Clone)]
+pub struct Module(RecordRoot<internal::Module>);
+
+impl fmt::Debug for Module {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
     }
 }
 
 #[derive(Trace, Finalize)]
-struct ModuleRepr {
+pub(crate) struct ModuleRepr {
     realm: Realm,
     namespace: GcRefCell<Option<JsObject>>,
     kind: ModuleKind,
@@ -215,9 +211,11 @@ impl ModuleKind {
 /// Return value of the [`Module::resolve_export`] operation.
 ///
 /// Indicates how to access a specific export in a module.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Trace, Finalize)]
+// SAFETY: This does not implement drop, so this is safe.
+#[boa_gc(unsafe_no_drop)]
 pub(crate) struct ResolvedBinding {
-    module: Module,
+    module: internal::Module,
     binding_name: BindingName,
 }
 
@@ -225,7 +223,9 @@ pub(crate) struct ResolvedBinding {
 ///
 /// Note that a resolved binding can resolve to a single binding inside a module (`export var a = 1"`)
 /// or to a whole module namespace (`export * as ns from "mod.js"`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Trace, Finalize)]
+// SAFETY: This does not implement drop, so this is safe.
+#[boa_gc(unsafe_no_drop)]
 pub(crate) enum BindingName {
     /// A local binding.
     Name(JsString),
@@ -235,12 +235,12 @@ pub(crate) enum BindingName {
 
 impl ResolvedBinding {
     /// Gets the module from which the export resolved.
-    pub(crate) const fn module(&self) -> &Module {
+    pub(crate) const fn module(&self) -> &internal::Module {
         &self.module
     }
 
     /// Consumes `self` and returns the module from which the export resolved.
-    pub(crate) fn into_module(self) -> Module {
+    pub(crate) fn into_module(self) -> internal::Module {
         self.module
     }
 
@@ -250,12 +250,14 @@ impl ResolvedBinding {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Trace, Finalize)]
 struct GraphLoadingState {
     capability: PromiseCapability,
-    loading: Cell<bool>,
-    pending_modules: Cell<usize>,
-    visited: RefCell<HashSet<Module>>,
+    loading: GcCell<bool>,
+    pending_modules: GcCell<usize>,
+    /// Hash-set keys cannot be rewritten in place, so the set's `Trace`
+    /// pins the modules.
+    visited: GcRefCell<HashSet<internal::Module>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -265,6 +267,22 @@ pub(crate) enum ResolveExportError {
 }
 
 impl Module {
+    pub(crate) const fn record(&self) -> &RecordRoot<internal::Module> {
+        &self.0
+    }
+
+    pub(crate) const fn from_record(record: RecordRoot<internal::Module>) -> Self {
+        Self(record)
+    }
+
+    pub(crate) fn raw(&self) -> internal::Module {
+        self.0.raw()
+    }
+
+    pub(crate) fn raw_in(&self, context: &Context) -> internal::Module {
+        self.0.raw_in(context)
+    }
+
     /// Abstract operation [`ParseModule ( sourceText, realm, hostDefined )`][spec].
     ///
     /// Parses the provided `src` as an ECMAScript module, returning an error if parsing fails.
@@ -272,29 +290,11 @@ impl Module {
     /// [spec]: https://tc39.es/ecma262/#sec-parsemodule
     pub fn parse<R: ReadChar>(
         src: Source<'_, R>,
-        realm: Option<Realm>,
+        realm: Option<crate::Realm>,
         context: &mut Context,
-    ) -> JsResult<Self> {
-        let path = src.path().map(Path::to_path_buf);
-        let realm = realm.unwrap_or_else(|| context.realm().clone());
-
-        let mut parser = Parser::new(src);
-        parser.set_identifier(context.next_parser_identifier());
-        let (module, source) =
-            parser.parse_module_with_source(realm.scope(), context.interner_mut())?;
-
-        let source_text = SourceText::new(source);
-        let src = SourceTextModule::new(module, context.interner(), source_text, path.clone());
-
-        Ok(Self {
-            inner: Gc::new(ModuleRepr {
-                realm,
-                namespace: GcRefCell::default(),
-                kind: ModuleKind::SourceText(Box::new(src)),
-                host_defined: HostDefined::default(),
-                path,
-            }),
-        })
+    ) -> crate::JsResult<Self> {
+        let realm = realm.map(|realm| realm.raw_in(context));
+        internal::Module::parse(src, realm, context).into_rooted(context)
     }
 
     /// Abstract operation [`CreateSyntheticModule ( exportNames, evaluationSteps, realm )`][spec].
@@ -303,45 +303,23 @@ impl Module {
     /// optionally a root realm.
     ///
     /// [spec]: https://tc39.es/proposal-json-modules/#sec-createsyntheticmodule
-    #[inline]
     pub fn synthetic(
         export_names: &[JsString],
         evaluation_steps: SyntheticModuleInitializer,
         path: Option<PathBuf>,
-        realm: Option<Realm>,
+        realm: Option<crate::Realm>,
         context: &mut Context,
     ) -> Self {
-        let names = export_names.iter().cloned().collect();
-        let realm = realm.unwrap_or_else(|| context.realm().clone());
-        let synth = SyntheticModule::new(names, evaluation_steps);
-
-        Self {
-            inner: Gc::new(ModuleRepr {
-                realm,
-                namespace: GcRefCell::default(),
-                kind: ModuleKind::Synthetic(Box::new(synth)),
-                host_defined: HostDefined::default(),
-                path,
-            }),
-        }
+        let realm = realm.map(|realm| realm.raw_in(context));
+        let steps = evaluation_steps.into_raw_owned(context);
+        internal::Module::synthetic(export_names, steps, path, realm, context).root(context)
     }
 
     /// Create a [`Module`] from a `JsValue`, exporting that value as the default export.
     /// This will clone the module everytime it is initialized.
-    pub fn from_value_as_default(value: JsValue, context: &mut Context) -> Self {
-        Module::synthetic(
-            &[js_string!("default")],
-            SyntheticModuleInitializer::from_copy_closure_with_captures(
-                move |m, value, _ctx| {
-                    m.set_export(&js_string!("default"), value.clone())?;
-                    Ok(())
-                },
-                value,
-            ),
-            None,
-            None,
-            context,
-        )
+    pub fn from_value_as_default(value: crate::JsValue, context: &mut Context) -> Self {
+        let value = value.into_raw_owned(context);
+        internal::Module::from_value_as_default(value, context).root(context)
     }
 
     /// Create a module that exports a single JSON value as the default export, from its
@@ -356,38 +334,25 @@ impl Module {
     ///
     /// # Errors
     /// This will return an error if the JSON string is invalid or cannot be converted.
-    pub fn parse_json(json: JsString, context: &mut Context) -> JsResult<Self> {
-        let value = builtins::Json::parse(&JsValue::undefined(), &[json.into()], context)?;
-        Ok(Self::from_value_as_default(value, context))
+    pub fn parse_json(json: JsString, context: &mut Context) -> crate::JsResult<Self> {
+        internal::Module::parse_json(json, context).into_rooted(context)
     }
 
     /// Gets the realm of this `Module`.
-    #[inline]
     #[must_use]
-    pub fn realm(&self) -> &Realm {
-        &self.inner.realm
+    pub fn realm(&self) -> crate::Realm {
+        crate::Realm::reached_from(self.0.anchor(), self.raw().realm())
     }
 
     /// Returns the [`ECMAScript specification`][spec] defined [`\[\[HostDefined\]\]`][`HostDefined`] field of the [`Module`].
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-abstract-module-records
-    #[inline]
     #[must_use]
-    pub fn host_defined(&self) -> &HostDefined {
-        &self.inner.host_defined
-    }
-
-    /// Gets the kind of this `Module`.
-    pub(crate) fn kind(&self) -> &ModuleKind {
-        &self.inner.kind
-    }
-
-    /// Gets the declarative environment of this `Module`.
-    pub(crate) fn environment(&self) -> Option<Gc<DeclarativeEnvironment>> {
-        match self.kind() {
-            ModuleKind::SourceText(src) => src.environment(),
-            ModuleKind::Synthetic(syn) => syn.environment(),
-        }
+    pub fn host_defined(&self) -> Ref<'_, HostDefined> {
+        let pin = self.0.pin();
+        // SAFETY: the root keeps the module alive while `self` is, and the
+        // pin keeps it in place while the guard is alive.
+        Ref::plain(unsafe { self.raw().host_defined_unbounded() }, pin)
     }
 
     /// Abstract method [`LoadRequestedModules ( [ hostDefined ] )`][spec].
@@ -396,131 +361,8 @@ impl Module {
     /// that will resolve when the loading process either completes or fails.
     ///
     /// [spec]: https://tc39.es/ecma262/#table-abstract-methods-of-module-records
-    #[allow(clippy::missing_panics_doc)]
-    #[inline]
-    pub fn load(&self, context: &mut Context) -> JsPromise {
-        match self.kind() {
-            ModuleKind::SourceText(_) => {
-                // Concrete method [`LoadRequestedModules ( [ hostDefined ] )`][spec].
-                //
-                // [spec]: https://tc39.es/ecma262/#sec-LoadRequestedModules
-                // 1. If hostDefined is not present, let hostDefined be empty.
-
-                // 2. Let pc be ! NewPromiseCapability(%Promise%).
-                let pc = PromiseCapability::new(
-                    &context.intrinsics().constructors().promise().constructor(),
-                    context,
-                )
-                .expect(
-                    "capability creation must always succeed when using the `%Promise%` intrinsic",
-                );
-
-                // 4. Perform InnerModuleLoading(state, module).
-                self.inner_load(
-                    // 3. Let state be the GraphLoadingState Record {
-                    //     [[IsLoading]]: true, [[PendingModulesCount]]: 1, [[Visited]]: « »,
-                    //     [[PromiseCapability]]: pc, [[HostDefined]]: hostDefined
-                    // }.
-                    &Rc::new(GraphLoadingState {
-                        capability: pc.clone(),
-                        loading: Cell::new(true),
-                        pending_modules: Cell::new(1),
-                        visited: RefCell::default(),
-                    }),
-                    context,
-                );
-
-                // 5. Return pc.[[Promise]].
-                JsPromise::from_object(pc.promise().clone())
-                    .expect("promise created from the %Promise% intrinsic is always native")
-            }
-            ModuleKind::Synthetic(_) => SyntheticModule::load(context),
-        }
-    }
-
-    /// Abstract operation [`InnerModuleLoading`][spec].
-    ///
-    /// [spec]: https://tc39.es/ecma262/#sec-InnerModuleLoading
-    fn inner_load(&self, state: &Rc<GraphLoadingState>, context: &mut Context) {
-        // 1. Assert: state.[[IsLoading]] is true.
-        assert!(state.loading.get());
-
-        if let ModuleKind::SourceText(src) = self.kind() {
-            // continues on `inner_load
-            src.inner_load(self, state, context);
-            if !state.loading.get() {
-                return;
-            }
-        }
-
-        // 3. Assert: state.[[PendingModulesCount]] ≥ 1.
-        assert!(state.pending_modules.get() >= 1);
-
-        // 4. Set state.[[PendingModulesCount]] to state.[[PendingModulesCount]] - 1.
-        state.pending_modules.set(state.pending_modules.get() - 1);
-        // 5. If state.[[PendingModulesCount]] = 0, then
-
-        if state.pending_modules.get() == 0 {
-            // a. Set state.[[IsLoading]] to false.
-            state.loading.set(false);
-            // b. For each Cyclic Module Record loaded of state.[[Visited]], do
-            //    i. If loaded.[[Status]] is new, set loaded.[[Status]] to unlinked.
-            // By default, all modules start on `unlinked`.
-
-            // c. Perform ! Call(state.[[PromiseCapability]].[[Resolve]], undefined, « undefined »).
-            state
-                .capability
-                .resolve()
-                .call(&JsValue::undefined(), &[], context)
-                .expect("marking a module as loaded should not fail");
-        }
-        // 6. Return unused.
-    }
-
-    /// Abstract method [`GetExportedNames([exportStarSet])`][spec].
-    ///
-    /// Returns a list of all the names exported from this module.
-    ///
-    /// # Note
-    ///
-    /// This must only be called if the [`JsPromise`] returned by [`Module::load`] has fulfilled.
-    ///
-    /// [spec]: https://tc39.es/ecma262/#table-abstract-methods-of-module-records
-    fn get_exported_names(
-        &self,
-        export_star_set: &mut Vec<Module>,
-        interner: &Interner,
-    ) -> FxHashSet<JsString> {
-        match self.kind() {
-            ModuleKind::SourceText(src) => src.get_exported_names(self, export_star_set, interner),
-            ModuleKind::Synthetic(synth) => synth.get_exported_names(),
-        }
-    }
-
-    /// Abstract method [`ResolveExport(exportName [, resolveSet])`][spec].
-    ///
-    /// Returns the corresponding local binding of a binding exported by this module.
-    /// The spec requires that this operation must be idempotent; calling this multiple times
-    /// with the same `export_name` and `resolve_set` should always return the same result.
-    ///
-    /// # Note
-    ///
-    /// This must only be called if the [`JsPromise`] returned by [`Module::load`] has fulfilled.
-    ///
-    /// [spec]: https://tc39.es/ecma262/#table-abstract-methods-of-module-records
-    #[allow(clippy::mutable_key_type)]
-    pub(crate) fn resolve_export(
-        &self,
-        export_name: &JsString,
-        resolve_set: &mut FxHashSet<(Self, JsString)>,
-        interner: &Interner,
-    ) -> Result<ResolvedBinding, ResolveExportError> {
-        match self.kind() {
-            ModuleKind::SourceText(src) => {
-                src.resolve_export(self, export_name, resolve_set, interner)
-            }
-            ModuleKind::Synthetic(synth) => synth.resolve_export(self, export_name),
-        }
+    pub fn load(&self, context: &mut Context) -> crate::JsPromise {
+        self.raw_in(context).load(context).into_rooted(context)
     }
 
     /// Abstract method [`Link() `][spec].
@@ -530,40 +372,11 @@ impl Module {
     ///
     /// # Note
     ///
-    /// This must only be called if the [`JsPromise`] returned by [`Module::load`] has fulfilled.
+    /// This must only be called if the [`JsPromise`](crate::object::builtins::JsPromise) returned by [`Module::load`] has fulfilled.
     ///
     /// [spec]: https://tc39.es/ecma262/#table-abstract-methods-of-module-records
-    #[allow(clippy::missing_panics_doc)]
-    #[inline]
-    pub fn link(&self, context: &mut Context) -> JsResult<()> {
-        match self.kind() {
-            ModuleKind::SourceText(src) => src.link(self, context),
-            ModuleKind::Synthetic(synth) => {
-                synth.link(self, context);
-                Ok(())
-            }
-        }
-    }
-
-    /// Abstract operation [`InnerModuleLinking ( module, stack, index )`][spec].
-    ///
-    /// [spec]: https://tc39.es/ecma262/#sec-InnerModuleLinking
-    fn inner_link(
-        &self,
-        stack: &mut Vec<Module>,
-        index: usize,
-        context: &mut Context,
-    ) -> JsResult<usize> {
-        match self.kind() {
-            ModuleKind::SourceText(src) => src.inner_link(self, stack, index, context),
-            // If module is not a Cyclic Module Record, then
-            ModuleKind::Synthetic(synth) => {
-                // a. Perform ? module.Link().
-                synth.link(self, context);
-                // b. Return index.
-                Ok(index)
-            }
-        }
+    pub fn link(&self, context: &mut Context) -> crate::JsResult<()> {
+        self.raw_in(context).link(context).into_rooted(context)
     }
 
     /// Abstract method [`Evaluate()`][spec].
@@ -578,43 +391,8 @@ impl Module {
     /// This must only be called if the [`Module::link`] method finished successfully.
     ///
     /// [spec]: https://tc39.es/ecma262/#table-abstract-methods-of-module-records
-    #[inline]
-    pub fn evaluate(&self, context: &mut Context) -> JsResult<JsPromise> {
-        let context = &mut restore_frame_depth_on_drop(context);
-        match self.kind() {
-            ModuleKind::SourceText(src) => src.evaluate(self, context),
-            ModuleKind::Synthetic(synth) => synth.evaluate(self, context),
-        }
-    }
-
-    /// Abstract operation [`InnerModuleLinking ( module, stack, index )`][spec].
-    ///
-    /// [spec]: https://tc39.es/ecma262/#sec-InnerModuleLinking
-    fn inner_evaluate(
-        &self,
-        stack: &mut Vec<Module>,
-        index: usize,
-        context: &mut Context,
-    ) -> JsResult<usize> {
-        match self.kind() {
-            ModuleKind::SourceText(src) => src.inner_evaluate(self, stack, index, None, context),
-            // 1. If module is not a Cyclic Module Record, then
-            ModuleKind::Synthetic(synth) => {
-                // a. Let promise be ! module.Evaluate().
-                let promise: JsPromise = synth.evaluate(self, context)?;
-                let state = promise.state();
-                match state {
-                    PromiseState::Pending => {
-                        unreachable!("b. Assert: promise.[[PromiseState]] is not pending.")
-                    }
-                    // d. Return index.
-                    PromiseState::Fulfilled(_) => Ok(index),
-                    // c. If promise.[[PromiseState]] is rejected, then
-                    //    i. Return ThrowCompletion(promise.[[PromiseResult]]).
-                    PromiseState::Rejected(err) => Err(JsError::from_opaque(err)),
-                }
-            }
-        }
+    pub fn evaluate(&self, context: &mut Context) -> crate::JsResult<crate::JsPromise> {
+        self.raw_in(context).evaluate(context).into_rooted(context)
     }
 
     /// Loads, links and evaluates this module, returning a promise that will resolve after the module
@@ -647,37 +425,10 @@ impl Module {
     ///     PromiseState::Fulfilled(JsValue::undefined())
     /// );
     /// ```
-    #[allow(dropping_copy_types)]
-    #[inline]
-    pub fn load_link_evaluate(&self, context: &mut Context) -> JsPromise {
-        self.load(context)
-            .then(
-                Some(
-                    NativeFunction::from_copy_closure_with_captures(
-                        |_, _, module, context| {
-                            module.link(context)?;
-                            Ok(JsValue::undefined())
-                        },
-                        self.clone(),
-                    )
-                    .to_js_function(context.realm()),
-                ),
-                None,
-                context,
-            )
-            .expect("`then` cannot fail for a native `JsPromise`")
-            .then(
-                Some(
-                    NativeFunction::from_copy_closure_with_captures(
-                        |_, _, module, context| Ok(module.evaluate(context)?.into()),
-                        self.clone(),
-                    )
-                    .to_js_function(context.realm()),
-                ),
-                None,
-                context,
-            )
-            .expect("`then` cannot fail for a native `JsPromise`")
+    pub fn load_link_evaluate(&self, context: &mut Context) -> crate::JsPromise {
+        self.raw_in(context)
+            .load_link_evaluate(context)
+            .into_rooted(context)
     }
 
     /// Abstract operation [`GetModuleNamespace ( module )`][spec].
@@ -686,131 +437,144 @@ impl Module {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-getmodulenamespace
     /// [ns]: https://tc39.es/ecma262/#sec-module-namespace-exotic-objects
-    pub fn namespace(&self, context: &mut Context) -> JsObject {
-        // 1. Assert: If module is a Cyclic Module Record, then module.[[Status]] is not new or unlinked.
-        // 2. Let namespace be module.[[Namespace]].
-        // 3. If namespace is empty, then
-        // 4. Return namespace.
-        self.inner
-            .namespace
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                // a. Let exportedNames be module.GetExportedNames().
-                let exported_names =
-                    self.get_exported_names(&mut Vec::default(), context.interner());
-
-                // b. Let unambiguousNames be a new empty List.
-                let unambiguous_names = exported_names
-                    .into_iter()
-                    // c. For each element name of exportedNames, do
-                    .filter_map(|name| {
-                        // i. Let resolution be module.ResolveExport(name).
-                        // ii. If resolution is a ResolvedBinding Record, append name to unambiguousNames.
-                        self.resolve_export(&name, &mut HashSet::default(), context.interner())
-                            .ok()
-                            .map(|_| name)
-                    })
-                    .collect();
-
-                //     d. Set namespace to ModuleNamespaceCreate(module, unambiguousNames).
-                ModuleNamespace::create(self.clone(), unambiguous_names, context)
-            })
-            .clone()
+    pub fn namespace(&self, context: &mut Context) -> crate::JsObject {
+        self.raw_in(context).namespace(context).into_rooted(context)
     }
 
     /// Get an exported value from the module.
-    #[inline]
-    pub fn get_value<K>(&self, name: K, context: &mut Context) -> JsResult<JsValue>
-    where
-        K: Into<PropertyKey>,
-    {
-        let namespace = self.namespace(context);
-        namespace.get(name, context)
+    pub fn get_value<K: Into<PropertyKey>>(
+        &self,
+        name: K,
+        context: &mut Context,
+    ) -> crate::JsResult<crate::JsValue> {
+        let name: PropertyKey = name.into();
+        self.raw_in(context)
+            .get_value(name, context)
+            .into_rooted(context)
     }
 
     /// Get an exported function, typed, from the module.
-    #[inline]
     #[allow(clippy::needless_pass_by_value)]
     pub fn get_typed_fn<A, R>(
         &self,
         name: JsString,
         context: &mut Context,
-    ) -> JsResult<TypedJsFunction<A, R>>
+    ) -> crate::JsResult<TypedJsFunction<A, R>>
     where
-        A: crate::object::TryIntoJsArguments,
-        R: TryFromJs,
+        A: TryIntoJsArguments,
+        R: crate::value::TryFromJs,
     {
-        let func = self.get_value(name.clone(), context)?;
-        let func = func.as_function().ok_or_else(|| {
-            JsNativeError::typ().with_message(format!("{name:?} is not a function"))
-        })?;
-        Ok(func.typed())
+        let value = self.get_value(name.clone(), context)?;
+        let function = value
+            .into_object()
+            .and_then(crate::JsFunction::from_object)
+            .ok_or_else(|| {
+                crate::JsNativeError::typ().with_message(format!("{name:?} is not a function"))
+            })?;
+        Ok(function.typed())
     }
 
     /// Returns the path of the module, if it was created from a file or assigned.
     #[must_use]
-    pub fn path(&self) -> Option<&Path> {
-        self.inner.path.as_deref()
+    pub fn path(&self) -> Option<PathBuf> {
+        self.raw().path().map(PathBuf::from)
+    }
+}
+
+impl internal::Module {
+    #[must_use]
+    pub(crate) fn root(&self, context: &Context) -> Module {
+        Module(RecordRoot::new(self, context))
+    }
+}
+
+impl IntoRooted for internal::Module {
+    type Rooted = Module;
+
+    #[inline]
+    fn into_rooted(self, context: &Context) -> Module {
+        self.root(context)
     }
 }
 
 impl PartialEq for Module {
-    #[inline]
     fn eq(&self, other: &Self) -> bool {
-        Gc::ptr_eq(&self.inner, &other.inner)
+        self.0 == other.0
     }
 }
 
 impl Eq for Module {}
 
 impl Hash for Module {
-    #[inline]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::ptr::hash(self.inner.as_ref(), state);
+        self.0.hash(state);
     }
 }
 
-/// A trait to convert a type into a JS module.
+/// Converts a list of named functions into a synthetic module exporting
+/// them.
+///
+/// ```
+/// # use boa_engine::{Context, IntoJsModule, JsResult, JsValue, NativeFunction, js_string};
+/// # fn main() -> JsResult<()> {
+/// let context = &mut Context::default();
+/// let module = [(
+///     js_string!("answer"),
+///     NativeFunction::from_fn_ptr(|_, _, _| Ok(JsValue::from(42))),
+/// )]
+/// .into_js_module(context);
+/// module.load_link_evaluate(context);
+/// context.run_jobs()?;
+///
+/// let answer = module
+///     .get_value(js_string!("answer"), context)?
+///     .as_function()
+///     .expect("a function");
+/// assert_eq!(answer.call(&JsValue::undefined(), &[], context)?, JsValue::from(42));
+/// # Ok(())
+/// # }
+/// ```
 pub trait IntoJsModule {
-    /// Converts the type into a JS module.
+    /// Creates the module.
     fn into_js_module(self, context: &mut Context) -> Module;
 }
 
-impl<T: IntoIterator<Item = (JsString, NativeFunction)> + Clone> IntoJsModule for T {
+impl<T: IntoIterator<Item = (JsString, NativeFunction)>> IntoJsModule for T {
     fn into_js_module(self, context: &mut Context) -> Module {
-        let (names, fns): (Vec<_>, Vec<_>) = self.into_iter().unzip();
+        let (names, functions): (Vec<_>, Vec<_>) = self.into_iter().unzip();
         let exports = names.clone();
-
-        Module::synthetic(
-            exports.as_slice(),
-            unsafe {
-                SyntheticModuleInitializer::from_closure(move |module, context| {
-                    for (name, f) in names.iter().zip(fns.iter()) {
-                        module
-                            .set_export(name, f.clone().to_js_function(context.realm()).into())?;
-                    }
-                    Ok(())
-                })
-            },
-            None,
-            None,
-            context,
-        )
+        // SAFETY: the closure captures names and rooted functions, and no
+        // unrooted handle.
+        let steps = unsafe {
+            SyntheticModuleInitializer::from_closure(context, move |module, context| {
+                let realm = context.realm();
+                for (name, function) in names.iter().zip(&functions) {
+                    let function = function.clone().to_js_function(&realm, context);
+                    module.set_export(name, function, context)?;
+                }
+                Ok(())
+            })
+        };
+        Module::synthetic(&exports, steps, None, None, context)
     }
 }
+
+#[cfg(test)]
+use crate::js_string;
 
 #[test]
 #[allow(clippy::missing_panics_doc)]
 fn into_js_module() {
     use boa_engine::interop::{ContextData, JsRest};
     use boa_engine::{
-        Context, IntoJsFunctionCopied, JsValue, Module, Source, UnsafeIntoJsFunction, js_string,
+        Context, IntoJsFunctionCopied, JsData, JsValue, Module, Source, UnsafeIntoJsFunction,
+        js_string,
     };
-    use boa_gc::{Gc, GcRefCell};
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    type ResultType = Gc<GcRefCell<JsValue>>;
+    #[derive(Clone, Default, Trace, Finalize, JsData)]
+    struct ResultSink(#[unsafe_ignore_trace] Rc<RefCell<Option<u32>>>);
 
     let loader = Rc::new(MapModuleLoader::default());
     let mut context = Context::builder()
@@ -822,7 +586,8 @@ fn into_js_module() {
     let bar_count = Rc::new(RefCell::new(0));
     let dad_count = Rc::new(RefCell::new(0));
 
-    context.insert_data(Gc::new(GcRefCell::new(JsValue::undefined())));
+    let sink = ResultSink::default();
+    context.insert_data(sink.clone());
 
     let module = unsafe {
         vec![
@@ -867,8 +632,10 @@ fn into_js_module() {
             ),
             (
                 js_string!("send"),
-                (move |value: JsValue, ContextData(result): ContextData<ResultType>| {
-                    *result.borrow_mut() = value;
+                (move |value: JsValue,
+                       ContextData(ResultSink(result)): ContextData<ResultSink>,
+                       context: &mut Context| {
+                    *result.borrow_mut() = Some(value.try_js_into(context).unwrap());
                 })
                 .into_js_function_copied(&mut context),
             ),
@@ -905,12 +672,10 @@ fn into_js_module() {
         promise_result.state()
     );
 
-    let result = context.get_data::<ResultType>().unwrap().borrow().clone();
-
     assert_eq!(*foo_count.borrow(), 2);
     assert_eq!(*bar_count.borrow(), 15);
     assert_eq!(*dad_count.borrow(), 24);
-    assert_eq!(result.try_js_into(&mut context), Ok(1u32));
+    assert_eq!(*sink.0.borrow(), Some(1));
 }
 
 #[test]
@@ -980,4 +745,76 @@ fn test_module_request_attribute_sorting() {
     assert_eq!(request1, request2);
     assert_eq!(request1.attributes()[0].key(), &js_string!("key1"));
     assert_eq!(request1.attributes()[1].key(), &js_string!("key2"));
+}
+
+/// A module graph loads through a loader that yields and allocates before
+/// each module, so collections run while the loading state's job captures
+/// are live and before the freshly parsed module is added to `visited`.
+#[test]
+fn graph_loading_survives_collections_between_loads() {
+    use boa_engine::{
+        Context, JsResult, Module, Referrer, Source, context::CollectKind, js_string,
+    };
+    use futures_lite::future;
+    use std::{cell::RefCell, rc::Rc};
+
+    struct AllocatingLoader;
+
+    impl ModuleLoader for AllocatingLoader {
+        async fn load_imported_module(
+            self: Rc<Self>,
+            _referrer: Referrer,
+            request: ModuleRequest,
+            context: &RefCell<&mut Context>,
+        ) -> JsResult<Module> {
+            future::yield_now().await;
+            context.borrow_mut().request_collect(CollectKind::Any);
+            context.borrow_mut().eval(Source::from_bytes(
+                "{
+                     let keep = [];
+                     for (let i = 0; i < 5000; i++) {
+                         keep.push({ i });
+                         if (keep.length > 100) keep = [];
+                     }
+                 }",
+            ))?;
+            future::yield_now().await;
+            let source = match request.specifier().to_std_string_escaped().as_str() {
+                "a" => "import { b } from 'b'; export const a = b + 1;",
+                "b" => "import { c } from 'c'; export const b = c + 1;",
+                "c" => "import { d } from 'd'; export const c = d + 1;",
+                "d" => "export const d = 1;",
+                other => panic!("unexpected specifier {other}"),
+            };
+            Module::parse(Source::from_bytes(source), None, &mut context.borrow_mut())
+        }
+    }
+
+    let context = &mut Context::builder()
+        .module_loader(Rc::new(AllocatingLoader))
+        .build()
+        .unwrap();
+    let collections = context.gc.collection_count();
+    let root = Module::parse(
+        Source::from_bytes("import { a } from 'a'; globalThis.result = a;"),
+        None,
+        context,
+    )
+    .unwrap();
+    let promise = root.load_link_evaluate(context);
+    context.run_jobs().unwrap();
+    assert!(
+        context.gc.collection_count() > collections + 3,
+        "the loader must collect between loads"
+    );
+    assert!(
+        promise.state().as_fulfilled().is_some(),
+        "{:?}",
+        promise.state()
+    );
+    let result = context
+        .global_object()
+        .get(js_string!("result"), context)
+        .unwrap();
+    assert_eq!(result.as_number(), Some(4.0));
 }

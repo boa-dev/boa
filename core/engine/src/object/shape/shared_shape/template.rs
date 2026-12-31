@@ -2,10 +2,9 @@ use boa_gc::{Finalize, Trace};
 use thin_vec::ThinVec;
 
 use crate::{
-    JsValue,
     object::{
-        IndexedProperties, JsObject, NativeObject, Object, ObjectData, PropertyMap,
-        shape::slot::SlotAttributes,
+        IndexedProperties, NativeObject, Object, ObjectData, ObjectStorage, PropertyMap,
+        internal::JsObject, shape::slot::SlotAttributes,
     },
     property::{Attribute, PropertyKey},
 };
@@ -28,8 +27,12 @@ impl ObjectTemplate {
     }
 
     /// Create and [`ObjectTemplate`] with a prototype.
-    pub(crate) fn with_prototype(shape: &SharedShape, prototype: JsObject) -> Self {
-        let shape = shape.change_prototype_transition(Some(prototype));
+    pub(crate) fn with_prototype(
+        mc: &boa_gc::MutationContext<'static>,
+        shape: &SharedShape,
+        prototype: JsObject,
+    ) -> Self {
+        let shape = shape.change_prototype_transition(mc, Some(prototype));
         Self { shape }
     }
 
@@ -41,8 +44,12 @@ impl ObjectTemplate {
     /// Set the prototype of the [`ObjectTemplate`].
     ///
     /// This assumes that the prototype has not been set yet.
-    pub(crate) fn set_prototype(&mut self, prototype: JsObject) -> &mut Self {
-        self.shape = self.shape.change_prototype_transition(Some(prototype));
+    pub(crate) fn set_prototype(
+        &mut self,
+        mc: &boa_gc::MutationContext<'static>,
+        prototype: JsObject,
+    ) -> &mut Self {
+        self.shape = self.shape.change_prototype_transition(mc, Some(prototype));
         self
     }
 
@@ -55,14 +62,19 @@ impl ObjectTemplate {
     ///
     /// This assumes that the property with the given key was not previously set
     /// and that it's a string or symbol.
-    pub(crate) fn property(&mut self, key: PropertyKey, attributes: Attribute) -> &mut Self {
+    pub(crate) fn property(
+        &mut self,
+        mc: &boa_gc::MutationContext<'static>,
+        key: PropertyKey,
+        attributes: Attribute,
+    ) -> &mut Self {
         debug_assert!(!matches!(&key, PropertyKey::Index(_)));
 
-        let attributes = SlotAttributes::from_bits_truncate(attributes.bits());
-        self.shape = self.shape.insert_property_transition(TransitionKey {
+        let transition = TransitionKey {
             property_key: key,
-            attributes,
-        });
+            attributes: SlotAttributes::from_bits_truncate(attributes.bits()),
+        };
+        self.shape = self.shape.insert_property_transition(mc, transition);
         self
     }
 
@@ -72,12 +84,12 @@ impl ObjectTemplate {
     /// and that it's a string or symbol.
     pub(crate) fn accessor(
         &mut self,
+        mc: &boa_gc::MutationContext<'static>,
         key: PropertyKey,
         get: bool,
         set: bool,
         attributes: Attribute,
     ) -> &mut Self {
-        // TODO: We don't support indexed keys.
         debug_assert!(!matches!(&key, PropertyKey::Index(_)));
 
         let attributes = {
@@ -97,29 +109,37 @@ impl ObjectTemplate {
             result
         };
 
-        self.shape = self.shape.insert_property_transition(TransitionKey {
-            property_key: key,
-            attributes,
-        });
+        self.shape = self.shape.insert_property_transition(
+            mc,
+            TransitionKey {
+                property_key: key,
+                attributes,
+            },
+        );
         self
     }
 
-    /// Create an object from the [`ObjectTemplate`]
-    ///
-    /// The storage must match the properties provided.
-    pub(crate) fn create<T: NativeObject>(&self, data: T, storage: Vec<JsValue>) -> JsObject {
+    /// Create an object from the [`ObjectTemplate`].
+    pub(crate) fn create<T: NativeObject>(
+        &self,
+        mc: &boa_gc::MutationContext<'static>,
+        data: T,
+        storage: ObjectStorage,
+    ) -> JsObject {
         let internal_methods = data.internal_methods();
 
-        let mut object = Object {
+        let mut properties =
+            PropertyMap::new(self.shape.clone().into(), IndexedProperties::default());
+        properties.storage = storage;
+
+        let object = Object {
             data: ObjectData::new(data),
             extensible: true,
-            properties: PropertyMap::new(self.shape.clone().into(), IndexedProperties::default()),
+            properties,
             private_elements: ThinVec::new(),
         };
 
-        object.properties.storage = storage;
-
-        JsObject::from_object_and_vtable(object, internal_methods)
+        JsObject::from_object_and_vtable(mc, object, internal_methods)
     }
 
     /// Create an object from the [`ObjectTemplate`]
@@ -128,8 +148,9 @@ impl ObjectTemplate {
     /// the indexed properties.
     pub(crate) fn create_with_indexed_properties<T: NativeObject>(
         &self,
+        mc: &boa_gc::MutationContext<'static>,
         data: T,
-        storage: Vec<JsValue>,
+        storage: ObjectStorage,
         indexed_properties: IndexedProperties,
     ) -> JsObject {
         let internal_methods = data.internal_methods();
@@ -142,6 +163,6 @@ impl ObjectTemplate {
 
         object.properties.storage = storage;
 
-        JsObject::from_object_and_vtable(object, internal_methods)
+        JsObject::from_object_and_vtable(mc, object, internal_methods)
     }
 }

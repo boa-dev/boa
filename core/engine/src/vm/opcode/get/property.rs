@@ -1,11 +1,15 @@
 use boa_string::StaticJsStrings;
 
 use crate::{
-    Context, JsExpect, JsResult, JsValue, js_string,
+    Context, JsExpect,
+    error::internal::JsResult,
+    js_string,
     object::{internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes},
     property::PropertyKey,
+    value::internal::JsValue,
     vm::{
-        inline_cache::Layout,
+        CodeBlock, InlineCache,
+        inline_cache::LookupStart,
         opcode::{IndexOperand, Operation, RegisterOperand},
     },
 };
@@ -42,7 +46,7 @@ fn get_by_name<const LENGTH: bool>(
 
     let ic = &context.vm.frame().code_block().ic[usize::from(index)];
     let object_borrowed = object.borrow();
-    if let Some((shape, slot)) = ic.get(object_borrowed.shape()) {
+    if let Some((shape, slot)) = ic.get(object_borrowed.shape(), context.mc().heap_id()) {
         let mut result = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
             let prototype = shape.prototype().js_expect("prototype should have value")?;
             let prototype = prototype.borrow();
@@ -62,7 +66,7 @@ fn get_by_name<const LENGTH: bool>(
         return Ok(());
     }
 
-    let before = Layout::of(object_borrowed.shape());
+    let start = LookupStart::new(object_borrowed.shape());
     drop(object_borrowed);
 
     let key: PropertyKey = ic.name.clone().into();
@@ -73,10 +77,10 @@ fn get_by_name<const LENGTH: bool>(
     // Cache the property.
     let slot = *context.slot();
     if slot.is_cacheable() {
-        let ic = &context.vm.frame().code_block.ic[usize::from(index)];
+        let ic = CodeBlock::write_ic(&context.vm.frame().code_block, index);
         let object_borrowed = object.borrow();
         let shape = object_borrowed.shape();
-        ic.set(shape, slot, before);
+        InlineCache::set(ic, context.mc(), shape, slot, &start);
     }
 
     context.vm.set_register(dst.into(), result);

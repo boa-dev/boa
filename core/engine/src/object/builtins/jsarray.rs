@@ -1,18 +1,28 @@
 //! A Rust API wrapper for Boa's `Array` Builtin ECMAScript Object
-use crate::{
-    Context, JsExpect, JsResult, JsString, JsValue,
-    builtins::Array,
-    error::JsNativeError,
-    object::{JsFunction, JsObject},
-    value::{IntoOrUndefined, TryFromJs},
-};
-use boa_gc::{Finalize, Trace};
-use std::ops::Deref;
 
-/// `JsArray` provides a wrapper for Boa's implementation of the JavaScript `Array` object.
-#[derive(Debug, Clone, Trace, Finalize)]
-pub struct JsArray {
-    inner: JsObject,
+use super::internal;
+use crate::handles::{IntoRaw, wrapper};
+use crate::{
+    Context, JsFunction, JsResult, JsString, JsValue, handles::IntoRooted, object::ErasedObjectData,
+};
+
+use crate::{JsNativeError, JsObject};
+
+wrapper! {
+    /// `JsArray` provides a wrapper for Boa's implementation of the JavaScript `Array` object.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use boa_engine::{Context, JsNativeError, JsObject, object::builtins::JsArray};
+    /// let context = &mut Context::default();
+    /// let error = JsArray::from_object(JsObject::with_null_proto(context)).unwrap_err();
+    /// assert_eq!(
+    ///     error.as_native().map(JsNativeError::message),
+    ///     Some("object is not an Array")
+    /// );
+    /// ```
+    JsArray(ErasedObjectData, from_inner_unchecked);
 }
 
 impl JsArray {
@@ -23,10 +33,7 @@ impl JsArray {
     /// Returns a `PanicError` if creating the array fails due to an engine bug.
     #[inline]
     pub fn new(context: &mut Context) -> JsResult<Self> {
-        let inner = Array::array_create(0, None, context)
-            .js_expect("creating an empty array with the default prototype must not fail")?;
-
-        Ok(Self { inner })
+        internal::JsArray::new(context).into_rooted(context)
     }
 
     /// Create an array from a `IntoIterator<Item = JsValue>` convertible object.
@@ -34,9 +41,11 @@ impl JsArray {
     where
         I: IntoIterator<Item = JsValue>,
     {
-        Self {
-            inner: Array::create_array_from_list(elements, context),
-        }
+        let elements: Vec<_> = elements
+            .into_iter()
+            .map(|element| element.raw_in(context))
+            .collect();
+        internal::JsArray::from_iter(elements, context).into_rooted(context)
     }
 
     /// Create a [`JsArray`] from a [`JsObject`], if the object is not an array throw a `TypeError`.
@@ -44,13 +53,11 @@ impl JsArray {
     /// This does not clone the fields of the array, it only does a shallow clone of the object.
     #[inline]
     pub fn from_object(object: JsObject) -> JsResult<Self> {
-        if object.is_array() {
-            Ok(Self { inner: object })
-        } else {
-            Err(JsNativeError::typ()
+        Self::checked(object).map_err(|_| {
+            JsNativeError::typ()
                 .with_message("object is not an Array")
-                .into())
-        }
+                .into()
+        })
     }
 
     /// Get the length of the array.
@@ -58,13 +65,13 @@ impl JsArray {
     /// Same as `array.length` in JavaScript.
     #[inline]
     pub fn length(&self, context: &mut Context) -> JsResult<u64> {
-        self.inner.length_of_array_like(context)
+        self.raw_in(context).length(context).into_rooted(context)
     }
 
     /// Check if the array is empty, i.e. the `length` is zero.
     #[inline]
     pub fn is_empty(&self, context: &mut Context) -> JsResult<bool> {
-        self.inner.length_of_array_like(context).map(|len| len == 0)
+        self.raw_in(context).is_empty(context).into_rooted(context)
     }
 
     /// Push an element to the array.
@@ -72,19 +79,26 @@ impl JsArray {
     where
         T: Into<JsValue>,
     {
-        self.push_items(&[value.into()], context)
+        let value: JsValue = value.into();
+        let value = value.into_raw_owned(context);
+        self.raw_in(context)
+            .push(value, context)
+            .into_rooted(context)
     }
 
     /// Pushes a slice of elements to the array.
     #[inline]
     pub fn push_items(&self, items: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        Array::push(&self.inner.clone().into(), items, context)
+        let items = items.into_raw_owned(context);
+        self.raw_in(context)
+            .push_items(&items, context)
+            .into_rooted(context)
     }
 
     /// Pops an element from the array.
     #[inline]
     pub fn pop(&self, context: &mut Context) -> JsResult<JsValue> {
-        Array::pop(&self.inner.clone().into(), &[], context)
+        self.raw_in(context).pop(context).into_rooted(context)
     }
 
     /// Calls `Array.prototype.at()`.
@@ -92,50 +106,46 @@ impl JsArray {
     where
         T: Into<i64>,
     {
-        Array::at(&self.inner.clone().into(), &[index.into().into()], context)
+        let index: i64 = index.into();
+        self.raw_in(context).at(index, context).into_rooted(context)
     }
 
     /// Calls `Array.prototype.shift()`.
     #[inline]
     pub fn shift(&self, context: &mut Context) -> JsResult<JsValue> {
-        Array::shift(&self.inner.clone().into(), &[], context)
+        self.raw_in(context).shift(context).into_rooted(context)
     }
 
     /// Calls `Array.prototype.unshift()`.
     #[inline]
     pub fn unshift(&self, items: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        Array::unshift(&self.inner.clone().into(), items, context)
+        let items = items.into_raw_owned(context);
+        self.raw_in(context)
+            .unshift(&items, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.reverse()`.
     #[inline]
     pub fn reverse(&self, context: &mut Context) -> JsResult<Self> {
-        Array::reverse(&self.inner.clone().into(), &[], context)?;
-        Ok(self.clone())
+        self.raw_in(context).reverse(context).into_rooted(context)
     }
 
     /// Calls `Array.prototype.concat()`.
     #[inline]
     pub fn concat(&self, items: &[JsValue], context: &mut Context) -> JsResult<Self> {
-        let object = Array::concat(&self.inner.clone().into(), items, context)?
-            .as_object()
-            .js_expect("Array.prototype.concat should always return object")?;
-
-        Self::from_object(object)
+        let items = items.into_raw_owned(context);
+        self.raw_in(context)
+            .concat(&items, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.join()`.
     #[inline]
     pub fn join(&self, separator: Option<JsString>, context: &mut Context) -> JsResult<JsString> {
-        let result = Array::join(
-            &self.inner.clone().into(),
-            &[separator.into_or_undefined()],
-            context,
-        )?;
-        result
-            .as_string()
-            .js_expect("Array.prototype.join always returns string")
-            .map_err(Into::into)
+        self.raw_in(context)
+            .join(separator, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.fill()`.
@@ -149,16 +159,11 @@ impl JsArray {
     where
         T: Into<JsValue>,
     {
-        Array::fill(
-            &self.inner.clone().into(),
-            &[
-                value.into(),
-                start.into_or_undefined(),
-                end.into_or_undefined(),
-            ],
-            context,
-        )?;
-        Ok(self.clone())
+        let value: JsValue = value.into();
+        let value = value.into_raw_owned(context);
+        self.raw_in(context)
+            .fill(value, start, end, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.indexOf()`.
@@ -171,20 +176,11 @@ impl JsArray {
     where
         T: Into<JsValue>,
     {
-        let index = Array::index_of(
-            &self.inner.clone().into(),
-            &[search_element.into(), from_index.into_or_undefined()],
-            context,
-        )?
-        .as_number()
-        .js_expect("Array.prototype.indexOf should always return number")?;
-
-        #[allow(clippy::float_cmp)]
-        if index == -1.0 {
-            Ok(None)
-        } else {
-            Ok(Some(index as u32))
-        }
+        let search_element: JsValue = search_element.into();
+        let search_element = search_element.into_raw_owned(context);
+        self.raw_in(context)
+            .index_of(search_element, from_index, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.lastIndexOf()`.
@@ -197,20 +193,11 @@ impl JsArray {
     where
         T: Into<JsValue>,
     {
-        let index = Array::last_index_of(
-            &self.inner.clone().into(),
-            &[search_element.into(), from_index.into_or_undefined()],
-            context,
-        )?
-        .as_number()
-        .js_expect("Array.prototype.lastIndexOf should always return number")?;
-
-        #[allow(clippy::float_cmp)]
-        if index == -1.0 {
-            Ok(None)
-        } else {
-            Ok(Some(index as u32))
-        }
+        let search_element: JsValue = search_element.into();
+        let search_element = search_element.into_raw_owned(context);
+        self.raw_in(context)
+            .last_index_of(search_element, from_index, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.find()`.
@@ -221,11 +208,11 @@ impl JsArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        Array::find(
-            &self.inner.clone().into(),
-            &[predicate.into(), this_arg.into_or_undefined()],
-            context,
-        )
+        let predicate = predicate.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .find(predicate, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.filter()`.
@@ -236,15 +223,11 @@ impl JsArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<Self> {
-        let object = Array::filter(
-            &self.inner.clone().into(),
-            &[callback.into(), this_arg.into_or_undefined()],
-            context,
-        )?
-        .as_object()
-        .js_expect("Array.prototype.filter should always return object")?;
-
-        Self::from_object(object)
+        let callback = callback.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .filter(callback, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.map()`.
@@ -255,15 +238,11 @@ impl JsArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<Self> {
-        let object = Array::map(
-            &self.inner.clone().into(),
-            &[callback.into(), this_arg.into_or_undefined()],
-            context,
-        )?
-        .as_object()
-        .js_expect("Array.prototype.map should always return object")?;
-
-        Self::from_object(object)
+        let callback = callback.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .map(callback, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.every()`.
@@ -274,15 +253,11 @@ impl JsArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<bool> {
-        let result = Array::every(
-            &self.inner.clone().into(),
-            &[callback.into(), this_arg.into_or_undefined()],
-            context,
-        )?
-        .as_boolean()
-        .js_expect("Array.prototype.every should always return boolean")?;
-
-        Ok(result)
+        let callback = callback.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .every(callback, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.some()`.
@@ -293,27 +268,20 @@ impl JsArray {
         this_arg: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<bool> {
-        let result = Array::some(
-            &self.inner.clone().into(),
-            &[callback.into(), this_arg.into_or_undefined()],
-            context,
-        )?
-        .as_boolean()
-        .js_expect("Array.prototype.some should always return boolean")?;
-
-        Ok(result)
+        let callback = callback.into_raw_owned(context);
+        let this_arg = this_arg.into_raw_owned(context);
+        self.raw_in(context)
+            .some(callback, this_arg, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.sort()`.
     #[inline]
     pub fn sort(&self, compare_fn: Option<JsFunction>, context: &mut Context) -> JsResult<Self> {
-        Array::sort(
-            &self.inner.clone().into(),
-            &[compare_fn.into_or_undefined()],
-            context,
-        )?;
-
-        Ok(self.clone())
+        let compare_fn = compare_fn.into_raw_owned(context);
+        self.raw_in(context)
+            .sort(compare_fn, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.slice()`.
@@ -324,21 +292,15 @@ impl JsArray {
         end: Option<u32>,
         context: &mut Context,
     ) -> JsResult<Self> {
-        let object = Array::slice(
-            &self.inner.clone().into(),
-            &[start.into_or_undefined(), end.into_or_undefined()],
-            context,
-        )?
-        .as_object()
-        .js_expect("Array.prototype.slice should always return object")?;
-
-        Self::from_object(object)
+        self.raw_in(context)
+            .slice(start, end, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.values()`.
     #[inline]
     pub fn values(&self, context: &mut Context) -> JsResult<JsValue> {
-        Array::values(&self.inner.clone().into(), &[], context)
+        self.raw_in(context).values(context).into_rooted(context)
     }
 
     /// Calls `Array.prototype.splice()`.
@@ -372,19 +334,10 @@ impl JsArray {
         items: &[JsValue],
         context: &mut Context,
     ) -> JsResult<Self> {
-        let start = JsValue::from(start);
-        let delete_count = delete_count.map(JsValue::from);
-        let object = Array::splice_internal(
-            &self.inner.clone().into(),
-            Some(&start),
-            delete_count.as_ref(),
-            items,
-            context,
-        )?
-        .as_object()
-        .js_expect("Array.prototype.splice should always return object")?;
-
-        Self::from_object(object)
+        let items = items.into_raw_owned(context);
+        self.raw_in(context)
+            .splice(start, delete_count, &items, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.reduce()`.
@@ -395,11 +348,11 @@ impl JsArray {
         initial_value: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        Array::reduce(
-            &self.inner.clone().into(),
-            &[callback.into(), initial_value.into_or_undefined()],
-            context,
-        )
+        let callback = callback.into_raw_owned(context);
+        let initial_value = initial_value.into_raw_owned(context);
+        self.raw_in(context)
+            .reduce(callback, initial_value, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.reduceRight()`.
@@ -410,23 +363,19 @@ impl JsArray {
         initial_value: Option<JsValue>,
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        Array::reduce_right(
-            &self.inner.clone().into(),
-            &[callback.into(), initial_value.into_or_undefined()],
-            context,
-        )
+        let callback = callback.into_raw_owned(context);
+        let initial_value = initial_value.into_raw_owned(context);
+        self.raw_in(context)
+            .reduce_right(callback, initial_value, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.toReversed`.
     #[inline]
     pub fn to_reversed(&self, context: &mut Context) -> JsResult<Self> {
-        let array = Array::to_reversed(&self.inner.clone().into(), &[], context)?;
-
-        Ok(Self {
-            inner: array
-                .as_object()
-                .js_expect("`to_reversed` must always return an `Array` on success")?,
-        })
+        self.raw_in(context)
+            .to_reversed(context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.toSorted`.
@@ -436,66 +385,22 @@ impl JsArray {
         compare_fn: Option<JsFunction>,
         context: &mut Context,
     ) -> JsResult<Self> {
-        let array = Array::to_sorted(
-            &self.inner.clone().into(),
-            &[compare_fn.into_or_undefined()],
-            context,
-        )?;
-
-        Ok(Self {
-            inner: array
-                .as_object()
-                .js_expect("`to_sorted` must always return an `Array` on success")?,
-        })
+        let compare_fn = compare_fn.into_raw_owned(context);
+        self.raw_in(context)
+            .to_sorted(compare_fn, context)
+            .into_rooted(context)
     }
 
     /// Calls `Array.prototype.with`.
     #[inline]
     pub fn with(&self, index: u64, value: JsValue, context: &mut Context) -> JsResult<Self> {
-        let array = Array::with(&self.inner.clone().into(), &[index.into(), value], context)?;
-
-        Ok(Self {
-            inner: array
-                .as_object()
-                .js_expect("`with` must always return an `Array` on success")?,
-        })
+        let value = value.into_raw_owned(context);
+        self.raw_in(context)
+            .with(index, value, context)
+            .into_rooted(context)
     }
 }
 
-impl From<JsArray> for JsObject {
-    #[inline]
-    fn from(o: JsArray) -> Self {
-        o.inner.clone()
-    }
-}
-
-impl From<JsArray> for JsValue {
-    #[inline]
-    fn from(o: JsArray) -> Self {
-        o.inner.clone().into()
-    }
-}
-
-impl Deref for JsArray {
-    type Target = JsObject;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl TryFromJs for JsArray {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
-        if let Some(o) = value.as_object() {
-            Self::from_object(o.clone())
-        } else {
-            Err(JsNativeError::typ()
-                .with_message("value is not an Array object")
-                .into())
-        }
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;

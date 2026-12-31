@@ -7,13 +7,19 @@ the object is separated into modules.
 
 ## Module `$boa.gc`
 
-This module contains functions that are related the garbage collector. It currently has the `.collect()` method.
+This module contains functions that are related the garbage collector. It currently has the `.collect()` method, and the `.stats()` method when the CLI is built with the `gc-diagnostics` feature.
 
 ```JavaScript
 $boa.gc.collect()
 ```
 
 This force triggers the GC to scan the heap and collect garbage.
+
+```JavaScript
+$boa.gc.stats() // { collections: 7, report: "[gc-pause] count=7 total_ms=8.387 ..." }
+```
+
+With `gc-diagnostics`, this returns the number of collections so far and the collector's pause report (count, total, maximum and percentiles per collection kind). The full report, including pacing and heap statistics, is also printed to stderr when the context is dropped.
 
 ## Module `$boa.function`
 

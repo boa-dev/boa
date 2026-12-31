@@ -18,14 +18,21 @@ use boa_engine::object::builtins::{JsArrayBuffer, JsDataView, JsTypedArray, JsUi
 use boa_engine::realm::Realm;
 use boa_engine::value::TryFromJs;
 use boa_engine::{
-    Context, Finalize, JsData, JsResult, JsString, JsValue, Trace, boa_class, boa_module, js_error,
-    js_string,
+    Context, Finalize, JsData, JsObject, JsResult, JsString, JsValue, Trace, boa_class, boa_module,
+    js_error, js_string,
 };
 
 #[cfg(test)]
 mod tests;
 
 mod encodings;
+
+/// Wraps `value` with `from_object` if it is an object of that kind.
+fn object_of_kind<T>(value: &JsValue, from_object: fn(JsObject) -> JsResult<T>) -> Option<T> {
+    value
+        .as_object()
+        .and_then(|object| from_object(object).ok())
+}
 
 /// Options for the [`TextDecoder`] constructor.
 #[derive(Debug, Default, Clone, Copy, TryFromJs)]
@@ -79,7 +86,7 @@ fn resolve_text_decoder_label(label: &str) -> Option<Encoding> {
 /// a specific character encoding, like `utf-8`.
 ///
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/API/TextDecoder
-#[derive(Debug, Default, Clone, JsData, Trace, Finalize)]
+#[derive(Debug, Default, Clone, Copy, JsData, Trace, Finalize)]
 pub struct TextDecoder {
     #[unsafe_ignore_trace]
     encoding: Encoding,
@@ -160,9 +167,11 @@ impl TextDecoder {
         }
 
         let mut range = None;
-        let array_buffer = if let Ok(array_buffer) = JsArrayBuffer::try_from_js(&buffer, context) {
+        let array_buffer = if let Some(array_buffer) =
+            object_of_kind(&buffer, JsArrayBuffer::from_object)
+        {
             array_buffer
-        } else if let Ok(typed_array) = JsTypedArray::try_from_js(&buffer, context) {
+        } else if let Some(typed_array) = object_of_kind(&buffer, JsTypedArray::from_object) {
             let Some(obj) = typed_array.buffer(context)?.as_object() else {
                 return Err(js_error!(TypeError: "Invalid buffer backing TypedArray."));
             };
@@ -173,7 +182,7 @@ impl TextDecoder {
             range = Some(offset..offset + length);
 
             JsArrayBuffer::from_object(obj)?
-        } else if let Ok(data_view) = JsDataView::try_from_js(&buffer, context) {
+        } else if let Some(data_view) = object_of_kind(&buffer, JsDataView::from_object) {
             let Some(obj) = data_view.buffer(context)?.as_object() else {
                 return Err(js_error!(TypeError: "Invalid buffer backing DataView."));
             };
@@ -223,7 +232,7 @@ impl TextDecoder {
 /// The `TextEncoder`[mdn] class represents a UTF-8 encoder.
 ///
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/API/TextEncoder
-#[derive(Debug, Default, Clone, JsData, Trace, Finalize)]
+#[derive(Debug, Default, Clone, Copy, JsData, Trace, Finalize)]
 pub struct TextEncoder;
 
 #[boa_class]

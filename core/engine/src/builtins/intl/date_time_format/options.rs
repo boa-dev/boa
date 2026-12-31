@@ -1,7 +1,7 @@
 //! Intl.DateTimeFormat options module
 
 use crate::{
-    Context, JsError, JsNativeError, JsObject, JsResult, JsValue,
+    Context,
     builtins::{
         intl::{
             ServicePreferences, date_time_format::FormatType, locale::validate_extension,
@@ -10,7 +10,10 @@ use crate::{
         options::{OptionType, get_option},
     },
     context::icu::IntlProvider,
-    js_error, js_string,
+    error::internal::{JsError, JsNativeError, JsResult},
+    internal_js_error, js_string,
+    object::internal::JsObject,
+    value::internal::JsValue,
 };
 use boa_string::JsString;
 use icu_calendar::cal::{
@@ -48,7 +51,7 @@ impl OptionType for HourCycle {
             "h12" => Ok(Self::H12),
             "h23" => Ok(Self::H23),
             "h24" => Ok(Self::H24),
-            _ => Err(js_error!(RangeError: "unknown hourCycle option")),
+            _ => Err(internal_js_error!(RangeError: "unknown hourCycle option")),
         }
     }
 }
@@ -76,7 +79,7 @@ impl OptionType for FormatMatcher {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "basic" => Ok(Self::Basic),
             "best fit" => Ok(Self::BestFit),
-            _ => Err(js_error!(RangeError: "unknown formatMatcher option")),
+            _ => Err(internal_js_error!(RangeError: "unknown formatMatcher option")),
         }
     }
 }
@@ -96,7 +99,7 @@ impl OptionType for FieldStyle {
             "long" => Ok(Self::Long),
             "medium" => Ok(Self::Medium),
             "short" => Ok(Self::Short),
-            _ => Err(js_error!(RangeError: "unknown style option")),
+            _ => Err(internal_js_error!(RangeError: "unknown style option")),
         }
     }
 }
@@ -163,7 +166,9 @@ impl OptionType for IcuHourCycle {
             "h11" => Ok(IcuHourCycle::H11),
             "h12" => Ok(IcuHourCycle::H12),
             "h23" => Ok(IcuHourCycle::H23),
-            _ => Err(js_error!(RangeError: "provided hour cycle was not `h11`, `h12` or `h23`")),
+            _ => Err(
+                internal_js_error!(RangeError: "provided hour cycle was not `h11`, `h12` or `h23`"),
+            ),
         }
     }
 }
@@ -363,7 +368,7 @@ impl OptionType for WeekDay {
             "narrow" => Ok(Self::Narrow),
             "short" => Ok(Self::Short),
             "long" => Ok(Self::Long),
-            _ => Err(js_error!(RangeError: "unknown weekDay option")),
+            _ => Err(internal_js_error!(RangeError: "unknown weekDay option")),
         }
     }
 }
@@ -401,7 +406,7 @@ impl OptionType for Era {
             "narrow" => Ok(Self::Narrow),
             "short" => Ok(Self::Short),
             "long" => Ok(Self::Long),
-            _ => Err(js_error!(RangeError: "unknown era option")),
+            _ => Err(internal_js_error!(RangeError: "unknown era option")),
         }
     }
 }
@@ -417,7 +422,7 @@ impl OptionType for Year {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "2-digit" => Ok(Self::TwoDigit),
             "numeric" => Ok(Self::Numeric),
-            _ => Err(js_error!(RangeError: "unknown year option")),
+            _ => Err(internal_js_error!(RangeError: "unknown year option")),
         }
     }
 }
@@ -451,7 +456,7 @@ impl OptionType for Month {
             "narrow" => Ok(Self::Narrow),
             "short" => Ok(Self::Short),
             "long" => Ok(Self::Long),
-            _ => Err(js_error!(RangeError: "unknown month option")),
+            _ => Err(internal_js_error!(RangeError: "unknown month option")),
         }
     }
 }
@@ -467,7 +472,7 @@ impl OptionType for Day {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "2-digit" => Ok(Self::TwoDigit),
             "numeric" => Ok(Self::Numeric),
-            _ => Err(js_error!(RangeError: "unknown day option")),
+            _ => Err(internal_js_error!(RangeError: "unknown day option")),
         }
     }
 }
@@ -495,7 +500,7 @@ impl OptionType for DayPeriod {
             "narrow" => Ok(Self::Narrow),
             "short" => Ok(Self::Short),
             "long" => Ok(Self::Long),
-            _ => Err(js_error!(RangeError: "unknown dayPeriod option")),
+            _ => Err(internal_js_error!(RangeError: "unknown dayPeriod option")),
         }
     }
 }
@@ -511,7 +516,7 @@ impl OptionType for Hour {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "2-digit" => Ok(Self::TwoDigit),
             "numeric" => Ok(Self::Numeric),
-            _ => Err(js_error!(RangeError: "unknown hour option")),
+            _ => Err(internal_js_error!(RangeError: "unknown hour option")),
         }
     }
 }
@@ -527,7 +532,7 @@ impl OptionType for Minute {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "2-digit" => Ok(Self::TwoDigit),
             "numeric" => Ok(Self::Numeric),
-            _ => Err(js_error!(RangeError: "unknown minute option")),
+            _ => Err(internal_js_error!(RangeError: "unknown minute option")),
         }
     }
 }
@@ -543,7 +548,7 @@ impl OptionType for Second {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "2-digit" => Ok(Self::TwoDigit),
             "numeric" => Ok(Self::Numeric),
-            _ => Err(js_error!(RangeError: "unknown second option")),
+            _ => Err(internal_js_error!(RangeError: "unknown second option")),
         }
     }
 }
@@ -603,7 +608,7 @@ impl OptionType for TimeZoneName {
             "longOffset" => Ok(Self::LongOffset),
             "shortGeneric" => Ok(Self::ShortGeneric),
             "longGeneric" => Ok(Self::LongGeneric),
-            _ => Err(js_error!(RangeError: "unknown timeZoneName option")),
+            _ => Err(internal_js_error!(RangeError: "unknown timeZoneName option")),
         }
     }
 }

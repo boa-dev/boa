@@ -10,22 +10,24 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Generator
 
 use crate::{
-    Context, JsArgs, JsData, JsError, JsExpect, JsResult, JsString,
+    Context, JsArgs, JsData, JsExpect, JsString,
     builtins::iterable::create_iter_result_object,
-    context::intrinsics::Intrinsics,
-    error::JsNativeError,
-    error::PanicError,
+    context::intrinsics::internal::Intrinsics,
+    error::{
+        PanicError,
+        internal::{JsError, JsNativeError, JsResult},
+    },
     js_string,
-    object::{CONSTRUCTOR, JsObject},
+    object::{CONSTRUCTOR, internal::JsObject},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::internal::JsValue,
     vm::{CallFrame, CallFrameFlags, CompletionRecord, GeneratorResumeKind, Stack, frame_layout},
 };
 use boa_gc::{Finalize, Trace, custom_trace};
-use std::mem::DropGuard;
+use std::{mem::DropGuard, ptr::NonNull};
 
 use super::{BuiltInBuilder, IntrinsicObject};
 
@@ -46,8 +48,8 @@ pub(crate) enum GeneratorState {
 
 // Need to manually implement, since `Trace` adds a `Drop` impl which disallows destructuring.
 unsafe impl Trace for GeneratorState {
-    custom_trace!(this, mark, {
-        match &this {
+    custom_trace!(this, mark, needs_finalize: <GeneratorContext as Trace>::needs_finalize(), {
+        match this {
             Self::SuspendedStart { context } | Self::SuspendedYield { context } => mark(context),
             Self::Executing | Self::Completed => {}
         }
@@ -69,7 +71,7 @@ impl GeneratorContext {
     pub(crate) fn from_current(context: &mut Context, async_generator: Option<JsObject>) -> Self {
         let mut frame = context.vm.frame().clone();
         frame.environments = context.vm.frame().environments.clone();
-        frame.realm = context.realm().clone();
+        frame.realm = context.internal_realm().clone();
 
         // Split the stack at fp. The split-off portion starts at what was fp,
         // so adjust rp and fp to be relative to the new base.
@@ -151,12 +153,15 @@ fn swap_stack_until_drop<'a>(
     context: &'a mut Context,
 ) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
     std::mem::swap(&mut context.vm.stack, stack);
+    let mut stack = NonNull::from(stack);
+    context.vm.suspended_stacks.push(stack);
     let frames = context.vm.frames.len();
-    let shadow_stack = context.vm.shadow_stack.len();
     DropGuard::new(context, move |context| {
-        std::mem::swap(&mut context.vm.stack, stack);
+        context.vm.suspended_stacks.pop();
+        // SAFETY: the stack is borrowed for the guard's lifetime, and tracing,
+        // the only other reader, is done with it.
+        std::mem::swap(&mut context.vm.stack, unsafe { stack.as_mut() });
         context.vm.frames.truncate(frames);
-        context.vm.shadow_stack.truncate(shadow_stack);
     })
 }
 
@@ -168,8 +173,8 @@ pub struct Generator {
 }
 
 impl IntrinsicObject for Generator {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .prototype(realm.intrinsics().constructors().iterator().prototype())
             .static_method(Self::next, js_string!("next"), 1)
             .static_method(Self::r#return, js_string!("return"), 1)
@@ -313,6 +318,12 @@ impl Generator {
             };
 
         drop(r#gen);
+
+        // The generator object is needed again after the nested `run()`, but
+        // during it the only reference may be this Rust local -- which the
+        // collector cannot see. Root it for the duration.
+        let context =
+            &mut crate::vm::root_object_until_drop(context, generator_obj.clone().upcast());
 
         let record = generator_context.resume(
             (!first_execution).then_some(value),

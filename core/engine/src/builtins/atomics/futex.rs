@@ -146,19 +146,22 @@ use std::{
 };
 
 use crate::{
-    Context, JsNativeError, JsResult, JsValue,
+    Context,
     builtins::{
         array_buffer::{SharedArrayBuffer, utils::SliceRef},
         promise::ResolvingFunctions,
         typed_array::Element,
     },
-    job::{NativeAsyncJob, TimeoutJob},
+    error::internal::{JsNativeError, JsResult},
+    job::{NativeAsyncJob, NativeJob, TimeoutJob},
     js_string,
     sys::time::{Duration, Instant},
+    value::internal::JsValue,
 };
 
 use std::sync::{Condvar, Mutex, MutexGuard};
 
+use crate::object::builtins::internal::JsFunction;
 use boa_string::JsString;
 use intrusive_collections::{LinkedList, LinkedListLink, UnsafeRef, intrusive_adapter};
 use small_btree::{Entry, SmallBTreeMap};
@@ -494,7 +497,7 @@ pub(super) unsafe fn wait_async<E: Element + PartialEq>(
     offset: usize,
     check: E,
     timeout: Option<Duration>,
-    functions: ResolvingFunctions,
+    functions: ResolvingFunctions<JsFunction>,
     context: &mut Context,
 ) -> JsResult<AtomicsWaitResult> {
     // 11. Let block be buffer.[[ArrayBufferData]].
@@ -559,8 +562,10 @@ pub(super) unsafe fn wait_async<E: Element + PartialEq>(
         // https://tc39.es/ecma262/#sec-enqueueatomicswaitasynctimeoutjob
 
         // 1. Let timeoutJob be a new Job Abstract Closure with no parameters that captures WL and waiterRecord and performs the following steps when called:
-        let job = TimeoutJob::with_realm(
-            move |_| {
+        let job = NativeJob::with_realm_and_captures(
+            context,
+            (),
+            move |_, _| {
                 //    a. Perform EnterCriticalSection(WL).
                 let mut waiters = FutexWaiters::get()?;
 
@@ -583,15 +588,15 @@ pub(super) unsafe fn wait_async<E: Element + PartialEq>(
                 Ok(JsValue::undefined())
             },
             // 3. Let currentRealm be the current Realm Record.
-            context.realm().clone(),
-            // 2. Let now be the time value (UTC) identifying the current time.
-            timeout,
+            context.internal_realm(),
         );
+        // 2. Let now be the time value (UTC) identifying the current time.
+        let job = TimeoutJob::new(job, timeout.as_millis() as u64);
 
         let tc = job.cancellation_token().clone();
 
         // 4. Perform HostEnqueueTimeoutJob(timeoutJob, currentRealm, 𝔽(waiterRecord.[[TimeoutTime]]) - now).
-        context.enqueue_job(job.into());
+        context.internal_enqueue_job(job.into());
 
         // 5. Return unused.
         Some(tc)
@@ -599,8 +604,10 @@ pub(super) unsafe fn wait_async<E: Element + PartialEq>(
         None
     };
 
-    context.enqueue_job(
-        NativeAsyncJob::new(async move |context| {
+    // `functions` are the only GC state the job needs, and nothing else may
+    // keep them alive while the waiter is pending, so they are job captures.
+    let job =
+        NativeAsyncJob::new_with_captures(context, functions, async move |context, functions| {
             if let Ok(result) = receiver.await {
                 // v. Perform NotifyWaiter(WL, waiterRecord).
                 functions
@@ -623,9 +630,8 @@ pub(super) unsafe fn wait_async<E: Element + PartialEq>(
             }
 
             Ok(JsValue::undefined())
-        })
-        .into(),
-    );
+        });
+    context.internal_enqueue_job(job.into());
 
     Ok(AtomicsWaitResult::Ok)
 }

@@ -1,17 +1,17 @@
 use crate::{
-    Context, JsBigInt, JsResult, JsValue, JsVariant,
+    Context, JsBigInt, JsVariant,
     builtins::{
         Number,
         number::{f64_to_int32, f64_to_uint32},
     },
-    error::JsNativeError,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    value::{JsSymbol, Numeric, PreferredType},
+    value::{JsSymbol, Numeric, PreferredType, internal::JsValue},
 };
 
 impl JsValue {
     /// Perform the binary `+` operator on the value and return the result.
-    pub fn add(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn add(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
         Ok(match (self.variant(), other.variant()) {
             // Fast path:
             // Numeric add
@@ -52,7 +52,7 @@ impl JsValue {
     }
 
     /// Perform the binary `-` operator on the value and return the result.
-    pub fn sub(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn sub(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
         Ok(match (self.variant(), other.variant()) {
             // Fast path:
             (JsVariant::Integer32(x), JsVariant::Integer32(y)) => x
@@ -65,7 +65,7 @@ impl JsValue {
             (JsVariant::BigInt(x), JsVariant::BigInt(y)) => Self::new(JsBigInt::sub(&x, &y)),
 
             // Slow path:
-            (_, _) => match (self.to_numeric(context)?, other.to_numeric(context)?) {
+            (_, _) => match self.to_numeric_pair(other, context)? {
                 (Numeric::Number(a), Numeric::Number(b)) => Self::new(a - b),
                 (Numeric::BigInt(ref x), Numeric::BigInt(ref y)) => Self::new(JsBigInt::sub(x, y)),
                 (_, _) => {
@@ -78,7 +78,7 @@ impl JsValue {
     }
 
     /// Perform the binary `*` operator on the value and return the result.
-    pub fn mul(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn mul(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
         Ok(match (self.variant(), other.variant()) {
             // Fast path:
             (JsVariant::Integer32(x), JsVariant::Integer32(y)) => x
@@ -93,7 +93,7 @@ impl JsValue {
             (JsVariant::BigInt(x), JsVariant::BigInt(y)) => Self::new(JsBigInt::mul(&x, &y)),
 
             // Slow path:
-            (_, _) => match (self.to_numeric(context)?, other.to_numeric(context)?) {
+            (_, _) => match self.to_numeric_pair(other, context)? {
                 (Numeric::Number(a), Numeric::Number(b)) => Self::new(a * b),
                 (Numeric::BigInt(ref x), Numeric::BigInt(ref y)) => Self::new(JsBigInt::mul(x, y)),
                 (_, _) => {
@@ -106,7 +106,7 @@ impl JsValue {
     }
 
     /// Perform the binary `/` operator on the value and return the result.
-    pub fn div(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn div(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
         Ok(match (self.variant(), other.variant()) {
             // Fast path:
             (JsVariant::Integer32(x), JsVariant::Integer32(y)) => x
@@ -127,7 +127,7 @@ impl JsValue {
             }
 
             // Slow path:
-            (_, _) => match (self.to_numeric(context)?, other.to_numeric(context)?) {
+            (_, _) => match self.to_numeric_pair(other, context)? {
                 (Numeric::Number(a), Numeric::Number(b)) => Self::new(a / b),
                 (Numeric::BigInt(ref x), Numeric::BigInt(ref y)) => {
                     if y.is_zero() {
@@ -147,7 +147,7 @@ impl JsValue {
     }
 
     /// Perform the binary `%` operator on the value and return the result.
-    pub fn rem(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn rem(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
         Ok(match (self.variant(), other.variant()) {
             // Fast path:
             (JsVariant::Integer32(x), JsVariant::Integer32(y)) => {
@@ -181,7 +181,7 @@ impl JsValue {
             }
 
             // Slow path:
-            (_, _) => match (self.to_numeric(context)?, other.to_numeric(context)?) {
+            (_, _) => match self.to_numeric_pair(other, context)? {
                 (Numeric::Number(a), Numeric::Number(b)) => Self::new(a % b),
                 (Numeric::BigInt(ref x), Numeric::BigInt(ref y)) => {
                     if y.is_zero() {
@@ -203,7 +203,7 @@ impl JsValue {
     /// Perform the binary `**` operator on the value and return the result.
     // NOTE: There are some cases in the spec where we have to compare floats
     #[allow(clippy::float_cmp)]
-    pub fn pow(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn pow(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
         Ok(match (self.variant(), other.variant()) {
             // Fast path:
             (JsVariant::Integer32(x), JsVariant::Integer32(y)) => u32::try_from(y)
@@ -225,10 +225,12 @@ impl JsValue {
                 }
             }
             (JsVariant::Float64(x), JsVariant::Integer32(y)) => Self::new(x.powi(y)),
-            (JsVariant::BigInt(a), JsVariant::BigInt(b)) => Self::new(JsBigInt::pow(&a, &b)?),
+            (JsVariant::BigInt(a), JsVariant::BigInt(b)) => {
+                Self::new(JsBigInt::internal_pow(&a, &b)?)
+            }
 
             // Slow path:
-            (_, _) => match (self.to_numeric(context)?, other.to_numeric(context)?) {
+            (_, _) => match self.to_numeric_pair(other, context)? {
                 (Numeric::Number(a), Numeric::Number(b)) => {
                     if b.is_nan() || (a.abs() == 1.0 && b.is_infinite()) {
                         Self::nan()
@@ -236,7 +238,9 @@ impl JsValue {
                         Self::new(a.powf(b))
                     }
                 }
-                (Numeric::BigInt(ref a), Numeric::BigInt(ref b)) => Self::new(JsBigInt::pow(a, b)?),
+                (Numeric::BigInt(ref a), Numeric::BigInt(ref b)) => {
+                    Self::new(JsBigInt::internal_pow(a, b)?)
+                }
                 (_, _) => {
                     return Err(JsNativeError::typ()
                         .with_message("cannot mix BigInt and other types, use explicit conversions")
@@ -247,7 +251,7 @@ impl JsValue {
     }
 
     /// Perform the binary `&` operator on the value and return the result.
-    pub fn bitand(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn bitand(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
         Ok(match (self.variant(), other.variant()) {
             // Fast path:
             (JsVariant::Integer32(x), JsVariant::Integer32(y)) => Self::new(x & y),
@@ -260,7 +264,7 @@ impl JsValue {
             (JsVariant::BigInt(x), JsVariant::BigInt(y)) => Self::new(JsBigInt::bitand(&x, &y)),
 
             // Slow path:
-            (_, _) => match (self.to_numeric(context)?, other.to_numeric(context)?) {
+            (_, _) => match self.to_numeric_pair(other, context)? {
                 (Numeric::Number(a), Numeric::Number(b)) => {
                     Self::new(f64_to_int32(a) & f64_to_int32(b))
                 }
@@ -277,7 +281,7 @@ impl JsValue {
     }
 
     /// Perform the binary `|` operator on the value and return the result.
-    pub fn bitor(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn bitor(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
         Ok(match (self.variant(), other.variant()) {
             // Fast path:
             (JsVariant::Integer32(x), JsVariant::Integer32(y)) => Self::new(x | y),
@@ -290,7 +294,7 @@ impl JsValue {
             (JsVariant::BigInt(x), JsVariant::BigInt(y)) => Self::new(JsBigInt::bitor(&x, &y)),
 
             // Slow path:
-            (_, _) => match (self.to_numeric(context)?, other.to_numeric(context)?) {
+            (_, _) => match self.to_numeric_pair(other, context)? {
                 (Numeric::Number(a), Numeric::Number(b)) => {
                     Self::new(f64_to_int32(a) | f64_to_int32(b))
                 }
@@ -307,7 +311,7 @@ impl JsValue {
     }
 
     /// Perform the binary `^` operator on the value and return the result.
-    pub fn bitxor(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn bitxor(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
         Ok(match (self.variant(), other.variant()) {
             // Fast path:
             (JsVariant::Integer32(x), JsVariant::Integer32(y)) => Self::new(x ^ y),
@@ -320,7 +324,7 @@ impl JsValue {
             (JsVariant::BigInt(x), JsVariant::BigInt(y)) => Self::new(JsBigInt::bitxor(&x, &y)),
 
             // Slow path:
-            (_, _) => match (self.to_numeric(context)?, other.to_numeric(context)?) {
+            (_, _) => match self.to_numeric_pair(other, context)? {
                 (Numeric::Number(a), Numeric::Number(b)) => {
                     Self::new(f64_to_int32(a) ^ f64_to_int32(b))
                 }
@@ -337,7 +341,7 @@ impl JsValue {
     }
 
     /// Perform the binary `<<` operator on the value and return the result.
-    pub fn shl(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn shl(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
         Ok(match (self.variant(), other.variant()) {
             // Fast path:
             (JsVariant::Integer32(x), JsVariant::Integer32(y)) => {
@@ -354,16 +358,16 @@ impl JsValue {
             }
 
             (JsVariant::BigInt(a), JsVariant::BigInt(b)) => {
-                Self::new(JsBigInt::shift_left(&a, &b)?)
+                Self::new(JsBigInt::internal_shift_left(&a, &b)?)
             }
 
             // Slow path:
-            (_, _) => match (self.to_numeric(context)?, other.to_numeric(context)?) {
+            (_, _) => match self.to_numeric_pair(other, context)? {
                 (Numeric::Number(x), Numeric::Number(y)) => {
                     Self::new(f64_to_int32(x).wrapping_shl(f64_to_uint32(y)))
                 }
                 (Numeric::BigInt(ref x), Numeric::BigInt(ref y)) => {
-                    Self::new(JsBigInt::shift_left(x, y)?)
+                    Self::new(JsBigInt::internal_shift_left(x, y)?)
                 }
                 (_, _) => {
                     return Err(JsNativeError::typ()
@@ -375,7 +379,7 @@ impl JsValue {
     }
 
     /// Perform the binary `>>` operator on the value and return the result.
-    pub fn shr(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn shr(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
         Ok(match (self.variant(), other.variant()) {
             // Fast path:
             (JsVariant::Integer32(x), JsVariant::Integer32(y)) => {
@@ -392,16 +396,16 @@ impl JsValue {
             }
 
             (JsVariant::BigInt(a), JsVariant::BigInt(b)) => {
-                Self::new(JsBigInt::shift_right(&a, &b)?)
+                Self::new(JsBigInt::internal_shift_right(&a, &b)?)
             }
 
             // Slow path:
-            (_, _) => match (self.to_numeric(context)?, other.to_numeric(context)?) {
+            (_, _) => match self.to_numeric_pair(other, context)? {
                 (Numeric::Number(x), Numeric::Number(y)) => {
                     Self::new(f64_to_int32(x).wrapping_shr(f64_to_uint32(y)))
                 }
                 (Numeric::BigInt(ref x), Numeric::BigInt(ref y)) => {
-                    Self::new(JsBigInt::shift_right(x, y)?)
+                    Self::new(JsBigInt::internal_shift_right(x, y)?)
                 }
                 (_, _) => {
                     return Err(JsNativeError::typ()
@@ -413,7 +417,7 @@ impl JsValue {
     }
 
     /// Perform the binary `>>>` operator on the value and return the result.
-    pub fn ushr(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
+    pub(crate) fn ushr(&self, other: &Self, context: &mut Context) -> JsResult<Self> {
         Ok(match (self.variant(), other.variant()) {
             // Fast path:
             (JsVariant::Integer32(x), JsVariant::Integer32(y)) => {
@@ -430,7 +434,7 @@ impl JsValue {
             }
 
             // Slow path:
-            (_, _) => match (self.to_numeric(context)?, other.to_numeric(context)?) {
+            (_, _) => match self.to_numeric_pair(other, context)? {
                 (Numeric::Number(x), Numeric::Number(y)) => {
                     Self::new(f64_to_uint32(x).wrapping_shr(f64_to_uint32(y)))
                 }
@@ -448,13 +452,18 @@ impl JsValue {
         })
     }
 
+    fn to_numeric_pair(&self, other: &Self, context: &mut Context) -> JsResult<(Numeric, Numeric)> {
+        let x = self.to_numeric(context)?;
+        Ok((x, other.to_numeric(context)?))
+    }
+
     /// Abstract operation `InstanceofOperator ( V, target )`
     ///
     /// More information:
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-instanceofoperator
-    pub fn instance_of(&self, target: &Self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn instance_of(&self, target: &Self, context: &mut Context) -> JsResult<bool> {
         // 1. If Type(target) is not Object, throw a TypeError exception.
         if !target.is_object() {
             return Err(JsNativeError::typ()
@@ -488,8 +497,8 @@ impl JsValue {
     }
 
     /// Returns the negated value.
-    pub fn neg(&self, context: &mut Context) -> JsResult<Self> {
-        Ok(match self.variant() {
+    pub(crate) fn neg(&self, context: &mut Context) -> Self {
+        match self.variant() {
             JsVariant::Symbol(_) | JsVariant::Undefined => Self::new(f64::NAN),
             JsVariant::Object(_) => Self::new(
                 self.to_numeric_number(context)
@@ -503,13 +512,13 @@ impl JsValue {
             JsVariant::Integer32(num) => Self::new(-num),
             JsVariant::Boolean(true) => Self::new(-1),
             JsVariant::BigInt(x) => Self::new(JsBigInt::neg(&x)),
-        })
+        }
     }
 
     /// Returns the negated boolean value.
     #[inline]
-    pub fn not(&self) -> JsResult<bool> {
-        Ok(!self.to_boolean())
+    pub(crate) fn not(&self) -> bool {
+        !self.to_boolean()
     }
 
     /// Abstract relational comparison
@@ -529,7 +538,7 @@ impl JsValue {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-abstract-relational-comparison
-    pub fn abstract_relation(
+    pub(crate) fn abstract_relation(
         &self,
         other: &Self,
         left_first: bool,
@@ -609,7 +618,7 @@ impl JsValue {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Less_than
     /// [spec]: https://tc39.es/ecma262/#sec-relational-operators-runtime-semantics-evaluation
     #[inline]
-    pub fn lt(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn lt(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
         match self.abstract_relation(other, true, context)? {
             AbstractRelation::True => Ok(true),
             AbstractRelation::False | AbstractRelation::Undefined => Ok(false),
@@ -626,7 +635,7 @@ impl JsValue {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Less_than_or_equal
     /// [spec]: https://tc39.es/ecma262/#sec-relational-operators-runtime-semantics-evaluation
     #[inline]
-    pub fn le(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn le(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
         match other.abstract_relation(self, false, context)? {
             AbstractRelation::False => Ok(true),
             AbstractRelation::True | AbstractRelation::Undefined => Ok(false),
@@ -643,7 +652,7 @@ impl JsValue {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Greater_than
     /// [spec]: https://tc39.es/ecma262/#sec-relational-operators-runtime-semantics-evaluation
     #[inline]
-    pub fn gt(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn gt(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
         match other.abstract_relation(self, false, context)? {
             AbstractRelation::True => Ok(true),
             AbstractRelation::False | AbstractRelation::Undefined => Ok(false),
@@ -660,7 +669,7 @@ impl JsValue {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Greater_than_or_equal
     /// [spec]: https://tc39.es/ecma262/#sec-relational-operators-runtime-semantics-evaluation
     #[inline]
-    pub fn ge(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn ge(&self, other: &Self, context: &mut Context) -> JsResult<bool> {
         match self.abstract_relation(other, true, context)? {
             AbstractRelation::False => Ok(true),
             AbstractRelation::True | AbstractRelation::Undefined => Ok(false),

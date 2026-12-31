@@ -2,12 +2,12 @@
 //!
 //! This module will provides everything needed to implement the `CallFrame`
 
-use super::{ActiveRunnable, frame_layout};
+use super::{frame_layout, internal::ActiveRunnable};
 use crate::{
-    JsValue,
-    builtins::iterable::IteratorRecord,
+    builtins::iterable::internal::IteratorRecord,
     environments::EnvironmentStack,
-    realm::Realm,
+    realm::internal::Realm,
+    value::internal::JsValue,
     vm::{CodeBlock, SourcePath},
 };
 use boa_ast::Position;
@@ -49,7 +49,7 @@ pub struct CallFrameLocation {
 /// A `CallFrame` holds the state of a function call.
 #[derive(Clone, Debug, Finalize, Trace)]
 pub struct CallFrame {
-    pub(crate) code_block: Gc<CodeBlock>,
+    pub(crate) code_block: Gc<'static, CodeBlock>,
     pub(crate) pc: u32,
     /// The frame pointer, points to the start of this frame's data in the stack
     /// (i.e., the `this` value position).
@@ -92,9 +92,29 @@ pub struct CallFrame {
 /// ---- `CallFrame` public API ----
 impl CallFrame {
     /// Retrieves the [`CodeBlock`] of this call frame.
+    ///
+    /// The code block is borrowed from the frame: a native function cannot
+    /// keep it past its return, when the function it belongs to may be
+    /// collected.
+    ///
+    /// ```compile_fail,E0507
+    /// # use std::{cell::Cell, rc::Rc};
+    /// # use boa_engine::{Context, JsValue, NativeFunction, vm::CodeBlock};
+    /// let context = &mut Context::default();
+    /// let stash: Rc<Cell<Option<CodeBlock>>> = Rc::default();
+    /// let inner = stash.clone();
+    /// // SAFETY: the closure captures only an `Rc`.
+    /// let _stash = unsafe {
+    ///     NativeFunction::from_closure(context, move |_, _, context| {
+    ///         let frame = context.stack_trace().next().unwrap();
+    ///         inner.set(Some(*frame.code_block()));
+    ///         Ok(JsValue::undefined())
+    ///     })
+    /// };
+    /// ```
     #[inline]
     #[must_use]
-    pub const fn code_block(&self) -> &Gc<CodeBlock> {
+    pub fn code_block(&self) -> &CodeBlock {
         &self.code_block
     }
 
@@ -116,7 +136,7 @@ impl CallFrame {
 impl CallFrame {
     /// Creates a new `CallFrame` with the provided `CodeBlock`.
     pub(crate) fn new(
-        code_block: Gc<CodeBlock>,
+        code_block: Gc<'static, CodeBlock>,
         active_runnable: Option<ActiveRunnable>,
         environments: EnvironmentStack,
         realm: Realm,
@@ -205,6 +225,10 @@ impl CallFrame {
     /// The cached value is placed in the `this` position.
     pub(crate) fn has_this_value_cached(&self) -> bool {
         self.flags.contains(CallFrameFlags::THIS_VALUE_CACHED)
+    }
+
+    pub(crate) fn is_native_frame(&self) -> bool {
+        self.flags.contains(CallFrameFlags::NATIVE_FRAME)
     }
 }
 

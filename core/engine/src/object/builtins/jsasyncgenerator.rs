@@ -1,19 +1,13 @@
 //! A Rust API wrapper for Boa's `AsyncGenerator` Builtin ECMAScript Object
-use super::JsPromise;
-use crate::{
-    Context, JsNativeError, JsResult, JsValue,
-    builtins::{async_generator::AsyncGenerator, promise::PromiseCapability},
-    object::JsObject,
-    value::TryFromJs,
-};
-use boa_gc::{Finalize, Trace};
-use std::ops::Deref;
 
-/// `JsAsyncGenerator` provides a wrapper for Boa's implementation of the ECMAScript `AsyncGenerator` builtin object.
-#[derive(Debug, Clone, Trace, Finalize)]
-#[boa_gc(unsafe_no_drop)]
-pub struct JsAsyncGenerator {
-    inner: JsObject<AsyncGenerator>,
+use crate::handles::{IntoRaw, IntoRooted, wrapper};
+use crate::{JsPromise, JsResult, JsValue, builtins::async_generator::AsyncGenerator};
+
+use crate::{Context, JsNativeError, JsObject};
+
+wrapper! {
+    /// `JsAsyncGenerator` provides a wrapper for Boa's implementation of the ECMAScript `AsyncGenerator` builtin object.
+    JsAsyncGenerator(AsyncGenerator, from_inner_unchecked);
 }
 
 impl JsAsyncGenerator {
@@ -25,8 +19,10 @@ impl JsAsyncGenerator {
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AsyncGenerator
     #[inline]
     pub fn from_object(object: JsObject) -> JsResult<Self> {
-        Ok(Self {
-            inner: object.require_internal_slot::<AsyncGenerator>()?,
+        Self::checked(object).map_err(|_| {
+            JsNativeError::typ()
+                .with_message("object is not an AsyncGenerator object")
+                .into()
         })
     }
 
@@ -40,14 +36,11 @@ impl JsAsyncGenerator {
     where
         T: Into<JsValue>,
     {
-        let (typed_promise, functions) = JsPromise::new_pending(context);
-        let capability = PromiseCapability {
-            functions,
-            promise: JsObject::clone(&typed_promise).clone().upcast(),
-        };
-        AsyncGenerator::inner_next(&self.inner, capability, value.into(), context)?;
-
-        Ok(typed_promise)
+        let value: JsValue = value.into();
+        let value = value.into_raw_owned(context);
+        self.raw_in(context)
+            .next(value, context)
+            .into_rooted(context)
     }
 
     /// Calls `AsyncGenerator.prototype.return()`.
@@ -56,17 +49,16 @@ impl JsAsyncGenerator {
     ///  - [MDN documentation][mdn]
     ///
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AsyncGenerator/return
-    pub fn r#return<T>(&self, value: T, context: &mut Context) -> JsResult<JsPromise>
-    where
-        T: Into<JsValue>,
-    {
-        let (typed_promise, functions) = JsPromise::new_pending(context);
-        let capability = PromiseCapability {
-            functions,
-            promise: JsObject::clone(&typed_promise).upcast(),
-        };
-        AsyncGenerator::inner_return(&self.inner, capability, value.into(), context)?;
-        Ok(typed_promise)
+    pub fn r#return<T: Into<JsValue>>(
+        &self,
+        value: T,
+        context: &mut Context,
+    ) -> JsResult<JsPromise> {
+        let value: JsValue = value.into();
+        let value = value.into_raw_owned(context);
+        self.raw_in(context)
+            .r#return(value, context)
+            .into_rooted(context)
     }
 
     /// Calls `AsyncGenerator.prototype.throw()`.
@@ -79,47 +71,10 @@ impl JsAsyncGenerator {
     where
         T: Into<JsValue>,
     {
-        let (typed_promise, functions) = JsPromise::new_pending(context);
-        let capability = PromiseCapability {
-            functions,
-            promise: JsObject::clone(&typed_promise).clone().upcast(),
-        };
-        AsyncGenerator::inner_throw(&self.inner, capability, value.into(), context)?;
-        Ok(typed_promise)
-    }
-}
-
-impl From<JsAsyncGenerator> for JsObject {
-    #[inline]
-    fn from(o: JsAsyncGenerator) -> Self {
-        o.inner.upcast()
-    }
-}
-
-impl From<JsAsyncGenerator> for JsValue {
-    #[inline]
-    fn from(o: JsAsyncGenerator) -> Self {
-        o.inner.clone().into()
-    }
-}
-
-impl Deref for JsAsyncGenerator {
-    type Target = JsObject<AsyncGenerator>;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl TryFromJs for JsAsyncGenerator {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
-        if let Some(o) = value.as_object() {
-            Self::from_object(o.clone())
-        } else {
-            Err(JsNativeError::typ()
-                .with_message("value is not an AsyncGenerator object")
-                .into())
-        }
+        let value: JsValue = value.into();
+        let value = value.into_raw_owned(context);
+        self.raw_in(context)
+            .throw(value, context)
+            .into_rooted(context)
     }
 }

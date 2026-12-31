@@ -147,7 +147,32 @@ int main(void) {
 - The target of a `WeakRef` stays alive until the context is destroyed.
 - There is no time limit. A script that never finishes never returns.
 - Returned handles do not borrow from the context. Each one may be inspected
-  and destroyed before or after the context is destroyed.
+  and destroyed before or after the context is destroyed, within the limits
+  described in [Handles and their context](#handles-and-their-context).
+
+## Handles and their context
+
+Each context owns its own garbage-collected heap, and every object a context
+returns lives in that heap. A value or error handle holding an object keeps it
+alive (rooted) for as long as the handle exists, so C never has to hold a
+context to keep a result valid.
+
+Once a context is destroyed, its heap is freed. A handle holding one of its
+objects stays valid to destroy and to inspect with the calls that read no
+object: `boa_JsValue_get_type()`, `boa_JsValue_as_number()`,
+`boa_JsError_get_representation()`, `boa_JsError_as_native()` and
+`boa_JsError_as_opaque()`. The calls that have to read the object need the
+live context that created it:
+
+- `boa_JsError_from_opaque()` with an object value;
+- `boa_JsError_try_native()` on an `Opaque` error whose payload is an object.
+
+Calling either after that context was destroyed, or passing
+`boa_JsError_try_native()` a different context, is detected and aborts the
+process; it is not undefined behavior. Primitive values (numbers, strings,
+null, undefined, ...) and native errors created with
+`boa_JsError_from_native()` belong to no context and have none of these
+limits.
 
 ## Value handles
 
@@ -237,7 +262,8 @@ new owned value handle for the stored payload, or `NULL` for native/engine error
 Null and undefined payloads return present handles with their respective types.
 Each returned payload must be destroyed with `boa_JsValue_destroy()`, independently
 of the error. Object identity is preserved. A payload may outlive both the
-error and the context it came from.
+error and the context it came from; see
+[Handles and their context](#handles-and-their-context).
 
 `boa_JsError_try_native()` converts an error into a new owned `Native` error, so
 that C can read the category and message of a thrown Error object. If `error`
@@ -260,9 +286,10 @@ boa_JsError_destroy(error);
   of the Error object, such as `message` and `cause`, and a property may be a
   getter.
 - Pass a live context on the error's creating thread. For a thrown Error
-  object, use the object's original context to run its getters. A native error,
-  including one created with `boa_JsError_from_native()`, can be copied with
-  any live context on that thread.
+  object, pass the object's original context: any other context aborts the
+  process. A native error, including one created with
+  `boa_JsError_from_native()`, can be copied with any live context on that
+  thread.
 - The original handle keeps its representation and payload. The converted
   error is a separate handle. Destroy both in either order.
 - The category comes from the object's internal type, so an instance of a class

@@ -19,7 +19,7 @@ use icu_provider::{
 use tinystr::TinyAsciiStr;
 
 use crate::{
-    Context, JsExpect, JsNativeError, JsObject, JsResult, JsStr, JsString, JsValue,
+    Context, JsExpect, JsStr, JsString,
     builtins::{
         intl::{
             ServicePreferences,
@@ -29,7 +29,10 @@ use crate::{
         options::{OptionType, ParsableOptionType, get_option},
     },
     context::icu::IntlProvider,
+    error::internal::{JsNativeError, JsResult},
     js_string,
+    object::internal::JsObject,
+    value::internal::JsValue,
 };
 
 impl OptionType for SignedRoundingMode {

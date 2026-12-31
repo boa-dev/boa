@@ -5,18 +5,49 @@ use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{
     Item, ItemConst, ItemEnum, ItemExternCrate, ItemFn, ItemForeignMod, ItemImpl, ItemMacro,
-    ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemTraitAlias, ItemType, ItemUnion, ItemUse,
+    ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemTraitAlias, ItemType, ItemUnion, ItemUse, Meta,
+    Token,
 };
 
-#[derive(Debug)]
-struct ModuleArguments {}
+#[derive(Debug, Clone, Copy)]
+struct ModuleArguments;
 
 impl Parse for ModuleArguments {
-    fn parse(_input: ParseStream<'_>) -> syn::Result<Self> {
-        Ok(Self {})
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let args: Punctuated<Meta, Token![,]> = Punctuated::parse_terminated(input)?;
+        if let Some(arg) = args.first() {
+            return Err(syn::Error::new(arg.span(), "Unrecognized argument."));
+        }
+        Ok(Self)
+    }
+}
+
+fn register_global_tokens(name: &str, value: &TokenStream2) -> TokenStream2 {
+    quote! {
+        if let Some(realm) = &realm {
+            realm.register_property(
+                boa_engine::js_string!( #name ),
+                #value,
+                boa_engine::property::Attribute::all(),
+                context,
+            )?;
+        } else {
+            context.register_global_property(
+                boa_engine::js_string!( #name ),
+                #value,
+                boa_engine::property::Attribute::all(),
+            )?;
+        }
+    }
+}
+
+fn set_export_tokens(name: &str, value: &TokenStream2) -> TokenStream2 {
+    quote! {
+        m.set_export( &boa_engine::js_string!( #name ), #value, context )?;
     }
 }
 
@@ -27,28 +58,12 @@ fn const_item(
     let ident = &c.ident;
     let name = take_name_value_string(&mut c.attrs, "rename")?
         .unwrap_or_else(|| renaming.rename(ident.to_string()));
+    let value = quote! { boa_engine::JsValue::from( #ident ) };
 
     Ok((
         name.clone(),
-        quote! {
-            m.set_export( &boa_engine::js_string!( #name ), boa_engine::JsValue::from( #ident ) )?;
-        },
-        quote! {
-            if let Some(ref realm) = realm {
-                realm.register_property(
-                    boa_engine::js_string!( #name ),
-                    boa_engine::JsValue::from( #ident ),
-                    boa_engine::property::Attribute::all(),
-                    context,
-                )?;
-            } else {
-                context.register_global_property(
-                    boa_engine::js_string!( #name ),
-                    boa_engine::JsValue::from( #ident ),
-                    boa_engine::property::Attribute::all(),
-                )?;
-            }
-        },
+        set_export_tokens(&name, &value),
+        register_global_tokens(&name, &value),
     ))
 }
 
@@ -74,39 +89,23 @@ fn fn_item(
     )?;
     let fn_body = fn_.body();
 
+    // The function object belongs to the realm `context` is running in.
+    let function = |body: TokenStream2| {
+        quote! {
+            boa_engine::JsValue::from(
+                boa_engine::NativeFunction::from_fn_ptr( #body )
+                    .to_js_function(&context.realm(), context)
+            )
+        }
+    };
+    let register_global = register_global_tokens(&name, &function(quote! { function }));
+
     Ok((
         name.clone(),
-        quote! {
-            m.set_export(
-                &boa_engine::js_string!( #name ),
-                boa_engine::JsValue::from(
-                    boa_engine::NativeFunction::from_fn_ptr( #fn_body )
-                        .to_js_function(context.realm())
-                ),
-            )?;
-        },
+        set_export_tokens(&name, &function(fn_body.clone())),
         quote! {
             let function = #fn_body;
-            if let Some(ref realm) = realm {
-                realm.register_property(
-                    boa_engine::js_string!( #name ),
-                    boa_engine::JsValue::from(
-                        boa_engine::NativeFunction::from_fn_ptr( function )
-                            .to_js_function(context.realm())
-                    ),
-                    boa_engine::property::Attribute::all(),
-                    context,
-                )?;
-            } else {
-                context.register_global_property(
-                    boa_engine::js_string!( #name ),
-                    boa_engine::JsValue::from(
-                        boa_engine::NativeFunction::from_fn_ptr( function )
-                            .to_js_function(context.realm())
-                    ),
-                    boa_engine::property::Attribute::all(),
-                )?;
-            }
+            #register_global
         },
     ))
 }
@@ -120,21 +119,25 @@ fn type_item(
         .unwrap_or_else(|| renaming.rename(ident.to_string()));
     let path = ty.ty.as_ref();
 
+    // The class is registered as a global of `realm`, or of the realm
+    // `context` is running in.
+    let register_global = quote! {
+        if let Some(realm) = &realm {
+            let previous = context.enter_realm(realm.clone());
+            let result = context.register_global_class::<#path>();
+            context.enter_realm(previous);
+            result?;
+        } else {
+            context.register_global_class::<#path>()?;
+        }
+    };
+
     Ok((
         name.clone(),
         quote! {
             m.export_named_class::< #path >(&boa_engine::js_string!(#name), context)?;
         },
-        quote! {
-            if let Some(ref realm) = realm {
-                let mut class_builder = boa_engine::class::ClassBuilder::new::<#path>(context);
-                <#path as boa_engine::class::Class>::init(&mut class_builder)?;
-                let class = class_builder.build();
-                realm.register_class::<#path>(class);
-            } else {
-                context.register_global_class::<#path>()?;
-            }
-        },
+        register_global,
     ))
 }
 
@@ -269,14 +272,16 @@ fn module_impl_impl(_args: ModuleArguments, mut mod_: ItemMod) -> SpannedResult<
                 realm: Option<boa_engine::realm::Realm>,
                 context: &mut boa_engine::Context,
             ) -> boa_engine::Module {
+                let initializer = boa_engine::module::SyntheticModuleInitializer::from_copy_closure(
+                    context,
+                    |m, context| {
+                        #module_fn
+                        Ok(())
+                    },
+                );
                 boa_engine::Module::synthetic(
                     &[ #module_exports ],
-                    boa_engine::module::SyntheticModuleInitializer::from_copy_closure(
-                        |m, context| {
-                            #module_fn
-                            Ok(())
-                        }
-                    ),
+                    initializer,
                     None,
                     realm,
                     context,
@@ -284,7 +289,6 @@ fn module_impl_impl(_args: ModuleArguments, mut mod_: ItemMod) -> SpannedResult<
             }
         }
     };
-
     #[allow(clippy::print_stderr)]
     if debug {
         eprintln!("---------\n{tokens}\n---------\n");

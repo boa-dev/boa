@@ -1,24 +1,29 @@
 use crate::{
     Context,
     builtins::OrdinaryObject,
+    object::ObjectStorage,
     vm::opcode::{Operation, RegisterOperand},
 };
 
 /// `StoreEmptyObject` implements the Opcode Operation for `Opcode::StoreEmptyObject`
 ///
 /// Operation:
-///  - Store empty object `{}` in dst.
+///  - Store empty object `{}` in dst, with storage for `capacity` property values.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StoreEmptyObject;
 
 impl StoreEmptyObject {
     #[inline(always)]
-    pub(crate) fn operation(dst: RegisterOperand, context: &mut Context) {
+    pub(crate) fn operation((dst, capacity): (RegisterOperand, u32), context: &mut Context) {
         let o = context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .ordinary_object()
-            .create(OrdinaryObject, Vec::default());
+            .create(
+                context.mc(),
+                OrdinaryObject,
+                ObjectStorage::with_capacity(capacity as usize),
+            );
         context.vm.set_register(dst.into(), o.into());
     }
 }

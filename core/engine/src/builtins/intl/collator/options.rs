@@ -13,12 +13,14 @@ use icu_provider::{
 };
 
 use crate::{
-    Context, JsNativeError, JsResult, JsValue,
+    Context,
     builtins::{
         intl::{ServicePreferences, locale::validate_extension},
         options::{OptionType, ParsableOptionType},
     },
     context::icu::IntlProvider,
+    error::internal::{JsNativeError, JsResult},
+    value::internal::JsValue,
 };
 
 #[derive(Debug, Clone, Copy)]

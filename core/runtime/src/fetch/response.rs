@@ -9,7 +9,7 @@ use crate::fetch::headers::JsHeaders;
 use boa_engine::object::builtins::{
     JsArrayBuffer, JsDataView, JsPromise, JsTypedArray, JsUint8Array,
 };
-use boa_engine::value::{Convert, TryFromJs, TryIntoJs};
+use boa_engine::value::{self, Convert, TryFromJs, TryIntoJs};
 use boa_engine::{
     Context, JsData, JsNativeError, JsResult, JsString, JsValue, boa_class, js_error, js_str,
     js_string,
@@ -206,7 +206,7 @@ impl JsResponse {
 /// Options used in the construction of a `Response` object.
 ///
 /// See <https://fetch.spec.whatwg.org/#dictdef-responseinit>
-#[derive(Debug, Default, Clone, TryFromJs, TryIntoJs, Trace, Finalize, JsData)]
+#[derive(Debug, Default, Clone, value::TryFromJs, value::TryIntoJs, Trace, Finalize, JsData)]
 #[boa(rename_all = "camelCase")]
 pub struct JsResponseOptions {
     status: Option<u16>,
@@ -403,7 +403,7 @@ impl JsResponse {
         let options = if init.is_null_or_undefined() {
             JsResponseOptions::default()
         } else {
-            JsResponseOptions::try_from_js(&init, context)?
+            init.try_js_into::<JsResponseOptions>(context)?
         };
 
         initialize_response(&options, Some(body_with_type))
@@ -429,7 +429,7 @@ impl JsResponse {
         let options = if init.is_null_or_undefined() {
             JsResponseOptions::default()
         } else {
-            JsResponseOptions::try_from_js(&init, context)?
+            init.try_js_into::<JsResponseOptions>(context)?
         };
 
         initialize_response(&options, body_with_type)

@@ -1,7 +1,8 @@
 use super::{BindingAccessOpcode, ToJsString};
 use crate::{
-    Context, JsNativeError, JsResult, SpannedSourceText,
+    Context, SpannedSourceText,
     bytecompiler::{ByteCompiler, FunctionCompiler, FunctionSpec, NodeKind, Register},
+    error::internal::{JsNativeError, JsResult},
     vm::{GlobalFunctionBinding, bytecode::BindingOpcode},
 };
 use boa_ast::{
@@ -527,6 +528,7 @@ impl ByteCompiler<'_> {
                     &scopes,
                     contains_direct_eval,
                     self.interner,
+                    self.mc.0,
                 );
 
             // Ensures global functions are printed when generating the global flowgraph.
@@ -799,6 +801,7 @@ impl ByteCompiler<'_> {
                     &scopes,
                     contains_direct_eval,
                     self.interner,
+                    self.mc.0,
                 );
 
             // b. Let fo be InstantiateFunctionObject of f with arguments lexEnv and privateEnv.

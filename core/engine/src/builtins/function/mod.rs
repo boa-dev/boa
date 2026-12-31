@@ -12,29 +12,30 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsStr, JsString, JsValue, SpannedSourceText,
+    Context, JsArgs, JsExpect, JsStr, JsString, SpannedSourceText,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject, OrdinaryObject,
     },
     bytecompiler::FunctionCompiler,
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
     environments::{EnvironmentStack, FunctionSlots, PrivateEnvironment, ThisBindingStatus},
-    error::JsNativeError,
-    js_error, js_string,
+    error::internal::{JsNativeError, JsResult},
+    internal_js_error, js_string,
     native_function::NativeFunctionObject,
     object::{
-        JsData, JsFunction, JsObject, PrivateElement, PrivateName,
+        JsData, JsFunction, PrivateElement, PrivateName,
+        internal::JsObject,
         internal_methods::{
             CallValue, InternalMethodCallContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
             get_prototype_from_constructor,
         },
     },
     property::{Attribute, PropertyDescriptor, PropertyKey},
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::IntegerOrInfinity,
-    vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock},
+    value::{IntegerOrInfinity, internal::JsValue},
+    vm::{CallFrame, CallFrameFlags, CodeBlock, internal::ActiveRunnable},
 };
 use boa_ast::{
     Position, Span, Spanned, StatementList,
@@ -67,7 +68,7 @@ mod tests;
 ///  - [ECMAScript specification][spec]
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-ecmascript-function-objects
-#[derive(Debug, Trace, Finalize, PartialEq, Eq, Clone)]
+#[derive(Debug, Trace, Finalize, PartialEq, Eq, Clone, Copy)]
 pub enum ThisMode {
     /// The `this` value refers to the `this` value of a lexically enclosing function.
     Lexical,
@@ -136,7 +137,7 @@ impl ConstructorKind {
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-classfielddefinition-record-specification-type
 #[derive(Clone, Debug, Finalize)]
-pub enum ClassFieldDefinition {
+pub(crate) enum ClassFieldDefinition {
     /// A class field definition with a `string` or `symbol` as a name.
     Public(PropertyKey, JsFunction, Option<PropertyKey>),
 
@@ -145,7 +146,7 @@ pub enum ClassFieldDefinition {
 }
 
 unsafe impl Trace for ClassFieldDefinition {
-    custom_trace! {this, mark, {
+    custom_trace! {this, mark, needs_finalize: <JsFunction as Trace>::needs_finalize(), {
         match this {
             Self::Public(_key, func, _) => {
                 mark(func);
@@ -166,7 +167,7 @@ unsafe impl Trace for ClassFieldDefinition {
 #[derive(Debug, Trace, Finalize)]
 pub struct OrdinaryFunction {
     /// The code block containing the compiled function.
-    pub(crate) code: Gc<CodeBlock>,
+    pub(crate) code: Gc<'static, CodeBlock>,
 
     /// The `[[Environment]]` internal slot.
     pub(crate) environments: EnvironmentStack,
@@ -217,7 +218,7 @@ impl JsData for OrdinaryFunction {
 
 impl OrdinaryFunction {
     pub(crate) fn new(
-        code: Gc<CodeBlock>,
+        code: Gc<'static, CodeBlock>,
         environments: EnvironmentStack,
         script_or_module: Option<ActiveRunnable>,
         realm: Realm,
@@ -240,7 +241,10 @@ impl OrdinaryFunction {
     }
 
     /// Push a private environment to the function.
-    pub(crate) fn push_private_environment(&mut self, environment: Gc<PrivateEnvironment>) {
+    pub(crate) fn push_private_environment(
+        &mut self,
+        environment: Gc<'static, PrivateEnvironment>,
+    ) {
         self.environments.push_private(environment);
     }
 
@@ -297,7 +301,7 @@ impl OrdinaryFunction {
 
     /// Gets the `Realm` from where this function originates.
     #[must_use]
-    pub const fn realm(&self) -> &Realm {
+    pub(crate) const fn realm(&self) -> &Realm {
         &self.realm
     }
 
@@ -312,15 +316,15 @@ impl OrdinaryFunction {
 pub struct BuiltInFunctionObject;
 
 impl IntrinsicObject for BuiltInFunctionObject {
-    fn init(realm: &Realm) {
-        let has_instance = BuiltInBuilder::callable(realm, Self::has_instance)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        let has_instance = BuiltInBuilder::callable(realm, Self::has_instance, mc)
             .name(js_string!("[Symbol.hasInstance]"))
             .length(1)
             .build();
 
         let throw_type_error = realm.intrinsics().objects().throw_type_error();
 
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .method(Self::apply, js_string!("apply"), 2)
             .method(Self::bind, js_string!("bind"), 1)
             .method(Self::call, js_string!("call"), 1)
@@ -342,12 +346,15 @@ impl IntrinsicObject for BuiltInFunctionObject {
 
         let prototype = realm.intrinsics().constructors().function().prototype();
 
-        BuiltInBuilder::callable_with_object(realm, prototype.clone(), Self::prototype)
+        BuiltInBuilder::callable_with_object(realm, prototype.clone(), Self::prototype, mc)
             .name(js_string!())
             .length(0)
             .build();
 
-        prototype.set_prototype(Some(realm.intrinsics().constructors().object().prototype()));
+        prototype.set_prototype(
+            mc,
+            Some(realm.intrinsics().constructors().object().prototype()),
+        );
     }
 
     fn get(intrinsics: &Intrinsics) -> JsObject {
@@ -383,9 +390,13 @@ impl BuiltInConstructor for BuiltInFunctionObject {
         args: &[JsValue],
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        let active_function = context
-            .active_function_object()
-            .unwrap_or_else(|| context.intrinsics().constructors().function().constructor());
+        let active_function = context.active_function_object().unwrap_or_else(|| {
+            context
+                .internal_intrinsics()
+                .constructors()
+                .function()
+                .constructor()
+        });
         Self::create_dynamic_function(active_function, new_target, args, false, false, context)
             .map(Into::into)
     }
@@ -469,10 +480,10 @@ impl BuiltInFunctionObject {
         } else {
             (js_string!(), Vec::new())
         };
-        let current_realm = context.realm().clone();
+        let current_realm = context.internal_realm().clone();
 
-        context.host_hooks().ensure_can_compile_strings(
-            current_realm,
+        context.host_hooks().internal_ensure_can_compile_strings(
+            &current_realm,
             &param_list,
             &body,
             false,
@@ -655,14 +666,17 @@ impl BuiltInFunctionObject {
 
         // Function constructors do not inherit the caller's strict mode.
         if let Err(reason) =
-            function.analyze_scope(false, context.realm().scope(), context.interner())
+            function.analyze_scope(false, context.internal_realm().scope(), context.interner())
         {
-            return Err(js_error!(SyntaxError: "failed to analyze function scope: {}", reason));
+            return Err(
+                internal_js_error!(SyntaxError: "failed to analyze function scope: {}", reason),
+            );
         }
 
         let in_with = context.vm.frame().environments.has_object_environment();
         let spanned_source_text = SpannedSourceText::new_empty();
 
+        let mc = *context.mc();
         let code = FunctionCompiler::new(spanned_source_text)
             .name(js_string!("anonymous"))
             .generator(generator)
@@ -672,11 +686,12 @@ impl BuiltInFunctionObject {
             .compile(
                 function.parameters(),
                 function.body(),
-                context.realm().scope().clone(),
-                context.realm().scope().clone(),
+                context.internal_realm().scope().clone(),
+                context.internal_realm().scope().clone(),
                 function.scopes(),
                 function.contains_direct_eval(),
                 context.interner_mut(),
+                &mc,
             );
 
         let saved = context.vm.frame_mut().environments.pop_to_global();
@@ -1028,10 +1043,11 @@ pub(crate) fn function_call(
     #[cfg(feature = "native-backtrace")]
     {
         let native_source_info = context.native_source_info();
-        context
-            .vm
-            .shadow_stack
-            .patch_last_native(native_source_info);
+        let vm = &mut context.vm;
+        vm.native_frames.patch_last_native(
+            vm.frames.last().js_expect("frame must exist")?,
+            native_source_info,
+        );
     }
 
     context.vm.push_frame(frame);
@@ -1049,7 +1065,7 @@ pub(crate) fn function_call(
             ThisBindingStatus::Initialized(this)
         } else if this.is_null_or_undefined() {
             context.vm.frame_mut().flags |= CallFrameFlags::THIS_VALUE_CACHED;
-            let this: JsValue = context.realm().global_this().clone().into();
+            let this: JsValue = context.internal_realm().global_this().clone().into();
             context.vm.stack.set_this(
                 context.vm.frames.last().js_expect("frame must exist")?,
                 this.clone(),
@@ -1075,26 +1091,29 @@ pub(crate) fn function_call(
     let has_function_scope = context.vm.frame().code_block().has_function_scope();
 
     if has_binding_identifier {
+        let mc = *context.mc();
         let frame = context.vm.frame_mut();
         let global = frame.realm.environment();
-        let index = frame.environments.push_lexical(1, global);
+        let index = frame.environments.push_lexical(1, *global, &mc);
         frame.environments.put_lexical_value(
             BindingLocatorScope::Stack(index),
             0,
             function_object.clone().into(),
-            global,
+            *global,
         );
         last_env += 1;
     }
 
     if has_function_scope {
         let scope = context.vm.frame().code_block().function_scope(last_env);
+        let mc = *context.mc();
         let frame = context.vm.frame_mut();
         let global = frame.realm.environment();
         frame.environments.push_function(
             scope,
             FunctionSlots::new(this, function_object.clone(), None),
-            global,
+            *global,
+            &mc,
         );
     }
 
@@ -1113,6 +1132,36 @@ fn function_construct(
     context: &mut InternalMethodCallContext<'_>,
 ) -> JsResult<CallValue> {
     context.check_runtime_limits()?;
+    #[cfg(feature = "native-backtrace")]
+    let native_source_info = context.native_source_info();
+    let new_target = context.vm.stack.pop();
+
+    let is_derived_constructor = this_function_object
+        .downcast_ref::<OrdinaryFunction>()
+        .js_expect("not a function")?
+        .is_derived_constructor();
+
+    let this = if is_derived_constructor {
+        None
+    } else {
+        // If the prototype of the constructor is not an object, then use the default object
+        // prototype as prototype for the new object
+        // see <https://tc39.es/ecma262/#sec-ordinarycreatefromconstructor>
+        // see <https://tc39.es/ecma262/#sec-getprototypefromconstructor>
+        let prototype =
+            get_prototype_from_constructor(&new_target, StandardConstructors::object, context)?;
+        let this = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
+            context.root_shape(),
+            prototype,
+            OrdinaryObject,
+        )
+        .upcast();
+
+        this.initialize_instance_elements(this_function_object, context)?;
+
+        Some(this)
+    };
 
     let function = this_function_object
         .downcast_ref::<OrdinaryFunction>()
@@ -1131,29 +1180,6 @@ fn function_construct(
 
     let env_fp = environments.len() as u32;
 
-    let new_target = context.vm.stack.pop();
-
-    let this = if code.is_derived_constructor() {
-        None
-    } else {
-        // If the prototype of the constructor is not an object, then use the default object
-        // prototype as prototype for the new object
-        // see <https://tc39.es/ecma262/#sec-ordinarycreatefromconstructor>
-        // see <https://tc39.es/ecma262/#sec-getprototypefromconstructor>
-        let prototype =
-            get_prototype_from_constructor(&new_target, StandardConstructors::object, context)?;
-        let this = JsObject::from_proto_and_data_with_shared_shape(
-            context.root_shape(),
-            prototype,
-            OrdinaryObject,
-        )
-        .upcast();
-
-        this.initialize_instance_elements(this_function_object, context)?;
-
-        Some(this)
-    };
-
     let mut frame = CallFrame::new(code, script_or_module, environments, realm)
         .with_argument_count(argument_count as u32)
         .with_env_fp(env_fp)
@@ -1167,11 +1193,11 @@ fn function_construct(
 
     #[cfg(feature = "native-backtrace")]
     {
-        let native_source_info = context.native_source_info();
-        context
-            .vm
-            .shadow_stack
-            .patch_last_native(native_source_info);
+        let vm = &mut context.vm;
+        vm.native_frames.patch_last_native(
+            vm.frames.last().js_expect("frame must exist")?,
+            native_source_info,
+        );
     }
 
     context.vm.push_frame(frame);
@@ -1183,20 +1209,22 @@ fn function_construct(
     let has_function_scope = context.vm.frame().code_block().has_function_scope();
 
     if has_binding_identifier {
+        let mc = *context.mc();
         let frame = context.vm.frame_mut();
         let global = frame.realm.environment();
-        let index = frame.environments.push_lexical(1, global);
+        let index = frame.environments.push_lexical(1, *global, &mc);
         frame.environments.put_lexical_value(
             BindingLocatorScope::Stack(index),
             0,
             this_function_object.clone().into(),
-            global,
+            *global,
         );
         last_env += 1;
     }
 
     if has_function_scope {
         let scope = context.vm.frame().code_block().function_scope(last_env);
+        let mc = *context.mc();
         let frame = context.vm.frame_mut();
         let global = frame.realm.environment();
         frame.environments.push_function(
@@ -1213,11 +1241,13 @@ fn function_construct(
                         .clone(),
                 ),
             ),
-            global,
+            *global,
+            &mc,
         );
     }
 
-    let context = context.context();
+    // Borrowing two `vm` fields at once needs the bare context.
+    let context = &mut **context;
     context.vm.stack.set_this(
         context.vm.frames.last().js_expect("frame must exist")?,
         this.map_or_default(JsValue::new),

@@ -1,11 +1,11 @@
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 use boa_engine::{
-    Context, JsNativeError, JsResult, JsValue, Module,
+    Context, JsError, JsNativeError, JsResult, JsValue, Module,
     builtins::promise::PromiseState,
     job::{Job, JobExecutor, NativeAsyncJob, PromiseJob},
     js_error, js_string,
-    module::{ModuleLoader, ModuleRequest},
+    module::{ModuleLoader, ModuleRequest, Referrer},
 };
 use boa_parser::Source;
 use futures_concurrency::future::FutureGroup;
@@ -17,7 +17,7 @@ struct HttpModuleLoader;
 impl ModuleLoader for HttpModuleLoader {
     async fn load_imported_module(
         self: Rc<Self>,
-        _referrer: boa_engine::module::Referrer,
+        _referrer: Referrer,
         request: ModuleRequest,
         context: &RefCell<&mut Context>,
     ) -> JsResult<Module> {
@@ -76,7 +76,8 @@ fn main() -> JsResult<()> {
         .job_executor(Rc::new(Queue::new()))
         // NEW: sets the context module loader to our custom loader
         .module_loader(Rc::new(HttpModuleLoader))
-        .build()?;
+        .build()
+        .map_err(JsError::from_rust)?;
 
     let module = Module::parse(Source::from_bytes(SRC.as_bytes()), None, context)?;
 
@@ -177,7 +178,7 @@ impl JobExecutor for Queue {
         let mut group = FutureGroup::new();
         loop {
             for job in std::mem::take(&mut *self.async_jobs.borrow_mut()) {
-                group.insert(job.call(context));
+                group.insert(async move { job.call(context).await });
             }
 
             if group.is_empty() && self.promise_jobs.borrow().is_empty() {

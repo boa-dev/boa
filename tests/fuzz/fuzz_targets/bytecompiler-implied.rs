@@ -19,7 +19,7 @@ fn do_fuzz(original: FuzzSource) -> Corpus {
         None,
         &mut ctx,
     ) {
-        let _ = parsed.codeblock(&mut ctx);
+        let _ = parsed.compile(&mut ctx);
         Corpus::Keep
     } else {
         Corpus::Reject

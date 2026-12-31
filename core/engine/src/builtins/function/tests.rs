@@ -1,11 +1,12 @@
 use crate::{
-    JsNativeErrorKind, JsValue, TestAction,
-    error::JsNativeError,
+    JsNativeErrorKind, TestAction,
+    error::internal::JsNativeError,
     js_string,
     native_function::NativeFunction,
-    object::{FunctionObjectBuilder, JsObject},
+    object::{FunctionObjectBuilder, internal::JsObject},
     property::{Attribute, PropertyDescriptor},
     run_test_actions,
+    value::internal::JsValue,
 };
 use boa_macros::js_str;
 use indoc::indoc;
@@ -133,7 +134,7 @@ fn closure_capture_clone() {
     run_test_actions([
         TestAction::inspect_context(|ctx| {
             let string = js_string!("Hello");
-            let object = JsObject::with_object_proto(ctx.intrinsics());
+            let object = JsObject::with_object_proto(ctx.mc(), ctx.internal_intrinsics());
             object
                 .define_property_or_throw(
                     js_string!("key"),
@@ -146,9 +147,11 @@ fn closure_capture_clone() {
                 )
                 .unwrap();
 
-            let func = FunctionObjectBuilder::new(
-                ctx.realm(),
-                NativeFunction::from_copy_closure_with_captures(
+            let func = FunctionObjectBuilder::internal_new(
+                ctx.internal_realm(),
+                ctx,
+                NativeFunction::internal_from_copy_closure_with_captures(
+                    ctx.mc(),
                     |_, _, captures, context| {
                         let (string, object) = &captures;
 
@@ -170,9 +173,9 @@ fn closure_capture_clone() {
                 ),
             )
             .name(js_str!("closure"))
-            .build();
+            .internal_build(ctx);
 
-            ctx.register_global_property(js_str!("closure"), func, Attribute::default())
+            ctx.internal_register_global_property(js_str!("closure"), func, Attribute::default())
                 .unwrap();
         }),
         TestAction::assert_eq("closure()", js_str!("Hello world!")),

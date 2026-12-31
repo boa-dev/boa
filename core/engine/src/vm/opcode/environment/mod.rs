@@ -1,8 +1,10 @@
 use super::{IndexOperand, RegisterOperand};
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
-    error::JsNativeError,
+    Context, JsExpect,
+    environments::DeclarativeEnvironment,
+    error::internal::{JsNativeError, JsResult},
     object::internal_methods::InternalMethodPropertyContext,
+    value::internal::JsValue,
     vm::{CallFrameFlags, opcode::Operation},
 };
 
@@ -27,6 +29,7 @@ impl GetFunctionObject {
             frame
                 .environments
                 .get_this_environment(frame.realm.environment())
+                .kind()
                 .as_function()
                 .js_expect("must be in a function environment")?
         };
@@ -67,7 +70,7 @@ impl This {
             .frame()
             .environments
             .get_this_binding()?
-            .unwrap_or(context.realm().global_this().clone().into());
+            .unwrap_or(context.internal_realm().global_this().clone().into());
         context.vm.frame_mut().flags |= CallFrameFlags::THIS_VALUE_CACHED;
         context.vm.stack.set_this(
             context.vm.frames.last().js_expect("frame must exist")?,
@@ -144,6 +147,7 @@ impl SuperCall {
             frame
                 .environments
                 .get_this_environment(frame.realm.environment())
+                .kind()
                 .as_function()
                 .js_expect("super call must be in function environment")?
         };
@@ -166,6 +170,7 @@ impl SuperCall {
 impl Operation for SuperCall {
     const INSTRUCTION: &'static str = "INST - SuperCall";
     const COST: u8 = 3;
+    const SAFEPOINT: bool = true;
 }
 
 /// `SuperCallSpread` implements the Opcode Operation for `Opcode::SuperCallSpread`
@@ -209,6 +214,7 @@ impl SuperCallSpread {
             frame
                 .environments
                 .get_this_environment(frame.realm.environment())
+                .kind()
                 .as_function()
                 .js_expect("super call must be in function environment")?
         };
@@ -231,6 +237,7 @@ impl SuperCallSpread {
 impl Operation for SuperCallSpread {
     const INSTRUCTION: &'static str = "INST - SuperCallSpread";
     const COST: u8 = 3;
+    const SAFEPOINT: bool = true;
 }
 
 /// `SuperCallDerived` implements the Opcode Operation for `Opcode::SuperCallDerived`
@@ -248,6 +255,7 @@ impl SuperCallDerived {
             frame
                 .environments
                 .get_this_environment(frame.realm.environment())
+                .kind()
                 .as_function()
                 .js_expect("super call must be in function environment")?
         };
@@ -285,6 +293,7 @@ impl SuperCallDerived {
 impl Operation for SuperCallDerived {
     const INSTRUCTION: &'static str = "INST - SuperCallDerived";
     const COST: u8 = 3;
+    const SAFEPOINT: bool = true;
 }
 
 /// `BindThisValue` implements the Opcode Operation for `Opcode::BindThisValue`
@@ -309,21 +318,23 @@ impl BindThisValue {
             .clone();
 
         // 7. Let thisER be GetThisEnvironment().
-        let this_env = {
+        let active_function = {
             let frame = context.vm.frame();
-            frame
+            let this_env = frame
                 .environments
-                .get_this_environment(frame.realm.environment())
+                .get_this_environment(frame.realm.environment());
+            let function_env = this_env
+                .kind()
                 .as_function()
-                .js_expect("super call must be in function environment")?
+                .js_expect("super call must be in function environment")?;
+
+            // 8. Perform ? thisER.BindThisValue(result).
+            DeclarativeEnvironment::bind_this_value(*this_env, result.clone())?;
+
+            // 9. Let F be thisER.[[FunctionObject]].
+            // SKIP: 10. Assert: F is an ECMAScript function object.
+            function_env.slots().function_object().clone()
         };
-
-        // 8. Perform ? thisER.BindThisValue(result).
-        this_env.bind_this_value(result.clone())?;
-
-        // 9. Let F be thisER.[[FunctionObject]].
-        // SKIP: 10. Assert: F is an ECMAScript function object.
-        let active_function = this_env.slots().function_object().clone();
 
         // 11. Perform ? InitializeInstanceElements(result, F).
         result.initialize_instance_elements(&active_function, context)?;

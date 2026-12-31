@@ -1,6 +1,6 @@
 use crate::{
-    Context, JsValue, Source, TestAction, builtins::promise::PromiseState, object::JsPromise,
-    run_test_actions,
+    Context, Source, TestAction, builtins::promise::PromiseState, object::JsPromise,
+    run_test_actions, value::internal::JsValue,
 };
 use boa_macros::js_str;
 use indoc::indoc;
@@ -154,7 +154,7 @@ fn cross_realm_async_generator_yield() {
         .get(js_str!("next"), &mut context)
         .unwrap();
 
-    let call_next = |ctx: &mut Context| -> JsValue {
+    let call_next = |ctx: &mut Context| -> crate::JsValue {
         let result = next_fn
             .as_callable()
             .unwrap()
@@ -166,10 +166,15 @@ fn cross_realm_async_generator_yield() {
 
     // First yield: value 42
     let first = call_next(&mut context);
-    assert_promise_iter_value(&first, &JsValue::from(42), false, &mut context);
+    assert_promise_iter_value(
+        &first.raw_in(&context),
+        &JsValue::from(42),
+        false,
+        &mut context,
+    );
 
     // Verify the iter result was created in the generator's realm (previousRealm).
-    let first_promise = JsPromise::from_object(first.as_object().unwrap().clone()).unwrap();
+    let first_promise = crate::JsPromise::from_object(first.as_object().unwrap()).unwrap();
     let PromiseState::Fulfilled(first_result) = first_promise.state() else {
         panic!("promise was not fulfilled");
     };
@@ -181,10 +186,15 @@ fn cross_realm_async_generator_yield() {
 
     // Second yield: value 99
     let second = call_next(&mut context);
-    assert_promise_iter_value(&second, &JsValue::from(99), false, &mut context);
+    assert_promise_iter_value(
+        &second.raw_in(&context),
+        &JsValue::from(99),
+        false,
+        &mut context,
+    );
 
     // Verify the iter result was created in the generator's realm (previousRealm).
-    let second_promise = JsPromise::from_object(second.as_object().unwrap().clone()).unwrap();
+    let second_promise = crate::JsPromise::from_object(second.as_object().unwrap()).unwrap();
     let PromiseState::Fulfilled(second_result) = second_promise.state() else {
         panic!("promise was not fulfilled");
     };

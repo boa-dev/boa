@@ -1,7 +1,8 @@
 use std::ops::ControlFlow;
 
 use crate::{
-    Context, JsError, JsNativeError, JsResult,
+    Context,
+    error::internal::{JsError, JsNativeError, JsResult},
     vm::{
         CompletionRecord,
         opcode::{IndexOperand, Operation, RegisterOperand},

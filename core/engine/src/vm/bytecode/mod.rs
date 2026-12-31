@@ -121,7 +121,7 @@ impl std::fmt::Display for Address {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// A register operand is a register index used in bytecode instructions.
 pub(crate) struct RegisterOperand(u32);
 
@@ -500,11 +500,14 @@ macro_rules! for_each_opcode {
             ///   - Output: dst
             StoreRegexp { dst: RegisterOperand, pattern_index: IndexOperand, flags_index: IndexOperand },
 
-            /// Store empty object `{}` in dst.
+            /// Store empty object `{}` in dst, with storage for `capacity` named
+            /// property values: the slots an object literal is about to define.
             ///
+            /// - Operands:
+            ///   - capacity: `u32`
             /// - Registers:
             ///   - Output: dst
-            StoreEmptyObject { dst: RegisterOperand },
+            StoreEmptyObject { dst: RegisterOperand, capacity: u32 },
 
             /// Get the prototype of a superclass and store it in dst.
             ///

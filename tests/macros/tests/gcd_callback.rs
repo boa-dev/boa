@@ -1,15 +1,22 @@
 #![allow(unused_crate_dependencies)]
 //! A test that mimics the `boa_engine`'s GCD test with a typed callback.
 
+mod common;
+
 use boa_engine::interop::ContextData;
 use boa_engine::object::builtins::JsFunction;
-use boa_engine::{Context, IntoJsFunctionCopied, Module, Source, js_string};
-use boa_gc::Gc;
+use boa_engine::{Finalize, IntoJsFunctionCopied, JsData, Module, Source, Trace, js_string};
+use common::new_context;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-fn callback_from_js(ContextData(r): ContextData<Gc<AtomicUsize>>, result: usize) {
-    r.store(result, Ordering::Relaxed);
+/// The result the callback stores, shared between Rust and the context data.
+#[derive(Clone, Trace, Finalize, JsData)]
+struct CallbackResult(#[unsafe_ignore_trace] Rc<AtomicUsize>);
+
+fn callback_from_js(ContextData(r): ContextData<CallbackResult>, result: usize) {
+    r.0.store(result, Ordering::Relaxed);
 }
 
 #[test]
@@ -18,9 +25,9 @@ fn gcd_callback() {
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("tests/assets");
 
     // Create the engine.
-    let context = &mut Context::default();
-    let result = Gc::new(AtomicUsize::new(0));
-    context.insert_data(result.clone());
+    let context = &mut new_context();
+    let result = Rc::new(AtomicUsize::new(0));
+    context.insert_data(CallbackResult(result.clone()));
 
     // Load the JavaScript code.
     let gcd_path = assets_dir.join("gcd_callback.js");
@@ -37,7 +44,7 @@ fn gcd_callback() {
 
     let function = callback_from_js
         .into_js_function_copied(context)
-        .to_js_function(context.realm());
+        .to_js_function(&context.realm(), context);
 
     result.store(0, Ordering::Relaxed);
     assert_eq!(js_gcd.call(context, (6, 9, function.clone())), Ok(()));

@@ -1,4 +1,7 @@
-use crate::bytecompiler::{Access, ByteCompiler, FunctionSpec, MethodKind, Register};
+use crate::{
+    bytecompiler::{Access, ByteCompiler, FunctionSpec, MethodKind, Register},
+    property::parse_u32_index,
+};
 use boa_ast::{
     Expression,
     expression::literal::{ObjectLiteral, PropertyDefinition},
@@ -8,8 +11,55 @@ use boa_interner::Sym;
 use thin_vec::ThinVec;
 
 impl ByteCompiler<'_> {
+    /// How many storage slots the literal's named properties take, as far as
+    /// the source shows: one per data property or method, two per accessor
+    /// name (a getter and setter of the same name share them). Computed
+    /// keys, spreads, `__proto__` and array-index keys add none.
+    fn object_literal_slots(&self, literal: &ObjectLiteral) -> u32 {
+        let is_named = |name: Sym| {
+            let name = self.interner().resolve_expect(name).utf16();
+            parse_u32_index(name.iter().copied()).is_none()
+        };
+        let mut slots = 0u32;
+        let mut accessors: Vec<Sym> = Vec::new();
+        for property in literal.properties() {
+            match property {
+                PropertyDefinition::IdentifierReference(_) => slots += 1,
+                PropertyDefinition::Property(PropertyName::Literal(name), _) => {
+                    if (name.sym() != Sym::__PROTO__ || self.json_parse) && is_named(name.sym()) {
+                        slots += 1;
+                    }
+                }
+                PropertyDefinition::MethodDefinition(m) => {
+                    let PropertyName::Literal(name) = m.name() else {
+                        continue;
+                    };
+                    let name = name.sym();
+                    if !is_named(name) {
+                        continue;
+                    }
+                    match m.kind() {
+                        MethodDefinitionKind::Get | MethodDefinitionKind::Set => {
+                            if !accessors.contains(&name) {
+                                accessors.push(name);
+                                slots += 2;
+                            }
+                        }
+                        _ => slots += 1,
+                    }
+                }
+                PropertyDefinition::Property(PropertyName::Computed(_), _)
+                | PropertyDefinition::SpreadObject(_)
+                | PropertyDefinition::CoverInitializedName(_, _) => {}
+            }
+        }
+        slots
+    }
+
     pub(crate) fn compile_object_literal(&mut self, literal: &ObjectLiteral, dst: &Register) {
-        self.bytecode.emit_store_empty_object(dst.variable());
+        let capacity = self.object_literal_slots(literal);
+        self.bytecode
+            .emit_store_empty_object(dst.variable(), capacity);
 
         for property in literal.properties() {
             match property {

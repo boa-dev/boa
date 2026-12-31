@@ -1044,7 +1044,7 @@ impl_js_string_slice_index!(
 
 // Implemented on `oscars::collectors::traced::Trace`, which every oscars
 // collector shares, so the impl applies to whichever collector `boa_gc` selects.
-#[cfg(feature = "oscars_backend")]
+#[cfg(feature = "oscars")]
 // SAFETY: `JsString` does not contain any GC pointers, so an empty trace is safe.
 unsafe impl oscars::collectors::traced::Trace for JsString {
     #[inline]
@@ -1056,7 +1056,7 @@ unsafe impl oscars::collectors::traced::Trace for JsString {
     }
 }
 
-#[cfg(feature = "oscars_backend")]
+#[cfg(feature = "oscars")]
 impl oscars::collectors::traced::Finalize for JsString {
     #[inline]
     fn custom() -> bool {

@@ -3,10 +3,13 @@ use boa_engine::{
 };
 
 /// Creates a new ECMAScript Realm and returns the global object of the realm.
-fn create(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-    let context = &mut Context::default();
+fn create(_: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let realm = context.create_realm()?;
+    let previous = context.enter_realm(realm);
+    let global = context.global_object();
+    context.enter_realm(previous);
 
-    Ok(context.global_object().into())
+    Ok(global.into())
 }
 
 pub(super) fn create_object(context: &mut Context) -> JsObject {

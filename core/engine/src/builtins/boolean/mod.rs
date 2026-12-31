@@ -13,14 +13,15 @@
 mod tests;
 
 use crate::{
-    Context, JsResult, JsString, JsValue,
+    Context, JsString,
     builtins::BuiltInObject,
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
-    realm::Realm,
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
 use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
@@ -30,8 +31,8 @@ use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
 pub(crate) struct Boolean;
 
 impl IntrinsicObject for Boolean {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .method(Self::to_string, js_string!("toString"), 0)
             .method(Self::value_of, js_string!("valueOf"), 0)
             .build();
@@ -69,8 +70,12 @@ impl BuiltInConstructor for Boolean {
         }
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::boolean, context)?;
-        let boolean =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, data);
+        let boolean = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
+            context.root_shape(),
+            prototype,
+            data,
+        );
 
         Ok(boolean.into())
     }

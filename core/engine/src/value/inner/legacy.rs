@@ -4,7 +4,7 @@
 
 #[cfg(feature = "annex-b")]
 use crate::builtins::is_html_dda::IsHTMLDDA;
-use crate::{JsBigInt, JsObject, JsSymbol, value::Type};
+use crate::{JsBigInt, JsSymbol, object::internal::JsObject, value::Type};
 use boa_engine::JsVariant;
 use boa_gc::{Finalize, Trace, custom_trace};
 use boa_string::JsString;
@@ -23,6 +23,10 @@ pub(crate) enum EnumBasedValue {
 }
 
 impl Finalize for EnumBasedValue {
+    fn custom() -> bool {
+        <JsObject as Finalize>::custom()
+    }
+
     fn finalize(&self) {
         if let Some(o) = self.as_object() {
             o.finalize();
@@ -32,9 +36,16 @@ impl Finalize for EnumBasedValue {
 
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe impl Trace for EnumBasedValue {
-    custom_trace! {this, mark, {
-        if let Some(o) = this.as_object() {
-            mark(&o);
+    custom_trace! {this, mark, needs_finalize: <JsObject as Trace>::needs_finalize()
+        || <JsSymbol as Trace>::needs_finalize()
+        || <JsString as Trace>::needs_finalize()
+        || <JsBigInt as Trace>::needs_finalize(), {
+        match this {
+            Self::Object(o) => mark(o),
+            Self::Symbol(s) => mark(s),
+            Self::String(s) => mark(s),
+            Self::BigInt(b) => mark(b),
+            _ => {}
         }
     }}
 }
@@ -289,7 +300,7 @@ impl EnumBasedValue {
     /// Returns the `[JsVariant]` of this inner value.
     #[must_use]
     #[inline]
-    pub(crate) fn as_variant(&self) -> JsVariant {
+    pub(crate) fn as_variant(&self) -> JsVariant<JsObject> {
         match self {
             Self::Undefined => JsVariant::Undefined,
             Self::Null => JsVariant::Null,

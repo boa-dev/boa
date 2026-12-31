@@ -1,18 +1,22 @@
 use std::ops::Range;
 
 use crate::{
-    Context, JsArgs, JsData, JsNativeError, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsArgs, JsData, JsString, JsSymbol,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         intl::options::EmptyPreferences,
         options::{get_option, get_options_object},
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, ObjectInitializer, internal_methods::get_prototype_from_constructor},
+    object::{
+        ObjectInitializer, internal::JsObject, internal_methods::get_prototype_from_constructor,
+    },
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Trace};
 use boa_string::JsStrVariant;
@@ -103,8 +107,8 @@ impl Service for Segmenter {
 }
 
 impl IntrinsicObject for Segmenter {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .static_method(
                 Self::supported_locales_of,
                 js_string!("supportedLocalesOf"),
@@ -155,7 +159,7 @@ impl BuiltInConstructor for Segmenter {
         let requested_locales = canonicalize_locale_list(locales, context)?;
 
         // 5. Set options to ? GetOptionsObject(options).
-        let options = get_options_object(options)?;
+        let options = get_options_object(options, context.mc())?;
 
         // 6. Let opt be a new Record.
         // 7. Let matcher be ? GetOption(options, "localeMatcher", string, « "lookup", "best fit" », "best fit").
@@ -214,8 +218,12 @@ impl BuiltInConstructor for Segmenter {
         let proto =
             get_prototype_from_constructor(new_target, StandardConstructors::segmenter, context)?;
 
-        let segmenter =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), proto, segmenter);
+        let segmenter = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
+            context.root_shape(),
+            proto,
+            segmenter,
+        );
 
         // 14. Return segmenter.
         Ok(segmenter.into())
@@ -271,17 +279,17 @@ impl Segmenter {
         //     c. Assert: v is not undefined.
         //     d. Perform ! CreateDataPropertyOrThrow(options, p, v).
         let options = ObjectInitializer::new(context)
-            .property(
+            .internal_property(
                 js_string!("locale"),
                 js_string!(segmenter.borrow().data().locale.to_string()),
                 Attribute::all(),
             )
-            .property(
+            .internal_property(
                 js_string!("granularity"),
                 js_string!(segmenter.borrow().data().native.granularity().to_string()),
                 Attribute::all(),
             )
-            .build();
+            .internal_build();
 
         // 5. Return options.
         Ok(options.into())
@@ -346,9 +354,9 @@ fn create_segment_data_object(
     if let Some(is_word_like) = is_word_like {
         //     a. Let isWordLike be a Boolean value indicating whether the segment in string is "word-like" according to locale segmenter.[[Locale]].
         //     b. Perform ! CreateDataPropertyOrThrow(result, "isWordLike", isWordLike).
-        object.property(js_string!("isWordLike"), is_word_like, Attribute::all());
+        object.internal_property(js_string!("isWordLike"), is_word_like, Attribute::all());
     }
 
     // 12. Return result.
-    object.build()
+    object.internal_build()
 }

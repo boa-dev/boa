@@ -158,7 +158,7 @@ impl TestSuiteSource {
 
 /// Create the BOA context and add the necessary global objects for WPT.
 fn create_context(wpt_path: &Path) -> (Context, logger::RecordingLogger, fetcher::WptFetcher) {
-    let mut context = Context::default();
+    let mut context = new_context();
     let logger = if std::env::var("WPT_CONSOLE").is_ok() {
         logger::RecordingLogger::new(DefaultLogger)
     } else {
@@ -305,7 +305,7 @@ fn execute_test_file(path: &Path) {
 
     let function = result_callback__
         .into_js_function_copied(&mut context)
-        .to_js_function(context.realm());
+        .to_js_function(context.realm(), context.mc());
     context
         .register_global_property(js_str!("result_callback__"), function, Attribute::all())
         .expect("Could not register result_callback__");
@@ -317,7 +317,7 @@ fn execute_test_file(path: &Path) {
 
     let function = complete_callback__
         .into_js_function_copied(&mut context)
-        .to_js_function(context.realm());
+        .to_js_function(context.realm(), context.mc());
     context
         .register_global_property(js_str!("complete_callback__"), function, Attribute::all())
         .expect("Could not register complete_callback__");
@@ -446,4 +446,12 @@ fn timers(
     path: PathBuf,
 ) {
     execute_test_file(&path);
+}
+
+/// A context with the environment's GC config (`BOA_GC_*`, `OSCARS_*`).
+fn new_context() -> Context {
+    Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
+        .build()
+        .expect("context should build")
 }

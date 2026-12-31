@@ -8,20 +8,26 @@ use std::{
 use boa_gc::{Ephemeron, Finalize, Gc, Trace, WeakGc};
 
 use crate::{
-    Context, JsArgs, JsData, JsObject, JsResult, JsSymbol, JsValue, JsVariant,
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    Context, JsArgs, JsData, JsSymbol, JsVariant,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::JsResult,
+    internal_js_error,
     job::{Job, JobCallback, NativeAsyncJob},
-    js_error, js_string,
+    js_string,
     object::{
-        ErasedVTableObject, JsFunction, VTableObject,
+        ErasedVTableObject, VTableObject, internal::JsObject,
         internal_methods::get_prototype_from_constructor,
     },
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
 use super::{BuiltInConstructor, BuiltInObject, IntrinsicObject, builder::BuiltInBuilder};
+use crate::object::builtins::internal::JsFunction;
+
+type WeakRegistry = WeakGc<'static, VTableObject<FinalizationRegistry>>;
 
 #[cfg(test)]
 mod tests;
@@ -49,9 +55,9 @@ impl Finalize for CleanupSignaler {
 ///  A cell tracked by a [`FinalizationRegistry`].
 #[derive(Trace, Finalize)]
 pub(crate) struct RegistryCell {
-    target: Ephemeron<ErasedVTableObject, CleanupSignaler>,
+    target: Gc<'static, Ephemeron<'static, ErasedVTableObject, CleanupSignaler>>,
     held_value: JsValue,
-    unregister_token: Option<WeakGc<ErasedVTableObject>>,
+    unregister_token: Option<WeakGc<'static, ErasedVTableObject>>,
 }
 
 /// Boa's implementation of ECMAScript's [`FinalizationRegistry`] builtin object.
@@ -63,7 +69,7 @@ pub(crate) struct RegistryCell {
 #[derive(Trace, Finalize, JsData)]
 pub(crate) struct FinalizationRegistry {
     realm: Realm,
-    callback: JobCallback,
+    callback: JobCallback<JsFunction>,
     #[unsafe_ignore_trace]
     cleanup_notifier: async_channel::Sender<()>,
     cells: Vec<RegistryCell>,
@@ -74,8 +80,8 @@ impl IntrinsicObject for FinalizationRegistry {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 
-    fn init(realm: &Realm) {
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .property(
                 JsSymbol::to_string_tag(),
                 js_string!("FinalizationRegistry"),
@@ -111,22 +117,18 @@ impl BuiltInConstructor for FinalizationRegistry {
     ) -> JsResult<JsValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
-            return Err(js_error!(
+            return Err(internal_js_error!(
                 TypeError: "FinalizationRegistry: cannot call constructor without `new`"
             ));
         }
 
         // 2. If IsCallable(cleanupCallback) is false, throw a TypeError exception.
-        let callback = args
-            .get_or_undefined(0)
-            .as_object()
-            .and_then(JsFunction::from_object)
-            .ok_or_else(|| {
-                js_error!(
-                    TypeError: "FinalizationRegistry: \
-                        cleanup callback of registry must be callable"
-                )
-            })?;
+        let callback = args.get_or_undefined(0).as_function().ok_or_else(|| {
+            internal_js_error!(
+                TypeError: "FinalizationRegistry: \
+                    cleanup callback of registry must be callable"
+            )
+        })?;
 
         // 3. Let finalizationRegistry be ? OrdinaryCreateFromConstructor(NewTarget,
         //    "%FinalizationRegistry.prototype%", « [[Realm]], [[CleanupCallback]], [[Cells]] »).
@@ -136,12 +138,15 @@ impl BuiltInConstructor for FinalizationRegistry {
             context,
         )?;
 
+        // 6. Set finalizationRegistry.[[CleanupCallback]] to HostMakeJobCallback(cleanupCallback).
+        let callback = context
+            .host_hooks()
+            .internal_make_job_callback(callback, context);
+
         // 4. Let fn be the active function object.
         // 5. Set finalizationRegistry.[[Realm]] to fn.[[Realm]].
+        // Read after the host hook above, which can run JS.
         let realm = context.vm.frame().realm.clone();
-
-        // 6. Set finalizationRegistry.[[CleanupCallback]] to HostMakeJobCallback(cleanupCallback).
-        let callback = context.host_hooks().make_job_callback(callback, context);
 
         // 7. Set finalizationRegistry.[[Cells]] to a new empty List.
         let cells = Vec::new();
@@ -149,6 +154,7 @@ impl BuiltInConstructor for FinalizationRegistry {
         let (sender, receiver) = async_channel::bounded(1);
 
         let registry = JsObject::new_unique(
+            context.mc(),
             prototype,
             FinalizationRegistry {
                 realm,
@@ -158,11 +164,14 @@ impl BuiltInConstructor for FinalizationRegistry {
             },
         );
 
-        let weak_registry = WeakGc::new(registry.inner());
+        let weak_registry = context.mc().downgrade(*registry.inner());
 
         {
+            /// Waits for the registry's cleanup signal, runs its cleanup and
+            /// re-enqueues itself. Reads the registry through `weak_registry`
+            /// only after the await.
             async fn inner_cleanup(
-                weak_registry: WeakGc<VTableObject<FinalizationRegistry>>,
+                weak_registry: Gc<'_, WeakRegistry>,
                 receiver: async_channel::Receiver<()>,
                 context: &RefCell<&mut Context>,
             ) -> JsResult<JsValue> {
@@ -170,24 +179,37 @@ impl BuiltInConstructor for FinalizationRegistry {
                     return Ok(JsValue::undefined());
                 };
 
-                let Some(registry) = weak_registry.upgrade().map(JsObject::from_inner) else {
+                let Some(registry) = weak_registry
+                    .upgrade(context.borrow().mc())
+                    .map(JsObject::from_inner)
+                else {
                     return Ok(JsValue::undefined());
                 };
 
                 let result = FinalizationRegistry::cleanup(&registry, &mut context.borrow_mut());
 
-                context
-                    .borrow_mut()
-                    .enqueue_job(Job::FinalizationRegistryCleanupJob(NativeAsyncJob::new(
-                        async move |context| inner_cleanup(weak_registry, receiver, context).await,
-                    )));
+                let job = cleanup_job(*weak_registry, receiver, &context.borrow());
+                context.borrow_mut().internal_enqueue_job(job);
 
                 result.map(|()| JsValue::undefined())
             }
 
-            context.enqueue_job(Job::FinalizationRegistryCleanupJob(NativeAsyncJob::new(
-                async move |ctx| inner_cleanup(weak_registry, receiver, ctx).await,
-            )));
+            fn cleanup_job(
+                weak_registry: WeakRegistry,
+                receiver: async_channel::Receiver<()>,
+                context: &Context,
+            ) -> Job {
+                Job::FinalizationRegistryCleanupJob(NativeAsyncJob::new_with_captures(
+                    context,
+                    weak_registry,
+                    async move |context, weak_registry| {
+                        inner_cleanup(weak_registry, receiver, context).await
+                    },
+                ))
+            }
+
+            let job = cleanup_job(weak_registry, receiver, context);
+            context.internal_enqueue_job(job);
         }
 
         // 8. Return finalizationRegistry.
@@ -199,7 +221,7 @@ impl FinalizationRegistry {
     /// [`FinalizationRegistry.prototype.register ( target, heldValue [ , unregisterToken ] )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/sec-finalization-registry.prototype.register
-    fn register(this: &JsValue, args: &[JsValue], _context: &mut Context) -> JsResult<JsValue> {
+    fn register(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let finalizationRegistry be the this value.
         // 2. Perform ? RequireInternalSlot(finalizationRegistry, [[Cells]]).
         let this = this.as_object();
@@ -207,7 +229,7 @@ impl FinalizationRegistry {
             .as_ref()
             .and_then(JsObject::downcast_mut::<Self>)
             .ok_or_else(|| {
-                js_error!(
+                internal_js_error!(
                     TypeError: "FinalizationRegistry.prototype.register: \
                         invalid object type for `this`",
                 )
@@ -227,7 +249,7 @@ impl FinalizationRegistry {
         //
         // TODO: support Symbols
         let Some(target_obj) = target.as_object() else {
-            return Err(js_error!(
+            return Err(internal_js_error!(
                 TypeError: "FinalizationRegistry.prototype.register: \
                     `target` must be an Object or Symbol",
             ));
@@ -235,7 +257,7 @@ impl FinalizationRegistry {
 
         // 4. If SameValue(target, heldValue) is true, throw a TypeError exception.
         if target == held_value {
-            return Err(js_error!(
+            return Err(internal_js_error!(
                 TypeError: "FinalizationRegistry.prototype.register: \
                     `heldValue` cannot be the same as `target`"
             ));
@@ -251,12 +273,12 @@ impl FinalizationRegistry {
         //
         // TODO: support Symbols
         let unregister_token = match unregister_token.variant() {
-            JsVariant::Object(obj) => Some(WeakGc::new(obj.inner())),
+            JsVariant::Object(obj) => Some(context.mc().downgrade(*obj.inner())),
             // b. Set unregisterToken to empty.
             JsVariant::Undefined => None,
             // a. If unregisterToken is not undefined, throw a TypeError exception.
             _ => {
-                return Err(js_error!(
+                return Err(internal_js_error!(
                     TypeError: "FinalizationRegistry.prototype.register: \
                         `unregisterToken` must be an Object, a Symbol, or undefined",
                 ));
@@ -265,8 +287,8 @@ impl FinalizationRegistry {
 
         // 6. Let cell be the Record { [[WeakRefTarget]]: target, [[HeldValue]]: heldValue, [[UnregisterToken]]: unregisterToken }.
         let cell = RegistryCell {
-            target: Ephemeron::new(
-                target_obj.inner(),
+            target: context.mc().alloc_ephemeron(
+                *target_obj.inner(),
                 CleanupSignaler(Cell::new(Some(
                     registry.cleanup_notifier.clone().downgrade(),
                 ))),
@@ -285,7 +307,7 @@ impl FinalizationRegistry {
     /// [`FinalizationRegistry.prototype.unregister ( unregisterToken )`][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-finalization-registry.prototype.unregister
-    fn unregister(this: &JsValue, args: &[JsValue], _context: &mut Context) -> JsResult<JsValue> {
+    fn unregister(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let finalizationRegistry be the this value.
         // 2. Perform ? RequireInternalSlot(finalizationRegistry, [[Cells]]).
         let this = this.as_object();
@@ -293,7 +315,7 @@ impl FinalizationRegistry {
             .as_ref()
             .and_then(JsObject::downcast_mut::<Self>)
             .ok_or_else(|| {
-                js_error!(
+                internal_js_error!(
                     TypeError: "FinalizationRegistry.prototype.register: \
                     invalid object type for `this`",
                 )
@@ -313,7 +335,7 @@ impl FinalizationRegistry {
             .as_ref()
             .map(JsObject::inner)
             .ok_or_else(|| {
-                js_error!(
+                internal_js_error!(
                     TypeError: "FinalizationRegistry.prototype.unregister: \
                                 `unregisterToken` must be an Object or a Symbol.",
                 )
@@ -328,15 +350,16 @@ impl FinalizationRegistry {
 
             // a. If cell.[[UnregisterToken]] is not empty and SameValue(cell.[[UnregisterToken]], unregisterToken) is true, then
             if let Some(tok) = cell.unregister_token.as_ref()
-                && let Some(tok) = tok.upgrade()
+                && let Some(tok) = tok.upgrade(context.mc())
                 && Gc::ptr_eq(&tok, unregister_token)
             {
                 // i. Remove cell from finalizationRegistry.[[Cells]].
                 let cell = registry.cells.swap_remove(i);
-                let _key = cell.target.key();
+                let _key = cell.target.key(context.mc());
+
                 // TODO: it might be better to add a special ref for the value that
                 // also preserves the original key instead.
-                cell.target.value().and_then(|v| v.0.take());
+                cell.target.value(context.mc()).and_then(|v| v.0.take());
 
                 // ii. Set removed to true.
                 removed = true;
@@ -370,7 +393,10 @@ impl FinalizationRegistry {
         // 2. Let callback be finalizationRegistry.[[CleanupCallback]].
         let callback = std::mem::replace(
             &mut obj.borrow_mut().data_mut().callback,
-            JobCallback::new(context.intrinsics().objects().throw_type_error(), ()),
+            JobCallback::new(
+                context.internal_intrinsics().objects().throw_type_error(),
+                (),
+            ),
         );
 
         let mut i = 0;
@@ -379,14 +405,14 @@ impl FinalizationRegistry {
                 break Ok(());
             }
             // 3. While finalizationRegistry.[[Cells]] contains a Record cell such that cell.[[WeakRefTarget]] is empty, an implementation may perform the following steps:
-            if obj.borrow().data().cells[i].target.has_value() {
+            if obj.borrow().data().cells[i].target.has_value(context.mc()) {
                 i += 1;
             } else {
                 // a. Choose any such cell.
                 // b. Remove cell from finalizationRegistry.[[Cells]].
                 let cell = obj.borrow_mut().data_mut().cells.swap_remove(i);
                 // c. Perform ? HostCallJobCallback(callback, undefined, « cell.[[HeldValue]] »).
-                let result = context.host_hooks().call_job_callback(
+                let result = context.host_hooks().internal_call_job_callback(
                     &callback,
                     &JsValue::undefined(),
                     slice::from_ref(&cell.held_value),

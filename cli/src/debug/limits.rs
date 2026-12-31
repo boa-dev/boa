@@ -65,47 +65,47 @@ fn set_backtrace(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResu
 
 pub(super) fn create_object(context: &mut Context) -> JsObject {
     let get_loop =
-        FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(get_loop))
+        FunctionObjectBuilder::new(&context.realm(), NativeFunction::from_fn_ptr(get_loop))
             .name(js_string!("get loop"))
             .length(0)
-            .build();
+            .build(context);
     let set_loop =
-        FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(set_loop))
+        FunctionObjectBuilder::new(&context.realm(), NativeFunction::from_fn_ptr(set_loop))
             .name(js_string!("set loop"))
             .length(1)
-            .build();
+            .build(context);
 
     let get_stack =
-        FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(get_stack))
+        FunctionObjectBuilder::new(&context.realm(), NativeFunction::from_fn_ptr(get_stack))
             .name(js_string!("get stack"))
             .length(0)
-            .build();
+            .build(context);
     let set_stack =
-        FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(set_stack))
+        FunctionObjectBuilder::new(&context.realm(), NativeFunction::from_fn_ptr(set_stack))
             .name(js_string!("set stack"))
             .length(1)
-            .build();
+            .build(context);
 
     let get_recursion =
-        FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(get_recursion))
+        FunctionObjectBuilder::new(&context.realm(), NativeFunction::from_fn_ptr(get_recursion))
             .name(js_string!("get recursion"))
             .length(0)
-            .build();
+            .build(context);
     let set_recursion =
-        FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(set_recursion))
+        FunctionObjectBuilder::new(&context.realm(), NativeFunction::from_fn_ptr(set_recursion))
             .name(js_string!("set recursion"))
             .length(1)
-            .build();
+            .build(context);
     let get_backtrace =
-        FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(get_backtrace))
+        FunctionObjectBuilder::new(&context.realm(), NativeFunction::from_fn_ptr(get_backtrace))
             .name(js_string!("get backtrace"))
             .length(0)
-            .build();
+            .build(context);
     let set_backtrace =
-        FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(set_backtrace))
+        FunctionObjectBuilder::new(&context.realm(), NativeFunction::from_fn_ptr(set_backtrace))
             .name(js_string!("set backtrace"))
             .length(1)
-            .build();
+            .build(context);
 
     ObjectInitializer::new(context)
         .accessor(

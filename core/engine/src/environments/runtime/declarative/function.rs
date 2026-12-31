@@ -1,8 +1,13 @@
 use boa_ast::scope::Scope;
-use boa_gc::{Finalize, GcRefCell, Trace, custom_trace};
+use boa_gc::{Finalize, GcRefCell, Trace, Write, custom_trace, field};
 use std::cell::RefCell;
 
-use crate::{JsNativeError, JsObject, JsResult, JsValue, builtins::function::OrdinaryFunction};
+use crate::{
+    builtins::function::OrdinaryFunction,
+    error::internal::{JsNativeError, JsResult},
+    object::internal::JsObject,
+    value::internal::JsValue,
+};
 
 #[derive(Debug, Trace, Finalize)]
 pub(crate) struct FunctionEnvironment {
@@ -56,13 +61,13 @@ impl FunctionEnvironment {
     ///
     /// Panics if the binding value is out of range.
     #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
-        self.bindings.borrow_mut()[index as usize] = Some(value);
+    pub(super) fn set(env: &Write<Self>, index: u32, value: JsValue) {
+        field!(env, FunctionEnvironment, bindings).borrow_mut()[index as usize] = Some(value);
     }
 
-    pub(crate) fn extend_from_compile(&self) {
-        let compile_bindings_len = self.scope.num_bindings() as usize;
-        let mut bindings = self.bindings.borrow_mut();
+    pub(super) fn extend_from_compile(env: &Write<Self>) {
+        let compile_bindings_len = env.scope.num_bindings() as usize;
+        let mut bindings = field!(env, FunctionEnvironment, bindings).borrow_mut();
         let bindings_len = bindings.len();
 
         if compile_bindings_len <= bindings_len {
@@ -71,11 +76,11 @@ impl FunctionEnvironment {
 
         bindings.resize(compile_bindings_len, None);
 
-        let mut deletable_bindings = self.deletable_bindings.borrow_mut();
+        let mut deletable_bindings = env.deletable_bindings.borrow_mut();
         deletable_bindings.resize(compile_bindings_len, false);
         deletable_bindings[bindings_len..].fill(true);
 
-        self.deleted_bindings
+        env.deleted_bindings
             .borrow_mut()
             .resize(compile_bindings_len, false);
     }
@@ -97,10 +102,10 @@ impl FunctionEnvironment {
     }
 
     #[track_caller]
-    pub(crate) fn delete_binding(&self, index: u32) -> bool {
+    pub(super) fn delete_binding(env: &Write<Self>, index: u32) -> bool {
         let index = index as usize;
 
-        if self
+        if env
             .deleted_bindings
             .borrow()
             .get(index)
@@ -110,7 +115,7 @@ impl FunctionEnvironment {
             return true;
         }
 
-        if !self
+        if !env
             .deletable_bindings
             .borrow()
             .get(index)
@@ -120,8 +125,8 @@ impl FunctionEnvironment {
             return false;
         }
 
-        self.bindings.borrow_mut()[index] = None;
-        self.deleted_bindings.borrow_mut()[index] = true;
+        field!(env, FunctionEnvironment, bindings).borrow_mut()[index] = None;
+        env.deleted_bindings.borrow_mut()[index] = true;
         true
     }
 
@@ -134,8 +139,9 @@ impl FunctionEnvironment {
     ///  - [ECMAScript specification][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-bindthisvalue
-    pub(crate) fn bind_this_value(&self, value: JsObject) -> JsResult<()> {
-        let mut this = self.slots.this.borrow_mut();
+    pub(super) fn bind_this_value(env: &Write<Self>, value: JsObject) -> JsResult<()> {
+        let slots = field!(env, FunctionEnvironment, slots).unbox();
+        let mut this = field!(slots, FunctionSlots, this).borrow_mut();
         match &*this {
             ThisBindingStatus::Lexical => {
                 unreachable!("1. Assert: envRec.[[ThisBindingStatus]] is not lexical.")
@@ -237,7 +243,7 @@ pub(crate) enum ThisBindingStatus {
 }
 
 unsafe impl Trace for ThisBindingStatus {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark, needs_finalize: <JsValue as Trace>::needs_finalize(), {
         match this {
             Self::Initialized(obj) => mark(obj),
             Self::Lexical | Self::Uninitialized => {}

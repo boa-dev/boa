@@ -15,7 +15,6 @@ use boa_engine::{
     native_function::NativeFunction, object::ObjectInitializer, property::Attribute,
 };
 use boa_gc::{Finalize, Trace};
-use std::rc::Rc;
 
 /// A trait that can be used to forward process provider to an implementation.  
 pub trait ProcessProvider: Trace {
@@ -33,7 +32,7 @@ pub trait ProcessProvider: Trace {
 ///  
 /// Implements the [`ProcessProvider`] trait. Outputs the process properties'
 /// values on the basis of std.  
-#[derive(Debug, Trace, Finalize)]
+#[derive(Debug, Clone, Copy, Trace, Finalize)]
 pub struct StdProcessProvider;
 
 impl ProcessProvider for StdProcessProvider {
@@ -50,7 +49,7 @@ impl ProcessProvider for StdProcessProvider {
 }
 
 /// Boa's implementation of Node.js' `process` object.  
-#[derive(Debug, Trace, Finalize, JsData)]
+#[derive(Debug, Clone, Copy, Trace, Finalize, JsData)]
 pub struct Process;
 
 impl Process {
@@ -68,24 +67,16 @@ impl Process {
     where
         P: ProcessProvider + 'static,
     {
-        fn process_method<P: ProcessProvider + 'static>(
-            f: fn(&JsValue, &[JsValue], &P, &mut Context) -> JsResult<JsValue>,
-            provider: Rc<P>,
-        ) -> NativeFunction {
-            // SAFETY: `Process` doesn't contain types that need tracing.
-            unsafe {
-                NativeFunction::from_closure(move |this, args, context| {
-                    f(this, args, &provider, context)
-                })
-            }
-        }
-
-        let provider = Rc::new(provider);
-
-        let env = JsObject::default(context.intrinsics());
+        let env = JsObject::default(context);
         for (key, value) in provider.env() {
             env.set(key, JsValue::from(value), false, context)?;
         }
+
+        let cwd = NativeFunction::from_copy_closure_with_captures(
+            context,
+            |_, _, provider: &P, _| provider.cwd().map(JsValue::from),
+            provider,
+        );
 
         Ok(ObjectInitializer::new(context)
             .property(
@@ -98,14 +89,7 @@ impl Process {
                 env,
                 Attribute::WRITABLE | Attribute::CONFIGURABLE,
             )
-            .function(
-                process_method(
-                    |_, _, provider, _| provider.cwd().map(JsValue::from),
-                    provider.clone(),
-                ),
-                js_string!("cwd"),
-                0,
-            )
+            .function(cwd, js_string!("cwd"), 0)
             .build())
     }
 

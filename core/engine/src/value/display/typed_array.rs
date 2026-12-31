@@ -1,7 +1,9 @@
 use std::fmt;
 use std::sync::atomic::Ordering;
 
-use crate::{JsObject, JsValue, builtins::typed_array::TypedArray};
+use crate::{
+    builtins::typed_array::TypedArray, object::internal::JsObject, value::internal::JsValue,
+};
 
 /// Formats a `TypedArray` object for display, e.g. `Uint8Array(3) [ 1, 2, 3 ]`.
 ///

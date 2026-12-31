@@ -38,7 +38,7 @@ fn main() -> Result<(), JsError> {
     let mut context = Context::default();
 
     // Get the realm from the context.
-    let realm = context.realm().clone();
+    let realm = context.realm();
 
     // Insert a default CustomHostDefinedStruct.
     realm
@@ -97,7 +97,8 @@ fn main() -> Result<(), JsError> {
         NativeFunction::from_fn_ptr(|_, args, context| {
             let value: usize = args.get_or_undefined(0).try_js_into(context)?;
 
-            let mut host_defined = context.realm().host_defined_mut();
+            let realm = context.realm();
+            let mut host_defined = realm.host_defined_mut();
             let (Some(host_defined), Some(metrics)) =
                 host_defined.get_many_mut::<(CustomHostDefinedStruct, HostDefinedMetrics), 2>()
             else {
@@ -117,7 +118,8 @@ fn main() -> Result<(), JsError> {
         JsString::from("getRealmValue"),
         0,
         NativeFunction::from_fn_ptr(|_, _, context| {
-            let mut host_defined = context.realm().host_defined_mut();
+            let realm = context.realm();
+            let mut host_defined = realm.host_defined_mut();
 
             let value: JsValue = {
                 let Some(host_defined) = host_defined.get::<CustomHostDefinedStruct>() else {

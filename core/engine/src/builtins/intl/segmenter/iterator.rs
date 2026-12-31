@@ -5,12 +5,15 @@ use icu_segmenter::{
 };
 
 use crate::{
-    Context, JsData, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsData, JsExpect, JsString, JsSymbol,
     builtins::{BuiltInBuilder, IntrinsicObject, iterable::create_iter_result_object},
-    context::intrinsics::Intrinsics,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
+    value::internal::JsValue,
 };
 
 use super::{Segmenter, create_segment_data_object};
@@ -59,8 +62,8 @@ pub(crate) struct SegmentIterator {
 }
 
 impl IntrinsicObject for SegmentIterator {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .static_property(
                 JsSymbol::to_string_tag(),
                 js_string!("Segmenter String Iterator"),
@@ -87,9 +90,10 @@ impl SegmentIterator {
         // 5. Set iterator.[[IteratedStringNextSegmentCodeUnitIndex]] to 0.
         // 6. Return iterator.
         JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             context
-                .intrinsics()
+                .internal_intrinsics()
                 .objects()
                 .iterator_prototypes()
                 .segment(),

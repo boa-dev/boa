@@ -3,33 +3,56 @@
 //! [`NativeFunction`] is the main type of this module, providing APIs to create native callables
 //! from native Rust functions and closures.
 
-use std::cell::RefCell;
+use std::rc::Rc;
 
-use boa_gc::{Finalize, Gc, Trace, custom_trace};
+use boa_gc::{Finalize, Gc, Root, RootHandle, Trace, custom_trace, unsize};
 use boa_string::JsString;
 
-use crate::job::NativeAsyncJob;
+use crate::handles::{IntoRaw, IntoRooted, NativeAsyncJob, root_args, unroot};
 use crate::object::internal_methods::InternalMethodCallContext;
 use crate::value::JsVariant;
 use crate::{
-    Context, JsNativeError, JsObject, JsResult, JsValue,
+    Context,
     builtins::{OrdinaryObject, function::ConstructorKind},
-    context::intrinsics::StandardConstructors,
-    environments::EnvironmentStack,
+    context::intrinsics::internal::StandardConstructors,
+    error::internal::{JsNativeError, JsResult},
     object::{
-        FunctionObjectBuilder, JsData, JsFunction, JsPromise,
+        FunctionObjectBuilder, JsData, JsFunction,
+        internal::JsObject,
         internal_methods::{
             CallValue, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
             get_prototype_from_constructor,
         },
     },
-    realm::Realm,
-    vm::{CallFrame, CallFrameFlags, restore_frame_depth_on_drop},
+    realm::internal::Realm,
+    value::internal::JsValue,
+    vm::{native_frames::NativeEntry, restore_frame_depth_on_drop},
 };
+use smallvec::SmallVec;
+use std::cell::RefCell;
 
 mod continuation;
 
 pub(crate) use continuation::{CoroutineBranch, CoroutineState, NativeCoroutine};
+/// A native function over rooted handles: it receives `this` and its
+/// arguments rooted and returns a rooted result.
+///
+/// Calling one from JavaScript roots `this` and the arguments before the
+/// function runs, and unroots the result after it returns.
+pub type NativeFunctionPointer =
+    fn(&crate::JsValue, &[crate::JsValue], &mut Context) -> crate::JsResult<crate::JsValue>;
+
+pub(crate) fn call_rooted_fn(
+    function: NativeFunctionPointer,
+    this: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let this = this.root(context);
+    let args = root_args(args, context);
+    let result = function(&this, &args, context);
+    unroot(result, context)
+}
 
 /// The required signature for all native built-in function pointers.
 ///
@@ -40,9 +63,10 @@ pub(crate) use continuation::{CoroutineBranch, CoroutineState, NativeCoroutine};
 /// - The second argument represents the list of all arguments passed to the function.
 ///
 /// - The last argument is the engine [`Context`].
-pub type NativeFunctionPointer = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
+pub(crate) type InternalNativeFunctionPointer =
+    fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
 
-trait TraceableClosure: Trace {
+pub(crate) trait TraceableClosure: Trace {
     fn call(&self, this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue>;
 }
 
@@ -88,7 +112,8 @@ pub struct NativeFunctionObject {
 
 // SAFETY: this traces all fields that need to be traced by the GC.
 unsafe impl Trace for NativeFunctionObject {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark, needs_finalize: <NativeFunction as Trace>::needs_finalize()
+        || <Option<Realm> as Trace>::needs_finalize(), {
         mark(&this.f);
         mark(&this.realm);
     });
@@ -122,34 +147,70 @@ impl JsData for NativeFunctionObject {
     }
 }
 
-/// A callable Rust function that can be invoked by the engine.
+/// A Rust function or closure callable from JavaScript, over rooted
+/// handles.
 ///
-/// `NativeFunction` functions are divided in two:
-/// - Function pointers a.k.a common functions (see [`NativeFunctionPointer`]).
-/// - Closure functions that can capture the current environment.
+/// The function receives `this` and its arguments as rooted [`JsValue`](crate::JsValue)s
+/// and returns a rooted result. A closure's captures live on the GC heap
+/// once the function is created: a handle among them must be a
+/// [`Traced`](super::Traced), which the closure roots with
+/// [`Traced::root`](super::Traced::root) to use it.
 ///
-/// # Caveats
+/// The `NativeFunction` itself is a root: holding one keeps its closure and
+/// captures alive and follows them when compaction moves them.
 ///
-/// By limitations of the Rust language, the garbage collector currently cannot inspect closures
-/// in order to trace their captured variables. This means that only [`Copy`] closures are 100% safe
-/// to use. All other closures can also be stored in a `NativeFunction`, albeit by using an `unsafe`
-/// API, but note that passing closures implicitly capturing traceable types could cause
-/// **Undefined Behaviour**.
+/// ```
+/// # use boa_engine::{
+/// #     Context, Finalize, JsArgs, JsObject, JsResult, JsValue, NativeFunction, Trace, Traced,
+/// #     js_string,
+/// # };
+/// #[derive(Trace, Finalize)]
+/// struct Captures {
+///     counter: Traced<JsObject>,
+/// }
+///
+/// # fn main() -> JsResult<()> {
+/// let context = &mut Context::default();
+/// let counter = JsObject::with_null_proto(context);
+/// counter.set(js_string!("n"), 0, true, context)?;
+///
+/// let add = NativeFunction::from_copy_closure_with_captures(
+///     context,
+///     |_, args, captures, context| {
+///         let counter = captures.counter.root(context);
+///         let n = counter.get(js_string!("n"), context)?.to_i32(context)?;
+///         let step = args.get_or_undefined(0).to_i32(context)?;
+///         counter.set(js_string!("n"), n + step, true, context)?;
+///         Ok(JsValue::undefined())
+///     },
+///     Captures { counter: Traced::new(&counter, context) },
+/// );
+///
+/// add.call(&JsValue::undefined(), &[JsValue::from(5)], context)?;
+/// assert_eq!(counter.get(js_string!("n"), context)?, 5.into());
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Clone, Finalize)]
 pub struct NativeFunction {
-    inner: Inner,
+    pub(crate) inner: Inner,
 }
 
 #[derive(Clone)]
-enum Inner {
-    PointerFn(NativeFunctionPointer),
-    Closure(Gc<dyn TraceableClosure>),
+pub(crate) enum Inner {
+    PointerFn(InternalNativeFunctionPointer),
+    RootedFn(NativeFunctionPointer),
+    Closure(Gc<'static, dyn TraceableClosure>),
+    /// A closure on the heap, kept by its typed root: never stored on the
+    /// heap, which holds the `Closure` form instead.
+    Rooted(Rc<dyn RootedClosure>),
 }
 
 // Manual implementation because deriving `Trace` triggers the `single_use_lifetimes` lint.
 // SAFETY: Only closures can contain `Trace` captures, so this implementation is safe.
 unsafe impl Trace for NativeFunction {
-    custom_trace!(this, mark, {
+    custom_trace!(this, mark,
+        needs_finalize: <Gc<'static, dyn TraceableClosure> as Trace>::needs_finalize(), {
         if let Inner::Closure(c) = &this.inner {
             mark(c);
         }
@@ -163,21 +224,35 @@ impl std::fmt::Debug for NativeFunction {
 }
 
 impl NativeFunction {
-    /// Creates a `NativeFunction` from a function pointer.
-    #[inline]
-    pub fn from_fn_ptr(function: NativeFunctionPointer) -> Self {
+    /// Creates a `NativeFunction` from a function over rooted handles.
+    pub(crate) const fn from_rooted_fn_ptr(function: NativeFunctionPointer) -> Self {
         Self {
-            inner: Inner::PointerFn(function),
+            inner: Inner::RootedFn(function),
         }
     }
 
+    pub(crate) unsafe fn rooted_closure<F, T>(
+        context: &Context,
+        closure: F,
+        captures: T,
+    ) -> Rc<dyn RootedClosure>
+    where
+        F: Fn(&JsValue, &[JsValue], &T, &mut Context) -> JsResult<JsValue> + 'static,
+        T: Trace + 'static,
+    {
+        let closure = context.mc().alloc(Closure {
+            f: closure,
+            captures,
+        });
+        Rc::new(context.mc().root(closure))
+    }
     /// Creates a `NativeFunction` from a function returning a [`Future`]-like.
     ///
     /// The returned `NativeFunction` will return an ECMAScript `Promise` that will be fulfilled
     /// or rejected when the returned `Future` completes.
     ///
-    /// If you only need to convert a `Future`-like into a [`JsPromise`], see
-    /// [`JsPromise::from_async_fn`].
+    /// If you only need to convert a `Future`-like into a [`JsPromise`](crate::object::builtins::JsPromise), see
+    /// [`JsPromise::from_async_fn`](crate::object::builtins::JsPromise::from_async_fn).
     ///
     /// # Examples
     ///
@@ -200,55 +275,163 @@ impl NativeFunction {
     ///     let value = arg.to_u32(&mut context.borrow_mut())?;
     ///     Ok(JsValue::from(value * 2))
     /// }
-    /// NativeFunction::from_async_fn(test);
+    /// let context = &mut Context::default();
+    /// NativeFunction::from_async_fn(context, test);
     /// ```
-    pub fn from_async_fn<F>(f: F) -> Self
+    pub fn from_async_fn<F>(context: &Context, f: F) -> Self
     where
-        F: AsyncFn(&JsValue, &[JsValue], &RefCell<&mut Context>) -> JsResult<JsValue> + 'static,
-        F: Copy,
+        F: AsyncFn(
+                &crate::JsValue,
+                &[crate::JsValue],
+                &RefCell<&mut Context>,
+            ) -> crate::JsResult<crate::JsValue>
+            + Copy
+            + 'static,
     {
-        Self::from_copy_closure(move |this, args, context| {
-            let (promise, resolvers) = JsPromise::new_pending(context);
+        Self::from_copy_closure(context, move |this, args, context| {
+            let (promise, resolvers) = crate::JsPromise::new_pending(context);
             let this = this.clone();
             let args = args.to_vec();
-
-            context.enqueue_job(
-                NativeAsyncJob::new(async move |context| {
-                    let result = f(&this, &args, context).await;
-
-                    let context = &mut context.borrow_mut();
-                    match result {
-                        Ok(v) => resolvers.resolve.call(&JsValue::undefined(), &[v], context),
-                        Err(e) => {
-                            let e = e.into_opaque(context)?;
-                            resolvers.reject.call(&JsValue::undefined(), &[e], context)
-                        }
+            let job = NativeAsyncJob::new(async move |context| {
+                let result = f(&this, &args, context).await;
+                let context = &mut context.borrow_mut();
+                match result {
+                    Ok(value) => {
+                        resolvers
+                            .resolve
+                            .call(&crate::JsValue::undefined(), &[value], context)
                     }
-                })
-                .into(),
-            );
-
+                    Err(err) => {
+                        let reason = err.into_opaque(context)?;
+                        resolvers
+                            .reject
+                            .call(&crate::JsValue::undefined(), &[reason], context)
+                    }
+                }
+            });
+            context.internal_enqueue_job(job.into());
             Ok(promise.into())
         })
     }
 
+    pub(crate) fn raw(&self) -> Self {
+        match &self.inner {
+            Inner::Rooted(closure) => closure.function(),
+            _ => self.clone(),
+        }
+    }
+
+    pub(crate) fn raw_in(&self, context: &Context) -> Self {
+        if let Inner::Rooted(closure) = &self.inner {
+            let _ = closure.handle().get_in(context.mc());
+        }
+        self.raw()
+    }
+}
+
+impl IntoRaw for NativeFunction {
+    type Raw = Self;
+
+    fn into_raw(&self, context: &Context) -> Self {
+        self.raw_in(context)
+    }
+}
+
+pub(crate) trait RootedClosure {
+    fn handle(&self) -> &RootHandle;
+
+    /// The closure as a `NativeFunction`. Valid until the next collection,
+    /// which may move the closure.
+    fn function(&self) -> NativeFunction;
+}
+
+impl<F, T> RootedClosure for Root<'static, Closure<F, T>>
+where
+    F: Fn(&JsValue, &[JsValue], &T, &mut Context) -> JsResult<JsValue> + 'static,
+    T: Trace + 'static,
+{
+    fn handle(&self) -> &RootHandle {
+        self.as_handle()
+    }
+
+    fn function(&self) -> NativeFunction {
+        let closure = unsize!(self.get_detached() => dyn TraceableClosure);
+        NativeFunction {
+            inner: Inner::Closure(closure),
+        }
+    }
+}
+
+impl NativeFunction {
+    /// Creates a `NativeFunction` from a function pointer.
+    #[inline]
+    #[must_use]
+    pub const fn from_fn_ptr(function: NativeFunctionPointer) -> Self {
+        Self::from_rooted_fn_ptr(function)
+    }
+
+    /// Creates a `NativeFunction` from a function pointer.
+    #[inline]
+    pub(crate) fn internal_from_fn_ptr(function: InternalNativeFunctionPointer) -> Self {
+        Self {
+            inner: Inner::PointerFn(function),
+        }
+    }
+
     /// Creates a `NativeFunction` from a `Copy` closure.
-    pub fn from_copy_closure<F>(closure: F) -> Self
+    pub fn from_copy_closure<F>(context: &Context, closure: F) -> Self
+    where
+        F: Fn(&crate::JsValue, &[crate::JsValue], &mut Context) -> crate::JsResult<crate::JsValue>
+            + Copy
+            + 'static,
+    {
+        // SAFETY: safe code cannot give a closure an unrooted handle into
+        // this heap: the engine hands out only rooted and traced ones, and
+        // the other source, `boa_gc::GcContext::mc`, is `unsafe` and forbids
+        // carrying its handles into another heap.
+        unsafe { Self::from_closure(context, closure) }
+    }
+
+    /// Creates a `NativeFunction` from a `Copy` closure.
+    pub(crate) fn internal_from_copy_closure<F>(
+        mc: &boa_gc::MutationContext<'static>,
+        closure: F,
+    ) -> Self
     where
         F: Fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue> + Copy + 'static,
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
-        unsafe { Self::from_closure(closure) }
+        unsafe { Self::internal_from_closure(mc, closure) }
     }
 
     /// Creates a `NativeFunction` from a `Copy` closure and a list of traceable captures.
-    pub fn from_copy_closure_with_captures<F, T>(closure: F, captures: T) -> Self
+    pub fn from_copy_closure_with_captures<F, T>(context: &Context, closure: F, captures: T) -> Self
+    where
+        F: Fn(
+                &crate::JsValue,
+                &[crate::JsValue],
+                &T,
+                &mut Context,
+            ) -> crate::JsResult<crate::JsValue>
+            + Copy
+            + 'static,
+        T: Trace + 'static,
+    {
+        // SAFETY: as in `from_copy_closure`.
+        unsafe { Self::from_closure_with_captures(context, closure, captures) }
+    }
+
+    pub(crate) fn internal_from_copy_closure_with_captures<F, T>(
+        mc: &boa_gc::MutationContext<'static>,
+        closure: F,
+        captures: T,
+    ) -> Self
     where
         F: Fn(&JsValue, &[JsValue], &T, &mut Context) -> JsResult<JsValue> + Copy + 'static,
         T: Trace + 'static,
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
-        unsafe { Self::from_closure_with_captures(closure, captures) }
+        unsafe { Self::internal_from_closure_with_captures(mc, closure, captures) }
     }
 
     /// Creates a new `NativeFunction` from a closure.
@@ -259,13 +442,40 @@ impl NativeFunction {
     /// collector could cause an use after free, memory corruption or other kinds of **Undefined
     /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
     /// on why that is the case.
-    pub unsafe fn from_closure<F>(closure: F) -> Self
+    pub unsafe fn from_closure<F>(context: &Context, closure: F) -> Self
+    where
+        F: Fn(&crate::JsValue, &[crate::JsValue], &mut Context) -> crate::JsResult<crate::JsValue>
+            + 'static,
+    {
+        // SAFETY: the caller upholds the contract.
+        unsafe {
+            Self::from_closure_with_captures(
+                context,
+                move |this, args, (), context| closure(this, args, context),
+                (),
+            )
+        }
+    }
+
+    /// Creates a new `NativeFunction` from a closure.
+    ///
+    /// # Safety
+    ///
+    /// Passing a closure that contains a captured variable that needs to be traced by the garbage
+    /// collector could cause an use after free, memory corruption or other kinds of **Undefined
+    /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
+    /// on why that is the case.
+    pub(crate) unsafe fn internal_from_closure<F>(
+        mc: &boa_gc::MutationContext<'static>,
+        closure: F,
+    ) -> Self
     where
         F: Fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue> + 'static,
     {
         // SAFETY: The caller must ensure the invariants of the closure hold.
         unsafe {
-            Self::from_closure_with_captures(
+            Self::internal_from_closure_with_captures(
+                mc,
                 move |this, args, (), context| closure(this, args, context),
                 (),
             )
@@ -280,29 +490,85 @@ impl NativeFunction {
     /// collector could cause an use after free, memory corruption or other kinds of **Undefined
     /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
     /// on why that is the case.
-    pub unsafe fn from_closure_with_captures<F, T>(closure: F, captures: T) -> Self
+    pub unsafe fn from_closure_with_captures<F, T>(
+        context: &Context,
+        closure: F,
+        captures: T,
+    ) -> Self
+    where
+        F: Fn(
+                &crate::JsValue,
+                &[crate::JsValue],
+                &T,
+                &mut Context,
+            ) -> crate::JsResult<crate::JsValue>
+            + 'static,
+        T: Trace + 'static,
+    {
+        let adapter =
+            move |this: &JsValue, args: &[JsValue], captures: &T, context: &mut Context| {
+                let this = this.root(context);
+                let args = root_args(args, context);
+                let result = closure(&this, &args, captures, context);
+                unroot(result, context)
+            };
+        // SAFETY: the adapter holds only `closure`, which the caller vouches
+        // for.
+        let closure = unsafe { Self::rooted_closure(context, adapter, captures) };
+        Self {
+            inner: Inner::Rooted(closure),
+        }
+    }
+
+    /// Create a new `NativeFunction` from a closure and a list of traceable captures.
+    ///
+    /// # Safety
+    ///
+    /// Passing a closure that contains a captured variable that needs to be traced by the garbage
+    /// collector could cause an use after free, memory corruption or other kinds of **Undefined
+    /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
+    /// on why that is the case.
+    pub(crate) unsafe fn internal_from_closure_with_captures<F, T>(
+        mc: &boa_gc::MutationContext<'static>,
+        closure: F,
+        captures: T,
+    ) -> Self
     where
         F: Fn(&JsValue, &[JsValue], &T, &mut Context) -> JsResult<JsValue> + 'static,
         T: Trace + 'static,
     {
-        // Hopefully, this unsafe operation will be replaced by the `CoerceUnsized` API in the
-        // future: https://github.com/rust-lang/rust/issues/18598
-        let ptr = Gc::into_raw(Gc::new(Closure {
+        let closure = mc.alloc(Closure {
             f: closure,
             captures,
-        }));
-        // SAFETY: The pointer returned by `into_raw` is only used to coerce to a trait object,
-        // meaning this is safe.
-        unsafe {
-            Self {
-                inner: Inner::Closure(Gc::from_raw(ptr)),
-            }
+        });
+        Self {
+            inner: Inner::Closure(unsize!(closure => dyn TraceableClosure)),
         }
     }
 
     /// Calls this `NativeFunction`, forwarding the arguments to the corresponding function.
-    #[inline]
     pub fn call(
+        &self,
+        this: &crate::JsValue,
+        args: &[crate::JsValue],
+        context: &mut Context,
+    ) -> crate::JsResult<crate::JsValue> {
+        let function = self.raw_in(context);
+        // The call borrows the closure, which only the root reaches: pin it so
+        // that a compaction while JavaScript runs does not move it.
+        let _pin = match &self.inner {
+            Inner::Rooted(closure) => Some(closure.handle().pin()),
+            _ => None,
+        };
+        let this = this.raw_in(context);
+        let args: SmallVec<[JsValue; 8]> = args.iter().map(|arg| arg.raw_in(context)).collect();
+        function
+            .internal_call(&this, &args, context)
+            .into_rooted(context)
+    }
+
+    #[inline]
+    pub(crate) fn internal_call(
         &self,
         this: &JsValue,
         args: &[JsValue],
@@ -310,7 +576,12 @@ impl NativeFunction {
     ) -> JsResult<JsValue> {
         match self.inner {
             Inner::PointerFn(f) => f(this, args, context),
+            Inner::RootedFn(f) => call_rooted_fn(f, this, args, context),
             Inner::Closure(ref c) => c.call(this, args, context),
+            Inner::Rooted(ref c) => {
+                let _pin = c.handle().pin();
+                c.function().internal_call(this, args, context)
+            }
         }
     }
 
@@ -318,8 +589,16 @@ impl NativeFunction {
     ///
     /// Useful to create functions that will only be used once, such as callbacks.
     #[must_use]
-    pub fn to_js_function(self, realm: &Realm) -> JsFunction {
-        FunctionObjectBuilder::new(realm, self).build()
+    pub fn to_js_function(self, realm: &crate::Realm, context: &Context) -> crate::JsFunction {
+        FunctionObjectBuilder::new(realm, self).build(context)
+    }
+
+    /// Converts this `NativeFunction` into a `JsFunction` without setting its name or length.
+    ///
+    /// Useful to create functions that will only be used once, such as callbacks.
+    #[must_use]
+    pub(crate) fn internal_to_js_function(self, realm: &Realm, context: &Context) -> JsFunction {
+        FunctionObjectBuilder::internal_new(realm, context, self).internal_build(context)
     }
 }
 
@@ -351,44 +630,30 @@ pub(crate) fn native_function_call(
         name,
         constructor,
         realm,
-    } = obj
+    } = (*obj
         .downcast_ref::<NativeFunctionObject>()
-        .expect("the object should be a native function object")
-        .clone();
+        .expect("the object should be a native function object"))
+    .clone();
 
-    let pc = context.vm.frame().pc;
     let native_source_info = context.native_source_info();
+    let realm = realm.unwrap_or_else(|| context.internal_realm().clone());
     let mut scope = restore_frame_depth_on_drop(context);
-    scope
-        .vm
-        .shadow_stack
-        .push_native(pc, name, native_source_info);
-
-    let realm = realm.unwrap_or_else(|| scope.realm().clone());
-
-    // Push a lightweight frame for the native call so the frame stack
-    // correctly represents the spec's execution context stack (§10.3).
-    let native_frame = CallFrame::new(
-        scope.vm.empty_code_block.clone(),
-        None,
-        EnvironmentStack::new(),
+    scope.vm.push_native_frame(
+        NativeEntry::new(this_function_object, name, native_source_info),
         realm,
-    )
-    .with_flags(CallFrameFlags::REGISTERS_ALREADY_PUSHED | CallFrameFlags::NATIVE_FRAME);
-    scope.vm.frames.push(native_frame);
-    let caller_active_function = scope
-        .vm
-        .native_active_function
-        .replace(this_function_object);
+    );
 
+    // `this` and `args` now live only in these locals; root them so a
+    // builtin that calls back into JS cannot have its receiver collected.
+    let mut roots = crate::vm::root_native_call_values_until_drop(&mut scope, &this, &args);
     let result = if constructor.is_some() {
-        function.call(&JsValue::undefined(), &args, &mut scope)
+        function.internal_call(&JsValue::undefined(), &args, &mut roots)
     } else {
-        function.call(&this, &args, &mut scope)
+        function.internal_call(&this, &args, &mut roots)
     }
-    .map_err(|err| err.inject_realm(scope.realm().clone()));
+    .map_err(|err| err.inject_realm(roots.internal_realm().clone()));
 
-    scope.vm.native_active_function = caller_active_function;
+    drop(roots);
     drop(scope);
 
     context.vm.stack.push(result?);
@@ -417,11 +682,13 @@ fn native_function_construct(
         name,
         constructor,
         realm,
-    } = obj
+    } = (*obj
         .downcast_ref::<NativeFunctionObject>()
-        .expect("the object should be a native function object")
-        .clone();
+        .expect("the object should be a native function object"))
+    .clone();
 
+    let native_source_info = context.native_source_info();
+    let realm = realm.unwrap_or_else(|| context.internal_realm().clone());
     let new_target = context.vm.stack.pop();
     let args = context
         .vm
@@ -430,33 +697,16 @@ fn native_function_construct(
     let _func = context.vm.stack.pop();
     let _this = context.vm.stack.pop();
 
-    let pc = context.vm.frame().pc;
-    let native_source_info = context.native_source_info();
     let mut scope = restore_frame_depth_on_drop(context);
-    scope
-        .vm
-        .shadow_stack
-        .push_native(pc, name, native_source_info);
-
-    let realm = realm.unwrap_or_else(|| scope.realm().clone());
-
-    // Push a lightweight frame for the native construct call.
-    let native_frame = CallFrame::new(
-        scope.vm.empty_code_block.clone(),
-        None,
-        EnvironmentStack::new(),
+    scope.vm.push_native_frame(
+        NativeEntry::new(this_function_object, name, native_source_info),
         realm,
-    )
-    .with_flags(CallFrameFlags::REGISTERS_ALREADY_PUSHED | CallFrameFlags::NATIVE_FRAME);
-    scope.vm.frames.push(native_frame);
-    let caller_active_function = scope
-        .vm
-        .native_active_function
-        .replace(this_function_object);
+    );
 
+    let mut roots = crate::vm::root_native_call_values_until_drop(&mut scope, &new_target, &args);
     let result = function
-        .call(&new_target, &args, &mut scope)
-        .map_err(|err| err.inject_realm(scope.realm().clone()))
+        .internal_call(&new_target, &args, &mut roots)
+        .map_err(|err| err.inject_realm(roots.internal_realm().clone()))
         .and_then(|v| match v.variant() {
             JsVariant::Object(o) => Ok(o.clone()),
             val => {
@@ -464,10 +714,11 @@ fn native_function_construct(
                     let prototype = get_prototype_from_constructor(
                         &new_target,
                         StandardConstructors::object,
-                        &mut scope,
+                        &mut roots,
                     )?;
                     Ok(JsObject::from_proto_and_data_with_shared_shape(
-                        scope.root_shape(),
+                        roots.mc(),
+                        roots.root_shape(),
                         prototype,
                         OrdinaryObject,
                     )
@@ -480,7 +731,7 @@ fn native_function_construct(
             }
         });
 
-    scope.vm.native_active_function = caller_active_function;
+    drop(roots);
     drop(scope);
 
     context.vm.stack.push(result?);

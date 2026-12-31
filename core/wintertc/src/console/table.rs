@@ -3,9 +3,10 @@
 //! This module converts a JS value into [`TableData`] that the [`super::Logger`]
 //! backend can render however it likes (terminal box-drawing, HTML, etc.).
 
-use boa_engine::builtins::object::OrdinaryObject;
 use boa_engine::object::builtins::{JsMap, JsSet};
-use boa_engine::{Context, JsError, JsResult, JsValue, js_string, object::JsObject};
+use boa_engine::{
+    Context, JsResult, JsValue, js_string, object::JsObject, property::PropertyNameKind,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The column name used for row indices.
@@ -156,25 +157,10 @@ fn display_cell_value(val: &JsValue) -> String {
 /// Returns the enumerable own string-keyed property names of `obj`,
 /// equivalent to `Object.keys(obj)`.
 fn enumerable_keys(obj: &JsObject, context: &mut Context) -> JsResult<Vec<String>> {
-    let keys_val = OrdinaryObject::keys(
-        &JsValue::undefined(),
-        &[JsValue::from(obj.clone())],
-        context,
-    )?;
-    let Some(keys_obj) = keys_val.as_object() else {
-        return Err(JsError::from_native(
-            boa_engine::JsNativeError::typ().with_message("Object.keys did not return an object"),
-        ));
-    };
-    let length = keys_obj
-        .get(js_string!("length"), context)?
-        .to_length(context)?;
-    let mut result = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
-    for i in 0..length {
-        let val = keys_obj.get(i, context)?;
-        result.push(val.to_string(context)?.to_std_string_escaped());
-    }
-    Ok(result)
+    obj.enumerable_own_property_names(PropertyNameKind::Key, context)?
+        .iter()
+        .map(|key| Ok(key.to_string(context)?.to_std_string_escaped()))
+        .collect()
 }
 
 /// Builds a column list from the `properties` array.

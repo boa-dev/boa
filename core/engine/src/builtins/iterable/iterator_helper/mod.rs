@@ -13,16 +13,17 @@
 use std::{mem, ops::ControlFlow};
 
 use crate::{
-    Context, JsData, JsResult, JsValue,
+    Context, JsData,
     builtins::{BuiltInBuilder, IntrinsicObject, iterable::create_iter_result_object},
-    context::intrinsics::Intrinsics,
-    error::PanicError,
-    js_error, js_string,
+    context::intrinsics::internal::Intrinsics,
+    error::{PanicError, internal::JsResult},
+    internal_js_error, js_string,
     native_function::NativeCoroutine,
-    object::JsObject,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     symbol::JsSymbol,
+    value::internal::JsValue,
     vm::CompletionRecord,
 };
 use boa_gc::{Finalize, Trace};
@@ -86,8 +87,8 @@ pub(crate) struct IteratorHelper {
 }
 
 impl IntrinsicObject for IteratorHelper {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .prototype(realm.intrinsics().constructors().iterator().prototype())
             .static_method(Self::next, js_string!("next"), 0)
             .static_method(Self::r#return, js_string!("return"), 0)
@@ -140,7 +141,7 @@ impl IteratorHelper {
         );
         let coroutine = match coroutine {
             IteratorHelperState::Executing => {
-                return Err(js_error!(
+                return Err(internal_js_error!(
                     TypeError: "Iterator Helper is already executing"
                 ));
             }
@@ -242,7 +243,7 @@ impl IteratorHelper {
         );
         let coroutine = match coroutine {
             IteratorHelperState::Executing => {
-                return Err(js_error!(
+                return Err(internal_js_error!(
                     TypeError: "Iterator Helper is already executing"
                 ));
             }
@@ -342,9 +343,10 @@ impl IteratorHelper {
         //     ).
         // ii. Set result.[[UnderlyingIterators]] to « iterated ».
         JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             context
-                .intrinsics()
+                .internal_intrinsics()
                 .objects()
                 .iterator_prototypes()
                 .iterator_helper(),

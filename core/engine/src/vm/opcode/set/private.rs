@@ -1,5 +1,7 @@
 use crate::{
-    Context, JsExpect, JsResult, js_str, js_string,
+    Context, JsExpect,
+    error::internal::JsResult,
+    js_str, js_string,
     object::PrivateElement,
     property::PropertyDescriptor,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},

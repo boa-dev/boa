@@ -1,6 +1,7 @@
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect,
     builtins::function::OrdinaryFunction,
+    error::internal::JsResult,
     js_str, js_string,
     object::{PrivateElement, internal_methods::InternalMethodPropertyContext},
     property::PropertyDescriptor,

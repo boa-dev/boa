@@ -2,15 +2,17 @@ use boa_gc::Gc;
 use boa_parser::Source;
 
 use crate::{
-    Context, JsObject, JsResult, JsValue, TestAction,
+    Context, TestAction,
     builtins::{OrdinaryObject, function::OrdinaryFunction},
+    error::internal::JsResult,
     js_string,
     object::{
-        ObjectInitializer, internal_methods::InternalMethodPropertyContext,
-        shape::slot::SlotAttributes,
+        ObjectInitializer, ObjectStorage, internal::JsObject,
+        internal_methods::InternalMethodPropertyContext, shape::slot::SlotAttributes,
     },
     property::{Attribute, PropertyDescriptor, PropertyKey},
     run_test_actions,
+    value::internal::JsValue,
     vm::CodeBlock,
 };
 
@@ -19,10 +21,10 @@ fn get_own_property_internal_method() {
     let context = &mut Context::default();
 
     let o = context
-        .intrinsics()
+        .internal_intrinsics()
         .templates()
         .ordinary_object()
-        .create(OrdinaryObject, Vec::default());
+        .create(context.mc(), OrdinaryObject, ObjectStorage::default());
 
     let property: PropertyKey = js_string!("prop").into();
     let value = 100;
@@ -64,10 +66,10 @@ fn get_internal_method() {
     let context = &mut Context::default();
 
     let o = context
-        .intrinsics()
+        .internal_intrinsics()
         .templates()
         .ordinary_object()
-        .create(OrdinaryObject, Vec::default());
+        .create(context.mc(), OrdinaryObject, ObjectStorage::default());
 
     let property: PropertyKey = js_string!("prop").into();
     let value = 100;
@@ -109,10 +111,10 @@ fn get_internal_method_in_prototype() {
     let context = &mut Context::default();
 
     let o = context
-        .intrinsics()
+        .internal_intrinsics()
         .templates()
         .ordinary_object()
-        .create(OrdinaryObject, Vec::default());
+        .create(context.mc(), OrdinaryObject, ObjectStorage::default());
 
     let property: PropertyKey = js_string!("prop").into();
     let value = 100;
@@ -157,10 +159,10 @@ fn define_own_property_internal_method_non_existent_property() {
     let context = &mut Context::default();
 
     let o = context
-        .intrinsics()
+        .internal_intrinsics()
         .templates()
         .ordinary_object()
-        .create(OrdinaryObject, Vec::default());
+        .create(context.mc(), OrdinaryObject, ObjectStorage::default());
 
     let property: PropertyKey = js_string!("prop").into();
     let value = 100;
@@ -211,10 +213,10 @@ fn define_own_property_internal_method_existing_property_property() {
     let context = &mut Context::default();
 
     let o = context
-        .intrinsics()
+        .internal_intrinsics()
         .templates()
         .ordinary_object()
-        .create(OrdinaryObject, Vec::default());
+        .create(context.mc(), OrdinaryObject, ObjectStorage::default());
 
     let property: PropertyKey = js_string!("prop").into();
     let value = 100;
@@ -277,10 +279,10 @@ fn set_internal_method() {
     let context = &mut Context::default();
 
     let o = context
-        .intrinsics()
+        .internal_intrinsics()
         .templates()
         .ordinary_object()
-        .create(OrdinaryObject, Vec::default());
+        .create(context.mc(), OrdinaryObject, ObjectStorage::default());
 
     let property: PropertyKey = js_string!("prop").into();
     let value = 100;
@@ -317,7 +319,7 @@ fn set_internal_method() {
     assert_eq!(context.slot().index, slot.index);
 }
 
-fn get_codeblock(value: &JsValue) -> Option<(JsObject, Gc<CodeBlock>)> {
+fn get_codeblock(value: &JsValue) -> Option<(JsObject, Gc<'static, CodeBlock>)> {
     let object = value.as_object()?.clone();
     let code = object.downcast_ref::<OrdinaryFunction>()?.code.clone();
 
@@ -327,15 +329,16 @@ fn get_codeblock(value: &JsValue) -> Option<(JsObject, Gc<CodeBlock>)> {
 #[test]
 fn set_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
     let context = &mut Context::default();
-    let function = context.eval(Source::from_bytes("(function (o) { return o.test; })"))?;
+    let function =
+        context.internal_eval(Source::from_bytes("(function (o) { return o.test; })"))?;
     let (function, code) = get_codeblock(&function).unwrap();
 
     assert_eq!(code.ic.len(), 1);
     assert_eq!(code.ic[0].entries.borrow().len(), 0);
 
     let o = ObjectInitializer::new(context)
-        .property(js_string!("test"), 0, Attribute::all())
-        .build();
+        .internal_property(js_string!("test"), 0, Attribute::all())
+        .internal_build();
     let o_shape = o.borrow().shape().clone();
 
     function.call(&JsValue::undefined(), &[o.clone().into()], context)?;
@@ -344,7 +347,7 @@ fn set_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
     assert_eq!(
         code.ic[0].entries.borrow()[0]
             .shape
-            .upgrade()
+            .upgrade(context.mc())
             .unwrap()
             .to_addr_usize(),
         o_shape.to_addr_usize()
@@ -356,15 +359,15 @@ fn set_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
 #[test]
 fn get_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
     let context = &mut Context::default();
-    let function = context.eval(Source::from_bytes("(function (o) { o.test = 30; })"))?;
+    let function = context.internal_eval(Source::from_bytes("(function (o) { o.test = 30; })"))?;
     let (function, code) = get_codeblock(&function).unwrap();
 
     assert_eq!(code.ic.len(), 1);
     assert_eq!(code.ic[0].entries.borrow().len(), 0);
 
     let o = ObjectInitializer::new(context)
-        .property(js_string!("test"), 0, Attribute::all())
-        .build();
+        .internal_property(js_string!("test"), 0, Attribute::all())
+        .internal_build();
     let o_shape = o.borrow().shape().clone();
 
     function.call(&JsValue::undefined(), &[o.clone().into()], context)?;
@@ -373,7 +376,7 @@ fn get_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
     assert_eq!(
         code.ic[0].entries.borrow()[0]
             .shape
-            .upgrade()
+            .upgrade(context.mc())
             .unwrap()
             .to_addr_usize(),
         o_shape.to_addr_usize()
@@ -385,7 +388,8 @@ fn get_property_by_name_set_inline_cache_on_property_load() -> JsResult<()> {
 #[test]
 fn test_polymorphic_inline_cache() -> JsResult<()> {
     let context = &mut Context::default();
-    let function = context.eval(Source::from_bytes("(function (o) { return o.test; })"))?;
+    let function =
+        context.internal_eval(Source::from_bytes("(function (o) { return o.test; })"))?;
     let (function, code) = get_codeblock(&function).unwrap();
 
     assert_eq!(code.ic.len(), 1);
@@ -394,20 +398,20 @@ fn test_polymorphic_inline_cache() -> JsResult<()> {
 
     let shapes = vec![
         ObjectInitializer::new(context)
-            .property(js_string!("test"), 1, Attribute::all())
-            .build(),
+            .internal_property(js_string!("test"), 1, Attribute::all())
+            .internal_build(),
         ObjectInitializer::new(context)
-            .property(js_string!("a"), 2, Attribute::all())
-            .property(js_string!("test"), 3, Attribute::all())
-            .build(),
+            .internal_property(js_string!("a"), 2, Attribute::all())
+            .internal_property(js_string!("test"), 3, Attribute::all())
+            .internal_build(),
         ObjectInitializer::new(context)
-            .property(js_string!("b"), 4, Attribute::all())
-            .property(js_string!("test"), 5, Attribute::all())
-            .build(),
+            .internal_property(js_string!("b"), 4, Attribute::all())
+            .internal_property(js_string!("test"), 5, Attribute::all())
+            .internal_build(),
         ObjectInitializer::new(context)
-            .property(js_string!("c"), 6, Attribute::all())
-            .property(js_string!("test"), 7, Attribute::all())
-            .build(),
+            .internal_property(js_string!("c"), 6, Attribute::all())
+            .internal_property(js_string!("test"), 7, Attribute::all())
+            .internal_build(),
     ];
 
     for o in &shapes {
@@ -423,29 +427,30 @@ fn test_polymorphic_inline_cache() -> JsResult<()> {
 #[test]
 fn test_megamorphic_inline_cache() -> JsResult<()> {
     let context = &mut Context::default();
-    let function = context.eval(Source::from_bytes("(function (o) { return o.test; })"))?;
+    let function =
+        context.internal_eval(Source::from_bytes("(function (o) { return o.test; })"))?;
     let (function, code) = get_codeblock(&function).unwrap();
 
     let shapes = vec![
         ObjectInitializer::new(context)
-            .property(js_string!("test"), 1, Attribute::all())
-            .build(),
+            .internal_property(js_string!("test"), 1, Attribute::all())
+            .internal_build(),
         ObjectInitializer::new(context)
-            .property(js_string!("a"), 1, Attribute::all())
-            .property(js_string!("test"), 1, Attribute::all())
-            .build(),
+            .internal_property(js_string!("a"), 1, Attribute::all())
+            .internal_property(js_string!("test"), 1, Attribute::all())
+            .internal_build(),
         ObjectInitializer::new(context)
-            .property(js_string!("b"), 1, Attribute::all())
-            .property(js_string!("test"), 1, Attribute::all())
-            .build(),
+            .internal_property(js_string!("b"), 1, Attribute::all())
+            .internal_property(js_string!("test"), 1, Attribute::all())
+            .internal_build(),
         ObjectInitializer::new(context)
-            .property(js_string!("c"), 1, Attribute::all())
-            .property(js_string!("test"), 1, Attribute::all())
-            .build(),
+            .internal_property(js_string!("c"), 1, Attribute::all())
+            .internal_property(js_string!("test"), 1, Attribute::all())
+            .internal_build(),
         ObjectInitializer::new(context)
-            .property(js_string!("d"), 1, Attribute::all())
-            .property(js_string!("test"), 1, Attribute::all())
-            .build(),
+            .internal_property(js_string!("d"), 1, Attribute::all())
+            .internal_property(js_string!("test"), 1, Attribute::all())
+            .internal_build(),
     ];
 
     for o in &shapes {
@@ -457,9 +462,9 @@ fn test_megamorphic_inline_cache() -> JsResult<()> {
 
     // Regression check: repeated miss should remain empty
     let o6 = ObjectInitializer::new(context)
-        .property(js_string!("e"), 1, Attribute::all())
-        .property(js_string!("test"), 1, Attribute::all())
-        .build();
+        .internal_property(js_string!("e"), 1, Attribute::all())
+        .internal_property(js_string!("test"), 1, Attribute::all())
+        .internal_build();
     function.call(&JsValue::undefined(), &[o6.clone().into()], context)?;
     assert_eq!(code.ic[0].entries.borrow().len(), 0);
     assert!(code.ic[0].megamorphic.get());
@@ -583,4 +588,126 @@ fn lookup_that_changes_layout_is_not_cached() {
         ),
         TestAction::assert_eq("[g(c), g(c), g(c)].join()", js_string!("got,got,got")),
     ]);
+}
+
+mod prototype_holder {
+    use boa_parser::Source;
+
+    use crate::{Context, value::internal::JsValue};
+
+    /// Evaluates `source` in a fresh context; it must end in an expression that
+    /// is `true`.
+    fn check(source: &str) {
+        let context = &mut Context::default();
+        let result = context
+            .internal_eval(Source::from_bytes(source))
+            .expect("script should run");
+        assert_eq!(
+            result,
+            JsValue::from(true),
+            "script checks failed: {source}"
+        );
+    }
+
+    /// Deleting a property of the prototype shifts the slots after it; a cached
+    /// load must not read the old slot.
+    #[test]
+    fn prototype_load_after_holder_delete() {
+        check(
+            "var proto = { a: 1, b: 2 };
+             var o = Object.create(proto);
+             function f() { return o.b; }
+             var before = [f(), f()];
+             delete proto.a;
+             before.join() === '2,2' && f() === 2 && f() === 2",
+        );
+    }
+
+    /// Only the immediate prototype is ever a cached holder. Deleting the cached
+    /// property there exposes the one further up; deleting further up leaves the
+    /// cached holder alone.
+    #[test]
+    fn prototype_load_after_delete_further_up_the_chain() {
+        check(
+            "var top = { a: 'top-a', x: 'top-x', y: 'top-y' };
+             var mid = Object.create(top);
+             mid.m = 'mid-m';
+             mid.x = 'mid-x';
+             var o = Object.create(mid);
+             function fx() { return o.x; }
+             function fy() { return o.y; }
+             var before = [fx(), fx(), fy(), fy()].join();
+             delete top.a;
+             var afterTop = [fx(), fx(), fy(), fy()].join();
+             delete mid.m;
+             delete mid.x;
+             var afterMid = [fx(), fx(), fy()].join();
+             before === 'mid-x,mid-x,top-y,top-y'
+                 && afterTop === before
+                 && afterMid === 'top-x,top-x,top-y'",
+        );
+    }
+
+    /// Redefining a data property as an accessor turns its slot into a getter and
+    /// setter pair, on a shared holder and on a unique one (`Math`).
+    #[test]
+    fn prototype_load_after_accessor_redefinition() {
+        check(
+            "var p = { a: 1, x: 2 };
+             var o = Object.create(p);
+             function f() { return o.x; }
+             var before = [f(), f()].join();
+             Object.defineProperty(p, 'x', { get() { return 'got'; } });
+             var shared = before === '2,2' && f() === 'got' && f() === 'got';
+
+             Math.y = 1;
+             var u = Object.create(Math);
+             function g() { return u.y; }
+             var beforeU = [g(), g()].join();
+             Object.defineProperty(Math, 'y', { get() { return 'got-u'; }, configurable: true });
+             var unique = beforeU === '1,1' && g() === 'got-u' && g() === 'got-u';
+             shared && unique",
+        );
+    }
+
+    #[test]
+    fn prototype_load_after_delete_and_readd() {
+        check(
+            "var p = { a: 1, x: 'old' };
+             var o = Object.create(p);
+             function f() { return o.x; }
+             f(); f();
+             delete p.x;
+             var gone = f();
+             p.x = 'new';
+             var shared = gone === undefined && f() === 'new' && f() === 'new';
+
+             Math.z = 'old';
+             var u = Object.create(Math);
+             function g() { return u.z; }
+             g(); g();
+             delete Math.z;
+             var goneU = g();
+             Math.z = 'new';
+             shared && goneU === undefined && g() === 'new' && g() === 'new'",
+        );
+    }
+
+    /// A cached store through a prototype setter depends on the holder's layout
+    /// like a load does: deleting a property before the setter shifts its slot.
+    #[test]
+    fn prototype_setter_store_after_holder_delete() {
+        check(
+            "var log = [];
+             var p = { a: 1, set x(v) { log.push('p' + v); } };
+             var o = Object.create(p);
+             function s(v) { o.x = v; }
+             s(1); s(2);
+             delete p.a;
+             s(3);
+             Object.defineProperty(p, 'x', { set(v) { log.push('q' + v); } });
+             s(4);
+             log.join() === 'p1,p2,p3,q4'",
+        );
+    }
 }

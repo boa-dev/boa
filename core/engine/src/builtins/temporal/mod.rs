@@ -29,16 +29,19 @@ pub use self::{
 };
 
 use crate::{
-    Context, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsString, JsSymbol,
     builtins::{
         BuiltInBuilder, BuiltInObject, IntrinsicObject,
         temporal::calendar::get_temporal_calendar_slot_value_with_default,
     },
-    context::intrinsics::Intrinsics,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 use temporal_rs::{
     PlainDate as TemporalDate, ZonedDateTime as TemporalZonedDateTime,
@@ -82,8 +85,8 @@ impl BuiltInObject for Temporal {
 }
 
 impl IntrinsicObject for Temporal {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .static_property(
                 JsSymbol::to_string_tag(),
                 Self::NAME,

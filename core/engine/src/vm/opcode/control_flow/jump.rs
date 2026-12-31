@@ -1,5 +1,6 @@
 use crate::{
-    Context, JsResult,
+    Context,
+    error::internal::JsResult,
     vm::opcode::{Address, Operation, RegisterOperand},
 };
 use thin_vec::ThinVec;

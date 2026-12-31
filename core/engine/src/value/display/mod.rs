@@ -1,6 +1,6 @@
 use std::fmt::{self, Display};
 
-use crate::JsValue;
+use crate::value::internal::JsValue;
 
 mod arguments;
 mod array;
@@ -13,12 +13,12 @@ mod value;
 
 /// This object is used for displaying a `Value`.
 #[derive(Debug, Clone, Copy)]
-pub struct ValueDisplay<'value> {
-    pub(super) value: &'value JsValue,
-    pub(super) internals: bool,
+pub struct ValueDisplay<'value, V = crate::JsValue> {
+    pub(crate) value: &'value V,
+    pub(crate) internals: bool,
 }
 
-impl ValueDisplay<'_> {
+impl<V> ValueDisplay<'_, V> {
     /// Display internal information about value.
     ///
     /// By default this is `false`.
@@ -30,7 +30,7 @@ impl ValueDisplay<'_> {
     }
 }
 
-impl Display for ValueDisplay<'_> {
+impl Display for ValueDisplay<'_, JsValue> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         value::log_value_to(f, self.value, self.internals, true)
     }

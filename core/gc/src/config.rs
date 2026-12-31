@@ -9,7 +9,7 @@ pub use crate::backend::{
     CollectTrigger, ConfigError, GcConfig as CollectorConfig, Poison, Tuning,
 };
 
-/// The collector's settings.
+/// The collector's settings and diagnostic modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GcConfig {
     /// What requests a collection. `BOA_GC_THRESHOLD=<bytes>` sets

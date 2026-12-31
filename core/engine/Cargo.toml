@@ -16,6 +16,10 @@ default = ["float16", "xsum", "temporal"]
 
 embedded_lz4 = ["boa_macros/embedded_lz4", "lz4_flex"]
 
+# Print the collector's report when the context drops (pauses, pacing,
+# conservative-scan counts, heap fragmentation and locality). Diagnostic.
+gc-diagnostics = ["boa_gc/diagnostics"]
+
 # Replace the NaN-boxing implementation of `JsValueInner` with an
 # enum-based implementation. This implementation is less performant
 # but compatible with more platforms.
@@ -127,9 +131,8 @@ thiserror.workspace = true
 dashmap.workspace = true
 num_enum.workspace = true
 thin-vec.workspace = true
-itertools = { workspace = true, default-features = false, features = [
-    "use_alloc",
-] }
+smallvec = { workspace = true, features = ["union"] }
+itertools = { workspace = true, default-features = false, features = ["use_alloc"] }
 icu_normalizer = { workspace = true, features = [
     "compiled_data",
     "utf16_iter",

@@ -1,16 +1,18 @@
-use std::{cell::Cell, ops::ControlFlow};
+use std::ops::ControlFlow;
 
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, GcCell, Trace};
 
 use crate::{
-    JsExpect, JsObject, JsValue,
+    JsExpect,
     builtins::{
         Array,
-        iterable::{IteratorRecord, iterator_close_all},
+        iterable::{internal::IteratorRecord, iterator_close_all},
     },
-    js_error,
+    internal_js_error,
     native_function::{CoroutineBranch, CoroutineState, NativeCoroutine},
+    object::internal::JsObject,
     property::PropertyKey,
+    value::internal::JsValue,
     vm::CompletionRecord,
 };
 
@@ -57,6 +59,7 @@ impl Zip {
         reason = "slightly cleaner to have this be a `new` method"
     )]
     pub(crate) fn new(
+        mc: &boa_gc::MutationContext<'static>,
         iters: Vec<IteratorRecord>,
         mode: ZipMode,
         padding: Vec<JsValue>,
@@ -65,6 +68,7 @@ impl Zip {
         let iters = iters.into_iter().map(Some).collect();
 
         NativeCoroutine::from_copy_closure_with_captures(
+            mc,
             |completion, state, context| {
                 let st = state.take();
                 let (mut iters, mode, padding, result_kind) = match st {
@@ -76,6 +80,18 @@ impl Zip {
                         result_kind,
                     } => (iters, mode, padding, result_kind),
                 };
+                // `state` is `Completed` and traces nothing, so these locals are the only owners
+                // of the iterators while the steps call into JS. Every exit hands `iters` to
+                // `iterator_close_all` with `mem::take`, which empties it in place, so the
+                // registration stays valid. The steps run on clones of the records, so no
+                // `&mut` into `iters` is live across a call.
+                // SAFETY: both stay in place until their guards are dropped.
+                let mut iters_root =
+                    unsafe { crate::vm::root_local_until_drop(context, &raw const iters) };
+                let mut padding_root = unsafe {
+                    crate::vm::root_local_until_drop(&mut iters_root, &raw const padding)
+                };
+                let context: &mut crate::Context = &mut padding_root;
                 // 3.a. If iterCount = 0, return ReturnCompletion(undefined).
                 if iters.is_empty() {
                     return ControlFlow::Break(Ok(()));
@@ -85,14 +101,14 @@ impl Zip {
                 match completion {
                     CompletionRecord::Return(v) => {
                         return ControlFlow::Break(iterator_close_all(
-                            iters.into_iter().flatten(),
+                            core::mem::take(&mut iters).into_iter().flatten(),
                             Ok(v),
                             context,
                         ));
                     }
                     CompletionRecord::Throw(e) => {
                         return ControlFlow::Break(iterator_close_all(
-                            iters.into_iter().flatten(),
+                            core::mem::take(&mut iters).into_iter().flatten(),
                             Err(e),
                             context,
                         ));
@@ -108,11 +124,11 @@ impl Zip {
                 for i in 0..iters.len() {
                     // 3.b.iii.1. Let iter be iters[i].
                     let iter = iters
-                        .get_mut(i)
+                        .get(i)
                         .js_expect("should be in range of iters")
                         .branch()?;
                     // 3.b.iii.2. If iter is null, then
-                    let Some(iter_inner) = iter else {
+                    let Some(mut iter_inner) = iter.clone() else {
                         // 3.b.iii.2.a. Assert: mode is "longest".
                         // 3.b.iii.2.b. Let result be padding[i].
                         // 3.b.iii.4. Append result to results.
@@ -134,9 +150,9 @@ impl Zip {
                         Err(err) => {
                             // 3.b.iii.3.b.i. Remove iter from openIters.
                             // 3.b.iii.3.b.ii. Return ? IteratorCloseAll(openIters, result).
-                            iter.take();
+                            iters[i] = None;
                             return ControlFlow::Break(iterator_close_all(
-                                iters.into_iter().flatten(),
+                                core::mem::take(&mut iters).into_iter().flatten(),
                                 Err(err),
                                 context,
                             ));
@@ -150,13 +166,13 @@ impl Zip {
 
                     // 3.b.iii.3.d. If result is done, then
                     // 3.b.iii.3.d.i. Remove iter from openIters.
-                    iter.take();
+                    iters[i] = None;
                     match mode {
                         // 3.b.iii.3.d.ii. If mode is "shortest", then
                         ZipMode::Shortest => {
                             // 3.b.iii.3.d.ii.1. Return ? IteratorCloseAll(openIters, ReturnCompletion(undefined)).
                             return ControlFlow::Break(iterator_close_all(
-                                iters.into_iter().flatten(),
+                                core::mem::take(&mut iters).into_iter().flatten(),
                                 Ok(JsValue::undefined()),
                                 context,
                             ));
@@ -167,8 +183,8 @@ impl Zip {
                             if i != 0 {
                                 // 3.b.iii.3.d.iii.1.a. Return ?IteratorCloseAll(openIters, ThrowCompletion(a newly created TypeError object)).
                                 return ControlFlow::Break(iterator_close_all(
-                                    iters.into_iter().flatten(),
-                                    Err(js_error!(
+                                    core::mem::take(&mut iters).into_iter().flatten(),
+                                    Err(internal_js_error!(
                                         TypeError:
                                         r#"zip iterator on "strict" mode requires iterators with the same length"#
                                     )),
@@ -178,10 +194,7 @@ impl Zip {
                             // 3.b.iii.3.d.iii.2. For each integer k such that 1 ≤ k < iterCount, in ascending order, do
                             for i in 1..iters.len() {
                                 // 3.b.iii.3.d.iii.2.a. Assert: iters[k] is not null.
-                                let Some(iter) = iters.get_mut(i) else {
-                                    continue;
-                                };
-                                let Some(inner_iter) = iter else {
+                                let Some(Some(mut inner_iter)) = iters.get(i).cloned() else {
                                     continue;
                                 };
                                 // 3.b.iii.3.d.iii.2.b. Let open be Completion(IteratorStep(iters[k])).
@@ -190,10 +203,10 @@ impl Zip {
                                     // 3.b.iii.3.d.iii.2.c. If open is an abrupt completion, then
                                     Err(err) => {
                                         // 3.b.iii.3.d.iii.2.c.i. Remove iters[k] from openIters.
-                                        iter.take();
+                                        iters[i] = None;
                                         // 3.b.iii.3.d.iii.2.c.ii. Return ? IteratorCloseAll(openIters, open).
                                         return ControlFlow::Break(iterator_close_all(
-                                            iters.into_iter().flatten(),
+                                            core::mem::take(&mut iters).into_iter().flatten(),
                                             Err(err),
                                             context,
                                         ));
@@ -203,14 +216,14 @@ impl Zip {
                                 // 3.b.iii.3.d.iii.2.e. If open is done, then
                                 if open {
                                     // 3.b.iii.3.d.iii.2.e.i. Remove iters[k] from openIters.
-                                    iter.take();
+                                    iters[i] = None;
                                 }
                                 // 3.b.iii.3.d.iii.2.f. Else,
                                 else {
                                     // 3.b.iii.3.d.iii.2.f.i. Return ? IteratorCloseAll(openIters, ThrowCompletion(a newly created TypeError object)).
                                     return ControlFlow::Break(iterator_close_all(
-                                        iters.into_iter().flatten(),
-                                        Err(js_error!(
+                                        core::mem::take(&mut iters).into_iter().flatten(),
+                                        Err(internal_js_error!(
                                             TypeError:
                                             r#"zip iterator on "strict" mode requires iterators with the same length"#
                                         )),
@@ -252,7 +265,7 @@ impl Zip {
                     ZipResultKind::Keyed(keys) => {
                         // `Iterator.zipKeyed ( iterables [ , options ] )`
                         // 15.a. Let obj be OrdinaryObjectCreate(null).
-                        let obj = JsObject::with_null_proto();
+                        let obj = JsObject::with_null_proto(context.mc());
 
                         // 15.b. For each integer i such that 0 ≤ i < iterCount, in ascending order, do
                         for (key, value) in keys.iter().zip(results) {
@@ -265,6 +278,10 @@ impl Zip {
                         obj
                     }
                 };
+                // The guards must go before `iters`/`padding` are moved
+                // back into the cell, which from here on traces them again.
+                drop(padding_root);
+                drop(iters_root);
                 state.set(Self::Yielding {
                     iters,
                     mode,
@@ -273,7 +290,7 @@ impl Zip {
                 });
                 ControlFlow::Continue(results.into())
             },
-            Cell::new(Self::Yielding {
+            GcCell::new(Self::Yielding {
                 iters,
                 mode,
                 padding,

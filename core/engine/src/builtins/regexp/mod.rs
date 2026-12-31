@@ -10,20 +10,21 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString,
+    Context, JsArgs, JsData, JsString,
     builtins::{BuiltInObject, array::Array, string},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
     object::{
-        CONSTRUCTOR, JsFunction, JsObject,
+        CONSTRUCTOR, JsFunction,
+        internal::JsObject,
         internal_methods::{InternalMethodPropertyContext, get_prototype_from_constructor},
     },
     property::{Attribute, CompletePropertyDescriptor, PropertyKey},
-    realm::Realm,
+    realm::internal::Realm,
     string::{CodePoint, CommonJsStringBuilder, JsStrVariant, StaticJsStrings},
     symbol::JsSymbol,
-    value::JsValue,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Trace};
 use boa_macros::{js_str, utf16};
@@ -67,41 +68,41 @@ impl RegExp {
 }
 
 impl IntrinsicObject for RegExp {
-    fn init(realm: &Realm) {
-        let get_species = BuiltInBuilder::callable(realm, Self::get_species)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        let get_species = BuiltInBuilder::callable(realm, Self::get_species, mc)
             .name(js_string!("get [Symbol.species]"))
             .build();
 
         let flag_attributes = Attribute::CONFIGURABLE | Attribute::NON_ENUMERABLE;
 
-        let get_has_indices = BuiltInBuilder::callable(realm, Self::get_has_indices)
+        let get_has_indices = BuiltInBuilder::callable(realm, Self::get_has_indices, mc)
             .name(js_string!("get hasIndices"))
             .build();
-        let get_global = BuiltInBuilder::callable(realm, Self::get_global)
+        let get_global = BuiltInBuilder::callable(realm, Self::get_global, mc)
             .name(js_string!("get global"))
             .build();
-        let get_ignore_case = BuiltInBuilder::callable(realm, Self::get_ignore_case)
+        let get_ignore_case = BuiltInBuilder::callable(realm, Self::get_ignore_case, mc)
             .name(js_string!("get ignoreCase"))
             .build();
-        let get_multiline = BuiltInBuilder::callable(realm, Self::get_multiline)
+        let get_multiline = BuiltInBuilder::callable(realm, Self::get_multiline, mc)
             .name(js_string!("get multiline"))
             .build();
-        let get_dot_all = BuiltInBuilder::callable(realm, Self::get_dot_all)
+        let get_dot_all = BuiltInBuilder::callable(realm, Self::get_dot_all, mc)
             .name(js_string!("get dotAll"))
             .build();
-        let get_unicode = BuiltInBuilder::callable(realm, Self::get_unicode)
+        let get_unicode = BuiltInBuilder::callable(realm, Self::get_unicode, mc)
             .name(js_string!("get unicode"))
             .build();
-        let get_unicode_sets = BuiltInBuilder::callable(realm, Self::get_unicode_sets)
+        let get_unicode_sets = BuiltInBuilder::callable(realm, Self::get_unicode_sets, mc)
             .name(js_string!("get unicodeSets"))
             .build();
-        let get_sticky = BuiltInBuilder::callable(realm, Self::get_sticky)
+        let get_sticky = BuiltInBuilder::callable(realm, Self::get_sticky, mc)
             .name(js_string!("get sticky"))
             .build();
-        let get_flags = BuiltInBuilder::callable(realm, Self::get_flags)
+        let get_flags = BuiltInBuilder::callable(realm, Self::get_flags, mc)
             .name(js_string!("get flags"))
             .build();
-        let get_source = BuiltInBuilder::callable(realm, Self::get_source)
+        let get_source = BuiltInBuilder::callable(realm, Self::get_source, mc)
             .name(js_string!("get source"))
             .build();
 
@@ -109,12 +110,13 @@ impl IntrinsicObject for RegExp {
             realm,
             realm.intrinsics().objects().regexp_prototype_exec().into(),
             Self::exec,
+            mc,
         )
         .name(js_string!("exec"))
         .length(1)
         .build();
 
-        let regexp = BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        let regexp = BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .static_method(Self::escape, js_string!("escape"), 1)
             .static_accessor(
                 JsSymbol::species(),
@@ -442,18 +444,18 @@ impl RegExp {
         // 22. Perform ? Set(obj, "lastIndex", +0𝔽, true).
         let obj = if let Some(prototype) = prototype {
             let mut template = context
-                .intrinsics()
+                .internal_intrinsics()
                 .templates()
                 .regexp_without_proto()
                 .clone();
-            template.set_prototype(prototype);
-            template.create(regexp, vec![0.into()])
+            template.set_prototype(context.mc(), prototype);
+            template.create(context.mc(), regexp, [JsValue::new(0)].into())
         } else {
-            context
-                .intrinsics()
-                .templates()
-                .regexp()
-                .create(regexp, vec![0.into()])
+            context.internal_intrinsics().templates().regexp().create(
+                context.mc(),
+                regexp,
+                [JsValue::new(0)].into(),
+            )
         };
 
         // 23. Return obj.
@@ -506,7 +508,11 @@ impl RegExp {
 
             if JsObject::equals(
                 &object,
-                &context.intrinsics().constructors().regexp().prototype(),
+                &context
+                    .internal_intrinsics()
+                    .constructors()
+                    .regexp()
+                    .prototype(),
             ) {
                 return Ok(JsValue::undefined());
             }
@@ -785,7 +791,13 @@ impl RegExp {
                 // b. Otherwise, throw a TypeError exception.
                 if JsValue::same_value(
                     this,
-                    &JsValue::new(context.intrinsics().constructors().regexp().prototype()),
+                    &JsValue::new(
+                        context
+                            .internal_intrinsics()
+                            .constructors()
+                            .regexp()
+                            .prototype(),
+                    ),
                 ) {
                     Ok(JsValue::new(js_string!("(?:)")))
                 } else {
@@ -1241,7 +1253,13 @@ impl RegExp {
 
         // 20. Let A be ! ArrayCreate(n + 1).
         // 21. Assert: The mathematical value of A's "length" property is n + 1.
-        let a = Array::array_create(n + 1, None, context)?;
+        // Reserve the slots for "index", "input", "groups" and, with
+        // hasIndices, "indices", which steps 22, 23, 32 and 34 add.
+        let a = Array::array_create_with_named_capacity(
+            (n + 1) as u32,
+            if has_indices { 4 } else { 3 },
+            context,
+        );
 
         // 22. Perform ! CreateDataPropertyOrThrow(A, "index", 𝔽(lastIndex)).
         a.create_data_property_or_throw(js_string!("index"), last_index, context)?;
@@ -1259,7 +1277,8 @@ impl RegExp {
         );
 
         // 25. Let indices be a new empty List.
-        let indices = Array::array_create(n + 1, None, context)?;
+        // Reserve the slot for its "groups" property, added below.
+        let indices = Array::array_create_with_named_capacity((n + 1) as u32, 1, context);
 
         // 27. Append match to indices.
         indices.create_data_property_or_throw(0, match_record, context)?;
@@ -1282,8 +1301,8 @@ impl RegExp {
         #[allow(clippy::if_not_else)]
         let (groups, group_names) = if !named_groups.clone().is_empty() {
             // a. Let groups be OrdinaryObjectCreate(null).
-            let groups = JsObject::with_null_proto();
-            let group_names = JsObject::with_null_proto();
+            let groups = JsObject::with_null_proto(context.mc());
+            let group_names = JsObject::with_null_proto(context.mc());
 
             // e. If the ith capture of R was defined with a GroupName, then
             // i. Let s be the CapturingGroupName of that GroupName.
@@ -1786,7 +1805,8 @@ impl RegExp {
                     // i. If namedCaptures is not undefined, then
                     if !named_captures.is_undefined() {
                         // 1. Set namedCaptures to ? ToObject(namedCaptures).
-                        named_captures = named_captures.to_object(context)?.into();
+                        let object = named_captures.to_object(context)?;
+                        named_captures = object.into();
                     }
 
                     // ii. Let replacement be ? GetSubstitution(matched, S, position, captures, namedCaptures, replaceValue).
@@ -2076,7 +2096,11 @@ impl RegExp {
     /// `@@species` stay on the spec loop. The only remaining user hook is replacing
     /// `%RegExp.prototype%.exec`.
     fn can_use_split_fast_path(constructor: &JsObject, context: &mut Context) -> JsResult<bool> {
-        let regexp = context.intrinsics().constructors().regexp().constructor();
+        let regexp = context
+            .internal_intrinsics()
+            .constructors()
+            .regexp()
+            .constructor();
         if !JsObject::equals(constructor, &regexp) {
             return Ok(false);
         }
@@ -2088,8 +2112,15 @@ impl RegExp {
     /// `[[GetOwnProperty]]` on the intrinsic does not run a user getter.
     fn regexp_prototype_exec_is_intrinsic(context: &mut Context) -> JsResult<bool> {
         let key = PropertyKey::from(js_string!("exec"));
-        let regexp_prototype = context.intrinsics().constructors().regexp().prototype();
-        let intrinsic: JsFunction = context.intrinsics().objects().regexp_prototype_exec();
+        let regexp_prototype = context
+            .internal_intrinsics()
+            .constructors()
+            .regexp()
+            .prototype();
+        let intrinsic: JsFunction = context
+            .internal_intrinsics()
+            .objects()
+            .regexp_prototype_exec();
         let desc = regexp_prototype
             .__get_own_property__(&key, &mut InternalMethodPropertyContext::new(context))?;
         Ok(match desc {

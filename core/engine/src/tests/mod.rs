@@ -8,15 +8,77 @@ mod class;
 mod control_flow;
 mod env;
 mod function;
+pub(crate) mod gc;
+mod gc_nested_runs;
+mod gc_rooted_builtins;
+mod gc_rooted_embedder;
+mod gc_rooted_records;
 mod generators;
 mod iterators;
 mod job;
 mod operators;
 mod promise;
+mod safepoint;
 mod spread;
 mod to_string;
 
-use crate::{JsNativeErrorKind, JsValue, TestAction, run_test_actions};
+use crate::{
+    Context, Source, TestAction,
+    context::{CollectKind, default_gc_config},
+    error::JsNativeErrorKind,
+    js_string,
+    object::internal::JsObject,
+    run_test_actions,
+    value::internal::JsValue,
+};
+use boa_gc::GcConfig;
+use std::num::NonZeroUsize;
+
+/// The tests' GC config (the environment's) over 4096-byte slabs, so that
+/// even a small test heap spans many.
+pub(crate) fn small_pages() -> GcConfig {
+    let mut config = default_gc_config();
+    config.collector.page_size = NonZeroUsize::new(4096).expect("non-zero");
+    config
+}
+
+/// A context over [`small_pages`].
+pub(crate) fn small_pages_context() -> Context {
+    Context::builder()
+        .gc_config(small_pages())
+        .build()
+        .expect("context")
+}
+
+/// Allocates `count` ordinary objects that nothing references, so that an
+/// object allocated among them sits in a sparse slab after a collection.
+pub(crate) fn allocate_garbage(context: &Context, count: usize) {
+    for _ in 0..count {
+        let _ = JsObject::with_null_proto(context.mc());
+    }
+}
+
+/// Runs a full collection at the first safepoint of a trivial script.
+pub(crate) fn collect_at_safepoint(context: &mut Context) {
+    let collections = context.gc.collection_count();
+    context.request_collect(CollectKind::Full);
+    context.eval(Source::from_bytes("0")).expect("trivial eval");
+    assert!(
+        context.gc.collection_count() > collections,
+        "no collection ran"
+    );
+}
+
+/// An object holding `marker`, between garbage, that only Rust holds.
+pub(crate) fn marked_object(marker: i32, context: &mut Context) -> crate::JsObject {
+    allocate_garbage(context, 200);
+    let object = crate::JsObject::with_null_proto(context);
+    object
+        .set(js_string!("marker"), marker, true, context)
+        .expect("define marker");
+    allocate_garbage(context, 200);
+    object
+}
 
 #[test]
 fn length_correct_value_on_string_literal() {
@@ -612,6 +674,40 @@ fn fix_index_access_in_finally_jump_table_in_function() {
             }
         })()
     "#})]);
+}
+
+/// An object reachable only from a host-defined slot must survive collection.
+///
+/// `HostDefined` stores `Box<dyn Any>`, which cannot be traced precisely, so
+/// the entries are scanned conservatively. Without that scan this object is
+/// unreachable and gets freed while the embedder still holds it.
+#[test]
+fn host_defined_data_is_rooted() {
+    use crate::{Context, js_string, object::internal::JsObject, value::internal::JsValue};
+
+    struct Slot(JsObject);
+
+    let mut context = Context::default();
+    let obj = JsObject::with_null_proto(context.mc());
+    obj.set(js_string!("marker"), 1234, false, &mut context)
+        .unwrap();
+    context.insert_data(Slot(obj));
+
+    // Allocate enough to force collections at the VM safepoints.
+    context
+        .internal_eval(Source::from_bytes(
+            "for (let i = 0; i < 200000; i++) { ({ a: i, b: [i] }); }",
+        ))
+        .unwrap();
+
+    let slot = context
+        .get_data::<Slot>()
+        .expect("host-defined slot should still be present");
+    let value = slot
+        .0
+        .get(js_string!("marker"), &mut Context::default())
+        .unwrap();
+    assert_eq!(value, JsValue::from(1234));
 }
 
 #[test]

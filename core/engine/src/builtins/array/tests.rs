@@ -1,7 +1,7 @@
 use super::Array;
 use crate::{
-    Context, JsNativeErrorKind, JsValue, TestAction, builtins::Number, error::RuntimeLimitError,
-    js_string, run_test_actions,
+    Context, JsNativeErrorKind, TestAction, builtins::Number, error::RuntimeLimitError, js_string,
+    run_test_actions, value::internal::JsValue,
 };
 use boa_macros::js_str;
 use indoc::indoc;
@@ -1016,5 +1016,25 @@ fn array_prototype_find_edge_cases() {
             let arr = [1, , 3];
             arr.find(x => x === undefined) === undefined
         "#}),
+    ]);
+}
+
+/// `Array.fromAsync` resumes its continuation on a native frame of its own, so
+/// resuming after an `await` keeps the frame stack balanced.
+#[cfg(feature = "experimental")]
+#[test]
+fn from_async_resumes_after_await() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            var fromIterable;
+            var fromArrayLike;
+            Array.fromAsync([1, Promise.resolve(2), 3], (x) => x * 2)
+                .then((a) => { fromIterable = a.join(); });
+            Array.fromAsync({ length: 2, 0: 1, 1: Promise.resolve(2) })
+                .then((a) => { fromArrayLike = a.join(); });
+        "#}),
+        TestAction::inspect_context(|context| context.run_jobs().unwrap()),
+        TestAction::assert_eq("fromIterable", js_string!("2,4,6")),
+        TestAction::assert_eq("fromArrayLike", js_string!("1,2")),
     ]);
 }

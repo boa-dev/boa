@@ -1,13 +1,16 @@
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    Context, JsExpect, JsObject, JsResult, JsValue,
+    Context, JsExpect,
+    error::internal::JsResult,
     object::{
         JsData,
+        internal::JsObject,
         internal_methods::{
             CallValue, InternalMethodCallContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
         },
     },
+    value::internal::JsValue,
 };
 
 /// Binds a `Function Object` when `bind` is called.
@@ -53,7 +56,7 @@ impl BoundFunction {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-boundfunctioncreate
-    pub fn create(
+    pub(crate) fn create(
         target_function: JsObject,
         this: JsValue,
         args: Vec<JsValue>,
@@ -73,6 +76,7 @@ impl BoundFunction {
         // 9. Set obj.[[BoundArguments]] to boundArgs.
         // 10. Return obj.
         Ok(JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             proto,
             Self {
@@ -86,19 +90,19 @@ impl BoundFunction {
 
     /// Get a reference to the bound function's this.
     #[must_use]
-    pub const fn this(&self) -> &JsValue {
+    pub(crate) const fn this(&self) -> &JsValue {
         &self.this
     }
 
     /// Get a reference to the bound function's target function.
     #[must_use]
-    pub const fn target_function(&self) -> &JsObject {
+    pub(crate) const fn target_function(&self) -> &JsObject {
         &self.target_function
     }
 
     /// Get a reference to the bound function's args.
     #[must_use]
-    pub fn args(&self) -> &[JsValue] {
+    pub(crate) fn args(&self) -> &[JsValue] {
         self.args.as_slice()
     }
 }

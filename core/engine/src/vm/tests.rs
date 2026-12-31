@@ -3,8 +3,12 @@ use crate::vm::CallFrame;
 use crate::vm::call_frame::CallFrameLocation;
 use crate::vm::source_info::SourcePath;
 use crate::{
-    Context, JsNativeErrorKind, JsValue, NativeFunction, TestAction, js_string,
-    property::Attribute, run_test_actions, run_test_actions_with,
+    Context, JsNativeErrorKind, NativeFunction, TestAction,
+    context::{CollectKind, Collected},
+    js_string,
+    property::Attribute,
+    run_test_actions, run_test_actions_with,
+    value::internal::JsValue,
 };
 use boa_ast::Position;
 use boa_macros::js_str;
@@ -49,10 +53,10 @@ fn basic_op() {
 fn position() {
     let context = &mut Context::default();
     context
-        .register_global_callable(
+        .internal_register_global_callable(
             js_string!("check_stack"),
             2,
-            NativeFunction::from_copy_closure(|_, _, context| {
+            NativeFunction::internal_from_copy_closure(context.mc(), |_, _, context| {
                 let frame = context.stack_trace().collect::<Vec<&CallFrame>>();
 
                 assert_eq!(frame.len(), 4);
@@ -530,30 +534,25 @@ fn binary_operands_preserve_left_to_right_evaluation() {
     ]);
 }
 
+/// A function from one context cannot be installed in another: each context
+/// owns its heap, so the public boundary refuses the foreign handle.
 #[test]
-fn cross_context_function_call() {
+#[should_panic(expected = "root used in a different GcContext")]
+fn registering_another_contexts_function_panics() {
     let context1 = &mut Context::default();
-    let result = context1.eval(Source::from_bytes(indoc! {r"
-        var global = 100;
+    let function = context1
+        .eval(Source::from_bytes(indoc! {r"
+            var global = 100;
 
-        (function x() {
-            return global;
-        })
-    "}));
-
-    assert!(result.is_ok());
-    let result = result.unwrap();
-    assert!(result.is_callable());
+            (function x() {
+                return global;
+            })
+        "}))
+        .unwrap();
+    assert!(function.is_callable());
 
     let context2 = &mut Context::default();
-
-    context2
-        .register_global_property(js_string!("func"), result, Attribute::all())
-        .unwrap();
-
-    let result = context2.eval(Source::from_bytes("func()"));
-
-    assert_eq!(result, Ok(JsValue::new(100)));
+    drop(context2.register_global_property(js_string!("func"), function, Attribute::all()));
 }
 
 // See: https://github.com/boa-dev/boa/issues/1848
@@ -566,7 +565,10 @@ fn long_object_chain_gc_trace_stack_overflow() {
                 old = { old };
             }
         "#}),
-        TestAction::inspect_context(|_| boa_gc::force_collect()),
+        TestAction::inspect_context(|context| {
+            assert_eq!(context.collect(), Collected::Ran);
+        }),
+        TestAction::assert("typeof old.old.old === 'object'"),
     ]);
 }
 
@@ -607,6 +609,286 @@ fn recursion_in_setter_throws_uncatchable_error() {
                 obj.x = 1;
             "#},
             RuntimeLimitError::Recursion,
+        ),
+    ]);
+}
+
+/// A context for frame stress tests: safepoint collections over 4096-byte
+/// slabs, so a register the collector misses is left pointing at a freed
+/// object. `gc()` requests a full collection at the next safepoint, and
+/// the recursion and stack limits allow 10 000 frames.
+fn frame_stress_context() -> Context {
+    let mut context = crate::tests::small_pages_context();
+    context
+        .internal_register_global_callable(
+            js_string!("gc"),
+            0,
+            NativeFunction::internal_from_copy_closure(context.mc(), |_, _, context| {
+                context.request_collect(CollectKind::Full);
+                Ok(JsValue::undefined())
+            }),
+        )
+        .expect("register gc");
+    let limits = context.runtime_limits_mut();
+    limits.set_recursion_limit(20_000);
+    limits.set_stack_size_limit(1 << 20);
+    context
+}
+
+#[test]
+fn deep_recursion_keeps_registers_across_collections() {
+    let context = &mut frame_stress_context();
+    let collections = context.gc.collection_count();
+    run_test_actions_with(
+        [
+            TestAction::run(indoc! {r#"
+                function down(n) {
+                    const box = { n, tag: "frame" + n };
+                    let pair = [n, n + 1];
+                    if (n % 1000 === 0) gc();
+                    const below = n === 0 ? 0 : down(n - 1);
+                    if (box.n !== n || box.tag !== "frame" + n || pair[1] !== n + 1) {
+                        throw new Error("frame " + n + " was corrupted");
+                    }
+                    return below + 1;
+                }
+            "#}),
+            TestAction::assert_eq("down(10000)", 10_001),
+            TestAction::inspect_context(assert_vm_unwound),
+            // A second descent reuses the stack slots the first one left behind.
+            TestAction::assert_eq("down(10000)", 10_001),
+            TestAction::inspect_context(assert_vm_unwound),
+        ],
+        context,
+    );
+    assert!(
+        context.gc.collection_count() >= collections + 20,
+        "collections ran at depth"
+    );
+}
+
+#[test]
+fn generators_resumed_many_times_keep_their_frame() {
+    run_test_actions_with(
+        [
+            TestAction::run_harness(),
+            TestAction::run(indoc! {r#"
+                function* counter(limit, ...extra) {
+                    let total = 0;
+                    const keep = { values: [] };
+                    for (let i = 0; i < limit; i++) {
+                        const got = yield i;
+                        total += got;
+                        if (i % 500 === 0) {
+                            keep.values.push({ i });
+                            gc();
+                        }
+                    }
+                    return [total, keep.values.length, extra.length, arguments.length];
+                }
+
+                function drive(limit) {
+                    const it = counter(limit, "a", "b");
+                    let r = it.next();
+                    while (!r.done) r = it.next(r.value * 2);
+                    return r.value;
+                }
+
+                // Two generators resumed alternately, each calling deeper
+                // functions from inside its frame.
+                function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); }
+                function* walker(tag) {
+                    for (let i = 0; i < 2000; i++) yield tag + depth(i % 50);
+                }
+                function interleave() {
+                    const a = walker(1000), b = walker(2000);
+                    let sum = 0;
+                    for (let i = 0; i < 2000; i++) sum += a.next().value + b.next().value;
+                    return sum;
+                }
+
+                function* inner() { const o = { v: 1 }; yield o.v; yield o.v + 1; return o.v + 2; }
+                function* outer() { let s = 0; for (let i = 0; i < 1000; i++) s += yield* inner(); return s; }
+                function delegate() {
+                    const it = outer();
+                    let r = it.next(), seen = 0;
+                    while (!r.done) { seen += r.value; r = it.next(); }
+                    return seen + r.value;
+                }
+            "#}),
+            TestAction::assert("equals(drive(5000), [24995000, 10, 2, 3])"),
+            TestAction::inspect_context(assert_vm_unwound),
+            // sum over i of (1000 + d) + (2000 + d) with d = i % 50.
+            TestAction::assert_eq("interleave()", 6_098_000),
+            TestAction::assert_eq("delegate()", 6000),
+            TestAction::inspect_context(assert_vm_unwound),
+        ],
+        &mut frame_stress_context(),
+    );
+}
+
+#[test]
+fn exceptions_unwind_many_frames() {
+    run_test_actions_with(
+        [
+            TestAction::run_harness(),
+            TestAction::run(indoc! {r#"
+                function thrower(n) {
+                    const o = { n };
+                    if (n === 0) throw new RangeError("bottom");
+                    return thrower(n - 1) + o.n;
+                }
+                function catcher(depth) {
+                    if (depth === 0) {
+                        try { return thrower(1000); } catch (e) { return "caught:" + e.message; }
+                    }
+                    const mine = { depth };
+                    const r = catcher(depth - 1);
+                    if (mine.depth !== depth) throw new Error("catcher frame corrupted");
+                    return r;
+                }
+                let cleanups = 0;
+                function guarded(n) {
+                    try { return n === 0 ? thrower(500) : guarded(n - 1); } finally { cleanups++; }
+                }
+            "#}),
+            TestAction::assert(indoc! {r#"
+                let caught;
+                try { thrower(5000); } catch (e) { caught = e; }
+                caught instanceof RangeError && caught.message === "bottom"
+            "#}),
+            TestAction::inspect_context(assert_vm_unwound),
+            TestAction::assert_eq("catcher(1000)", js_str!("caught:bottom")),
+            TestAction::assert(indoc! {r#"
+                let message;
+                try { guarded(1000); } catch (e) { message = e.message; }
+                message === "bottom" && cleanups === 1001
+            "#}),
+            // An uncatchable runtime limit error unwinds every frame.
+            TestAction::inspect_context(|context| {
+                context.runtime_limits_mut().set_recursion_limit(2000);
+            }),
+            TestAction::assert_runtime_limit_error("thrower(5000)", RuntimeLimitError::Recursion),
+            TestAction::inspect_context(assert_vm_unwound),
+            TestAction::assert_eq("catcher(100)", js_str!("caught:bottom")),
+        ],
+        &mut frame_stress_context(),
+    );
+}
+
+#[test]
+fn native_callbacks_reenter_the_vm() {
+    run_test_actions_with(
+        [
+            TestAction::run_harness(),
+            TestAction::run(indoc! {r#"
+                function leaf(z) { const o = { z }; return o.z * 2; }
+                const getterObj = { get value() { return [1, 2].map(leaf).reduce((a, b) => a + b, 0); } };
+                function nested() {
+                    return [1, 2, 3].map((x) =>
+                        [x, x + 1]
+                            .map((y) => [y].map((z) => leaf(z) + getterObj.value - 6).reduce((a, b) => a + b, 0))
+                            .reduce((a, b) => a + b, 0),
+                    );
+                }
+                function viaCallApply(n) {
+                    if (n === 0) return Reflect.apply(leaf, null, [21]);
+                    const bound = viaCallApply.bind(null);
+                    return n % 2 ? bound.call(null, n - 1) : viaCallApply.apply(null, [n - 1]);
+                }
+                function throwsFromCallback() {
+                    return [1, 2, 3].map((x) => [x].map((y) => {
+                        if (y === 3) throw new TypeError("from callback " + y);
+                        return y;
+                    }));
+                }
+            "#}),
+            TestAction::assert("equals(nested(), [6, 10, 14])"),
+            TestAction::assert_eq("viaCallApply(200)", 42),
+            TestAction::inspect_context(assert_vm_unwound),
+            TestAction::assert(indoc! {r#"
+                let message;
+                try { throwsFromCallback(); } catch (e) { message = e.message; }
+                message === "from callback 3"
+            "#}),
+            TestAction::inspect_context(assert_vm_unwound),
+            TestAction::assert("equals([3, 1, 2].sort((a, b) => leaf(a) - leaf(b)), [1, 2, 3])"),
+            TestAction::assert("equals(nested(), [6, 10, 14])"),
+            TestAction::inspect_context(assert_vm_unwound),
+        ],
+        &mut frame_stress_context(),
+    );
+}
+
+#[test]
+fn registers_start_undefined_in_every_frame() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run(indoc! {r#"
+            function tdz() {
+                try { return x; } catch (e) { return e instanceof ReferenceError; }
+                let x = 1;
+            }
+            function hoisted() { var r = v; var v = 1; return r; }
+            function locals() { let a; var b; const c = undefined; return [a, b, c]; }
+            // Leaves objects and strings in the stack slots the next frame's
+            // registers occupy.
+            function filler() {
+                let a = {}, b = { b: 1 }, c = [1], d = "str" + a, e = function () {};
+                return [a, b, c, d, e].length;
+            }
+        "#}),
+        TestAction::assert("filler() === 5 && tdz()"),
+        TestAction::assert("filler() === 5 && hoisted() === undefined"),
+        TestAction::assert("filler() === 5 && equals(locals(), [undefined, undefined, undefined])"),
+        TestAction::inspect_context(assert_vm_unwound),
+    ]);
+}
+
+/// `Error.prototype.stack` lists the bytecode and native frames that were live
+/// when the error was created or thrown, with each caller at its call site.
+#[test]
+fn error_stack_lists_live_frames() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            function inner() { return new Error("boom").stack; }
+            function viaMap() { return [1].map(function mapper() { return inner(); })[0]; }
+            function* gen() { yield inner(); }
+            function viaGen() { return gen().next().value; }
+            function outer() { return viaMap(); }
+            function deepMap(n) {
+                if (n === 0) throw new TypeError("x");
+                return [n].map(function cb(v) { return deepMap(v - 1); });
+            }
+            function stackOf(f) { try { f(); } catch (e) { return e.stack; } }
+            const native = (s) => s.replace(/\(native[^)]*\)/g, "(native)");
+        "#}),
+        TestAction::assert_eq(
+            "native(outer())",
+            js_str!(
+                "    at inner (unknown at :1:27)\n    at mapper (unknown at :2:68)\n    at map (native)\n    at viaMap (unknown at :2:35)\n    at outer (unknown at :5:33)\n    at <main> (unknown at :1:13)\n"
+            ),
+        ),
+        // A native calling a native that calls back into JS.
+        TestAction::assert_eq(
+            "native(Reflect.apply(Array.prototype.map, [1], [inner])[0])",
+            js_str!(
+                "    at inner (unknown at :1:27)\n    at map (native)\n    at apply (native)\n    at <main> (unknown at :1:21)\n"
+            ),
+        ),
+        // A resumed generator frame sits above the native `next`.
+        TestAction::assert_eq(
+            "native(viaGen())",
+            js_str!(
+                "    at inner (unknown at :1:27)\n    at gen (unknown at :3:30)\n    at next (native)\n    at viaGen (unknown at :4:38)\n    at <main> (unknown at :1:14)\n"
+            ),
+        ),
+        // Thrown errors record the frames they were thrown through.
+        TestAction::assert_eq(
+            "native(stackOf(() => deepMap(2)))",
+            js_str!(
+                "    at deepMap (unknown at :7:24)\n    at cb (unknown at :8:51)\n    at map (native)\n    at deepMap (unknown at :8:19)\n    at cb (unknown at :8:51)\n    at map (native)\n    at deepMap (unknown at :8:19)\n    at <main> (unknown at :1:29)\n    at stackOf (unknown at :10:30)\n    at <main> (unknown at :1:15)\n"
+            ),
         ),
     ]);
 }
@@ -792,12 +1074,12 @@ fn uncaught_throws_truncate_the_stack() {
 }
 
 fn panicking_native_context() -> Context {
-    let mut context = Context::default();
+    let mut context = crate::tests::small_pages_context();
     context
-        .register_global_callable(
+        .internal_register_global_callable(
             js_string!("boom"),
             0,
-            NativeFunction::from_fn_ptr(|_, _, _| panic!("native panic")),
+            NativeFunction::internal_from_fn_ptr(|_, _, _| panic!("native panic")),
         )
         .expect("register boom");
     context
@@ -813,14 +1095,14 @@ fn assert_panic_unwinds_vm<R>(context: &mut Context, evaluate: impl FnOnce(&mut 
         stack,
         "values left on the stack"
     );
-    assert_eq!(
-        context.vm.shadow_stack.len(),
-        0,
-        "a backtrace entry outlived its call"
+    assert!(
+        context.vm.native_frames.is_empty(),
+        "a native frame entry outlived its call"
     );
     assert_eq!(
-        context.vm.host_call_depth, 0,
-        "a host call outlived its unwind"
+        (context.vm.run_depth, context.vm.host_call_depth),
+        (0, 0),
+        "a run or host call outlived its unwind"
     );
 }
 
@@ -868,10 +1150,9 @@ fn dropped_async_script_future_leaves_vm_balanced() {
         );
     }
     assert_vm_unwound(context);
-    assert_eq!(
-        context.vm.shadow_stack.len(),
-        0,
-        "a backtrace entry remains"
+    assert!(
+        !context.vm.in_engine_code(),
+        "the dropped run is still counted"
     );
 }
 
@@ -899,10 +1180,10 @@ fn native_panic_in_generator_restores_caller_stack() {
 fn native_panic_in_generator_caught_by_native_keeps_caller_registers() {
     let context = &mut panicking_native_context();
     context
-        .register_global_callable(
+        .internal_register_global_callable(
             js_string!("trap"),
             1,
-            NativeFunction::from_fn_ptr(|_, args, context| {
+            NativeFunction::internal_from_fn_ptr(|_, args, context| {
                 let f = args[0].as_object().expect("a function");
                 let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     f.call(&JsValue::undefined(), &[], context)
@@ -935,16 +1216,18 @@ fn from_async_uncatchable_error_restores_caller_stack() {
     let context = &mut Context::default();
     context.runtime_limits_mut().set_loop_iteration_limit(100);
     context
-        .eval(Source::from_bytes(indoc! {r#"
+        .internal_eval(Source::from_bytes(indoc! {r#"
             async function* items() { yield 1; yield 2; }
             Array.fromAsync(items(), (x) => { while (true) {} });
         "#}))
         .expect("the call itself returns a promise");
     push_caller_stand_in_values(context);
-    let err = context.run_jobs().expect_err("the loop limit surfaces");
+    let err = context
+        .internal_run_jobs()
+        .expect_err("the loop limit surfaces");
     assert_eq!(
         err.as_engine(),
-        Some(&RuntimeLimitError::LoopIteration.into()),
+        Some(RuntimeLimitError::LoopIteration.into()),
         "unexpected error: {err}"
     );
     assert_eq!(context.vm.frames.len(), 1, "only the dummy frame remains");

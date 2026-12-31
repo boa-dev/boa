@@ -9,17 +9,21 @@ use icu_plurals::{
 };
 
 use crate::{
-    Context, JsArgs, JsData, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsArgs, JsData, JsString, JsSymbol,
     builtins::{
         Array, BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         intl::options::EmptyPreferences, options::get_option,
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{ObjectInitializer, internal_methods::get_prototype_from_constructor},
+    object::{
+        ObjectInitializer, internal::JsObject, internal_methods::get_prototype_from_constructor,
+    },
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 
 use super::{
@@ -47,8 +51,8 @@ impl Service for PluralRules {
 }
 
 impl IntrinsicObject for PluralRules {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .static_method(
                 Self::supported_locales_of,
                 js_string!("supportedLocalesOf"),
@@ -151,6 +155,7 @@ impl BuiltInConstructor for PluralRules {
 
         // 12. Return pluralRules.
         Ok(JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             proto,
             Self {
@@ -332,7 +337,7 @@ impl PluralRules {
         //               ii. Perform ! CreateDataPropertyOrThrow(options, p, v).
         let mut options = ObjectInitializer::new(context);
         options
-            .property(
+            .internal_property(
                 js_string!("locale"),
                 js_string!(plural_rules.locale.to_string()),
                 Attribute::all(),
@@ -361,7 +366,7 @@ impl PluralRules {
             plural_rules.format_options.rounding_type.fraction_digits()
         {
             options
-                .property(
+                .internal_property(
                     js_string!("minimumFractionDigits"),
                     minimum,
                     Attribute::all(),
@@ -379,7 +384,7 @@ impl PluralRules {
             .significant_digits()
         {
             options
-                .property(
+                .internal_property(
                     js_string!("minimumSignificantDigits"),
                     minimum,
                     Attribute::all(),
@@ -393,7 +398,7 @@ impl PluralRules {
 
         let plural_categories = Array::create_array_from_list(plural_categories, options.context());
         options
-            .property(
+            .internal_property(
                 js_string!("pluralCategories"),
                 plural_categories,
                 Attribute::all(),
@@ -444,7 +449,7 @@ impl PluralRules {
             );
 
         // 6. Return options.
-        Ok(options.build().into())
+        Ok(options.internal_build().into())
     }
 }
 

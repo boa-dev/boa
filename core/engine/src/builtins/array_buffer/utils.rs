@@ -3,9 +3,10 @@ use std::{ptr, slice::SliceIndex, sync::atomic::Ordering};
 use portable_atomic::{AtomicU8, AtomicU64};
 
 use crate::{
-    Context, JsResult,
+    Context,
     builtins::typed_array::{ClampedU8, Element, TypedArrayElement, TypedArrayKind},
-    object::JsObject,
+    error::internal::JsResult,
+    object::internal::JsObject,
 };
 
 use super::ArrayBuffer;
@@ -198,7 +199,7 @@ impl SliceRef<'_> {
         // 2. Let targetBuffer be ? AllocateArrayBuffer(%ArrayBuffer%, srcLength).
         let target_buffer = ArrayBuffer::allocate(
             &context
-                .realm()
+                .internal_realm()
                 .intrinsics()
                 .constructors()
                 .array_buffer()

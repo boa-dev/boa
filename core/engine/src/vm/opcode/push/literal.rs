@@ -1,6 +1,8 @@
 use crate::{
-    Context, JsResult, JsValue,
+    Context,
+    error::internal::JsResult,
     object::JsRegExp,
+    value::internal::JsValue,
     vm::{
         Constant,
         opcode::{IndexOperand, Operation, RegisterOperand},

@@ -1,29 +1,37 @@
 //! A Rust API wrapper for Boa's `Function` Builtin ECMAScript Object
-use crate::js_string;
-use crate::{
-    Context, JsNativeError, JsResult, JsValue, NativeFunction, TryIntoJsResult,
-    builtins::function::ConstructorKind, native_function::NativeFunctionObject, object::JsObject,
-    value::TryFromJs,
-};
-use boa_gc::{Finalize, Trace};
-use std::marker::PhantomData;
-use std::ops::Deref;
+
+use crate::handles::wrapper;
+use crate::{Context, JsResult, JsValue, object::ErasedObjectData, value, value::TryFromJs};
+use smallvec::SmallVec;
+use std::{fmt, marker::PhantomData};
+
+use crate::JsObject;
+
+use crate::TryIntoJsResult;
 
 /// A trait for converting a tuple of Rust values into a vector of `JsValue`,
 /// to be used as arguments for a JavaScript function.
 pub trait TryIntoJsArguments {
-    /// Convert a tuple of Rust values into a vector of `JsValue`.
-    /// This is automatically implemented for tuples that implement
-    /// `TryIntoJsResult`.
-    fn into_js_args(self, cx: &mut Context) -> JsResult<Vec<JsValue>>;
+    /// Converts the values.
+    ///
+    /// # Errors
+    ///
+    /// If a conversion fails.
+    fn into_js_args(self, context: &mut Context) -> JsResult<Vec<JsValue>>;
+}
+
+impl TryIntoJsArguments for () {
+    fn into_js_args(self, _: &mut Context) -> JsResult<Vec<JsValue>> {
+        Ok(Vec::new())
+    }
 }
 
 macro_rules! impl_try_into_js_args {
     ($($n: ident: $t: ident),*) => {
         impl<$($t),*> TryIntoJsArguments for ($($t,)*) where $($t: TryIntoJsResult),* {
-            fn into_js_args(self, cx: &mut Context) -> JsResult<Vec<JsValue>> {
+            fn into_js_args(self, context: &mut Context) -> JsResult<Vec<JsValue>> {
                 let ($($n,)*) = self;
-                Ok(vec![$($n.try_into_js_result(cx)?),*])
+                Ok(vec![$($n.try_into_js_result(context)?),*])
             }
         }
     };
@@ -42,8 +50,7 @@ impl_try_into_js_args!(a: A, b: B, c: C, d: D, e: E);
 /// actually have strong typing).
 ///
 /// To create this type, use the [`JsFunction::typed`] method.
-#[derive(Debug, Clone, Trace, Finalize)]
-pub struct TypedJsFunction<A: TryIntoJsArguments, R: TryFromJs> {
+pub struct TypedJsFunction<A, R> {
     inner: JsFunction,
     _args: PhantomData<A>,
     _ret: PhantomData<R>,
@@ -53,7 +60,7 @@ impl<A: TryIntoJsArguments, R: TryFromJs> TypedJsFunction<A, R> {
     /// Transforms this typed function back into a regular `JsFunction`.
     #[must_use]
     pub fn into_inner(self) -> JsFunction {
-        self.inner.clone()
+        self.inner
     }
 
     /// Get the inner `JsFunction` without consuming this object.
@@ -74,87 +81,48 @@ impl<A: TryIntoJsArguments, R: TryFromJs> TypedJsFunction<A, R> {
     #[cfg_attr(feature = "native-backtrace", track_caller)]
     pub fn call_with_this(&self, this: &JsValue, context: &mut Context, args: A) -> JsResult<R> {
         let arguments = args.into_js_args(context)?;
-        let result = self.inner.call(this, &arguments, context)?;
+        let function = self.inner.raw_in(context);
+        let arguments: SmallVec<[value::internal::JsValue; 8]> =
+            arguments.iter().map(|arg| arg.raw_in(context)).collect();
+        let result = function
+            .call(&this.raw_in(context), &arguments, context)
+            .map_err(|err| err.root(context))?
+            .root(context);
         R::try_from_js(&result, context)
     }
 }
 
 impl<A: TryIntoJsArguments, R: TryFromJs> TryFromJs for TypedJsFunction<A, R> {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
-        if let Some(o) = value.as_object() {
-            JsFunction::from_object(o.clone())
-                .ok_or_else(|| {
-                    JsNativeError::typ()
-                        .with_message("object is not a function")
-                        .into()
-                })
-                .map(JsFunction::typed)
-        } else {
-            Err(JsNativeError::typ()
-                .with_message("value is not a Function object")
-                .into())
-        }
-    }
-}
-
-impl<A: TryIntoJsArguments, R: TryFromJs> From<TypedJsFunction<A, R>> for JsValue {
-    #[inline]
-    fn from(o: TypedJsFunction<A, R>) -> Self {
-        o.into_inner().into()
+    fn try_from_js(value: &JsValue, context: &mut Context) -> JsResult<Self> {
+        JsFunction::try_from_js(value, context).map(JsFunction::typed)
     }
 }
 
 impl<A: TryIntoJsArguments, R: TryFromJs> From<TypedJsFunction<A, R>> for JsFunction {
-    fn from(value: TypedJsFunction<A, R>) -> Self {
-        value.inner.clone()
+    #[inline]
+    fn from(o: TypedJsFunction<A, R>) -> Self {
+        o.inner
     }
 }
 
-/// JavaScript `Function` rust object.
-#[derive(Debug, Clone, Trace, Finalize)]
-pub struct JsFunction {
-    inner: JsObject,
+wrapper! {
+    /// JavaScript `Function` rust object.
+    JsFunction(ErasedObjectData, from_object_unchecked);
 }
 
 impl JsFunction {
-    /// Creates a new `JsFunction` from an object, without checking if the object is callable.
-    pub(crate) fn from_object_unchecked(object: JsObject) -> Self {
-        Self { inner: object }
-    }
-
-    /// Creates a new, empty intrinsic function object with only its function internal methods set.
-    ///
-    /// Mainly used to initialize objects before a [`Context`] is available to do so.
-    ///
-    /// [`Context`]: crate::Context
-    pub(crate) fn empty_intrinsic_function(constructor: bool) -> Self {
-        Self {
-            inner: JsObject::from_proto_and_data(
-                None,
-                NativeFunctionObject {
-                    f: NativeFunction::from_fn_ptr(|_, _, _| Ok(JsValue::undefined())),
-                    name: js_string!(),
-                    constructor: constructor.then_some(ConstructorKind::Base),
-                    realm: None,
-                },
-            ),
-        }
-    }
-
     /// Creates a [`JsFunction`] from a [`JsObject`], or returns `None` if the object is not a function.
     ///
     /// This does not clone the fields of the function, it only does a shallow clone of the object.
-    #[inline]
     #[must_use]
+    #[inline]
     pub fn from_object(object: JsObject) -> Option<Self> {
-        object
-            .is_callable()
-            .then(|| Self::from_object_unchecked(object))
+        Self::checked(object).ok()
     }
 
     /// Creates a `TypedJsFunction` from a `JsFunction`.
-    #[inline]
     #[must_use]
+    #[inline]
     pub fn typed<A: TryIntoJsArguments, R: TryFromJs>(self) -> TypedJsFunction<A, R> {
         TypedJsFunction {
             inner: self,
@@ -164,41 +132,23 @@ impl JsFunction {
     }
 }
 
-impl From<JsFunction> for JsObject {
-    #[inline]
-    fn from(o: JsFunction) -> Self {
-        o.inner.clone()
+impl<A: TryIntoJsArguments, R: TryFromJs> Clone for TypedJsFunction<A, R> {
+    fn clone(&self) -> Self {
+        self.inner.clone().typed()
     }
 }
 
-impl From<JsFunction> for JsValue {
-    #[inline]
-    fn from(o: JsFunction) -> Self {
-        o.inner.clone().into()
+impl<A: TryIntoJsArguments, R: TryFromJs> fmt::Debug for TypedJsFunction<A, R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TypedJsFunction")
+            .field("inner", &self.inner)
+            .finish()
     }
 }
 
-impl Deref for JsFunction {
-    type Target = JsObject;
-
+impl<A: TryIntoJsArguments, R: TryFromJs> From<TypedJsFunction<A, R>> for JsValue {
     #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl TryFromJs for JsFunction {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
-        if let Some(o) = value.as_object() {
-            Self::from_object(o.clone()).ok_or_else(|| {
-                JsNativeError::typ()
-                    .with_message("object is not a function")
-                    .into()
-            })
-        } else {
-            Err(JsNativeError::typ()
-                .with_message("value is not a Function object")
-                .into())
-        }
+    fn from(o: TypedJsFunction<A, R>) -> Self {
+        o.inner.into()
     }
 }

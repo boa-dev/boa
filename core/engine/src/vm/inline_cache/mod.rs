@@ -2,13 +2,13 @@ use arrayvec::ArrayVec;
 use itertools::Itertools;
 use std::{cell::Cell, fmt};
 
-use boa_gc::GcRefCell;
-use boa_macros::{Finalize, Trace};
+use boa_gc::{GcRefCell, HeapId, Trace, Write, field};
+use boa_macros::Finalize;
 
 use crate::{
     JsString,
     object::shape::{
-        Shape, WeakShape,
+        Shape, ShapeId, WeakShape,
         slot::{Slot, SlotAttributes},
     },
 };
@@ -19,17 +19,45 @@ mod tests;
 pub(crate) const PIC_CAPACITY: usize = 4;
 
 /// A cached shape-to-slot mapping for a polymorphic inline cache.
+///
+/// - A hit matches `addr` and `id`. Identities are never reused within a heap and a cache holds
+///   one heap's shapes ([`InlineCache::heap`]), so a dead or moved shape never matches.
+/// - A prototype slot is cached only for the immediate prototype of a shared shape, and hits
+///   only while the holder's shape identity is unchanged.
 #[derive(Clone, Debug, Trace, Finalize)]
 pub(crate) struct CacheEntry {
-    /// A weak reference is kept to the shape to avoid the shape preventing deallocation.
+    /// Weak, so the cache does not keep the shape alive. Consulted only to
+    /// drop dead entries when the cache fills.
     pub(crate) shape: WeakShape,
-    /// For slots found on the prototype, the shape the prototype had when the entry was cached.
-    ///
-    /// The receiver's shape does not change when the prototype's properties do, so this is
-    /// what tells us that the cached slot index still points at the same property.
-    pub(crate) prototype_shape: Option<WeakShape>,
+    #[unsafe_ignore_trace]
+    addr: usize,
+    #[unsafe_ignore_trace]
+    id: ShapeId,
     #[unsafe_ignore_trace]
     pub(crate) slot: Slot,
+    #[unsafe_ignore_trace]
+    holder: Option<ShapeId>,
+}
+
+fn holder_id(shape: &Shape) -> Option<ShapeId> {
+    Some(shape.prototype()?.borrow().shape().id())
+}
+
+/// The shapes a slow-path lookup started from. The lookup may run getters or
+/// setters that change them, after which the slot it found is not where the
+/// property lives, so [`InlineCache::set`] caches only if they are unchanged.
+pub(crate) struct LookupStart {
+    shape: ShapeId,
+    holder: Option<ShapeId>,
+}
+
+impl LookupStart {
+    pub(crate) fn new(shape: &Shape) -> Self {
+        Self {
+            shape: shape.id(),
+            holder: holder_id(shape),
+        }
+    }
 }
 
 /// An inline cache entry for a property access.
@@ -40,6 +68,12 @@ pub(crate) struct InlineCache {
 
     /// Multiple cached shape-to-slot entries.
     pub(crate) entries: GcRefCell<ArrayVec<CacheEntry, PIC_CAPACITY>>,
+
+    /// The heap whose shapes `entries` name. Code blocks run in any context
+    /// and identities are per heap, so only this heap's lookups hit, and a
+    /// fill from another heap empties the entries first.
+    #[unsafe_ignore_trace]
+    heap: Cell<Option<HeapId>>,
 
     /// Whether this access site has seen too many shapes and should no longer be cached.
     #[unsafe_ignore_trace]
@@ -55,26 +89,9 @@ impl fmt::Display for InlineCache {
         }
 
         let entries = self.entries.borrow();
-        let entries = entries.iter().map(|e| e.shape.to_addr_usize()).format(", ");
+        let entries = entries.iter().map(|_| "<?>").format(", ");
 
-        write!(f, "({entries:#x}))")
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Layout {
-    shape: usize,
-    prototype_shape: Option<usize>,
-}
-
-impl Layout {
-    pub(crate) fn of(shape: &Shape) -> Self {
-        Self {
-            shape: shape.to_addr_usize(),
-            prototype_shape: shape
-                .prototype()
-                .map(|prototype| prototype.borrow().shape().to_addr_usize()),
-        }
+        write!(f, "({entries}))")
     }
 }
 
@@ -83,86 +100,83 @@ impl InlineCache {
         Self {
             name,
             entries: GcRefCell::new(ArrayVec::new()),
+            heap: Cell::new(None),
             megamorphic: Cell::new(false),
         }
     }
 
-    pub(crate) fn set(&self, shape: &Shape, slot: Slot, before: Layout) {
-        if self.megamorphic.get() || Layout::of(shape) != before {
+    pub(crate) fn set(
+        this: &Write<Self>,
+        mc: &boa_gc::MutationContext<'static>,
+        shape: &Shape,
+        slot: Slot,
+        start: &LookupStart,
+    ) {
+        if this.megamorphic.get() || shape.id() != start.shape {
             return;
         }
-
-        if slot.attributes.contains(SlotAttributes::PROTOTYPE) && shape.is_unique() {
-            return;
-        }
-
-        let prototype_shape = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
-            shape
-                .prototype()
-                .map(|prototype| prototype.borrow().shape().into())
+        let holder = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
+            if shape.is_unique() {
+                return;
+            }
+            match holder_id(shape) {
+                Some(holder) if start.holder == Some(holder) => Some(holder),
+                _ => return,
+            }
         } else {
             None
         };
 
-        let mut entries = self.entries.borrow_mut();
+        let mut entries = field!(this, InlineCache, entries).borrow_mut();
+        let heap = Some(mc.heap_id());
+        if this.heap.get() != heap {
+            entries.clear();
+            this.heap.set(heap);
+        }
+        let (addr, id) = (shape.to_addr_usize(), shape.id());
+
+        // The same shape at a new address, after compaction moved it.
+        if let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) {
+            entry.addr = addr;
+            entry.slot = slot;
+            entry.holder = holder;
+            return;
+        }
+
+        entries.retain(|entry| entry.shape.upgrade(mc).is_some());
 
         // Add a new entry if there's space.
         if entries
             .try_push(CacheEntry {
-                shape: shape.into(),
-                prototype_shape,
+                shape: WeakShape::new(mc, shape),
+                addr,
+                id,
                 slot,
+                holder,
             })
             .is_err()
         {
             // Polymorphic cache is full, transition to megamorphic.
-            self.megamorphic.set(true);
+            this.megamorphic.set(true);
             entries.clear();
         }
     }
 
-    /// Returns the cached `(Shape, Slot)` if a matching shape exists in the inline cache.
-    ///
-    /// Opportunistically cleans up stale weak shape references during lookup.
-    pub(crate) fn get(&self, shape: &Shape) -> Option<(Shape, Slot)> {
-        if self.megamorphic.get() {
+    pub(crate) fn get(&self, shape: &Shape, heap: HeapId) -> Option<(Shape, Slot)> {
+        if self.megamorphic.get() || self.heap.get() != Some(heap) {
             return None;
         }
 
-        let mut entries = self.entries.borrow_mut();
-        let mut i = 0;
-        let mut result = None;
-        let shape_addr = shape.to_addr_usize();
-
-        while i < entries.len() {
-            if let Some(upgraded) = entries[i].shape.upgrade() {
-                if upgraded.to_addr_usize() == shape_addr {
-                    // The slot lives in the prototype, so it is only valid while the
-                    // prototype still has the shape it had when the entry was cached.
-                    //
-                    // NOTE: This is not a permanent solution. Ideally each prototype shape
-                    // would have a validity cell that we check here instead of checking the
-                    // prototype directly.
-                    // See: https://mathiasbynens.be/notes/prototypes
-                    if let Some(cached) = &entries[i].prototype_shape {
-                        let current = upgraded
-                            .prototype()
-                            .map(|prototype| prototype.borrow().shape().to_addr_usize());
-                        if current != Some(cached.to_addr_usize()) {
-                            entries.swap_remove(i);
-                            break;
-                        }
-                    }
-                    result = Some((upgraded, entries[i].slot));
-                    break;
-                }
-                i += 1;
-            } else {
-                // Opportunistically clean up stale weak shapes.
-                entries.swap_remove(i);
-            }
+        let addr = shape.to_addr_usize();
+        let entries = self.entries.borrow();
+        let entry = entries
+            .iter()
+            .find(|entry| entry.addr == addr && entry.id == shape.id())?;
+        let (slot, holder) = (entry.slot, entry.holder);
+        drop(entries);
+        if holder.is_some() && holder != holder_id(shape) {
+            return None;
         }
-
-        result
+        Some((shape.clone(), slot))
     }
 }

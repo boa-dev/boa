@@ -2,12 +2,14 @@ use boa_gc::{Finalize, Trace};
 use itertools::Itertools;
 
 use crate::{
-    Context, JsArgs, JsData, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsSymbol,
-    JsValue,
+    Context, JsArgs, JsData, JsExpect, JsString, JsSymbol,
     builtins::{BuiltInBuilder, IntrinsicObject},
-    context::intrinsics::Intrinsics,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    realm::Realm,
+    object::internal::JsObject,
+    realm::internal::Realm,
+    value::internal::JsValue,
 };
 
 use super::{SegmentIterator, Segmenter, create_segment_data_object};
@@ -19,8 +21,8 @@ pub(crate) struct Segments {
 }
 
 impl IntrinsicObject for Segments {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .static_method(Self::containing, js_string!("containing"), 1)
             .static_method(Self::iterator, JsSymbol::iterator(), 0)
             .build();
@@ -42,8 +44,9 @@ impl Segments {
         // 4. Set segments.[[SegmentsString]] to string.
         // 5. Return segments.
         JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
-            context.intrinsics().objects().segments_prototype(),
+            context.internal_intrinsics().objects().segments_prototype(),
             Self { segmenter, string },
         )
         .upcast()
@@ -59,16 +62,7 @@ impl Segments {
 
         // 3. Let segmenter be segments.[[SegmentsSegmenter]].
         // 4. Let string be segments.[[SegmentsString]].
-        let (segmenter_obj, string) = {
-            let seg_data = segments.borrow();
-            let seg_data = seg_data.data();
-            (seg_data.segmenter.clone(), seg_data.string.clone())
-        };
-
-        let segmenter = segmenter_obj
-            .downcast_ref::<Segmenter>()
-            .js_expect("segments object should contain a segmenter")?;
-
+        let string = segments.borrow().data().string.clone();
         // 5. Let len be the length of string.
         let len = string.len() as i64;
 
@@ -83,6 +77,13 @@ impl Segments {
         else {
             return Ok(JsValue::undefined());
         };
+        // 3. Let segmenter be segments.[[SegmentsSegmenter]].
+        // Unlike `this`, the segmenter is unrooted and can move while
+        // `ToIntegerOrInfinity` runs JS, so it is borrowed after it.
+        let segmenter_obj = segments.borrow().data().segmenter.clone();
+        let segmenter = segmenter_obj
+            .downcast_ref::<Segmenter>()
+            .js_expect("segments object should contain a segmenter")?;
 
         // 8. Let startIndex be ! FindBoundary(segmenter, string, n, before).
         // 9. Let endIndex be ! FindBoundary(segmenter, string, n, after).

@@ -1,5 +1,7 @@
-use crate::{JsNativeErrorKind, TestAction, run_test_actions};
 use boa_macros::js_str;
+use indoc::indoc;
+
+use crate::{JsNativeErrorKind, TestAction, collect_all, run_test_actions};
 
 #[test]
 fn get_or_insert_inserts_on_miss() {
@@ -297,5 +299,24 @@ fn weakmap_set_rejects_symbol() {
             JsNativeErrorKind::Type,
             "WeakMap.set: expected target argument of type `object`, got target of type `symbol`",
         ),
+    ]);
+}
+
+#[test]
+fn weakmap_entry_dies_with_its_key() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            const wm = new WeakMap();
+            let key = {};
+            let value = {};
+            wm.set(key, value);
+            const ref = new WeakRef(value);
+            value = undefined;
+        "#}),
+        TestAction::inspect_context(collect_all),
+        TestAction::assert("ref.deref() !== undefined"),
+        TestAction::run("key = undefined;"),
+        TestAction::inspect_context(collect_all),
+        TestAction::assert("ref.deref() === undefined"),
     ]);
 }

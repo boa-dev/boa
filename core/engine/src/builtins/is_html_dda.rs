@@ -13,13 +13,15 @@
 use boa_gc::{Finalize, Trace};
 
 use crate::{
-    JsResult, JsValue,
+    error::internal::JsResult,
     object::{
-        JsData, JsObject,
+        JsData,
+        internal::JsObject,
         internal_methods::{
             CallValue, InternalMethodCallContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
         },
     },
+    value::internal::JsValue,
 };
 
 /// Marker struct for objects with the `[[IsHTMLDDA]]` internal slot.

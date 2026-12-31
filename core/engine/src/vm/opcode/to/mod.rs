@@ -1,5 +1,5 @@
 use super::RegisterOperand;
-use crate::{Context, JsResult, vm::opcode::Operation};
+use crate::{Context, error::internal::JsResult, vm::opcode::Operation};
 
 /// `ToPropertyKey` implements the Opcode Operation for `Opcode::ToPropertyKey`
 ///

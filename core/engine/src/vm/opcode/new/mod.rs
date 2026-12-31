@@ -1,5 +1,9 @@
 use super::IndexOperand;
-use crate::{Context, JsExpect, JsResult, error::JsNativeError, vm::opcode::Operation};
+use crate::{
+    Context, JsExpect,
+    error::internal::{JsNativeError, JsResult},
+    vm::opcode::Operation,
+};
 
 /// `New` implements the Opcode Operation for `Opcode::New`
 ///
@@ -34,6 +38,7 @@ impl New {
 impl Operation for New {
     const INSTRUCTION: &'static str = "INST - New";
     const COST: u8 = 3;
+    const SAFEPOINT: bool = true;
 }
 
 /// `NewSpread` implements the Opcode Operation for `Opcode::NewSpread`
@@ -83,4 +88,5 @@ impl NewSpread {
 impl Operation for NewSpread {
     const INSTRUCTION: &'static str = "INST - NewSpread";
     const COST: u8 = 3;
+    const SAFEPOINT: bool = true;
 }

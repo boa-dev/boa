@@ -114,3 +114,12 @@ impl GcContext {
         self.heap.heap().root_count()
     }
 }
+
+/// Prints the collector's report. The heap drops after it, and is leaked
+/// instead while a pinned root is alive.
+#[cfg(feature = "diagnostics")]
+impl Drop for GcContext {
+    fn drop(&mut self) {
+        crate::diagnostics::print_report(self.heap.heap());
+    }
+}

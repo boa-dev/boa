@@ -18,8 +18,8 @@ pub struct StructuredCloneOptions {
 pub mod js_module {
     use super::StructuredCloneOptions;
     use crate::store::JsValueStore;
-    use boa_engine::value::TryIntoJs;
-    use boa_engine::{Context, JsResult, JsValue};
+    use boa_engine::Context;
+    use boa_engine::{JsResult, JsValue, value::TryIntoJs};
 
     /// The [`structuredClone()`][mdn] method of the Window interface creates a
     /// deep clone of a given value using the [structured clone algorithm][sca].

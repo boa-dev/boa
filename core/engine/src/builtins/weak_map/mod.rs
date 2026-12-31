@@ -8,37 +8,41 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap
 
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         map::add_entries_from_iterable,
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    js_error, js_string,
-    object::{ErasedVTableObject, JsObject, internal_methods::get_prototype_from_constructor},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::JsResult,
+    internal_js_error, js_string,
+    object::{
+        ErasedVTableObject, internal::JsObject, internal_methods::get_prototype_from_constructor,
+    },
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, Trace, Write};
 use boa_macros::JsData;
-
-pub(crate) type NativeWeakMap = boa_gc::WeakMap<ErasedVTableObject, JsValue>;
-
-#[derive(Trace, Finalize, JsData)]
-pub(crate) struct WeakMap(pub(crate) NativeWeakMap);
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) type NativeWeakMap = boa_gc::WeakMap<'static, ErasedVTableObject, JsValue>;
+
+#[derive(Trace, Finalize, JsData)]
+pub(crate) struct WeakMap(pub(crate) NativeWeakMap);
 
 impl IntrinsicObject for WeakMap {
     fn get(intrinsics: &Intrinsics) -> JsObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
 
-    fn init(realm: &Realm) {
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .property(
                 JsSymbol::to_string_tag(),
                 Self::NAME,
@@ -88,7 +92,9 @@ impl BuiltInConstructor for WeakMap {
     ) -> JsResult<JsValue> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         if new_target.is_undefined() {
-            return Err(js_error!(TypeError: "WeakMap: cannot call constructor without `new`"));
+            return Err(
+                internal_js_error!(TypeError: "WeakMap: cannot call constructor without `new`"),
+            );
         }
 
         // 2. Let map be ? OrdinaryCreateFromConstructor(NewTarget, "%WeakMap.prototype%", « [[WeakMapData]] »).
@@ -96,6 +102,7 @@ impl BuiltInConstructor for WeakMap {
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::weak_map, context)?;
         let map = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             WeakMap(NativeWeakMap::new()),
@@ -113,7 +120,7 @@ impl BuiltInConstructor for WeakMap {
         let adder = map
             .get(js_string!("set"), context)?
             .as_function()
-            .ok_or_else(|| js_error!(TypeError: "WeakMap: 'add' is not a function"))?;
+            .ok_or_else(|| internal_js_error!(TypeError: "WeakMap: 'add' is not a function"))?;
 
         // 7. Return ? AddEntriesFromIterable(map, iterable, adder).
         add_entries_from_iterable(&map, iterable, &adder, context)
@@ -132,7 +139,7 @@ impl WeakMap {
     pub(crate) fn delete(
         this: &JsValue,
         args: &[JsValue],
-        _context: &mut Context,
+        context: &mut Context,
     ) -> JsResult<JsValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
@@ -141,7 +148,7 @@ impl WeakMap {
             .as_ref()
             .and_then(JsObject::downcast_mut::<Self>)
             .ok_or_else(|| {
-                js_error!(TypeError:
+                internal_js_error!(TypeError:
                     "WeakMap.prototype.delete: expected 'this' to be a WeakMap object",
                 )
             })?;
@@ -158,7 +165,9 @@ impl WeakMap {
         // ii. Set p.[[Value]] to empty.
         // iii. Return true.
         // 6. Return false.
-        Ok(map.0.remove(key.inner()).into())
+        Ok(Write::from_mut(&mut map.0)
+            .remove(context.mc(), *key.inner())
+            .into())
     }
 
     /// `WeakMap.prototype.get ( key )`
@@ -172,7 +181,7 @@ impl WeakMap {
     pub(crate) fn get(
         this: &JsValue,
         args: &[JsValue],
-        _context: &mut Context,
+        context: &mut Context,
     ) -> JsResult<JsValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
@@ -187,13 +196,8 @@ impl WeakMap {
         // 5. For each Record { [[Key]], [[Value]] } p of entries, do
         // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
         // 6. Return undefined.
-        if let Some(entry) = map.borrow().data().0.get(key.inner())
-            && let Some(val) = entry.value()
-        {
-            Ok(val.clone())
-        } else {
-            Ok(JsValue::undefined())
-        }
+        let result: Option<JsValue> = map.borrow().data().0.get(context.mc(), *key.inner());
+        Ok(result.unwrap_or_else(JsValue::undefined))
     }
 
     /// `WeakMap.prototype.has ( key )`
@@ -207,7 +211,7 @@ impl WeakMap {
     pub(crate) fn has(
         this: &JsValue,
         args: &[JsValue],
-        _context: &mut Context,
+        context: &mut Context,
     ) -> JsResult<JsValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
@@ -222,7 +226,12 @@ impl WeakMap {
         // 5. For each Record { [[Key]], [[Value]] } p of entries, do
         // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return true.
         // 6. Return false.
-        Ok(map.borrow().data().0.contains_key(key.inner()).into())
+        Ok(map
+            .borrow()
+            .data()
+            .0
+            .contains_key(context.mc(), *key.inner())
+            .into())
     }
 
     /// `WeakMap.prototype.set ( key, value )`
@@ -236,7 +245,7 @@ impl WeakMap {
     pub(crate) fn set(
         this: &JsValue,
         args: &[JsValue],
-        _context: &mut Context,
+        context: &mut Context,
     ) -> JsResult<JsValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
@@ -245,7 +254,7 @@ impl WeakMap {
             .as_ref()
             .and_then(JsObject::downcast_mut::<Self>)
             .ok_or_else(|| {
-                js_error!(TypeError:
+                internal_js_error!(TypeError:
                     "WeakMap.prototype.set: expected 'this' to be a WeakMap object")
             })?;
 
@@ -253,7 +262,7 @@ impl WeakMap {
         // 4. If key is not an Object, throw a TypeError exception.
         let key = args.get_or_undefined(0);
         let Some(key) = key.as_object() else {
-            return Err(js_error!(TypeError:
+            return Err(internal_js_error!(TypeError:
                 "WeakMap.set: expected target argument of type `object`, got target of type `{}`",
                 key.type_of()
             ));
@@ -265,7 +274,11 @@ impl WeakMap {
         // ii. Return M.
         // 6. Let p be the Record { [[Key]]: key, [[Value]]: value }.
         // 7. Append p to entries.
-        map.0.insert(key.inner(), args.get_or_undefined(1).clone());
+        Write::from_mut(&mut map.0).insert(
+            context.mc(),
+            *key.inner(),
+            args.get_or_undefined(1).clone(),
+        );
 
         // 8. Return M.
         Ok(this.clone())
@@ -285,11 +298,19 @@ impl WeakMap {
     pub(crate) fn get_or_insert(
         this: &JsValue,
         args: &[JsValue],
-        _context: &mut Context,
+        context: &mut Context,
     ) -> JsResult<JsValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
-        let map = this.require_internal_slot::<Self>()?;
+        let object = this.as_object();
+        let mut map = object
+            .as_ref()
+            .and_then(JsObject::downcast_mut::<Self>)
+            .ok_or_else(|| {
+                internal_js_error!(TypeError:
+                    "object does not contain required internal slot `WeakMap`",
+                )
+            })?;
 
         // 3. If CanBeHeldWeakly(key) is false, throw a TypeError exception.
         // TODO: Implement proper CanBeHeldWeakly once available. For now, only
@@ -297,26 +318,20 @@ impl WeakMap {
         //       future according to the proposal.
         let key_val = args.get_or_undefined(0);
         let Some(key) = key_val.as_object() else {
-            return Err(js_error!(TypeError:
+            return Err(internal_js_error!(TypeError:
                 "WeakMap.getOrInsert: expected target argument of type `object`, got target of type `{}`",
                 key_val.type_of()
             ));
         };
 
         // 4. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]]
-        if let Some(existing) = map.borrow().data().0.get(key.inner())
-            && let Some(value) = existing.value()
-        {
-            // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
-            return Ok(value.clone());
+        if let Some(existing) = map.0.get(context.mc(), *key.inner()) {
+            return Ok(existing);
         }
 
         // 5-6. Insert the new record with provided value and return it.
         let value = args.get_or_undefined(1).clone();
-        map.borrow_mut()
-            .data_mut()
-            .0
-            .insert(key.inner(), value.clone());
+        Write::from_mut(&mut map.0).insert(context.mc(), *key.inner(), value.clone());
         Ok(value)
     }
 
@@ -338,7 +353,12 @@ impl WeakMap {
     ) -> JsResult<JsValue> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[WeakMapData]]).
-        let map = this.require_internal_slot::<Self>()?;
+        let object = this.as_object();
+        if !object.as_ref().is_some_and(JsObject::is::<Self>) {
+            return Err(internal_js_error!(TypeError:
+                "object does not contain required internal slot `WeakMap`",
+            ));
+        }
 
         // 3. If CanBeHeldWeakly(key) is false, throw a TypeError exception.
         // TODO: Implement proper CanBeHeldWeakly once available. For now, only
@@ -346,7 +366,7 @@ impl WeakMap {
         //       future according to the proposal.
         let key_value = args.get_or_undefined(0).clone();
         let Some(key_obj) = key_value.as_object() else {
-            return Err(js_error!(TypeError:
+            return Err(internal_js_error!(TypeError:
                 "WeakMap.getOrInsertComputed: expected target argument of type `object`, got target of type `{}`",
                 key_value.type_of()
             ));
@@ -354,32 +374,33 @@ impl WeakMap {
 
         // 4. If IsCallable(callback) is false, throw a TypeError exception.
         let Some(callback_fn) = args.get_or_undefined(1).as_callable() else {
-            return Err(js_error!(TypeError:
+            return Err(internal_js_error!(TypeError:
                 "Method WeakMap.prototype.getOrInsertComputed called with non-callable callback function"
             ));
         };
 
         // 5. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]]
-        if let Some(existing) = map.borrow().data().0.get(key_obj.inner())
-            && let Some(value) = existing.value()
+        //   a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
+        if let Some(map) = object.as_ref().and_then(JsObject::downcast_ref::<Self>)
+            && let Some(existing) = map.0.get(context.mc(), *key_obj.inner())
         {
-            // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
-            return Ok(value.clone());
+            return Ok(existing);
         }
 
         // 6. Let value be ? Call(callback, undefined, « key »).
         // 7. NOTE: The WeakMap may have been modified during execution of callback.
-        let value = callback_fn.call(
-            &JsValue::undefined(),
-            std::slice::from_ref(&key_value),
-            context,
-        )?;
+        let value = callback_fn.call(&JsValue::undefined(), &[key_obj.clone().into()], context)?;
 
         // 8-10. Insert or update the entry and return value.
-        map.borrow_mut()
-            .data_mut()
-            .0
-            .insert(key_obj.inner(), value.clone());
+        let mut map = object
+            .as_ref()
+            .and_then(JsObject::downcast_mut::<Self>)
+            .ok_or_else(|| {
+                internal_js_error!(TypeError:
+                    "object does not contain required internal slot `WeakMap`",
+                )
+            })?;
+        Write::from_mut(&mut map.0).insert(context.mc(), *key_obj.inner(), value.clone());
         Ok(value)
     }
 }

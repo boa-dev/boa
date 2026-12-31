@@ -1,7 +1,9 @@
 use crate::{
-    Context, JsExpect, JsResult, JsValue,
+    Context, JsExpect,
     builtins::Array,
+    error::internal::JsResult,
     string::StaticJsStrings,
+    value::internal::JsValue,
     vm::opcode::{Operation, RegisterOperand},
 };
 
@@ -15,11 +17,11 @@ pub(crate) struct StoreNewArray;
 impl StoreNewArray {
     #[inline(always)]
     pub(crate) fn operation(array: RegisterOperand, context: &mut Context) {
-        let value = context
-            .intrinsics()
-            .templates()
-            .array()
-            .create(Array, Vec::from([JsValue::new(0)]));
+        let value = context.internal_intrinsics().templates().array().create(
+            context.mc(),
+            Array,
+            [JsValue::new(0)].into(),
+        );
         context.vm.set_register(array.into(), value.into());
     }
 }
@@ -115,8 +117,6 @@ pub(crate) struct PushIteratorToArray;
 impl PushIteratorToArray {
     #[inline(always)]
     pub(crate) fn operation(array: RegisterOperand, context: &mut Context) -> JsResult<()> {
-        let array = context.vm.get_register(array.into()).clone();
-        let array = array.as_object().js_expect("should always be an object")?;
         let mut iterator = context
             .vm
             .frame_mut()
@@ -125,8 +125,10 @@ impl PushIteratorToArray {
             .js_expect("iterator stack should have at least an iterator")?;
         while let Some(next) = iterator.step_value(context)? {
             // Spec: ArrayAccumulation uses CreateDataPropertyOrThrow, not [[Set]].
-            let len = array.length_of_array_like(context)?;
-            array.create_data_property_or_throw(len, next, context)?;
+            let target = context.vm.get_register(array.into()).clone();
+            let target = target.as_object().js_expect("should always be an object")?;
+            let len = target.length_of_array_like(context)?;
+            target.create_data_property_or_throw(len, next, context)?;
         }
         Ok(())
     }

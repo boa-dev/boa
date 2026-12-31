@@ -40,10 +40,13 @@ fn request_constructor() {
                 "Hello World".as_bytes()
             );
         }),
-        TestAction::inspect_context(|_ctx| {
-            let request =
-                JsRequest::create_from_js(Either::Left(js_string!("http://example.com")), None)
-                    .unwrap();
+        TestAction::inspect_context(|ctx| {
+            let request = JsRequest::create_from_js(
+                Either::Left(js_string!("http://example.com")),
+                None,
+                ctx,
+            )
+            .unwrap();
             assert_eq!(request.uri().to_string(), "http://example.com/");
         }),
     ]);
@@ -391,7 +394,7 @@ fn request_stores_signal() {
                 .as_object()
                 .unwrap();
 
-            let stored_signal = request.signal().expect("request should keep its signal");
+            let stored_signal = request.signal(ctx).expect("request should keep its signal");
             assert!(JsObject::equals(&stored_signal, &signal));
         }),
     ]);
@@ -430,7 +433,7 @@ fn request_clone_preserves_signal_without_override() {
                 .unwrap();
 
             let stored_signal = cloned
-                .signal()
+                .signal(ctx)
                 .expect("cloned request should keep its signal");
             assert!(JsObject::equals(&stored_signal, &signal));
         }),
@@ -471,7 +474,7 @@ fn request_clone_signal_override() {
                 .unwrap();
 
             let stored_signal = cloned
-                .signal()
+                .signal(ctx)
                 .expect("overridden request should keep the new signal");
             assert!(JsObject::equals(&stored_signal, &signal));
         }),
