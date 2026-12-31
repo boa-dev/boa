@@ -1,8 +1,29 @@
 mod miri {
+    #[cfg(not(feature = "gc-stress"))]
     use boa_macros::{Finalize, Trace};
 
     use super::super::{Harness, run_test};
-    use crate::{Gc, GcBox, GcRefCell, force_collect};
+    #[cfg(not(feature = "gc-stress"))]
+    use crate::GcBox;
+    use crate::{Gc, GcRefCell, force_collect};
+
+    #[cfg(feature = "gc-stress")]
+    #[test]
+    fn gc_stress_collects_before_allocating() {
+        run_test(|| {
+            let live = Gc::new(16_u8);
+            let collections_before =
+                crate::BOA_GC.with(|current| current.borrow().runtime.collections);
+
+            let another_live = Gc::new(32_u8);
+            let collections_after =
+                crate::BOA_GC.with(|current| current.borrow().runtime.collections);
+
+            assert_eq!(collections_after, collections_before + 1);
+            assert_eq!(*live, 16);
+            assert_eq!(*another_live, 32);
+        });
+    }
 
     #[test]
     fn gc_basic_cell_allocation() {
@@ -35,6 +56,7 @@ mod miri {
 
     #[test]
     // Takes too long to finish in miri
+    #[cfg(not(feature = "gc-stress"))]
     #[cfg_attr(miri, ignore)]
     fn gc_recursion() {
         run_test(|| {

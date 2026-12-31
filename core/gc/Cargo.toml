@@ -23,6 +23,8 @@ either = ["dep:either"]
 arrayvec = ["dep:arrayvec"]
 # Enable collection of GC statistics (allocation/free counters and per-phase timings)
 gc-stats = []
+# Collect before each allocation after the first one; intended for GC stress testing
+gc-stress = []
 
 [dependencies]
 boa_macros.workspace = true

@@ -201,6 +201,12 @@ impl Allocator {
     }
 
     fn manage_state(gc: &mut BoaGc) {
+        #[cfg(feature = "gc-stress")]
+        if gc.runtime.bytes_allocated > 0 {
+            Collector::collect(gc);
+            return;
+        }
+
         if gc.runtime.bytes_allocated > gc.config.threshold {
             Collector::collect(gc);
 
