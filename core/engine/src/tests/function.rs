@@ -478,3 +478,57 @@ fn nested_arrow_functions_have_the_this_of_their_method() {
         TestAction::assert_eq("object.inDefaultParameter()", 3),
     ]);
 }
+
+#[test]
+fn assign_to_function_expression_name_in_strict_code() {
+    let throws = |source: &'static str| {
+        TestAction::assert_native_error(
+            source,
+            JsNativeErrorKind::Type,
+            "cannot mutate an immutable binding 'f'",
+        )
+    };
+
+    run_test_actions([
+        throws("(function f() { 'use strict'; f = 1; })()"),
+        // The strictness is inherited from the outer code.
+        throws("(function () { 'use strict'; (function f() { f = 1; })(); })()"),
+        throws("(function () { 'use strict'; (function* f() { f = 1; })().next(); })()"),
+        throws("new (class { m() { (function f() { f = 1; })(); } })().m()"),
+        throws("new (class { a = (function f() { f = 1; })(); })()"),
+        // Only the assignment is in strict code.
+        throws("(function f() { (function () { 'use strict'; f = 1; })(); })()"),
+        throws("(function f() { new (class { m() { f = 1; } })().m(); })()"),
+        throws("(function f() { class C extends (f = 1, Object) {} })()"),
+        throws("(function f() { eval('\"use strict\"; f = 1;'); })()"),
+        // Other kinds of assignments.
+        throws("(function f() { (() => { 'use strict'; f += 1; })(); })()"),
+        throws("(function f() { (() => { 'use strict'; f++; })(); })()"),
+        throws("(function f() { (() => { 'use strict'; [f] = [1]; })(); })()"),
+        throws("(function f() { (() => { 'use strict'; for (f of [1]); })(); })()"),
+        throws("(function f() { (() => { 'use strict'; for (f in { a: 1 }); })(); })()"),
+    ]);
+}
+
+#[test]
+fn assign_to_function_expression_name_in_sloppy_code() {
+    run_test_actions([
+        TestAction::assert(
+            "(function f() { f = 1; f += 1; f++; [f] = [1]; for (f of [1]); return typeof f === 'function'; })()",
+        ),
+        // The assignment is not in strict code, even if the function contains some.
+        TestAction::assert(
+            "(function f() { (function () { 'use strict'; })(); f = 1; return typeof f === 'function'; })()",
+        ),
+        // The code after a class is not strict.
+        TestAction::assert(
+            "(function f() { class C {} f = 1; return typeof f === 'function'; })()",
+        ),
+        // Shadowed names can be assigned.
+        TestAction::assert_eq("(function f(f) { 'use strict'; f = 1; return f; })()", 1),
+        TestAction::assert_eq(
+            "(function f() { 'use strict'; var f; f = 1; return f; })()",
+            1,
+        ),
+    ]);
+}

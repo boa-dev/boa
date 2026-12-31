@@ -3,7 +3,6 @@ use boa_ast::declaration::LexicalDeclaration;
 use boa_ast::{
     declaration::Binding,
     operations::bound_names,
-    scope::BindingLocatorError,
     statement::{
         DoWhileLoop, ForInLoop, ForLoop, ForOfLoop, WhileLoop,
         iteration::{ForLoopInitializer, IterableLoopInitializer},
@@ -395,11 +394,7 @@ impl ByteCompiler<'_> {
                                     &value,
                                 );
                             }
-                            Err(BindingLocatorError::MutateImmutable) => {
-                                let index = this.get_or_insert_string(ident);
-                                this.bytecode.emit_throw_mutate_immutable(index.into());
-                            }
-                            Err(BindingLocatorError::Silent) => {}
+                            Err(error) => this.emit_binding_locator_error(error, ident),
                         }
                     }
                     IterableLoopInitializer::Access(access) => {

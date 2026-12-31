@@ -849,6 +849,23 @@ impl<'ctx> ByteCompiler<'ctx> {
         index
     }
 
+    /// Emits the bytecode for an assignment to an immutable binding.
+    ///
+    /// Assigning to a strict binding (e.g. a constant, a class name or an import) always throws, but
+    /// assigning to the name of a function expression only throws if the assignment is in strict
+    /// mode code.
+    ///
+    /// More information:
+    ///  - [ECMAScript specification][spec]
+    ///
+    /// [spec]: https://tc39.es/ecma262/#sec-declarative-environment-records-setmutablebinding-n-v-s
+    fn emit_binding_locator_error(&mut self, error: BindingLocatorError, name: JsString) {
+        if self.strict() || matches!(error, BindingLocatorError::MutateImmutable) {
+            let index = self.get_or_insert_string(name);
+            self.bytecode.emit_throw_mutate_immutable(index.into());
+        }
+    }
+
     fn emit_binding(&mut self, opcode: BindingOpcode, name: JsString, value: &Register) {
         match opcode {
             BindingOpcode::Var => {
@@ -863,11 +880,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                     let index = self.insert_binding(binding);
                     self.emit_binding_access(BindingAccessOpcode::DefInitVar, &index, value);
                 }
-                Err(BindingLocatorError::MutateImmutable) => {
-                    let index = self.get_or_insert_string(name);
-                    self.bytecode.emit_throw_mutate_immutable(index.into());
-                }
-                Err(BindingLocatorError::Silent) => {}
+                Err(error) => self.emit_binding_locator_error(error, name),
             },
             BindingOpcode::InitLexical => {
                 let binding = self.lexical_scope.get_identifier_reference(name);
@@ -885,11 +898,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                         value,
                     );
                 }
-                Err(BindingLocatorError::MutateImmutable) => {
-                    let index = self.get_or_insert_string(name);
-                    self.bytecode.emit_throw_mutate_immutable(index.into());
-                }
-                Err(BindingLocatorError::Silent) => {}
+                Err(error) => self.emit_binding_locator_error(error, name),
             },
         }
     }
@@ -1635,11 +1644,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                                 value,
                             );
                         }
-                        Err(BindingLocatorError::MutateImmutable) => {
-                            let index = self.get_or_insert_string(name);
-                            self.bytecode.emit_throw_mutate_immutable(index.into());
-                        }
-                        Err(BindingLocatorError::Silent) => {}
+                        Err(error) => self.emit_binding_locator_error(error, name),
                     }
                 } else {
                     self.emit_binding_access_opt(
@@ -2638,11 +2643,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                                 &value,
                             );
                         }
-                        Err(BindingLocatorError::MutateImmutable) => {
-                            let index = self.get_or_insert_string(name);
-                            self.bytecode.emit_throw_mutate_immutable(index.into());
-                        }
-                        Err(BindingLocatorError::Silent) => {}
+                        Err(error) => self.emit_binding_locator_error(error, name),
                     }
                     self.register_allocator.dealloc(value);
                 }

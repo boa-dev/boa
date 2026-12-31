@@ -1,12 +1,9 @@
 use crate::bytecompiler::{
     Access, BindingAccessOpcode, BindingKind, ByteCompiler, Register, ToJsString,
 };
-use boa_ast::{
-    expression::{
-        access::{PropertyAccess, PropertyAccessField},
-        operator::{Update, update::UpdateOp},
-    },
-    scope::BindingLocatorError,
+use boa_ast::expression::{
+    access::{PropertyAccess, PropertyAccessField},
+    operator::{Update, update::UpdateOp},
 };
 
 impl ByteCompiler<'_> {
@@ -117,11 +114,7 @@ impl ByteCompiler<'_> {
                                 &value,
                             );
                         }
-                        Err(BindingLocatorError::MutateImmutable) => {
-                            let index = compiler.get_or_insert_string(name);
-                            compiler.bytecode.emit_throw_mutate_immutable(index.into());
-                        }
-                        Err(BindingLocatorError::Silent) => {}
+                        Err(error) => compiler.emit_binding_locator_error(error, name),
                     }
                 } else {
                     compiler.emit_binding_access_opt(

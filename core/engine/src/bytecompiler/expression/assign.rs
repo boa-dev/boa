@@ -8,7 +8,6 @@ use boa_ast::{
         access::{PropertyAccess, PropertyAccessField},
         operator::{Assign, assign::AssignOp},
     },
-    scope::BindingLocatorError,
 };
 
 impl ByteCompiler<'_> {
@@ -169,11 +168,7 @@ impl ByteCompiler<'_> {
                                     dst,
                                 );
                             }
-                            Err(BindingLocatorError::MutateImmutable) => {
-                                let index = compiler.get_or_insert_string(name);
-                                compiler.bytecode.emit_throw_mutate_immutable(index.into());
-                            }
-                            Err(BindingLocatorError::Silent) => {}
+                            Err(error) => compiler.emit_binding_locator_error(error, name),
                         }
                     } else {
                         compiler.emit_binding_access_opt(
