@@ -14,7 +14,10 @@ use crate::{
         AllowAwait, AllowIn, AllowYield, OrAbrupt, ParseResult, TokenParser,
         cursor::{Cursor, SemicolonResult},
         expression::Initializer,
-        statement::{ArrayBindingPattern, BindingIdentifier, ObjectBindingPattern},
+        statement::{
+            ArrayBindingPattern, BindingIdentifier, ObjectBindingPattern,
+            variable::is_uninitialized_pattern,
+        },
     },
     source::ReadChar,
 };
@@ -364,6 +367,7 @@ where
         );
 
         loop {
+            let position = cursor.peek(0, interner).or_abrupt()?.span().start();
             let decl = LexicalBinding::new(
                 self.allow_in,
                 self.allow_yield,
@@ -390,6 +394,11 @@ where
                         next.span().start(),
                     ));
                 }
+            } else if !self.loop_init && is_uninitialized_pattern(&decl) {
+                return Err(Error::general(
+                    "Expected initializer for destructuring declaration",
+                    position,
+                ));
             } else {
                 decls.push(decl);
             }

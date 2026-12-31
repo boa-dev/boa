@@ -1547,3 +1547,29 @@ fn destructuring_binding_pattern_missing_commas_invalid() {
     check_invalid_script("try {} catch ({ a b }) {}");
     check_invalid_script("for (const [a b] of arr) {}");
 }
+
+#[test]
+fn destructuring_declaration_without_initializer_invalid() {
+    check_invalid_script("var [a];");
+    check_invalid_script("var {};");
+    check_invalid_script("var a, { b }, c;");
+    check_invalid_script("let [a];");
+    check_invalid_script("let { a }\nb;");
+    check_invalid_script("let a = 1, { b };");
+    check_invalid_script("for (var [a];;) {}");
+    check_invalid_script("for (let { a };;) {}");
+    check_invalid_script("for (let a = 1, [b];;) {}");
+    check_invalid_module("export var { a };");
+    check_invalid_module("export let [a];");
+}
+
+#[test]
+fn destructuring_declaration_in_for_in_of_head_valid() {
+    check_valid_script("for (var [a] of b) {}");
+    check_valid_script("for (let { a } of b) {}");
+    check_valid_script("for (const [a] of b) {}");
+    check_valid_script("for (var { length } in b) {}");
+    check_valid_script("for (let [a] in b) {}");
+    check_valid_script("for (var [a] = b, { c } = d;;) {}");
+    check_valid_script("async function f() { for await (const { a } of b) {} }");
+}

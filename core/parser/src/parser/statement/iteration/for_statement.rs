@@ -19,7 +19,7 @@ use crate::{
                 LexicalDeclaration, allowed_token_after_let, peek_is_await_using_declaration,
                 peek_is_for_using_declaration,
             },
-            variable::VariableDeclarationList,
+            variable::{VariableDeclarationList, is_uninitialized_pattern},
         },
     },
     source::ReadChar,
@@ -315,6 +315,20 @@ where
                     ));
                 }
             }
+        }
+
+        let variables = match &init {
+            Some(ForLoopInitializer::Lexical(initializer)) => {
+                initializer.declaration().variable_list().as_ref()
+            }
+            Some(ForLoopInitializer::Var(declaration)) => declaration.0.as_ref(),
+            _ => &[],
+        };
+        if variables.iter().any(is_uninitialized_pattern) {
+            return Err(Error::general(
+                "Expected initializer for destructuring declaration",
+                position,
+            ));
         }
 
         cursor.expect(Punctuator::Semicolon, "for statement", interner)?;
