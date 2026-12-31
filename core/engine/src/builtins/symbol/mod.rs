@@ -315,7 +315,7 @@ impl Symbol {
     /// - [MDN documentation][mdn]
     /// - [ECMAScript reference][spec]
     ///
-    /// [spec]: https://tc39.es/ecma262/#sec-symbol.prototype.for
+    /// [spec]: https://tc39.es/ecma262/#sec-symbol.for
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/for
     pub(crate) fn for_(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let stringKey be ? ToString(key).
@@ -342,7 +342,7 @@ impl Symbol {
     /// - [MDN documentation][mdn]
     /// - [ECMAScript reference][spec]
     ///
-    /// [spec]: https://tc39.es/ecma262/#sec-symbol.prototype.keyfor
+    /// [spec]: https://tc39.es/ecma262/#sec-symbol.keyfor
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/keyFor
     pub(crate) fn key_for(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
         // 1. If Type(sym) is not Symbol, throw a TypeError exception.

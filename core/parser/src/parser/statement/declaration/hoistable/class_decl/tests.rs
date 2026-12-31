@@ -1,4 +1,7 @@
-use crate::parser::tests::check_script_parser;
+use crate::{
+    Parser, Source,
+    parser::tests::{check_invalid_script, check_script_parser},
+};
 use boa_ast::{
     Declaration, Expression, Span, Statement, StatementList, StatementListItem,
     declaration::{LexicalDeclaration, Variable, VariableList},
@@ -57,6 +60,42 @@ fn check_async_ordinary_method() {
         .into()],
         interner,
     );
+}
+
+#[test]
+fn reject_class_setter_rest_parameters() {
+    check_invalid_script("class A { set value(...args) {} }");
+    check_invalid_script("class A { static set value(...args) {} }");
+    check_invalid_script("class A { set #value(...args) {} }");
+}
+
+#[test]
+fn reject_class_setter_invalid_parameter_count() {
+    check_invalid_script("class A { set value() {} }");
+    check_invalid_script("class A { static set value() {} }");
+    check_invalid_script("class A { set #value() {} }");
+    check_invalid_script("class A { set value(a, b) {} }");
+    check_invalid_script("class A { static set value(a, b) {} }");
+    check_invalid_script("class A { set #value(a, b) {} }");
+}
+
+#[test]
+fn check_class_setter_single_parameter_forms() {
+    for source in [
+        "class A { set value(a) {} }",
+        "class A { static set value(a = 1) {} }",
+        "class A { set #value(a) {} }",
+    ] {
+        assert!(
+            Parser::new(Source::from_bytes(source))
+                .parse_script(
+                    &boa_ast::scope::Scope::new_global(),
+                    &mut Interner::default(),
+                )
+                .is_ok(),
+            "expected script to parse successfully: {source}"
+        );
+    }
 }
 
 #[test]
@@ -254,4 +293,84 @@ fn check_non_reserved_keyword_as_identifier() {
         .into()],
         interner,
     );
+}
+
+#[test]
+fn string_literal_constructor_early_errors() {
+    for source in [
+        "class A { 'constructor'() {} 'constructor'() {} }",
+        "class A { constructor() {} 'constructor'() {} }",
+        "class A { 'constructor'() { super(); } }",
+        "class A { get 'constructor'() {} }",
+        "class A { set 'constructor'(v) {} }",
+        "class A { *'constructor'() {} }",
+        "class A { async 'constructor'() {} }",
+        "class A { async *'constructor'() {} }",
+        "class A { 'constructor' = 1 }",
+        "class A { 'constructor'; }",
+    ] {
+        check_invalid_script(source);
+    }
+}
+
+#[test]
+fn reject_yield_in_field_initializer() {
+    for field in [
+        "a = yield",
+        "a = yield 1",
+        "static a = yield 1",
+        "#a = yield 1",
+        "static #a = yield 1",
+        "a = () => yield 1",
+    ] {
+        check_invalid_script(&format!("function* g() {{ class A {{ {field}; }} }}"));
+    }
+}
+
+#[test]
+fn reject_await_in_field_initializer() {
+    for field in [
+        "a = await 1",
+        "static a = await 1",
+        "#a = await 1",
+        "static #a = await 1",
+        "a = () => await 1",
+    ] {
+        check_invalid_script(&format!("async function f() {{ class A {{ {field}; }} }}"));
+
+        let module = format!("class A {{ {field}; }}");
+        assert!(
+            Parser::new(Source::from_bytes(&module))
+                .parse_module(
+                    &boa_ast::scope::Scope::new_global(),
+                    &mut Interner::default(),
+                )
+                .is_err(),
+            "expected module to be rejected: {module}"
+        );
+    }
+}
+
+#[test]
+fn check_yield_and_await_around_field_initializer() {
+    for source in [
+        // Computed names use the parameters of the outer function.
+        "function* g() { class A { [yield 1] = 2; static [yield 1] = 2; } }",
+        "async function f() { class A { [await 1] = 2; static [await 1] = 2; } }",
+        // Functions inside of an initializer have their own parameters.
+        "class A { a = function* () { yield 1; }; #b = async () => await 1; }",
+        // The parameters of the outer function are used again after the class.
+        "function* g() { class A { a = 1; #b = 2; } yield 1; }",
+        "async function f() { class A { a = 1; #b = 2; } await 1; }",
+    ] {
+        assert!(
+            Parser::new(Source::from_bytes(source))
+                .parse_script(
+                    &boa_ast::scope::Scope::new_global(),
+                    &mut Interner::default(),
+                )
+                .is_ok(),
+            "expected script to parse successfully: {source}"
+        );
+    }
 }

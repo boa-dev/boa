@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use crate::{
     lexer::TokenKind,
     parser::{
@@ -58,6 +61,11 @@ where
         let name = match token.kind() {
             TokenKind::IdentifierName(_)
             | TokenKind::Keyword((Keyword::Yield | Keyword::Await | Keyword::Using, _)) => {
+                BindingIdentifier::new(self.allow_yield, self.allow_await)
+                    .parse(cursor, interner)?
+                    .into()
+            }
+            TokenKind::Keyword((k, _)) if !k.to_sym().is_reserved_identifier() => {
                 BindingIdentifier::new(self.allow_yield, self.allow_await)
                     .parse(cursor, interner)?
                     .into()

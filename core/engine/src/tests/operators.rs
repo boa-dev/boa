@@ -308,6 +308,32 @@ fn unary_delete() {
 }
 
 #[test]
+fn new_with_optional_chaining() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            class A { b = 1; c() { return this.b; } }
+            var o = { A };
+        "#}),
+        TestAction::assert_eq("new A()?.b", 1),
+        TestAction::assert_eq("new A()?.c()", 1),
+        TestAction::assert_eq("new o.A()?.b", 1),
+        TestAction::assert("new (o?.A) instanceof A"),
+        TestAction::assert("new (o?.A)() instanceof A"),
+        TestAction::assert_eq(
+            "(function() { return new.target?.b })()",
+            JsValue::undefined(),
+        ),
+        // `?.` followed by a digit is not an optional chain.
+        TestAction::assert_eq("new A?.5:1", 0.5),
+        TestAction::assert_native_error(
+            "new o?.A()",
+            JsNativeErrorKind::Syntax,
+            "invalid optional chain from new expression at line 1, col 6",
+        ),
+    ]);
+}
+
+#[test]
 fn delete_optional_chaining() {
     run_test_actions([
         // Basic: delete o?.prop actually removes the property descriptor.

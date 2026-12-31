@@ -537,8 +537,8 @@ impl RegExp {
     ///  - [ECMAScript reference][spec]
     ///  - [MDN documentation][mdn]
     ///
-    /// [spec]: https://tc39.es/ecma262/#sec-get-regexp.prototype.hasindices
-    /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/global
+    /// [spec]: https://tc39.es/ecma262/#sec-get-regexp.prototype.hasIndices
+    /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RegExp/hasIndices
     pub(crate) fn get_has_indices(
         this: &JsValue,
         _: &[JsValue],

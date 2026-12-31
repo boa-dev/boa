@@ -235,6 +235,38 @@ impl JsValueStore {
 #[cfg(test)]
 mod tests {
     use super::{JsValueStore, ValueStoreInner};
+    use boa_engine::context::HostHooks;
+    use boa_engine::object::builtins::{JsArrayBuffer, JsUint8Array};
+    use boa_engine::value::TryIntoJs;
+    use boa_engine::{Context, JsError, JsNativeErrorKind, JsValue};
+    use std::rc::Rc;
+
+    #[derive(Debug)]
+    struct MaxBufferSize(u64);
+
+    impl HostHooks for MaxBufferSize {
+        fn max_buffer_size(&self, _context: &mut Context) -> u64 {
+            self.0
+        }
+    }
+
+    fn context_with_max_buffer_size(limit: u64) -> Context {
+        Context::builder()
+            .host_hooks(Rc::new(MaxBufferSize(limit)))
+            .build()
+            .unwrap()
+    }
+
+    fn assert_max_buffer_range_error(err: &JsError, context: &mut Context) {
+        let native = err
+            .try_native(context)
+            .expect("expected a native RangeError");
+        assert_eq!(native.kind(), &JsNativeErrorKind::Range);
+        assert_eq!(
+            native.message(),
+            "cannot allocate a buffer that exceeds the maximum buffer size"
+        );
+    }
 
     #[test]
     fn replace_is_visible_to_existing_clones() {
@@ -255,5 +287,64 @@ mod tests {
     fn replace_panics_on_filled_store() {
         let store = JsValueStore::new(ValueStoreInner::Null);
         store.replace(ValueStoreInner::Undefined);
+    }
+
+    #[test]
+    fn array_buffer_respects_max_buffer_size() {
+        let sender = &mut context_with_max_buffer_size(64);
+        let receiver = &mut context_with_max_buffer_size(4);
+
+        // Control: direct allocation over the limit fails in receiver.
+        assert_max_buffer_range_error(&JsArrayBuffer::new(5, receiver).unwrap_err(), receiver);
+
+        // Clone path: receiver rejects the over-limit buffer while sender stays intact.
+        let src = JsArrayBuffer::new(8, sender).unwrap();
+        src.data_mut()
+            .unwrap()
+            .copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        let src_val = JsValue::from(src.clone());
+        let cloned = JsValueStore::try_from_js(&src_val, sender, Vec::new()).unwrap();
+        assert_max_buffer_range_error(&cloned.try_into_js(receiver).unwrap_err(), receiver);
+        assert_eq!(src.to_vec(), Some(vec![1, 2, 3, 4, 5, 6, 7, 8]));
+
+        // Transfer path: receiver also rejects the over-limit transferred buffer.
+        let transferred =
+            JsValueStore::try_from_js(&src_val, sender, vec![src_val.clone()]).unwrap();
+        assert_eq!(src.data().as_deref(), None);
+        assert_max_buffer_range_error(&transferred.try_into_js(receiver).unwrap_err(), receiver);
+    }
+
+    #[test]
+    fn array_buffer_boundary_and_empty_roundtrip() {
+        let sender = &mut context_with_max_buffer_size(64);
+
+        // Exact boundary succeeds and preserves all bytes.
+        let receiver = &mut context_with_max_buffer_size(4);
+        let src = JsArrayBuffer::new(4, sender).unwrap();
+        src.data_mut().unwrap().copy_from_slice(&[1, 2, 3, 4]);
+        let store = JsValueStore::try_from_js(&JsValue::from(src), sender, Vec::new()).unwrap();
+        let out = store.try_into_js(receiver).unwrap();
+        let out_buf = JsArrayBuffer::from_object(out.as_object().unwrap().clone()).unwrap();
+        assert_eq!(out_buf.to_vec(), Some(vec![1, 2, 3, 4]));
+
+        // Zero-length buffer succeeds even with a zero limit.
+        let zero_receiver = &mut context_with_max_buffer_size(0);
+        let empty = JsArrayBuffer::new(0, sender).unwrap();
+        let empty_store =
+            JsValueStore::try_from_js(&JsValue::from(empty), sender, Vec::new()).unwrap();
+        let empty_out = empty_store.try_into_js(zero_receiver).unwrap();
+        let empty_buf = JsArrayBuffer::from_object(empty_out.as_object().unwrap().clone()).unwrap();
+        assert_eq!(empty_buf.to_vec(), Some(Vec::new()));
+    }
+
+    #[test]
+    fn typed_array_respects_max_buffer_size() {
+        let sender = &mut context_with_max_buffer_size(64);
+        let receiver = &mut context_with_max_buffer_size(4);
+
+        let backing = JsArrayBuffer::new(8, sender).unwrap();
+        let view = JsUint8Array::from_array_buffer(backing, sender).unwrap();
+        let store = JsValueStore::try_from_js(&JsValue::from(view), sender, Vec::new()).unwrap();
+        assert_max_buffer_range_error(&store.try_into_js(receiver).unwrap_err(), receiver);
     }
 }

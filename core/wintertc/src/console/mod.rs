@@ -737,7 +737,7 @@ impl Console {
     ///  - [WHATWG `console` specification][spec]
     ///
     /// [spec]: https://console.spec.whatwg.org/#countreset
-    /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/API/countReset
+    /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/API/console/countReset
     fn count_reset(
         _: &JsValue,
         args: &[JsValue],

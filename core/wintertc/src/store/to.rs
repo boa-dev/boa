@@ -3,7 +3,7 @@ use crate::store::{
     ErrorStore, JsValueStore, MAX_CLONE_DEPTH, StringStore, ValueStoreInner, depth_limit_exceeded,
     unsupported_type,
 };
-use boa_engine::builtins::array_buffer::{AlignedVec, SharedArrayBuffer};
+use boa_engine::builtins::array_buffer::SharedArrayBuffer;
 use boa_engine::builtins::error::{Error, ErrorKind};
 use boa_engine::builtins::typed_array::TypedArrayKind;
 use boa_engine::object::builtins::{
@@ -87,7 +87,14 @@ fn try_into_js_array_buffer(
     seen: &mut ReverseSeenMap,
     context: &mut Context,
 ) -> JsResult<JsValue> {
-    let buffer = JsArrayBuffer::from_byte_block(AlignedVec::from_slice(0, data), context)?;
+    // Use `JsArrayBuffer::new` rather than `from_byte_block` so deserialization
+    // goes through `CreateByteDataBlock`, enforcing `HostHooks::max_buffer_size`
+    // and using fallible allocation.
+    let buffer = JsArrayBuffer::new(data.len(), context)?;
+    buffer
+        .data_mut()
+        .expect("newly allocated ArrayBuffer is not detached")
+        .copy_from_slice(data);
     let obj = JsObject::from(buffer);
     seen.insert(store, obj.clone());
     Ok(JsValue::from(obj))
