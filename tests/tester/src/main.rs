@@ -17,31 +17,20 @@ use std::{
     process::Command,
 };
 
-use bitflags::bitflags;
 use clap::{ArgAction, Parser, ValueHint};
 use color_eyre::{
     Result,
     eyre::{WrapErr, bail, eyre},
 };
 use colored::Colorize;
-use rustc_hash::{FxHashMap, FxHashSet};
-use serde::{
-    Deserialize, Deserializer, Serialize,
-    de::{Unexpected, Visitor},
-};
+use rustc_hash::FxHashSet;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use boa_engine::optimizer::OptimizerOptions;
-use edition::SpecEdition;
-use read::ErrorType;
+use results::{compare_results, write_json};
+use test262::{IgnoreList, SpecEdition, TestFlags, read_harness, read_suite, read_test};
 
-use self::{
-    read::{MetaData, Negative, TestFlag, read_harness, read_suite, read_test},
-    results::{compare_results, write_json},
-};
-
-mod edition;
 mod exec;
-mod read;
 mod results;
 
 /// Structure that contains the configuration of the tester.
@@ -77,10 +66,10 @@ struct Ignored {
     flags: TestFlags,
 }
 
-impl Ignored {
+impl IgnoreList for Ignored {
     /// Checks if the ignore list contains the given test in the list of
     /// tests to ignore.
-    pub(crate) fn contains_test(&self, test_path: &Path) -> bool {
+    fn contains_test(&self, test_path: &Path) -> bool {
         let Some(test_path) = test_path.to_str() else {
             return false;
         };
@@ -91,7 +80,7 @@ impl Ignored {
 
     /// Checks if the ignore list contains the given feature name in the list
     /// of features to ignore.
-    pub(crate) fn contains_feature(&self, feature: &str) -> bool {
+    fn contains_feature(&self, feature: &str) -> bool {
         if self.features.contains(feature) {
             return true;
         }
@@ -103,7 +92,7 @@ impl Ignored {
             .is_some_and(|feat| self.features.contains(feat))
     }
 
-    pub(crate) const fn contains_any_flag(&self, flags: TestFlags) -> bool {
+    fn contains_any_flag(&self, flags: TestFlags) -> bool {
         flags.intersects(self.flags)
     }
 }
@@ -151,7 +140,7 @@ enum Cli {
         config: PathBuf,
 
         /// Maximum ECMAScript edition to test for.
-        #[arg(long)]
+        #[arg(long, value_parser = edition_parser())]
         edition: Option<SpecEdition>,
 
         /// Displays the conformance results per ECMAScript edition.
@@ -179,6 +168,31 @@ enum Cli {
 }
 
 const DEFAULT_TEST262_DIRECTORY: &str = "test262";
+
+fn edition_parser() -> impl clap::builder::TypedValueParser<Value = SpecEdition> {
+    use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
+
+    PossibleValuesParser::new(SpecEdition::all_editions().map(|edition| {
+        let help = match edition {
+            SpecEdition::ES5 => "ECMAScript 5.1 Edition",
+            SpecEdition::ES6 => "ECMAScript 6th Edition",
+            SpecEdition::ES7 => "ECMAScript 7th Edition",
+            SpecEdition::ES8 => "ECMAScript 8th Edition",
+            SpecEdition::ES9 => "ECMAScript 9th Edition",
+            SpecEdition::ES10 => "ECMAScript 10th Edition",
+            SpecEdition::ES11 => "ECMAScript 11th Edition",
+            SpecEdition::ES12 => "ECMAScript 12th Edition",
+            SpecEdition::ES13 => "ECMAScript 13th Edition",
+            SpecEdition::ES14 => "ECMAScript 14th Edition",
+            SpecEdition::ES15 => "ECMAScript 15th Edition",
+            SpecEdition::ES16 => "ECMAScript 16th Edition",
+            SpecEdition::ES17 => "ECMAScript 17th Edition",
+            SpecEdition::ESNext => "The edition being worked on right now",
+        };
+        PossibleValue::new(edition.as_str()).help(help)
+    }))
+    .try_map(|name: String| name.parse())
+}
 
 /// Program entry point.
 fn main() -> Result<()> {
@@ -423,7 +437,7 @@ fn run_test_suite(
             if verbose != 0 {
                 println!("Test loaded, starting...");
             }
-            test.run(&harness, verbose, optimizer_options, console);
+            exec::run_test(&test, &harness, verbose, optimizer_options, console);
         } else {
             println!(
                 "Minimum spec edition of test is bigger than the specified edition. Skipping."
@@ -441,7 +455,8 @@ fn run_test_suite(
         if verbose != 0 {
             println!("Test suite loaded, starting tests...");
         }
-        let results = suite.run(
+        let results = exec::run_suite(
+            &suite,
             &harness,
             verbose,
             parallel,
@@ -517,31 +532,6 @@ fn run_test_suite(
 
     Ok(())
 }
-
-/// All the harness include files.
-#[derive(Debug, Clone)]
-struct Harness {
-    assert: HarnessFile,
-    sta: HarnessFile,
-    doneprint_handle: HarnessFile,
-    includes: FxHashMap<Box<str>, HarnessFile>,
-}
-
-#[derive(Debug, Clone)]
-struct HarnessFile {
-    content: Box<str>,
-    path: Box<Path>,
-}
-
-/// Represents a test suite.
-#[derive(Debug, Clone)]
-struct TestSuite {
-    name: Box<str>,
-    path: Box<Path>,
-    suites: Box<[TestSuite]>,
-    tests: Box<[Test]>,
-}
-
 /// Represents a tests statistic
 #[derive(Default, Debug, Copy, Clone, Serialize, Deserialize)]
 struct Statistics {
@@ -801,211 +791,4 @@ enum TestOutcomeResult {
     Failed,
     #[serde(rename = "P")]
     Panic,
-}
-
-/// Represents a test.
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-struct Test {
-    name: Box<str>,
-    path: Box<Path>,
-    description: Box<str>,
-    esid: Option<Box<str>>,
-    edition: SpecEdition,
-    flags: TestFlags,
-    information: Box<str>,
-    expected_outcome: Outcome,
-    features: FxHashSet<Box<str>>,
-    includes: FxHashSet<Box<str>>,
-    locale: Locale,
-    ignored: bool,
-}
-
-impl Test {
-    /// Creates a new test.
-    fn new<N, C>(name: N, path: C, metadata: MetaData) -> Result<Self>
-    where
-        N: Into<Box<str>>,
-        C: Into<Box<Path>>,
-    {
-        let edition = SpecEdition::from_test_metadata(&metadata)
-            .map_err(|feats| eyre!("test metadata contained unknown features: {feats:?}"))?;
-
-        Ok(Self {
-            edition,
-            name: name.into(),
-            description: metadata.description,
-            esid: metadata.esid,
-            flags: metadata.flags.into(),
-            information: metadata.info,
-            features: metadata.features.into_vec().into_iter().collect(),
-            expected_outcome: Outcome::from(metadata.negative),
-            includes: metadata.includes.into_vec().into_iter().collect(),
-            locale: metadata.locale,
-            path: path.into(),
-            ignored: false,
-        })
-    }
-
-    /// Sets the test as ignored.
-    #[inline]
-    fn set_ignored(&mut self) {
-        self.ignored = true;
-    }
-
-    /// Checks if this is a module test.
-    #[inline]
-    const fn is_module(&self) -> bool {
-        self.flags.contains(TestFlags::MODULE)
-    }
-}
-
-/// An outcome for a test.
-#[derive(Debug, Default, Clone)]
-enum Outcome {
-    #[default]
-    Positive,
-    Negative {
-        phase: Phase,
-        error_type: ErrorType,
-    },
-}
-
-impl From<Option<Negative>> for Outcome {
-    fn from(neg: Option<Negative>) -> Self {
-        neg.map_or_default(|neg| Self::Negative {
-            phase: neg.phase,
-            error_type: neg.error_type,
-        })
-    }
-}
-
-bitflags! {
-    #[derive(Debug, Clone, Copy)]
-    struct TestFlags: u16 {
-        const STRICT = 0b0_0000_0001;
-        const NO_STRICT = 0b0_0000_0010;
-        const MODULE = 0b0_0000_0100;
-        const RAW = 0b0_0000_1000;
-        const ASYNC = 0b0_0001_0000;
-        const GENERATED = 0b0_0010_0000;
-        const CAN_BLOCK_IS_FALSE = 0b0_0100_0000;
-        const CAN_BLOCK_IS_TRUE = 0b0_1000_0000;
-        const NON_DETERMINISTIC = 0b1_0000_0000;
-    }
-}
-
-impl Default for TestFlags {
-    fn default() -> Self {
-        Self::STRICT | Self::NO_STRICT
-    }
-}
-
-impl From<TestFlag> for TestFlags {
-    fn from(flag: TestFlag) -> Self {
-        match flag {
-            TestFlag::OnlyStrict => Self::STRICT,
-            TestFlag::NoStrict => Self::NO_STRICT,
-            TestFlag::Module => Self::MODULE,
-            TestFlag::Raw => Self::RAW,
-            TestFlag::Async => Self::ASYNC,
-            TestFlag::Generated => Self::GENERATED,
-            TestFlag::CanBlockIsFalse => Self::CAN_BLOCK_IS_FALSE,
-            TestFlag::CanBlockIsTrue => Self::CAN_BLOCK_IS_TRUE,
-            TestFlag::NonDeterministic => Self::NON_DETERMINISTIC,
-        }
-    }
-}
-
-impl<T> From<T> for TestFlags
-where
-    T: AsRef<[TestFlag]>,
-{
-    fn from(flags: T) -> Self {
-        let flags = flags.as_ref();
-        if flags.is_empty() {
-            Self::default()
-        } else {
-            let mut result = Self::empty();
-            for flag in flags {
-                result |= Self::from(*flag);
-            }
-
-            if !result.intersects(Self::default()) {
-                result |= Self::default();
-            }
-
-            result
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for TestFlags {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct FlagsVisitor;
-
-        impl<'de> Visitor<'de> for FlagsVisitor {
-            type Value = TestFlags;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                write!(formatter, "a sequence of flags")
-            }
-
-            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-            where
-                A: serde::de::SeqAccess<'de>,
-            {
-                let mut flags = TestFlags::empty();
-                while let Some(elem) = seq.next_element::<TestFlag>()? {
-                    flags |= elem.into();
-                }
-                Ok(flags)
-            }
-        }
-
-        struct RawFlagsVisitor;
-
-        impl Visitor<'_> for RawFlagsVisitor {
-            type Value = TestFlags;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                write!(formatter, "a flags number")
-            }
-
-            fn visit_u16<E>(self, v: u16) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                TestFlags::from_bits(v).ok_or_else(|| {
-                    E::invalid_value(Unexpected::Unsigned(v.into()), &"a valid flag number")
-                })
-            }
-        }
-
-        if deserializer.is_human_readable() {
-            deserializer.deserialize_seq(FlagsVisitor)
-        } else {
-            deserializer.deserialize_u16(RawFlagsVisitor)
-        }
-    }
-}
-
-/// Phase for an error.
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Phase {
-    Parse,
-    Resolution,
-    Runtime,
-}
-
-/// Locale information structure.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(transparent)]
-#[allow(dead_code)]
-struct Locale {
-    locale: Box<[Box<str>]>,
 }

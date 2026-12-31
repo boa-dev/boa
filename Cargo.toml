@@ -50,6 +50,7 @@ boa_wintertc = { version = "~0.23.0", path = "core/wintertc" }
 # Utility Repo Crates
 tag_ptr = { version = "~0.1.0", path = "utils/tag_ptr" }
 small_btree = { version = "~0.1.0", path = "utils/small_btree" }
+test262 = { version = "~0.1.0", path = "utils/test262" }
 
 # Shared deps
 arbitrary = "1"

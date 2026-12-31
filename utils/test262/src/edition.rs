@@ -288,20 +288,10 @@ static FEATURE_EDITION: phf::Map<&'static str, SpecEdition> = phf::phf_map! {
 
 /// List of ECMAScript editions that can be tested in the `test262` repository.
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Default,
-    Serialize_repr,
-    Deserialize_repr,
-    clap::ValueEnum,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize_repr, Deserialize_repr,
 )]
 #[repr(u8)]
-pub(crate) enum SpecEdition {
+pub enum SpecEdition {
     /// ECMAScript 5.1 Edition
     ///
     /// <https://262.ecma-international.org/5.1>
@@ -374,9 +364,10 @@ impl Display for SpecEdition {
 impl SpecEdition {
     /// Gets the minimum required ECMAScript edition of a test from its metadata.
     ///
+    /// # Errors
     /// If the function finds unknown features in `metadata`, returns an `Err(Vec<&str>)` containing
     /// the list of unknown features.
-    pub(crate) fn from_test_metadata(metadata: &MetaData) -> Result<Self, Vec<&str>> {
+    pub fn from_test_metadata(metadata: &MetaData) -> Result<Self, Vec<&str>> {
         let mut min_edition = if metadata.flags.contains(&TestFlag::Async) {
             Self::ES8
         } else if metadata.flags.contains(&TestFlag::Module)
@@ -405,7 +396,7 @@ impl SpecEdition {
     }
 
     /// Gets an iterator of all currently available editions.
-    pub(crate) fn all_editions() -> impl Iterator<Item = Self> {
+    pub fn all_editions() -> impl Iterator<Item = Self> {
         [
             Self::ES5,
             Self::ES6,
@@ -423,5 +414,38 @@ impl SpecEdition {
             Self::ESNext,
         ]
         .into_iter()
+    }
+}
+
+impl std::str::FromStr for SpecEdition {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::all_editions()
+            .find(|edition| edition.as_str() == value)
+            .ok_or("invalid ECMAScript edition")
+    }
+}
+
+impl SpecEdition {
+    /// Short name of this edition.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ES5 => "es5",
+            Self::ES6 => "es6",
+            Self::ES7 => "es7",
+            Self::ES8 => "es8",
+            Self::ES9 => "es9",
+            Self::ES10 => "es10",
+            Self::ES11 => "es11",
+            Self::ES12 => "es12",
+            Self::ES13 => "es13",
+            Self::ES14 => "es14",
+            Self::ES15 => "es15",
+            Self::ES16 => "es16",
+            Self::ES17 => "es17",
+            Self::ESNext => "es-next",
+        }
     }
 }
