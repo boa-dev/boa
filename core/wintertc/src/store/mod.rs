@@ -116,7 +116,14 @@ enum ValueStoreInner {
     Set(Vec<JsValueStore>),
 
     /// An `Array` object in JavaScript.
-    Array(Vec<Option<JsValueStore>>),
+    Array {
+        /// The `length` property of the array.
+        length: u64,
+        /// Enumerable own indexed elements stored sparsely as `(index, value)`.
+        items: Vec<(u32, JsValueStore)>,
+        /// Enumerable own non-index string properties on the array.
+        properties: Vec<(StringStore, JsValueStore)>,
+    },
 
     /// A `Date` object in JavaScript. Although this can be marshaled, it uses
     /// the system's datetime library to be reconstructed and may diverge.
@@ -234,9 +241,13 @@ mod tests {
         let store = JsValueStore::empty();
         let alias = store.clone();
 
-        store.replace(ValueStoreInner::Array(vec![Some(alias.clone())]));
+        store.replace(ValueStoreInner::Array {
+            length: 1,
+            items: vec![(0, alias.clone())],
+            properties: Vec::new(),
+        });
 
-        assert!(matches!(alias.0.get(), Some(ValueStoreInner::Array(_))));
+        assert!(matches!(alias.0.get(), Some(ValueStoreInner::Array { .. })));
     }
 
     #[test]

@@ -53,20 +53,30 @@ fn try_fields_into_js_object(
 
 fn try_items_into_js_array(
     store: &JsValueStore,
-    items: &[Option<JsValueStore>],
+    length: u64,
+    items: &[(u32, JsValueStore)],
+    properties: &[(StringStore, JsValueStore)],
     seen: &mut ReverseSeenMap,
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let dolly = JsArray::new(context)?;
+    if length > 0 {
+        dolly.set(boa_engine::js_string!("length"), length, true, context)?;
+    }
     seen.insert(store, dolly.clone().into());
 
     for (k, v) in items
         .iter()
-        .enumerate()
-        .filter_map(|(k, v)| v.as_ref().map(|v| (k, v)))
+        .map(|(index, value)| (boa_engine::property::PropertyKey::from(*index), value))
+        .chain(properties.iter().map(|(key, value)| {
+            (
+                boa_engine::property::PropertyKey::from(key.to_js_string()),
+                value,
+            )
+        }))
     {
         let value = try_value_into_js(v, seen, context)?;
-        dolly.set(k, value, true, context)?;
+        dolly.create_data_property_or_throw(k, value, context)?;
     }
     Ok(JsValue::from(dolly))
 }
@@ -278,7 +288,11 @@ fn try_value_into_js_inner(
         ValueStoreInner::Object(fields) => try_fields_into_js_object(store, fields, seen, context),
         ValueStoreInner::Map(key_values) => try_into_js_map(store, key_values, seen, context),
         ValueStoreInner::Set(values) => try_into_js_set(store, values, seen, context),
-        ValueStoreInner::Array(items) => try_items_into_js_array(store, items, seen, context),
+        ValueStoreInner::Array {
+            length,
+            items,
+            properties,
+        } => try_items_into_js_array(store, *length, items, properties, seen, context),
         ValueStoreInner::Date(msec) => try_into_js_date(store, *msec, seen, context),
         ValueStoreInner::Error(error) => try_into_js_error(store, error, seen, context),
         ValueStoreInner::RegExp { source, flags } => {
