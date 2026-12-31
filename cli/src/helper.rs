@@ -2,7 +2,7 @@ use boa_engine::{ast::scope::Scope, interner::Interner};
 use boa_parser::Source;
 use colored::{Color, Colorize};
 use phf::{Set, phf_set};
-use regex::{Captures, Regex, Replacer};
+use regex::{Captures, Replacer, regex};
 use rustyline::{
     Completer, Helper, Hinter,
     error::ReadlineError,
@@ -163,24 +163,11 @@ static KEYWORDS: Set<&'static str> = phf_set! {
     "let",
 };
 
-struct LineHighlighter {
-    regex: Regex,
-}
+struct LineHighlighter;
 
 impl LineHighlighter {
     fn new() -> Self {
-        // Precompiles the regex to avoid creating it again after every highlight
-        let regex = Regex::new(
-            r#"(?x)
-            (?P<identifier>\b[$_\p{ID_Start}][$_\p{ID_Continue}\u{200C}\u{200D}]*\b) |
-            (?P<string_double_quote>"([^"\\]|\\.)*") |
-            (?P<string_single_quote>'([^'\\]|\\.)*') |
-            (?P<template_literal>`([^`\\]|\\.)*`) |
-            (?P<op>[+\-/*%~^!&|=<>;:]) |
-            (?P<number>0[bB][01](_?[01])*n?|0[oO][0-7](_?[0-7])*n?|0[xX][0-9a-fA-F](_?[0-9a-fA-F])*n?|(([0-9](_?[0-9])*\.([0-9](_?[0-9])*)?)|(([0-9](_?[0-9])*)?\.[0-9](_?[0-9])*)|([0-9](_?[0-9])*))([eE][+-]?[0-9](_?[0-9])*)?n?)"#,
-        ).expect("could not compile regular expression");
-
-        Self { regex }
+        Self
     }
 }
 
@@ -224,12 +211,23 @@ impl Highlighter for LineHighlighter {
                 };
 
                 if let Some(colored) = colored {
-                    write!(dst, "{colored}").expect("could not append data to dst");
+                    if let Err(err) = write!(dst, "{colored}") {
+                        eprintln!("warning: could not write highlighted input: {err}");
+                    }
                 } else {
                     dst.push_str(&caps[0]);
                 }
             }
         }
-        self.regex.replace_all(line, Colorizer)
+        regex!(
+            r#"(?x)
+            (?P<identifier>\b[$_\p{ID_Start}][$_\p{ID_Continue}\u{200C}\u{200D}]*\b) |
+            (?P<string_double_quote>"([^"\\]|\\.)*") |
+            (?P<string_single_quote>'([^'\\]|\\.)*') |
+            (?P<template_literal>`([^`\\]|\\.)*`) |
+            (?P<op>[+\-/*%~^!&|=<>;:]) |
+            (?P<number>0[bB][01](_?[01])*n?|0[oO][0-7](_?[0-7])*n?|0[xX][0-9a-fA-F](_?[0-9a-fA-F])*n?|(([0-9](_?[0-9])*\.([0-9](_?[0-9])*)?)|(([0-9](_?[0-9])*)?\.[0-9](_?[0-9])*)|([0-9](_?[0-9])*))([eE][+-]?[0-9](_?[0-9])*)?n?)"#
+        )
+        .replace_all(line, Colorizer)
     }
 }
