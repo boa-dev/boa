@@ -41,6 +41,27 @@ use super::{create_temporal_month_day, create_temporal_year_month};
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "intl")]
+fn intl_to_locale_string_impl(
+    date: &InnerDate,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    super::format_temporal_to_locale_string(
+        args.get_or_undefined(0),
+        args.get_or_undefined(1),
+        date.epoch_ns_for_utc().as_i128(),
+        crate::builtins::intl::date_time_format::FormatType::Date,
+        crate::builtins::intl::date_time_format::FormatDefaults::Date,
+        context,
+    )
+}
+
+#[cfg(not(feature = "intl"))]
+fn to_locale_string_impl(date: &InnerDate) -> JsValue {
+    JsString::from(date.to_string()).into()
+}
+
 /// `Temporal.PlainDate` built-in implementation
 ///
 /// A `Temporal.PlainDate` is a calendar date represented by ISO date fields
@@ -1171,17 +1192,10 @@ impl PlainDate {
         let _ = (&args, &context);
 
         #[cfg(feature = "intl")]
-        return super::format_temporal_to_locale_string(
-            args.get_or_undefined(0),
-            args.get_or_undefined(1),
-            date.borrow().data().inner.epoch_ns_for_utc().as_i128(),
-            crate::builtins::intl::date_time_format::FormatType::Date,
-            crate::builtins::intl::date_time_format::FormatDefaults::Date,
-            context,
-        );
+        return intl_to_locale_string_impl(&date.borrow().data().inner, args, context);
 
         #[cfg(not(feature = "intl"))]
-        Ok(JsString::from(date.borrow().data().inner.to_string()).into())
+        Ok(to_locale_string_impl(&date.borrow().data().inner))
     }
 
     /// 3.3.32 `Temporal.PlainDate.prototype.toJSON ( )`

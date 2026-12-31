@@ -34,6 +34,28 @@ use temporal_rs::{
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "intl")]
+fn intl_to_locale_string_impl(
+    time: &PlainTimeInner,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    super::format_temporal_to_locale_string(
+        args.get_or_undefined(0),
+        args.get_or_undefined(1),
+        time.epoch_ns_for_utc().as_i128(),
+        crate::builtins::intl::date_time_format::FormatType::Time,
+        crate::builtins::intl::date_time_format::FormatDefaults::Time,
+        context,
+    )
+}
+
+#[cfg(not(feature = "intl"))]
+fn to_locale_string_impl(time: &PlainTimeInner) -> JsResult<JsValue> {
+    let ixdtf = time.to_ixdtf_string(ToStringRoundingOptions::default())?;
+    Ok(JsString::from(ixdtf).into())
+}
+
 /// The `Temporal.PlainTime` built-in implementation.
 ///
 /// More information:
@@ -713,23 +735,10 @@ impl PlainTime {
         let _ = (&args, &context);
 
         #[cfg(feature = "intl")]
-        return super::format_temporal_to_locale_string(
-            args.get_or_undefined(0),
-            args.get_or_undefined(1),
-            time.borrow().data().inner.epoch_ns_for_utc().as_i128(),
-            crate::builtins::intl::date_time_format::FormatType::Time,
-            crate::builtins::intl::date_time_format::FormatDefaults::Time,
-            context,
-        );
+        return intl_to_locale_string_impl(&time.borrow().data().inner, args, context);
 
         #[cfg(not(feature = "intl"))]
-        let ixdtf = time
-            .borrow()
-            .data()
-            .inner
-            .to_ixdtf_string(ToStringRoundingOptions::default())?;
-        #[cfg(not(feature = "intl"))]
-        Ok(JsString::from(ixdtf).into())
+        to_locale_string_impl(&time.borrow().data().inner)
     }
 
     /// 4.3.18 `Temporal.PlainTime.prototype.toJSON ( )`

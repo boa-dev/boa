@@ -34,6 +34,32 @@ use temporal_rs::{
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "intl")]
+fn intl_to_locale_string_impl(
+    instant: &InnerInstant,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    super::format_temporal_to_locale_string(
+        args.get_or_undefined(0),
+        args.get_or_undefined(1),
+        instant.epoch_nanoseconds().as_i128(),
+        crate::builtins::intl::date_time_format::FormatType::Any,
+        crate::builtins::intl::date_time_format::FormatDefaults::All,
+        context,
+    )
+}
+
+#[cfg(not(feature = "intl"))]
+fn to_locale_string_impl(instant: &InnerInstant, context: &mut Context) -> JsResult<JsValue> {
+    let ixdtf = instant.to_ixdtf_string_with_provider(
+        None,
+        ToStringRoundingOptions::default(),
+        context.timezone_provider(),
+    )?;
+    Ok(JsString::from(ixdtf).into())
+}
+
 /// The `Temporal.Instant` built-in implementation
 ///
 /// More information:
@@ -623,27 +649,10 @@ impl Instant {
         let _ = args;
 
         #[cfg(feature = "intl")]
-        return super::format_temporal_to_locale_string(
-            args.get_or_undefined(0),
-            args.get_or_undefined(1),
-            instant.borrow().data().inner.epoch_nanoseconds().as_i128(),
-            crate::builtins::intl::date_time_format::FormatType::Any,
-            crate::builtins::intl::date_time_format::FormatDefaults::All,
-            context,
-        );
+        return intl_to_locale_string_impl(&instant.borrow().data().inner, args, context);
 
         #[cfg(not(feature = "intl"))]
-        let ixdtf = instant
-            .borrow()
-            .data()
-            .inner
-            .to_ixdtf_string_with_provider(
-                None,
-                ToStringRoundingOptions::default(),
-                context.timezone_provider(),
-            )?;
-        #[cfg(not(feature = "intl"))]
-        Ok(JsString::from(ixdtf).into())
+        to_locale_string_impl(&instant.borrow().data().inner, context)
     }
 
     /// 8.3.13 `Temporal.Instant.prototype.toJSON ( )`

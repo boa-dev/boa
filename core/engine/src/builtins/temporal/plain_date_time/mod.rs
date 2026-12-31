@@ -23,6 +23,29 @@ use boa_gc::{Finalize, Trace};
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "intl")]
+fn intl_to_locale_string_impl(
+    datetime: &InnerDateTime,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    super::format_temporal_to_locale_string(
+        args.get_or_undefined(0),
+        args.get_or_undefined(1),
+        datetime.epoch_ns_for_utc().as_i128(),
+        crate::builtins::intl::date_time_format::FormatType::Any,
+        crate::builtins::intl::date_time_format::FormatDefaults::All,
+        context,
+    )
+}
+
+#[cfg(not(feature = "intl"))]
+fn to_locale_string_impl(datetime: &InnerDateTime) -> JsResult<JsValue> {
+    let ixdtf =
+        datetime.to_ixdtf_string(ToStringRoundingOptions::default(), DisplayCalendar::Auto)?;
+    Ok(JsString::from(ixdtf).into())
+}
+
 use icu_calendar::AnyCalendarKind;
 use temporal_rs::{
     Calendar, MonthCode, PlainDateTime as InnerDateTime, TinyAsciiStr,
@@ -1311,23 +1334,10 @@ impl PlainDateTime {
         let _ = (&args, &context);
 
         #[cfg(feature = "intl")]
-        return super::format_temporal_to_locale_string(
-            args.get_or_undefined(0),
-            args.get_or_undefined(1),
-            dt.borrow().data().inner.epoch_ns_for_utc().as_i128(),
-            crate::builtins::intl::date_time_format::FormatType::Any,
-            crate::builtins::intl::date_time_format::FormatDefaults::All,
-            context,
-        );
+        return intl_to_locale_string_impl(&dt.borrow().data().inner, args, context);
 
         #[cfg(not(feature = "intl"))]
-        let ixdtf = dt
-            .borrow()
-            .data()
-            .inner
-            .to_ixdtf_string(ToStringRoundingOptions::default(), DisplayCalendar::Auto)?;
-        #[cfg(not(feature = "intl"))]
-        Ok(JsString::from(ixdtf).into())
+        to_locale_string_impl(&dt.borrow().data().inner)
     }
 
     /// 5.3.36 `Temporal.PlainDateTime.prototype.toJSON ( )`
