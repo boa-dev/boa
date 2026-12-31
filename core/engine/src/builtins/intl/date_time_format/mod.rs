@@ -715,8 +715,7 @@ pub(crate) fn create_date_time_format(
     let time_zone = if time_zone.is_undefined() {
         // a. Set timeZone to SystemTimeZoneIdentifier().
         #[cfg(feature = "system-time-zone")]
-        let time_zone = iana_time_zone::get_timezone()
-            .map_err(|_| js_error!(RangeError: "Unable to resolve the system time zone"))?;
+        let time_zone = iana_time_zone::get_timezone().unwrap_or_else(|_| "Etc/UTC".to_owned());
 
         #[cfg(not(feature = "system-time-zone"))]
         let time_zone = "Etc/UTC".to_owned();
