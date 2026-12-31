@@ -81,6 +81,9 @@ impl<T: NativeObject> Clone for JsObject<T> {
 // so we have to force our users to debug the `JsObject` instead.
 #[allow(missing_debug_implementations)]
 #[derive(Trace, Finalize)]
+// SAFETY: `upcast` and `downcast` cast between instantiations, so the field
+// order must not depend on `T`.
+#[repr(C)]
 pub(crate) struct VTableObject<T: NativeObject> {
     #[unsafe_ignore_trace]
     vtable: &'static InternalObjectMethods,

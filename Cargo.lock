@@ -2987,7 +2987,7 @@ dependencies = [
 [[package]]
 name = "oscars"
 version = "0.1.0"
-source = "git+https://github.com/boa-dev/oscars.git?rev=8f1683a1761ab976ccac62ccbc53103b286fa5f9#8f1683a1761ab976ccac62ccbc53103b286fa5f9"
+source = "git+https://github.com/boa-dev/oscars.git?rev=a60e257ac5e897567eaa3e402a15580184e931d7#a60e257ac5e897567eaa3e402a15580184e931d7"
 dependencies = [
  "arrayvec",
  "either",
@@ -2997,12 +2997,13 @@ dependencies = [
  "rustc-hash 2.1.5",
  "thin-vec",
  "typeid",
+ "web-time",
 ]
 
 [[package]]
 name = "oscars_derive"
 version = "0.1.0"
-source = "git+https://github.com/boa-dev/oscars.git?rev=8f1683a1761ab976ccac62ccbc53103b286fa5f9#8f1683a1761ab976ccac62ccbc53103b286fa5f9"
+source = "git+https://github.com/boa-dev/oscars.git?rev=a60e257ac5e897567eaa3e402a15580184e931d7#a60e257ac5e897567eaa3e402a15580184e931d7"
 dependencies = [
  "cfg-if",
  "proc-macro2",

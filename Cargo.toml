@@ -36,7 +36,7 @@ description = "Boa is a Javascript lexer, parser and compiler written in Rust. C
 [workspace.dependencies]
 
 # Garbage collector
-oscars = { git = "https://github.com/boa-dev/oscars.git", rev = "8f1683a1761ab976ccac62ccbc53103b286fa5f9", features = ["windowed"] }
+oscars = { git = "https://github.com/boa-dev/oscars.git", rev = "a60e257ac5e897567eaa3e402a15580184e931d7", features = ["windowed"] }
 
 # Repo Crates
 boa_ast = { version = "~0.23.0", path = "core/ast" }

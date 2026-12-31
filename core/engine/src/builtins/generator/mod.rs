@@ -322,10 +322,8 @@ impl Generator {
         // The generator object is needed again after the nested `run()`, but
         // during it the only reference may be this Rust local -- which the
         // collector cannot see. Root it for the duration.
-        // SAFETY: the guard is dropped before `context` goes out of scope.
-        let _guard = unsafe {
-            crate::vm::root_object_until_drop(&mut context.vm, generator_obj.clone().upcast())
-        };
+        let context =
+            &mut crate::vm::root_object_until_drop(context, generator_obj.clone().upcast());
 
         let record = generator_context.resume(
             (!first_execution).then_some(value),

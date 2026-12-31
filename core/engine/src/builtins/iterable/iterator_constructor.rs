@@ -285,42 +285,45 @@ impl IteratorConstructor {
         // `iters` accumulates iterator records while the loop below keeps
         // calling into JS. Nothing traced owns them yet, so without this the
         // underlying iterators are collected mid-build.
-        // SAFETY: `iters` is pinned until the guard is dropped before it is
-        // moved into the helper.
-        let iters_root = unsafe { crate::vm::root_local_until_drop(&mut context.vm, &iters) };
+        let padding = {
+            // SAFETY: `iters` stays in place, and is only borrowed mutably by
+            // `push`, until the guard is dropped before it is moved into the helper.
+            let mut iters_root =
+                unsafe { crate::vm::root_local_until_drop(context, &raw const iters) };
+            let context: &mut Context = &mut iters_root;
 
-        // 9. Let padding be a new empty List.
-        // (padding list built later in build_padding)
+            // 9. Let padding be a new empty List.
+            // (padding list built later in build_padding)
 
-        // 10. Let inputIter be ? GetIterator(iterables, sync).
-        let mut input_iter =
-            JsValue::from(iterables.clone()).get_iterator(IteratorHint::Sync, context)?;
+            // 10. Let inputIter be ? GetIterator(iterables, sync).
+            let mut input_iter =
+                JsValue::from(iterables.clone()).get_iterator(IteratorHint::Sync, context)?;
 
-        // 11. Let next be not-started.
-        // 12. Repeat, while next is not done,
-        // 12.a. Set next to Completion(IteratorStepValue(inputIter)).
-        // 12.b. IfAbruptCloseIterators(next, iters).
-        while let Some(next) =
-            if_abrupt_close_iterators!(input_iter.step_value(context), iters.iter(), context)
-        {
-            // 12.c. If next is not done, then
-            // 12.c.i. Let iter be Completion(GetIteratorFlattenable(next, reject-primitives)).
-            // 12.c.ii. IfAbruptCloseIterators(iter, the list-concatenation of « inputIter » and iters).
-            // 12.c.iii. Append iter to iters.
-            let iter = if_abrupt_close_iterators!(
-                get_iterator_flattenable(&next, false, context),
-                std::iter::once(&input_iter).chain(iters.iter()),
-                context
-            );
-            iters.push(iter);
-        }
+            // 11. Let next be not-started.
+            // 12. Repeat, while next is not done,
+            // 12.a. Set next to Completion(IteratorStepValue(inputIter)).
+            // 12.b. IfAbruptCloseIterators(next, iters).
+            while let Some(next) =
+                if_abrupt_close_iterators!(input_iter.step_value(context), iters.iter(), context)
+            {
+                // 12.c. If next is not done, then
+                // 12.c.i. Let iter be Completion(GetIteratorFlattenable(next, reject-primitives)).
+                // 12.c.ii. IfAbruptCloseIterators(iter, the list-concatenation of « inputIter » and iters).
+                // 12.c.iii. Append iter to iters.
+                let iter = if_abrupt_close_iterators!(
+                    get_iterator_flattenable(&next, false, context),
+                    std::iter::once(&input_iter).chain(iters.iter()),
+                    context
+                );
+                iters.push(iter);
+            }
 
-        // 13 - 14 in build_padding_zip
-        let padding = build_padding_zip(mode, padding_option, &iters, context)?;
+            // 13 - 14 in build_padding_zip
+            build_padding_zip(mode, padding_option, &iters, context)?
+        };
 
         // 15. Let finishResults be a new Abstract Closure ... (handled in ZipIterator::create_zip_iterator)
         // 16. Return ? IteratorZip(iters, mode, padding, finishResults).
-        drop(iters_root);
         let helper = IteratorHelper::create(
             iterator_helper::Zip::new(context.mc(), iters, mode, padding, ZipResultKind::Array),
             context,
@@ -351,64 +354,69 @@ impl IteratorConstructor {
         // `iters` accumulates iterator records while the loop below keeps
         // calling into JS. Nothing traced owns them yet, so without this the
         // underlying iterators are collected mid-build.
-        // SAFETY: `iters` is pinned until the guard is dropped before it is
-        // moved into the helper.
-        let iters_root = unsafe { crate::vm::root_local_until_drop(&mut context.vm, &iters) };
+        let (keys, padding) = {
+            // SAFETY: `iters` stays in place, and is only borrowed mutably by
+            // `push`, until the guard is dropped before it is moved into the helper.
+            let mut iters_root =
+                unsafe { crate::vm::root_local_until_drop(context, &raw const iters) };
+            let context: &mut Context = &mut iters_root;
 
-        // 9. Let padding be a new empty List.
-        // (padding list built later in build_padding)
+            // 9. Let padding be a new empty List.
+            // (padding list built later in build_padding)
 
-        // 10. Let allKeys be ? iterables.[[OwnPropertyKeys]]().
-        let all_keys = iterables.own_property_keys(context)?;
+            // 10. Let allKeys be ? iterables.[[OwnPropertyKeys]]().
+            let all_keys = iterables.own_property_keys(context)?;
 
-        // 11. Let keys be a new empty List.
-        let mut keys = Vec::new();
-        // 12. For each element key of allKeys, do
-        for key in all_keys {
-            // 12.a. Let desc be Completion(iterables.[[GetOwnProperty]](key)).
-            // 12.b. IfAbruptCloseIterators(desc, iters).
-            let Some(desc) = if_abrupt_close_iterators!(
-                iterables.__get_own_property__(&key, &mut context.into()),
-                iters.iter(),
-                context
-            ) else {
-                continue;
-            };
+            // 11. Let keys be a new empty List.
+            let mut keys = Vec::new();
+            // 12. For each element key of allKeys, do
+            for key in all_keys {
+                // 12.a. Let desc be Completion(iterables.[[GetOwnProperty]](key)).
+                // 12.b. IfAbruptCloseIterators(desc, iters).
+                let Some(desc) = if_abrupt_close_iterators!(
+                    iterables.__get_own_property__(&key, &mut context.into()),
+                    iters.iter(),
+                    context
+                ) else {
+                    continue;
+                };
 
-            // 12.c. If desc is not undefined and desc.[[Enumerable]] is true, then
-            if !desc.enumerable() {
-                continue;
+                // 12.c. If desc is not undefined and desc.[[Enumerable]] is true, then
+                if !desc.enumerable() {
+                    continue;
+                }
+
+                // 12.c.i. Let value be Completion(Get(iterables, key)).
+                // 12.c.ii. IfAbruptCloseIterators(value, iters).
+                // 12.c.iii. If value is not undefined, then
+                let value = if_abrupt_close_iterators!(
+                    iterables.get(key.clone(), context),
+                    iters.iter(),
+                    context
+                );
+                if value.is_undefined() {
+                    continue;
+                }
+
+                // 12.c.iii.1. Append key to keys.
+                keys.push(key);
+
+                // 12.c.iii.2. Let iter be Completion(GetIteratorFlattenable(value, reject-primitives)).
+                // 12.c.iii.3. IfAbruptCloseIterators(iter, iters).
+                let iter = if_abrupt_close_iterators!(
+                    get_iterator_flattenable(&value, false, context),
+                    iters.iter(),
+                    context
+                );
+
+                // 12.c.iii.4. Append iter to iters.
+                iters.push(iter);
             }
 
-            // 12.c.i. Let value be Completion(Get(iterables, key)).
-            // 12.c.ii. IfAbruptCloseIterators(value, iters).
-            // 12.c.iii. If value is not undefined, then
-            let value = if_abrupt_close_iterators!(
-                iterables.get(key.clone(), context),
-                iters.iter(),
-                context
-            );
-            if value.is_undefined() {
-                continue;
-            }
-
-            // 12.c.iii.1. Append key to keys.
-            keys.push(key);
-
-            // 12.c.iii.2. Let iter be Completion(GetIteratorFlattenable(value, reject-primitives)).
-            // 12.c.iii.3. IfAbruptCloseIterators(iter, iters).
-            let iter = if_abrupt_close_iterators!(
-                get_iterator_flattenable(&value, false, context),
-                iters.iter(),
-                context
-            );
-
-            // 12.c.iii.4. Append iter to iters.
-            iters.push(iter);
-        }
-
-        // 13 - 14 in build_padding_zip_keyed
-        let padding = build_padding_zip_keyed(mode, padding_option, &iters, &keys, context)?;
+            // 13 - 14 in build_padding_zip_keyed
+            let padding = build_padding_zip_keyed(mode, padding_option, &iters, &keys, context)?;
+            (keys, padding)
+        };
 
         // 15. Let finishResults be a new Abstract Closure with parameters (results) that
         //     captures keys and iterCount and performs the following steps when called:
@@ -417,7 +425,6 @@ impl IteratorConstructor {
         // 15.b.i. Perform ! CreateDataPropertyOrThrow(obj, keys[i], results[i]).
         // 15.b.c. Return obj.
         // All this is done within `Zip`.
-        drop(iters_root);
         let helper = IteratorHelper::create(
             iterator_helper::Zip::new(
                 context.mc(),

@@ -152,22 +152,17 @@ unsafe impl Trace for Vm {
 
 /// Restores the previous length on drop, so nesting works and an unwind
 /// cannot leave stale roots behind.
-///
-/// # Safety
-///
-/// `vm` must outlive the guard.
-pub(crate) unsafe fn root_native_call_values_until_drop(
-    vm: &mut Vm,
+pub(crate) fn root_native_call_values_until_drop<'a>(
+    context: &'a mut Context,
     this: &JsValue,
     args: &[JsValue],
-) -> DropGuard<(), impl FnOnce(()) + use<>> {
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    let vm = &mut context.vm;
     let restore_to = vm.native_call_values.len();
     vm.native_call_values.push(this.clone());
     vm.native_call_values.extend_from_slice(args);
-    let mut registry = NonNull::from(&mut vm.native_call_values);
-    DropGuard::new((), move |()| {
-        // SAFETY: the registry outlives the guard by construction.
-        unsafe { registry.as_mut() }.truncate(restore_to);
+    DropGuard::new(context, move |context| {
+        context.vm.native_call_values.truncate(restore_to);
     })
 }
 
@@ -176,32 +171,27 @@ pub(crate) unsafe fn root_native_call_values_until_drop(
 ///
 /// # Safety
 ///
-/// `value` must outlive the guard and must not move while registered.
-pub(crate) unsafe fn root_local_until_drop<T: Trace + 'static>(
-    vm: &mut Vm,
-    value: &T,
-) -> DropGuard<(), impl FnOnce(()) + use<T>> {
-    let erased: NonNull<dyn Trace + 'static> = NonNull::from(value);
-    vm.extra_roots.push(erased);
-    let mut registry = NonNull::from(&mut vm.extra_roots);
-    DropGuard::new((), move |()| {
-        // SAFETY: the registry outlives the guard by construction.
-        unsafe { registry.as_mut() }.pop();
+/// `value` must point to a `T` that outlives the guard and does not move
+/// while registered, and no `&mut` to it may be live across a collection.
+pub(crate) unsafe fn root_local_until_drop<'a, T: Trace + 'static>(
+    context: &'a mut Context,
+    value: *const T,
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    let erased: NonNull<dyn Trace + 'static> =
+        NonNull::new(value.cast_mut()).expect("a pointer to a local");
+    context.vm.extra_roots.push(erased);
+    DropGuard::new(context, |context| {
+        context.vm.extra_roots.pop();
     })
 }
 
-/// # Safety
-///
-/// `vm` must outlive the guard.
-pub(crate) unsafe fn root_object_until_drop(
-    vm: &mut Vm,
+pub(crate) fn root_object_until_drop<'a>(
+    context: &'a mut Context,
     object: JsObject,
-) -> DropGuard<(), impl FnOnce(()) + use<>> {
-    vm.native_roots.push(object);
-    let mut registry = NonNull::from(&mut vm.native_roots);
-    DropGuard::new((), move |()| {
-        // SAFETY: the registry outlives the guard by construction.
-        unsafe { registry.as_mut() }.pop();
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    context.vm.native_roots.push(object);
+    DropGuard::new(context, |context| {
+        context.vm.native_roots.pop();
     })
 }
 

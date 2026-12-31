@@ -645,15 +645,13 @@ pub(crate) fn native_function_call(
 
     // `this` and `args` now live only in these locals; root them so a
     // builtin that calls back into JS cannot have its receiver collected.
-    // SAFETY: the guard is dropped before `scope` goes out of scope.
-    let roots =
-        unsafe { crate::vm::root_native_call_values_until_drop(&mut scope.vm, &this, &args) };
+    let mut roots = crate::vm::root_native_call_values_until_drop(&mut scope, &this, &args);
     let result = if constructor.is_some() {
-        function.internal_call(&JsValue::undefined(), &args, &mut scope)
+        function.internal_call(&JsValue::undefined(), &args, &mut roots)
     } else {
-        function.internal_call(&this, &args, &mut scope)
+        function.internal_call(&this, &args, &mut roots)
     }
-    .map_err(|err| err.inject_realm(scope.internal_realm().clone()));
+    .map_err(|err| err.inject_realm(roots.internal_realm().clone()));
 
     drop(roots);
     drop(scope);
@@ -705,12 +703,10 @@ fn native_function_construct(
         realm,
     );
 
-    // SAFETY: the guard is dropped before `scope` goes out of scope.
-    let roots =
-        unsafe { crate::vm::root_native_call_values_until_drop(&mut scope.vm, &new_target, &args) };
+    let mut roots = crate::vm::root_native_call_values_until_drop(&mut scope, &new_target, &args);
     let result = function
-        .internal_call(&new_target, &args, &mut scope)
-        .map_err(|err| err.inject_realm(scope.internal_realm().clone()))
+        .internal_call(&new_target, &args, &mut roots)
+        .map_err(|err| err.inject_realm(roots.internal_realm().clone()))
         .and_then(|v| match v.variant() {
             JsVariant::Object(o) => Ok(o.clone()),
             val => {
@@ -718,11 +714,11 @@ fn native_function_construct(
                     let prototype = get_prototype_from_constructor(
                         &new_target,
                         StandardConstructors::object,
-                        &mut scope,
+                        &mut roots,
                     )?;
                     Ok(JsObject::from_proto_and_data_with_shared_shape(
-                        scope.mc(),
-                        scope.root_shape(),
+                        roots.mc(),
+                        roots.root_shape(),
                         prototype,
                         OrdinaryObject,
                     )
