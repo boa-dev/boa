@@ -84,6 +84,25 @@ fn dtf_basic() {
 
 #[cfg(feature = "intl_bundled")]
 #[test]
+fn dtf_basic_format_matcher() {
+    run_test_actions([
+        TestAction::run(indoc! {"
+        const date = new Date(Date.UTC(2020, 11, 20));
+        const formatter = new Intl.DateTimeFormat('en-US', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+            timeZone: 'UTC',
+            formatMatcher: 'basic',
+        });
+        const result = formatter.format(date);
+    "}),
+        TestAction::assert_eq("result", js_string!("December 20, 2020")),
+    ]);
+}
+
+#[cfg(feature = "intl_bundled")]
+#[test]
 fn date_to_locale_string() {
     run_test_actions([
         TestAction::run(indoc! {"
