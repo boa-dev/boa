@@ -194,6 +194,7 @@ impl ByteCompiler<'_> {
         let early_exit = self.jump_if_null_or_undefined(&value);
 
         self.bytecode.emit_create_for_in_iterator(value.variable());
+        self.current_open_iterators_count += 1;
 
         self.register_allocator.dealloc(value);
 
@@ -269,6 +270,7 @@ impl ByteCompiler<'_> {
         }
 
         self.compile_stmt(for_in_loop.body(), use_expr, true);
+        self.current_open_iterators_count -= 1;
         self.pop_declarative_scope(outer_scope);
 
         self.bytecode.emit_jump(start_address);
@@ -296,6 +298,7 @@ impl ByteCompiler<'_> {
         } else {
             self.bytecode.emit_get_iterator(object.variable());
         }
+        self.current_open_iterators_count += 1;
 
         self.register_allocator.dealloc(object);
 
@@ -454,6 +457,7 @@ impl ByteCompiler<'_> {
         {
             let exit = self.jump();
             self.patch_handler(handler_index);
+            self.current_open_iterators_count -= 1;
 
             let has_exc = self.register_allocator.alloc();
             let exc = self.register_allocator.alloc();
