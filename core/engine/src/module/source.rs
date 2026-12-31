@@ -68,6 +68,11 @@ enum ModuleStatus {
         ancestor_index: usize,
     },
     PreLinked {
+        // Kept until the whole cycle is linked, since a failed link moves the module back to
+        // `Unlinked`.
+        #[unsafe_ignore_trace]
+        source: boa_ast::Module,
+        source_text: SourceText,
         environment: Gc<DeclarativeEnvironment>,
         context: SourceTextContext,
         ancestor_index: usize,
@@ -841,8 +846,16 @@ impl SourceTextModule {
             for m in stack.iter().filter_map(|cmr| cmr.kind().as_source_text()) {
                 // i. Assert: m.[[Status]] is linking.
                 // ii. Set m.[[Status]] to unlinked.
+                //
+                // `PreLinked` is the spec's linking status after `InitializeEnvironment`, which
+                // a module keeps while the rest of its cycle is still being linked.
                 m.status.borrow_mut().transition(|status| match status {
                     ModuleStatus::Linking {
+                        source,
+                        source_text,
+                        ..
+                    }
+                    | ModuleStatus::PreLinked {
                         source,
                         source_text,
                         ..
@@ -934,16 +947,20 @@ impl SourceTextModule {
                 // i. Assert: requiredModule.[[Status]] is one of linking, linked, evaluating-async, or evaluated.
                 // ii. Assert: requiredModule.[[Status]] is linking if and only if stack contains requiredModule.
                 debug_assert!(match &*required_module_src.status.borrow() {
-                    ModuleStatus::PreLinked { .. }
-                    | ModuleStatus::Linked { .. }
+                    ModuleStatus::Linked { .. }
                     | ModuleStatus::EvaluatingAsync { .. }
-                    | ModuleStatus::Evaluated { .. } => true,
-                    ModuleStatus::Linking { .. } if stack.contains(&required_module) => true,
+                    | ModuleStatus::Evaluated { .. } => !stack.contains(&required_module),
+                    ModuleStatus::Linking { .. } | ModuleStatus::PreLinked { .. } =>
+                        stack.contains(&required_module),
                     _ => false,
                 });
 
                 // iii. If requiredModule.[[Status]] is linking, then
-                let required_index = if let ModuleStatus::Linking { ancestor_index, .. } =
+                //
+                // A `PreLinked` module is still linking: it stays on the stack until its
+                // whole cycle is linked.
+                let required_index = if let ModuleStatus::Linking { ancestor_index, .. }
+                | ModuleStatus::PreLinked { ancestor_index, .. } =
                     &*required_module_src.status.borrow()
                 {
                     Some(*ancestor_index)
@@ -1003,6 +1020,7 @@ impl SourceTextModule {
                             ancestor_index: info,
                             context,
                             environment,
+                            ..
                         } => ModuleStatus::Linked {
                             ancestor_index: info,
                             context,
@@ -1933,7 +1951,13 @@ impl SourceTextModule {
 
         // 16. Set module.[[Context]] to moduleContext.
         self.status.borrow_mut().transition(|state| match state {
-            ModuleStatus::Linking { ancestor_index, .. } => ModuleStatus::PreLinked {
+            ModuleStatus::Linking {
+                source,
+                source_text,
+                ancestor_index,
+            } => ModuleStatus::PreLinked {
+                source,
+                source_text,
                 environment: env,
                 ancestor_index,
                 context: SourceTextContext {

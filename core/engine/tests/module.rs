@@ -5,7 +5,7 @@ use std::future;
 use std::rc::Rc;
 
 use boa_engine::builtins::promise::PromiseState;
-use boa_engine::module::{ModuleLoader, Referrer};
+use boa_engine::module::{MapModuleLoader, ModuleLoader, Referrer};
 use boa_engine::{Context, JsResult, JsString, Module, Source, js_string};
 
 #[test]
@@ -450,5 +450,50 @@ fn test_dynamic_import_symbol_key() {
             );
         }
         PromiseState::Pending => panic!("Dynamic import is still pending"),
+    }
+}
+
+#[test]
+fn test_failed_link_in_import_cycle() {
+    // In both graphs `a` cannot be linked, and the other modules are in a cycle with it.
+    let graphs: [&[(&str, &str)]; 2] = [
+        &[("a", "import { missing } from 'b';"), ("b", "import 'a';")],
+        &[
+            ("a", "import 'b'; import { missing } from 'c';"),
+            ("b", "import 'c';"),
+            ("c", "import 'a'; export let value = 1;"),
+        ],
+    ];
+
+    for sources in graphs {
+        let loader = Rc::new(MapModuleLoader::new());
+        let mut context = Context::builder()
+            .module_loader(loader.clone())
+            .build()
+            .unwrap();
+
+        let modules: Vec<_> = sources
+            .iter()
+            .map(|(specifier, source)| {
+                let module = Module::parse(Source::from_bytes(source), None, &mut context).unwrap();
+                loader.insert(specifier, module.clone());
+                module
+            })
+            .collect();
+
+        // No module of the cycle can be linked, no matter which one is imported or how often.
+        for module in modules.iter().chain(&modules) {
+            let promise = module.load_link_evaluate(&mut context);
+            context.run_jobs().unwrap();
+
+            match promise.state() {
+                PromiseState::Rejected(e) => {
+                    let error = e.as_object().unwrap();
+                    let name = error.get(js_string!("name"), &mut context).unwrap();
+                    assert_eq!(name.as_string().unwrap(), js_string!("SyntaxError"));
+                }
+                state => panic!("Linking should fail with a SyntaxError, got {state:?}"),
+            }
+        }
     }
 }
