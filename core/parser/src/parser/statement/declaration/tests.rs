@@ -1573,3 +1573,25 @@ fn destructuring_declaration_in_for_in_of_head_valid() {
     check_valid_script("for (var [a] = b, { c } = d;;) {}");
     check_valid_script("async function f() { for await (const { a } of b) {} }");
 }
+
+#[test]
+fn destructuring_declaration_without_initializer_error_position() {
+    for (js, column) in [
+        ("var a, { b }, c;", 8),
+        ("let a, { b }, c;", 8),
+        ("for (var a, { b }, c;;) {}", 13),
+        ("for (let a, [b], c;;) {}", 13),
+    ] {
+        let error = Parser::new(Source::from_bytes(js))
+            .parse_script(
+                &boa_ast::scope::Scope::new_global(),
+                &mut Interner::default(),
+            )
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("Expected initializer for destructuring declaration at line 1, col {column}"),
+            "{js}"
+        );
+    }
+}

@@ -12,7 +12,7 @@ use crate::{
     source::ReadChar,
 };
 use boa_ast::{
-    Keyword, Punctuator, Spanned,
+    Keyword, Position, Punctuator, Spanned,
     declaration::{Binding, VarDeclaration, Variable},
 };
 use boa_interner::Interner;
@@ -57,11 +57,15 @@ where
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
         cursor.expect((Keyword::Var, false), "variable statement", interner)?;
 
-        let position = cursor.peek(0, interner).or_abrupt()?.span().start();
         let decl_list = VariableDeclarationList::new(true, self.allow_yield, self.allow_await)
             .parse(cursor, interner)?;
 
-        if decl_list.0.as_ref().iter().any(is_uninitialized_pattern) {
+        if let Some(position) = decl_list
+            .0
+            .as_ref()
+            .iter()
+            .find_map(uninitialized_pattern_position)
+        {
             return Err(Error::general(
                 "Expected initializer for destructuring declaration",
                 position,
@@ -74,11 +78,16 @@ where
     }
 }
 
-/// Returns `true` if the variable is a binding pattern without an initializer.
+/// Returns the start of the binding pattern if the variable is a pattern without an initializer.
 ///
 /// `BindingPattern` always needs an `Initializer`, except in the head of `for-in` and `for-of` loops.
-pub(in crate::parser::statement) fn is_uninitialized_pattern(variable: &Variable) -> bool {
-    matches!(variable.binding(), Binding::Pattern(_)) && variable.init().is_none()
+pub(in crate::parser::statement) fn uninitialized_pattern_position(
+    variable: &Variable,
+) -> Option<Position> {
+    match variable.binding() {
+        Binding::Pattern(pattern) if variable.init().is_none() => Some(pattern.span().start()),
+        _ => None,
+    }
 }
 
 /// Variable declaration list parsing.

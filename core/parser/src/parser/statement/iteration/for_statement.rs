@@ -19,7 +19,7 @@ use crate::{
                 LexicalDeclaration, allowed_token_after_let, peek_is_await_using_declaration,
                 peek_is_for_using_declaration,
             },
-            variable::{VariableDeclarationList, is_uninitialized_pattern},
+            variable::{VariableDeclarationList, uninitialized_pattern_position},
         },
     },
     source::ReadChar,
@@ -324,7 +324,7 @@ where
             Some(ForLoopInitializer::Var(declaration)) => declaration.0.as_ref(),
             _ => &[],
         };
-        if variables.iter().any(is_uninitialized_pattern) {
+        if let Some(position) = variables.iter().find_map(uninitialized_pattern_position) {
             return Err(Error::general(
                 "Expected initializer for destructuring declaration",
                 position,
