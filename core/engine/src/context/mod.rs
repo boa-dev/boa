@@ -6,42 +6,50 @@ use std::{cell::Cell, path::Path, rc::Rc};
 use boa_ast::StatementList;
 use boa_interner::Interner;
 use boa_parser::source::ReadChar;
-pub use hooks::{DefaultHooks, HostHooks};
 #[cfg(feature = "intl")]
 pub use icu::IcuError;
-use intrinsics::Intrinsics;
+use intrinsics::internal::Intrinsics;
 #[cfg(any(feature = "temporal", feature = "intl"))]
 use temporal_rs::provider::TimeZoneProvider;
 #[cfg(any(feature = "temporal", feature = "intl"))]
 use timezone_provider::experimental_tzif::ZeroCompiledTzdbProvider;
 
+use crate::handles::{IntoRaw, IntoRooted};
+use crate::internal_js_error;
 use crate::job::Job;
-use crate::js_error;
 use crate::module::DynModuleLoader;
 use crate::property::CompletePropertyDescriptor;
 use crate::vm::{CodeBlock, RuntimeLimits, create_function_object_fast};
 use crate::{
-    HostDefined, JsNativeError, JsResult, JsString, JsValue, Source, builtins,
+    HostDefined, JsString, Source, builtins,
+    class::internal_init_class,
     class::{Class, ClassBuilder},
+    error::internal::{JsNativeError, JsResult},
     job::{JobExecutor, SimpleJobExecutor},
     js_string,
-    module::{IdleModuleLoader, ModuleLoader, SimpleModuleLoader},
+    module::{IdleModuleLoader, SimpleModuleLoader},
     native_function::NativeFunction,
-    object::{FunctionObjectBuilder, JsObject, shape::RootShape},
+    object::{FunctionObjectBuilder, internal::JsObject, shape::RootShape},
     optimizer::{Optimizer, OptimizerOptions, OptimizerStatistics},
     property::{Attribute, PropertyDescriptor, PropertyKey},
-    realm::Realm,
-    script::Script,
-    vm::{ActiveRunnable, CallFrame, Vm},
+    realm::internal::Realm,
+    script::internal::Script,
+    value::internal::JsValue,
+    vm::{CallFrame, Vm, internal::ActiveRunnable},
 };
 
-use self::intrinsics::StandardConstructor;
+use self::intrinsics::internal::StandardConstructor;
 
 pub mod time;
 use crate::context::time::StdClock;
 pub use time::Clock;
 
 mod hooks;
+
+pub use hooks::{DefaultHooks, HostHooks};
+
+mod gc;
+pub use gc::{CollectKind, Collected};
 #[cfg(feature = "intl")]
 pub(crate) mod icu;
 pub mod intrinsics;
@@ -52,9 +60,8 @@ thread_local! {
 
 /// ECMAScript context. It is the primary way to interact with the runtime.
 ///
-/// `Context`s constructed in a thread share the same runtime, therefore it
-/// is possible to share objects from one context to another context, but they
-/// have to be in the same thread.
+/// Each `Context` owns its own heap, so objects cannot be shared between
+/// contexts: a method given a handle from another context panics.
 ///
 /// # Examples
 ///
@@ -132,6 +139,15 @@ pub struct Context {
     parser_identifier: u32,
 
     data: HostDefined<dyn Any>,
+    /// Owned GC heap, with the live mutation window (`Context::mc`).
+    ///
+    /// The heap lives behind a pointer, so moving the `Context` cannot
+    /// invalidate the window.
+    ///
+    /// Declared last so that no `Gc` in the fields above outlives the heap,
+    /// as oscars' `DetachedContext` asks. Dropping those fields never reads
+    /// the heap: a `Gc` is `Copy` and has no destructor.
+    pub(crate) gc: boa_gc::GcContext,
 }
 
 impl std::fmt::Debug for Context {
@@ -162,6 +178,11 @@ impl std::fmt::Debug for Context {
 
 impl Drop for Context {
     fn drop(&mut self) {
+        if self.vm.lent_depth > 0 || self.vm.in_engine_code() {
+            // A callback dropped the context it was lent: engine frames below
+            // it still point into the heap, so leak it.
+            std::mem::forget(std::mem::take(&mut self.gc));
+        }
         if !self.can_block {
             CANNOT_BLOCK_COUNTER.set(CANNOT_BLOCK_COUNTER.get() - 1);
         }
@@ -203,7 +224,11 @@ impl Context {
     /// Note that this won't run any scheduled promise jobs; you need to call [`Context::run_jobs`]
     /// on the context or [`JobExecutor::run_jobs`] on the provided queue to run them.
     #[allow(clippy::unit_arg, dropping_copy_types)]
-    pub fn eval<R: ReadChar>(&mut self, src: Source<'_, R>) -> JsResult<JsValue> {
+    pub fn eval<R: ReadChar>(&mut self, src: Source<'_, R>) -> crate::JsResult<crate::JsValue> {
+        self.internal_eval(src).into_rooted(self)
+    }
+
+    pub(crate) fn internal_eval<R: ReadChar>(&mut self, src: Source<'_, R>) -> JsResult<JsValue> {
         Script::parse(src, None, self)?.evaluate(self)
     }
 
@@ -255,12 +280,27 @@ impl Context {
         key: K,
         value: V,
         attribute: Attribute,
+    ) -> crate::JsResult<()>
+    where
+        K: Into<PropertyKey>,
+        V: Into<crate::JsValue>,
+    {
+        let value = value.into().raw_in(self);
+        self.internal_register_global_property(key, value, attribute)
+            .into_rooted(self)
+    }
+
+    pub(crate) fn internal_register_global_property<K, V>(
+        &mut self,
+        key: K,
+        value: V,
+        attribute: Attribute,
     ) -> JsResult<()>
     where
         K: Into<PropertyKey>,
         V: Into<JsValue>,
     {
-        self.global_object().define_property_or_throw(
+        self.internal_global_object().define_property_or_throw(
             key,
             PropertyDescriptor::builder()
                 .value(value)
@@ -289,14 +329,25 @@ impl Context {
         name: JsString,
         length: usize,
         body: NativeFunction,
+    ) -> crate::JsResult<()> {
+        let body = body.into_raw_owned(self);
+        self.internal_register_global_callable(name, length, body)
+            .into_rooted(self)
+    }
+
+    pub(crate) fn internal_register_global_callable(
+        &mut self,
+        name: JsString,
+        length: usize,
+        body: NativeFunction,
     ) -> JsResult<()> {
-        let function = FunctionObjectBuilder::new(self.realm(), body)
+        let function = FunctionObjectBuilder::internal_new(self.internal_realm(), self, body)
             .name(name.clone())
             .length(length)
             .constructor(true)
-            .build();
+            .internal_build(self);
 
-        self.global_object().define_property_or_throw(
+        self.internal_global_object().define_property_or_throw(
             name,
             PropertyDescriptor::builder()
                 .value(function)
@@ -322,14 +373,25 @@ impl Context {
         name: JsString,
         length: usize,
         body: NativeFunction,
+    ) -> crate::JsResult<()> {
+        let body = body.into_raw_owned(self);
+        self.internal_register_global_builtin_callable(name, length, body)
+            .into_rooted(self)
+    }
+
+    pub(crate) fn internal_register_global_builtin_callable(
+        &mut self,
+        name: JsString,
+        length: usize,
+        body: NativeFunction,
     ) -> JsResult<()> {
-        let function = FunctionObjectBuilder::new(self.realm(), body)
+        let function = FunctionObjectBuilder::internal_new(self.internal_realm(), self, body)
             .name(name.clone())
             .length(length)
             .constructor(false)
-            .build();
+            .internal_build(self);
 
-        self.global_object().define_property_or_throw(
+        self.internal_global_object().define_property_or_throw(
             name,
             PropertyDescriptor::builder()
                 .value(function)
@@ -356,26 +418,33 @@ impl Context {
     ///
     /// context.register_global_class::<MyClass>()?;
     /// ```
-    pub fn register_global_class<C: Class>(&mut self) -> JsResult<()> {
-        if self.realm().has_class::<C>() {
+    pub fn register_global_class<C: Class>(&mut self) -> crate::JsResult<()> {
+        self.internal_register_global_class::<C>().into_rooted(self)
+    }
+
+    pub(crate) fn internal_register_global_class<C: Class>(&mut self) -> JsResult<()> {
+        if self.internal_realm().has_class::<C>() {
             return Err(JsNativeError::typ()
                 .with_message("cannot register a class twice")
                 .into());
         }
 
         let mut class_builder = ClassBuilder::new::<C>(self);
-        C::init(&mut class_builder)?;
+        internal_init_class::<C>(&mut class_builder)?;
 
-        let class = class_builder.build();
+        let class = class_builder.internal_build();
         let property = PropertyDescriptor::builder()
             .value(class.constructor())
             .writable(C::ATTRIBUTES.writable())
             .enumerable(C::ATTRIBUTES.enumerable())
             .configurable(C::ATTRIBUTES.configurable());
 
-        self.global_object()
-            .define_property_or_throw(js_string!(C::NAME), property, self)?;
-        self.realm().register_class::<C>(class);
+        self.internal_global_object().define_property_or_throw(
+            js_string!(C::NAME),
+            property,
+            self,
+        )?;
+        self.internal_realm().register_class::<C>(class);
 
         Ok(())
     }
@@ -403,23 +472,37 @@ impl Context {
     /// // ... code
     /// context.unregister_global_class::<MyClass>()?;
     /// ```
-    pub fn unregister_global_class<C: Class>(&mut self) -> JsResult<Option<StandardConstructor>> {
-        self.global_object()
+    pub fn unregister_global_class<C: Class>(
+        &mut self,
+    ) -> crate::JsResult<Option<crate::StandardConstructor>> {
+        self.internal_unregister_global_class::<C>()
+            .into_rooted(self)
+    }
+
+    pub(crate) fn internal_unregister_global_class<C: Class>(
+        &mut self,
+    ) -> JsResult<Option<StandardConstructor>> {
+        self.internal_global_object()
             .delete_property_or_throw(js_string!(C::NAME), self)?;
-        Ok(self.realm().unregister_class::<C>())
+        Ok(self.internal_realm().unregister_class::<C>())
     }
 
     /// Checks if the currently active realm has the global class `C` registered.
     #[must_use]
     pub fn has_global_class<C: Class>(&self) -> bool {
-        self.realm().has_class::<C>()
+        self.internal_realm().has_class::<C>()
     }
 
     /// Gets the constructor and prototype of the global class `C` if the currently active realm has
     /// that class registered.
     #[must_use]
-    pub fn get_global_class<C: Class>(&self) -> Option<StandardConstructor> {
-        self.realm().get_class::<C>()
+    pub fn get_global_class<C: Class>(&self) -> Option<crate::StandardConstructor> {
+        self.internal_get_global_class::<C>().into_rooted(self)
+    }
+
+    #[must_use]
+    pub(crate) fn internal_get_global_class<C: Class>(&self) -> Option<StandardConstructor> {
+        self.internal_realm().get_class::<C>()
     }
 
     /// Gets the string interner.
@@ -438,14 +521,26 @@ impl Context {
     /// Returns the global object.
     #[inline]
     #[must_use]
-    pub fn global_object(&self) -> JsObject {
+    pub fn global_object(&self) -> crate::JsObject {
+        self.internal_global_object().into_rooted(self)
+    }
+
+    #[inline]
+    #[must_use]
+    pub(crate) fn internal_global_object(&self) -> JsObject {
         self.vm.frame().realm.global_object().clone()
     }
 
     /// Returns the currently active intrinsic constructors and objects.
     #[inline]
     #[must_use]
-    pub fn intrinsics(&self) -> &Intrinsics {
+    pub fn intrinsics(&self) -> crate::Intrinsics {
+        self.realm().intrinsics()
+    }
+
+    #[inline]
+    #[must_use]
+    pub(crate) fn internal_intrinsics(&self) -> &Intrinsics {
         self.vm.frame().realm.intrinsics()
     }
 
@@ -460,7 +555,13 @@ impl Context {
     /// Returns the currently active realm.
     #[inline]
     #[must_use]
-    pub fn realm(&self) -> &Realm {
+    pub fn realm(&self) -> crate::Realm {
+        self.internal_realm().root(self)
+    }
+
+    #[inline]
+    #[must_use]
+    pub(crate) fn internal_realm(&self) -> &Realm {
         &self.vm.frame().realm
     }
 
@@ -469,6 +570,19 @@ impl Context {
     #[inline]
     pub fn set_trace(&mut self, trace: bool) {
         self.vm.trace = trace;
+    }
+
+    /// Enables tracing of the code blocks marked with
+    /// [`CodeBlock::set_traceable`](crate::vm::CodeBlock::set_traceable).
+    ///
+    /// Off by default. The interpreter picks its dispatch loop when it
+    /// starts running, and only checks per instruction whether to trace if
+    /// this or [`set_trace`](Self::set_trace) is on, so turn it on before
+    /// running code that marks code blocks.
+    #[cfg(feature = "trace")]
+    #[inline]
+    pub fn set_trace_marked(&mut self, enabled: bool) {
+        self.vm.trace_marked = enabled;
     }
 
     /// Get optimizer options.
@@ -492,13 +606,23 @@ impl Context {
     /// Enqueues a [`Job`] on the [`JobExecutor`].
     #[inline]
     pub fn enqueue_job(&mut self, job: Job) {
-        self.job_executor().enqueue_job(job, self);
+        self.internal_enqueue_job(job);
+    }
+
+    #[inline]
+    pub(crate) fn internal_enqueue_job(&mut self, job: Job) {
+        self.job_executor().internal_enqueue_job(job, self);
     }
 
     /// Runs all the jobs with the provided job executor.
     #[inline]
-    pub fn run_jobs(&mut self) -> JsResult<()> {
-        self.job_executor().run_jobs(self)
+    pub fn run_jobs(&mut self) -> crate::JsResult<()> {
+        self.internal_run_jobs().into_rooted(self)
+    }
+
+    #[inline]
+    pub(crate) fn internal_run_jobs(&mut self) -> JsResult<()> {
+        self.job_executor().internal_run_jobs(self)
     }
 
     /// Abstract operation [`ClearKeptObjects`][clear].
@@ -533,29 +657,57 @@ impl Context {
 
     /// Replaces the currently active realm with `realm`, and returns the old realm.
     #[inline]
-    pub fn enter_realm(&mut self, realm: Realm) -> Realm {
+    pub fn enter_realm(&mut self, realm: crate::Realm) -> crate::Realm {
+        let realm = realm.into_raw_owned(self);
+        self.internal_enter_realm(realm).root(self)
+    }
+
+    #[inline]
+    pub(crate) fn internal_enter_realm(&mut self, realm: Realm) -> Realm {
         std::mem::replace(&mut self.vm.frame_mut().realm, realm)
     }
 
     /// Create a new Realm with the default global bindings.
-    pub fn create_realm(&mut self) -> JsResult<Realm> {
-        let realm = Realm::create(self.host_hooks.as_ref(), &self.root_shape)?;
+    pub fn create_realm(&mut self) -> crate::JsResult<crate::Realm> {
+        self.internal_create_realm().into_rooted(self)
+    }
 
-        let old_realm = self.enter_realm(realm);
+    pub(crate) fn internal_create_realm(&mut self) -> JsResult<Realm> {
+        let realm = Realm::create(&self.root_shape, self.mc())?;
+
+        let old_realm = self.internal_enter_realm(realm);
 
         builtins::set_default_global_bindings(self)?;
 
-        Ok(self.enter_realm(old_realm))
+        Ok(self.internal_enter_realm(old_realm))
     }
 
     /// Get the [`RootShape`].
     #[inline]
     #[must_use]
-    pub const fn root_shape(&self) -> &RootShape {
+    pub(crate) const fn root_shape(&self) -> &RootShape {
         &self.root_shape
     }
 
     /// Gets the host hooks.
+    ///
+    /// ```
+    /// # use std::rc::Rc;
+    /// # use boa_engine::context::{ContextBuilder, HostHooks};
+    /// struct OneHourAhead;
+    ///
+    /// impl HostHooks for OneHourAhead {
+    ///     fn local_timezone_offset_seconds(&self, _: i64) -> i32 {
+    ///         3600
+    ///     }
+    /// }
+    ///
+    /// let context = ContextBuilder::new()
+    ///     .host_hooks(Rc::new(OneHourAhead))
+    ///     .build()
+    ///     .unwrap();
+    /// assert_eq!(context.host_hooks().local_timezone_offset_seconds(0), 3600);
+    /// ```
     #[inline]
     #[must_use]
     pub fn host_hooks(&self) -> Rc<dyn HostHooks> {
@@ -671,7 +823,7 @@ impl Context {
     pub(crate) fn can_declare_global_function(&mut self, name: &JsString) -> JsResult<bool> {
         // 1. Let ObjRec be envRec.[[ObjectRecord]].
         // 2. Let globalObject be ObjRec.[[BindingObject]].
-        let global_object = self.realm().global_object().clone();
+        let global_object = self.internal_realm().global_object().clone();
 
         // 3. Let existingProp be ? globalObject.[[GetOwnProperty]](N).
         let name = name.clone().into();
@@ -710,7 +862,7 @@ impl Context {
     pub(crate) fn can_declare_global_var(&mut self, name: &JsString) -> JsResult<bool> {
         // 1. Let ObjRec be envRec.[[ObjectRecord]].
         // 2. Let globalObject be ObjRec.[[BindingObject]].
-        let global_object = self.realm().global_object().clone();
+        let global_object = self.internal_realm().global_object().clone();
 
         // 3. Let hasProperty be ? HasOwnProperty(globalObject, N).
         let has_property = global_object.has_own_property(name.clone(), self)?;
@@ -737,7 +889,7 @@ impl Context {
     ) -> JsResult<()> {
         // 1. Let ObjRec be envRec.[[ObjectRecord]].
         // 2. Let globalObject be ObjRec.[[BindingObject]].
-        let global_object = self.realm().global_object().clone();
+        let global_object = self.internal_realm().global_object().clone();
 
         // 3. Let hasProperty be ? HasOwnProperty(globalObject, N).
         let has_property = global_object.has_own_property(name.clone(), self)?;
@@ -781,7 +933,7 @@ impl Context {
     ) -> JsResult<()> {
         // 1. Let ObjRec be envRec.[[ObjectRecord]].
         // 2. Let globalObject be ObjRec.[[BindingObject]].
-        let global_object = self.realm().global_object().clone();
+        let global_object = self.internal_realm().global_object().clone();
 
         // 3. Let existingProp be ? globalObject.[[GetOwnProperty]](N).
         let existing_prop =
@@ -826,7 +978,7 @@ impl Context {
     pub(crate) fn has_restricted_global_property(&mut self, name: &JsString) -> JsResult<bool> {
         // 1. Let ObjRec be envRec.[[ObjectRecord]].
         // 2. Let globalObject be ObjRec.[[BindingObject]].
-        let global_object = self.realm().global_object().clone();
+        let global_object = self.internal_realm().global_object().clone();
 
         // 3. Let existingProp be ? globalObject.[[GetOwnProperty]](N).
         let name = name.clone().into();
@@ -858,7 +1010,13 @@ impl Context {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-getactivescriptormodule
     #[must_use]
-    pub fn get_active_script_or_module(&self) -> Option<ActiveRunnable> {
+    pub fn get_active_script_or_module(&self) -> Option<crate::ActiveRunnable> {
+        self.internal_get_active_script_or_module()
+            .into_rooted(self)
+    }
+
+    #[must_use]
+    pub(crate) fn internal_get_active_script_or_module(&self) -> Option<ActiveRunnable> {
         // 1. If the execution context stack is empty, return null.
         // 2. Let ec be the topmost execution context on the execution context stack whose ScriptOrModule component is not null.
         // 3. If no such execution context exists, return null. Otherwise, return ec's ScriptOrModule.
@@ -880,11 +1038,11 @@ impl Context {
     ///
     /// [spec]: https://tc39.es/ecma262/#active-function-object
     pub(crate) fn active_function_object(&self) -> Option<JsObject> {
-        if self.vm.native_active_function.is_some() {
-            return self.vm.native_active_function.clone();
+        let frame = self.vm.frame();
+        if frame.is_native_frame() {
+            return self.vm.native_frames.active_function().cloned();
         }
-
-        self.vm.stack.get_function(self.vm.frame())
+        self.vm.stack.get_function(frame)
     }
 
     /// Creates all globals required to evaluate `codeblock`.
@@ -908,7 +1066,7 @@ impl Context {
             // 2. If fnDefinable is false, throw a TypeError exception.
             let name = codeblock.constant_string(fun.name_index as usize);
             if !self.can_declare_global_function(&name)? {
-                return Err(js_error!(TypeError: "cannot declare global function"));
+                return Err(internal_js_error!(TypeError: "cannot declare global function"));
             }
         }
 
@@ -919,7 +1077,7 @@ impl Context {
             // b. If vnDefinable is false, throw a TypeError exception.
             let name = codeblock.constant_string(*global_var as usize);
             if !self.can_declare_global_var(&name)? {
-                return Err(js_error!(TypeError: "cannot declare global variable"));
+                return Err(internal_js_error!(TypeError: "cannot declare global variable"));
             }
         }
 
@@ -962,7 +1120,7 @@ impl Context {
             let name = codeblock.constant_string(*global_lex as usize);
             if self.has_restricted_global_property(&name)? {
                 return Err(
-                    js_error!(SyntaxError: "cannot redefine non-configurable global property"),
+                    internal_js_error!(SyntaxError: "cannot redefine non-configurable global property"),
                 );
             }
         }
@@ -1021,6 +1179,7 @@ pub struct ContextBuilder {
     timezone_provider: Option<Box<dyn TimeZoneProvider>>,
     #[cfg(feature = "fuzz")]
     instructions_remaining: usize,
+    gc_config: Option<boa_gc::GcConfig>,
 }
 
 impl std::fmt::Debug for ContextBuilder {
@@ -1047,7 +1206,8 @@ impl std::fmt::Debug for ContextBuilder {
                 "module_loader",
                 &self.module_loader.as_ref().map(|_| ModuleLoader),
             )
-            .field("can_block", &self.can_block);
+            .field("can_block", &self.can_block)
+            .field("gc_config", &self.gc_config);
 
         #[cfg(feature = "intl")]
         out.field("icu", &self.icu);
@@ -1156,9 +1316,12 @@ impl ContextBuilder {
         self
     }
 
-    /// Initializes the [`ModuleLoader`] for the context.
+    /// Initializes the [`ModuleLoader`](crate::module::ModuleLoader) for the context.
     #[must_use]
-    pub fn module_loader<M: ModuleLoader + 'static>(mut self, module_loader: Rc<M>) -> Self {
+    pub fn module_loader<M: crate::module::ModuleLoader + 'static>(
+        mut self,
+        module_loader: Rc<M>,
+    ) -> Self {
         self.module_loader = Some(module_loader);
         self
     }
@@ -1191,11 +1354,32 @@ impl ContextBuilder {
         self
     }
 
+    /// Builds the context's heap as `config` says. Without it the heap
+    /// uses [`GcConfig::default`](boa_gc::GcConfig::default); a context
+    /// never reads the environment, so call
+    /// [`GcConfig::from_env`](boa_gc::GcConfig::from_env) at the edge of
+    /// the program to honour the `BOA_GC_*` and `OSCARS_*` variables.
+    #[must_use]
+    pub const fn gc_config(mut self, config: boa_gc::GcConfig) -> Self {
+        self.gc_config = Some(config);
+        self
+    }
+
     /// Builds a new [`Context`] with the provided parameters, and defaults
     /// all missing parameters to their default values.
+    ///
+    /// # Errors
+    ///
+    /// If the context cannot be created, such as when it can block and another
+    /// context is active on the thread.
+    pub fn build(self) -> crate::JsResult<Context> {
+        self.internal_build()
+            .map_err(crate::JsError::from_handle_free)
+    }
+
     // TODO: try to use a custom error here, since most of the `JsError` APIs
     // require having a `Context` in the first place.
-    pub fn build(self) -> JsResult<Context> {
+    fn internal_build(self) -> JsResult<Context> {
         if self.can_block {
             if CANNOT_BLOCK_COUNTER.get() > 0 {
                 return Err(JsNativeError::typ()
@@ -1208,12 +1392,15 @@ impl ContextBuilder {
             CANNOT_BLOCK_COUNTER.set(CANNOT_BLOCK_COUNTER.get() + 1);
         }
 
-        let root_shape = RootShape::default();
+        let gc = boa_gc::GcContext::with_config(self.gc_config.unwrap_or_else(default_gc_config));
+        // SAFETY: as in `Context::mc`; the context built here owns `gc`.
+        let mc = unsafe { gc.mc() };
+        let root_shape = RootShape::new(mc);
 
-        let host_hooks = self.host_hooks.unwrap_or(Rc::new(DefaultHooks));
+        let host_hooks = self.host_hooks.unwrap_or_else(|| Rc::new(DefaultHooks));
         let clock = self.clock.unwrap_or_else(|| Rc::new(StdClock::new()));
-        let realm = Realm::create(host_hooks.as_ref(), &root_shape)?;
-        let vm = Vm::new(realm);
+        let realm = Realm::create(&root_shape, mc)?;
+        let vm = Vm::new(realm, mc);
 
         let module_loader: Rc<dyn DynModuleLoader> = if let Some(loader) = self.module_loader {
             loader
@@ -1262,6 +1449,7 @@ impl ContextBuilder {
             optimizer_options: OptimizerOptions::OPTIMIZE_ALL,
             root_shape,
             parser_identifier: 0,
+            gc,
             can_block: self.can_block,
             data: HostDefined::default(),
         };
@@ -1272,6 +1460,18 @@ impl ContextBuilder {
     }
 }
 
+#[cfg(not(test))]
+pub(crate) fn default_gc_config() -> boa_gc::GcConfig {
+    boa_gc::GcConfig::default()
+}
+
+/// The engine's own test binary reads the environment so `BOA_GC_*` and
+/// `OSCARS_*` runs reach unit tests.
+#[cfg(test)]
+pub(crate) fn default_gc_config() -> boa_gc::GcConfig {
+    boa_gc::GcConfig::from_env().unwrap_or_else(|err| panic!("{err}"))
+}
+
 /// A cleanup guard for a [`Context`] that is executed when dropped.
 #[derive(Debug)]
 pub(crate) struct ContextCleanupGuard<'a, F>
@@ -1279,6 +1479,7 @@ where
     F: FnOnce(&mut Context) + 'static,
 {
     context: &'a mut Context,
+    heap: boa_gc::HeapId,
     cleanup: Option<F>,
 }
 
@@ -1289,6 +1490,7 @@ where
     /// Creates a new `ContextCleanupGuard` from the current context and its cleanup operation.
     pub(crate) fn new(context: &'a mut Context, cleanup: F) -> Self {
         Self {
+            heap: context.heap_id(),
             context,
             cleanup: Some(cleanup),
         }
@@ -1320,7 +1522,9 @@ where
     F: FnOnce(&mut Context) + 'static,
 {
     fn drop(&mut self) {
-        if let Some(cleanup) = self.cleanup.take() {
+        if let Some(cleanup) = self.cleanup.take()
+            && self.context.heap_id() == self.heap
+        {
             cleanup(self.context);
         }
     }

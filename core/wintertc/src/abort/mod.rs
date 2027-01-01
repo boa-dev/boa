@@ -12,7 +12,7 @@ use boa_engine::object::builtins::JsFunction;
 use boa_engine::realm::Realm;
 use boa_engine::{
     Context, Finalize, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue,
-    Trace, boa_class, boa_module, js_error, js_string,
+    Trace, Traced, boa_class, boa_module, js_error, js_string,
 };
 use boa_gc::GcRefCell;
 use std::cell::Cell;
@@ -57,7 +57,7 @@ fn make_abort_error(context: &mut Context) -> JsValue {
 pub struct JsAbortSignal {
     #[unsafe_ignore_trace]
     aborted: Cell<bool>,
-    reason: GcRefCell<Option<JsValue>>,
+    reason: GcRefCell<Option<Traced<JsValue>>>,
     listeners: GcRefCell<Vec<AbortEventListener>>,
     #[unsafe_ignore_trace]
     cancel_token: CancellationToken,
@@ -66,7 +66,7 @@ pub struct JsAbortSignal {
 #[derive(Debug, Clone, Trace, Finalize)]
 struct AbortEventListener {
     event_type: JsString,
-    callback: JsFunction,
+    callback: Traced<JsObject>,
 }
 
 impl Default for JsAbortSignal {
@@ -84,34 +84,33 @@ impl JsAbortSignal {
     /// # Errors
     ///
     /// Returns an error if the signal has already been aborted.
-    pub fn signal_abort(&self, reason: JsValue, context: &mut Context) -> JsResult<()> {
+    pub fn signal_abort(&mut self, reason: &JsValue, context: &mut Context) -> JsResult<()> {
         if self.aborted.get() {
             return Ok(());
         }
         self.aborted.set(true);
-        *self.reason.borrow_mut() = Some(reason);
+        *self.reason.get_mut() = Some(Traced::new(reason, context));
 
         let abort = js_string!("abort");
-        let listeners: Vec<JsFunction> = self
+        let listeners: Vec<JsObject> = self
             .listeners
             .borrow()
             .iter()
             .filter(|listener| listener.event_type == abort)
-            .map(|listener| listener.callback.clone())
+            .map(|listener| listener.callback.root(context))
             .collect();
 
-        let realm = context.realm().clone();
+        let realm = context.realm();
         for listener in listeners {
-            context.enqueue_job(
-                GenericJob::new(
-                    move |context| {
-                        listener.call(&JsValue::undefined(), &[], context)?;
-                        Ok(JsValue::undefined())
-                    },
-                    realm.clone(),
-                )
-                .into(),
+            let job = GenericJob::new(
+                move |context| {
+                    listener.call(&JsValue::undefined(), &[], context)?;
+                    Ok(JsValue::undefined())
+                },
+                &realm,
+                context,
             );
+            context.enqueue_job(job.into());
         }
 
         self.cancel_token.cancel();
@@ -130,10 +129,12 @@ impl JsAbortSignal {
         if !self.aborted.get() {
             return JsValue::undefined();
         }
-        self.reason
+        let reason = self
+            .reason
             .borrow()
-            .clone()
-            .unwrap_or_else(|| make_abort_error(context))
+            .as_ref()
+            .map(|reason| reason.root(context));
+        reason.unwrap_or_else(|| make_abort_error(context))
     }
 
     /// Returns the cancellation token.
@@ -172,28 +173,33 @@ impl JsAbortSignal {
     }
 
     fn add_event_listener(
-        &self,
+        &mut self,
         event_type: JsString,
         callback: JsFunction,
-        _context: &mut Context,
+        context: &mut Context,
     ) {
-        {
-            let listeners = self.listeners.borrow();
-            if listeners.iter().any(|listener| {
-                listener.event_type == event_type && JsObject::equals(&listener.callback, &callback)
-            }) {
-                return;
-            }
+        let callback = JsObject::from(callback);
+        let listeners = self.listeners.get_mut();
+        if listeners.iter().any(|listener| {
+            listener.event_type == event_type && listener.callback.root(context) == callback
+        }) {
+            return;
         }
-        self.listeners.borrow_mut().push(AbortEventListener {
+        listeners.push(AbortEventListener {
             event_type,
-            callback,
+            callback: Traced::new(&callback, context),
         });
     }
 
-    fn remove_event_listener(&self, event_type: JsString, callback: JsFunction) {
-        self.listeners.borrow_mut().retain(|listener| {
-            listener.event_type != event_type || !JsObject::equals(&listener.callback, &callback)
+    fn remove_event_listener(
+        &mut self,
+        event_type: JsString,
+        callback: JsFunction,
+        context: &mut Context,
+    ) {
+        let callback = JsObject::from(callback);
+        self.listeners.get_mut().retain(|listener| {
+            listener.event_type != event_type || listener.callback.root(context) != callback
         });
     }
 }
@@ -201,7 +207,7 @@ impl JsAbortSignal {
 /// The JavaScript `AbortController` class.
 #[derive(Debug, Clone, JsData, Trace, Finalize)]
 pub struct JsAbortController {
-    signal: JsObject,
+    signal: Traced<JsObject>,
 }
 
 #[boa_class(rename = "AbortController")]
@@ -209,22 +215,27 @@ pub struct JsAbortController {
 impl JsAbortController {
     #[boa(constructor)]
     fn constructor(context: &mut Context) -> JsResult<Self> {
-        let signal_obj = Class::from_data(JsAbortSignal::default(), context)?;
-        Ok(Self { signal: signal_obj })
+        let signal = JsAbortSignal::from_data(JsAbortSignal::default(), context)?;
+        Ok(Self {
+            signal: Traced::new(&signal, context),
+        })
     }
 
     #[boa(getter)]
-    fn signal(&self) -> JsObject {
-        self.signal.clone()
+    fn signal(&self, context: &mut Context) -> JsObject {
+        self.signal.root(context)
     }
 
     fn abort(&self, reason: Option<JsValue>, context: &mut Context) -> JsResult<()> {
         let abort_reason = reason.unwrap_or_else(|| make_abort_error(context));
 
-        let Some(signal) = self.signal.downcast_ref::<JsAbortSignal>() else {
+        // `downcast_mut`: aborting stores the reason into the signal object,
+        // which needs the object's write barrier.
+        let signal = self.signal.root(context);
+        let Some(mut signal) = signal.downcast_mut::<JsAbortSignal>() else {
             return Err(js_error!(TypeError: "AbortController: invalid signal object"));
         };
-        signal.signal_abort(abort_reason, context)
+        signal.signal_abort(&abort_reason, context)
     }
 }
 

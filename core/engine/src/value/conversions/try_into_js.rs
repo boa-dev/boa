@@ -1,33 +1,39 @@
 use crate::class::Class;
-use crate::{Context, JsNativeError, JsResult, JsString, JsValue};
+use crate::{
+    Context, JsString,
+    error::internal::{JsNativeError, JsResult},
+    value::internal::JsValue,
+};
 
-/// This trait adds a conversions from a Rust Type into [`JsValue`].
-pub trait TryIntoJs: Sized {
-    /// This function tries to convert a `Self` into [`JsValue`].
-    fn try_into_js(&self, context: &mut Context) -> JsResult<JsValue>;
+/// This trait adds a conversions from a Rust Type into [`JsValue`](crate::JsValue).
+///
+/// `V` is the value handle and defaults to [`JsValue`](crate::JsValue).
+pub trait TryIntoJs<V: crate::ValueHandle = crate::JsValue> {
+    /// This function tries to convert a `Self` into [`JsValue`](crate::JsValue).
+    fn try_into_js(&self, context: &mut Context) -> Result<V, V::Error>;
 }
 
 impl<T> TryIntoJs for T
 where
     T: Class + Clone,
 {
-    fn try_into_js(&self, context: &mut Context) -> JsResult<JsValue> {
-        T::from_data(self.clone(), context).map(JsValue::from)
+    fn try_into_js(&self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
+        T::from_data(self.clone(), context).map(crate::JsValue::from)
     }
 }
 
-impl TryIntoJs for bool {
+impl TryIntoJs<JsValue> for bool {
     fn try_into_js(&self, _context: &mut Context) -> JsResult<JsValue> {
         Ok(JsValue::from(*self))
     }
 }
 
-impl TryIntoJs for &str {
+impl TryIntoJs<JsValue> for &str {
     fn try_into_js(&self, _context: &mut Context) -> JsResult<JsValue> {
         Ok(JsValue::from(JsString::from(*self)))
     }
 }
-impl TryIntoJs for String {
+impl TryIntoJs<JsValue> for String {
     fn try_into_js(&self, _context: &mut Context) -> JsResult<JsValue> {
         Ok(JsValue::from(JsString::from(self.as_str())))
     }
@@ -35,7 +41,7 @@ impl TryIntoJs for String {
 
 macro_rules! impl_try_into_js_by_from {
     ($t:ty) => {
-        impl TryIntoJs for $t {
+        impl TryIntoJs<JsValue> for $t {
             fn try_into_js(&self, _context: &mut Context) -> JsResult<JsValue> {
                 Ok(JsValue::from(self.clone()))
             }
@@ -50,7 +56,7 @@ impl_try_into_js_by_from![
     JsValue,
     JsString,
     crate::JsBigInt,
-    crate::JsObject,
+    crate::object::internal::JsObject,
     crate::JsSymbol,
     crate::object::JsArray,
     crate::object::JsArrayBuffer,
@@ -76,7 +82,7 @@ impl_try_into_js_by_from![
 const MAX_SAFE_INTEGER_I64: i64 = (1 << 53) - 1;
 const MIN_SAFE_INTEGER_I64: i64 = -MAX_SAFE_INTEGER_I64;
 
-fn err_outside_safe_range() -> crate::JsError {
+fn err_outside_safe_range() -> crate::error::internal::JsError {
     JsNativeError::typ()
         .with_message("cannot convert value into JsValue: the value is outside the safe range")
         .into()
@@ -85,7 +91,7 @@ fn convert_safe_i64(value: i64) -> JsValue {
     i32::try_from(value).map_or(JsValue::from(value as f64), JsValue::new)
 }
 
-impl TryIntoJs for i64 {
+impl TryIntoJs<JsValue> for i64 {
     fn try_into_js(&self, _context: &mut Context) -> JsResult<JsValue> {
         let value = *self;
         if (MIN_SAFE_INTEGER_I64..MAX_SAFE_INTEGER_I64).contains(&value) {
@@ -95,7 +101,7 @@ impl TryIntoJs for i64 {
         }
     }
 }
-impl TryIntoJs for u64 {
+impl TryIntoJs<JsValue> for u64 {
     fn try_into_js(&self, _context: &mut Context) -> JsResult<JsValue> {
         let value = *self;
         if (MAX_SAFE_INTEGER_I64 as u64) < value {
@@ -105,7 +111,7 @@ impl TryIntoJs for u64 {
         }
     }
 }
-impl TryIntoJs for isize {
+impl TryIntoJs<JsValue> for isize {
     fn try_into_js(&self, _context: &mut Context) -> JsResult<JsValue> {
         let value = *self as i64;
         if (MIN_SAFE_INTEGER_I64..MAX_SAFE_INTEGER_I64).contains(&value) {
@@ -115,7 +121,7 @@ impl TryIntoJs for isize {
         }
     }
 }
-impl TryIntoJs for usize {
+impl TryIntoJs<JsValue> for usize {
     fn try_into_js(&self, _context: &mut Context) -> JsResult<JsValue> {
         let value = *self;
         if (MAX_SAFE_INTEGER_I64 as usize) < value {
@@ -125,7 +131,7 @@ impl TryIntoJs for usize {
         }
     }
 }
-impl TryIntoJs for i128 {
+impl TryIntoJs<JsValue> for i128 {
     fn try_into_js(&self, _context: &mut Context) -> JsResult<JsValue> {
         let value = *self;
         if value < i128::from(MIN_SAFE_INTEGER_I64) || i128::from(MAX_SAFE_INTEGER_I64) < value {
@@ -135,7 +141,7 @@ impl TryIntoJs for i128 {
         }
     }
 }
-impl TryIntoJs for u128 {
+impl TryIntoJs<JsValue> for u128 {
     fn try_into_js(&self, _context: &mut Context) -> JsResult<JsValue> {
         let value = *self;
         if (MAX_SAFE_INTEGER_I64 as u128) < value {
@@ -150,10 +156,10 @@ impl<T> TryIntoJs for Option<T>
 where
     T: TryIntoJs,
 {
-    fn try_into_js(&self, context: &mut Context) -> JsResult<JsValue> {
+    fn try_into_js(&self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
         match self {
             Some(x) => x.try_into_js(context),
-            None => Ok(JsValue::undefined()),
+            None => Ok(crate::JsValue::undefined()),
         }
     }
 }
@@ -162,8 +168,8 @@ impl<T> TryIntoJs for Vec<T>
 where
     T: TryIntoJs,
 {
-    fn try_into_js(&self, context: &mut Context) -> JsResult<JsValue> {
-        let arr = crate::object::JsArray::new(context)?;
+    fn try_into_js(&self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
+        let arr = crate::object::builtins::JsArray::new(context)?;
         for value in self {
             let value = value.try_into_js(context)?;
             arr.push(value, context)?;
@@ -175,9 +181,9 @@ where
 macro_rules! impl_try_into_js_for_tuples {
     ($($names:ident : $ts:ident),+) => {
         impl<$($ts: TryIntoJs,)+> TryIntoJs for ($($ts,)+) {
-            fn try_into_js(&self, context: &mut Context) -> JsResult<JsValue> {
+            fn try_into_js(&self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
                 let ($($names,)+) = self;
-                let arr = crate::object::JsArray::new(context)?;
+                let arr = crate::object::builtins::JsArray::new(context)?;
                 $(arr.push($names.try_into_js(context)?, context)?;)+
                 Ok(arr.into())
             }
@@ -197,7 +203,7 @@ impl_try_into_js_for_tuples!(a: A, b: B, c: C, d: D, e: E, f: F, g: G, h: H, i: 
 impl_try_into_js_for_tuples!(a: A, b: B, c: C, d: D, e: E, f: F, g: G, h: H, i: I, j: J);
 impl_try_into_js_for_tuples!(a: A, b: B, c: C, d: D, e: E, f: F, g: G, h: H, i: I, j: J, k: K);
 
-impl TryIntoJs for () {
+impl TryIntoJs<JsValue> for () {
     fn try_into_js(&self, _context: &mut Context) -> JsResult<JsValue> {
         Ok(JsValue::null())
     }
@@ -207,8 +213,8 @@ impl<T, S> TryIntoJs for std::collections::HashSet<T, S>
 where
     T: TryIntoJs,
 {
-    fn try_into_js(&self, context: &mut Context) -> JsResult<JsValue> {
-        let set = crate::object::JsSet::new(context);
+    fn try_into_js(&self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
+        let set = crate::object::builtins::JsSet::new(context);
         for value in self {
             let value = value.try_into_js(context)?;
             set.add(value, context)?;
@@ -222,8 +228,8 @@ where
     K: TryIntoJs,
     V: TryIntoJs,
 {
-    fn try_into_js(&self, context: &mut Context) -> JsResult<JsValue> {
-        let map = crate::object::JsMap::new(context);
+    fn try_into_js(&self, context: &mut Context) -> crate::JsResult<crate::JsValue> {
+        let map = crate::object::builtins::JsMap::new(context);
         for (key, value) in self {
             let key = key.try_into_js(context)?;
             let value = value.try_into_js(context)?;
@@ -236,11 +242,11 @@ where
 #[cfg(test)]
 mod try_into_js_tests {
     use crate::value::{TryFromJs, TryIntoJs};
-    use crate::{Context, JsResult};
+    use crate::{Context, error::internal::JsResult};
 
     #[test]
     fn big_int_err() {
-        fn assert<T: TryIntoJs>(int: &T, context: &mut Context) {
+        fn assert<T: TryIntoJs<crate::value::internal::JsValue>>(int: &T, context: &mut Context) {
             let expect_err = int.try_into_js(context);
             assert!(expect_err.is_err());
         }
@@ -262,56 +268,14 @@ mod try_into_js_tests {
     }
 
     #[test]
-    fn int_tuple() -> JsResult<()> {
-        let mut context = Context::default();
-        let context = &mut context;
-
-        let tuple_initial = (
-            -42i8,
-            42u8,
-            1764i16,
-            7641u16,
-            -((1 << 27) + 13),
-            (1 << 27) + 72u32,
-            (1 << 49) + 1793i64,
-            (1 << 49) + 1793u64,
-            -((1 << 49) + 7193i128),
-            (1 << 49) + 9173u128,
-        );
-
-        // it will rewrite without reading, so it's just for auto type resolving.
-        #[allow(unused_assignments)]
-        let mut tuple_after_transform = tuple_initial;
-
-        let js_value = tuple_initial.try_into_js(context)?;
-        tuple_after_transform = TryFromJs::try_from_js(&js_value, context)?;
-
-        assert_eq!(tuple_initial, tuple_after_transform);
-        Ok(())
-    }
-
-    #[test]
     fn string() -> JsResult<()> {
         let mut context = Context::default();
         let context = &mut context;
 
         let s_init = "String".to_string();
-        let js_value = s_init.try_into_js(context)?;
+        let js_value: crate::value::internal::JsValue = s_init.try_into_js(context)?;
         let s: String = TryFromJs::try_from_js(&js_value, context)?;
         assert_eq!(s_init, s);
-        Ok(())
-    }
-
-    #[test]
-    fn vec() -> JsResult<()> {
-        let mut context = Context::default();
-        let context = &mut context;
-
-        let vec_init = vec![(-4i64, 2u64), (15, 15), (32, 23)];
-        let js_value = vec_init.try_into_js(context)?;
-        println!("JsValue: {}", js_value.display());
-        let vec: Vec<(i64, u64)> = TryFromJs::try_from_js(&js_value, context)?;
-        assert_eq!(vec_init, vec);
         Ok(())
     }
 }

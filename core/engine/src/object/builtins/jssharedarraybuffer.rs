@@ -1,66 +1,26 @@
 //! A Rust API wrapper for Boa's `SharedArrayBuffer` Builtin ECMAScript Object
-use crate::{
-    Context, JsResult, JsValue,
-    builtins::array_buffer::{SharedArrayBuffer, utils::SliceRef},
-    error::JsNativeError,
-    object::JsObject,
-    value::TryFromJs,
-};
-use boa_gc::{Finalize, Trace};
-use std::{ops::Deref, sync::atomic::Ordering};
 
-/// `JsSharedArrayBuffer` provides a wrapper for Boa's implementation of the ECMAScript `ArrayBuffer` object
-#[derive(Debug, Clone, Trace, Finalize)]
-#[boa_gc(unsafe_no_drop)]
-pub struct JsSharedArrayBuffer {
-    inner: JsObject<SharedArrayBuffer>,
-}
+use super::internal;
+use crate::handles::{IntoRooted, wrapper};
+use crate::{Context, JsNativeError, JsObject};
+use crate::{JsResult, builtins::array_buffer::SharedArrayBuffer};
 
-impl From<JsSharedArrayBuffer> for JsObject<SharedArrayBuffer> {
-    #[inline]
-    fn from(value: JsSharedArrayBuffer) -> Self {
-        value.inner
-    }
-}
-
-impl From<JsObject<SharedArrayBuffer>> for JsSharedArrayBuffer {
-    #[inline]
-    fn from(value: JsObject<SharedArrayBuffer>) -> Self {
-        JsSharedArrayBuffer { inner: value }
-    }
+wrapper! {
+    /// `JsSharedArrayBuffer` provides a wrapper for Boa's implementation of the ECMAScript `ArrayBuffer` object
+    JsSharedArrayBuffer(SharedArrayBuffer, from_inner_unchecked) with_raw;
 }
 
 impl JsSharedArrayBuffer {
     /// Creates a new [`JsSharedArrayBuffer`] with `byte_length` bytes of allocated space.
     #[inline]
     pub fn new(byte_length: usize, context: &mut Context) -> JsResult<Self> {
-        let inner = SharedArrayBuffer::allocate(
-            &context
-                .intrinsics()
-                .constructors()
-                .shared_array_buffer()
-                .constructor()
-                .into(),
-            byte_length as u64,
-            None,
-            context,
-        )?;
-
-        Ok(Self { inner })
+        internal::JsSharedArrayBuffer::new(byte_length, context).into_rooted(context)
     }
 
     /// Creates a [`JsSharedArrayBuffer`] from a shared raw buffer.
     #[inline]
     pub fn from_buffer(buffer: SharedArrayBuffer, context: &mut Context) -> Self {
-        let proto = context
-            .intrinsics()
-            .constructors()
-            .shared_array_buffer()
-            .prototype();
-
-        let inner = JsObject::new(context.root_shape(), proto, buffer);
-
-        Self { inner }
+        internal::JsSharedArrayBuffer::from_buffer(buffer, context).into_rooted(context)
     }
 
     /// Creates a [`JsSharedArrayBuffer`] from a [`JsObject`], throwing a `TypeError` if the object
@@ -70,16 +30,18 @@ impl JsSharedArrayBuffer {
     /// the object.
     #[inline]
     pub fn from_object(object: JsObject) -> JsResult<Self> {
-        Ok(Self {
-            inner: object.require_internal_slot::<SharedArrayBuffer>()?,
+        Self::checked(object).map_err(|_| {
+            JsNativeError::typ()
+                .with_message("object is not a SharedArrayBuffer")
+                .into()
         })
     }
 
     /// Returns the byte length of the array buffer.
-    #[inline]
     #[must_use]
+    #[inline]
     pub fn byte_length(&self) -> usize {
-        self.borrow().data().len(Ordering::SeqCst)
+        self.raw().byte_length()
     }
 
     /// Copies the contents of this [`JsSharedArrayBuffer`] into a new [`Vec<u8>`].
@@ -101,58 +63,21 @@ impl JsSharedArrayBuffer {
     /// ```
     #[must_use]
     pub fn to_vec(&self) -> Vec<u8> {
-        let obj = self.borrow();
-        let src = obj.data().bytes(Ordering::SeqCst);
-        let src = SliceRef::AtomicSlice(src);
-        src.to_vec()
+        self.raw().to_vec()
     }
 
     /// Gets the raw buffer of this `JsSharedArrayBuffer`.
-    #[inline]
     #[must_use]
+    #[inline]
     pub fn inner(&self) -> SharedArrayBuffer {
-        self.borrow().data().clone()
-    }
-}
-
-impl From<JsSharedArrayBuffer> for JsObject {
-    #[inline]
-    fn from(o: JsSharedArrayBuffer) -> Self {
-        o.inner.upcast()
-    }
-}
-
-impl From<JsSharedArrayBuffer> for JsValue {
-    #[inline]
-    fn from(o: JsSharedArrayBuffer) -> Self {
-        o.inner.upcast().into()
-    }
-}
-
-impl Deref for JsSharedArrayBuffer {
-    type Target = JsObject<SharedArrayBuffer>;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl TryFromJs for JsSharedArrayBuffer {
-    fn try_from_js(value: &JsValue, _context: &mut Context) -> JsResult<Self> {
-        if let Some(o) = value.as_object() {
-            Self::from_object(o.clone())
-        } else {
-            Err(JsNativeError::typ()
-                .with_message("value is not a SharedArrayBuffer object")
-                .into())
-        }
+        self.raw().inner()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn shared_array_buffer_to_vec_roundtrip() {

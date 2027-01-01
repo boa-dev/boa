@@ -6,15 +6,16 @@
 //! [spec]: https://tc39.es/ecma262/#sec-string-iterator-objects
 
 use crate::{
-    Context, JsData, JsResult, JsString, JsValue,
+    Context, JsData, JsString,
     builtins::{BuiltInBuilder, IntrinsicObject, iterable::create_iter_result_object},
-    context::intrinsics::Intrinsics,
-    error::JsNativeError,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::JsObject,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Trace};
 
@@ -31,8 +32,8 @@ pub(crate) struct StringIterator {
 }
 
 impl IntrinsicObject for StringIterator {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .prototype(realm.intrinsics().constructors().iterator().prototype())
             .static_method(Self::next, js_string!("next"), 0)
             .static_property(
@@ -52,9 +53,10 @@ impl StringIterator {
     /// Create a new `StringIterator`.
     pub(crate) fn create_string_iterator(string: JsString, context: &mut Context) -> JsObject {
         JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             context
-                .intrinsics()
+                .internal_intrinsics()
                 .objects()
                 .iterator_prototypes()
                 .string(),

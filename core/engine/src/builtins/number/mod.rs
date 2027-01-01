@@ -14,16 +14,16 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number
 
 use crate::{
-    Context, JsArgs, JsResult, JsString,
+    Context, JsArgs, JsString,
     builtins::BuiltInObject,
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
-    value::{AbstractRelation, IntegerOrInfinity, JsValue},
+    value::{AbstractRelation, IntegerOrInfinity, internal::JsValue},
 };
 use cow_utils::CowUtils;
 use num_traits::float::FloatCore;
@@ -47,10 +47,10 @@ const BUF_SIZE: usize = 2200;
 pub(crate) struct Number;
 
 impl IntrinsicObject for Number {
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         let attribute = Attribute::READONLY | Attribute::NON_ENUMERABLE | Attribute::PERMANENT;
 
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .static_property(js_string!("EPSILON"), f64::EPSILON, attribute)
             .static_property(
                 js_string!("MAX_SAFE_INTEGER"),
@@ -126,8 +126,12 @@ impl BuiltInConstructor for Number {
         }
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::number, context)?;
-        let this =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, data);
+        let this = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
+            context.root_shape(),
+            prototype,
+            data,
+        );
         Ok(this.into())
     }
 }

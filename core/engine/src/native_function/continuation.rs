@@ -1,8 +1,13 @@
 use std::ops::ControlFlow;
 
-use boa_gc::{Finalize, Gc, Trace};
+use boa_gc::{Finalize, Gc, Trace, Write, unsize};
 
-use crate::{Context, JsError, JsResult, JsValue, vm::CompletionRecord};
+use crate::{
+    Context,
+    error::internal::{JsError, JsResult},
+    value::internal::JsValue,
+    vm::CompletionRecord,
+};
 
 /// Utility trait to make it easy to break from a coroutine using the `?` operator.
 pub(crate) trait CoroutineBranch<T> {
@@ -34,13 +39,18 @@ impl CoroutineBranch<JsValue> for CompletionRecord {
 pub(crate) type CoroutineState = ControlFlow<JsResult<()>, JsValue>;
 
 trait TraceableCoroutine: Trace {
-    fn call(&self, completion: CompletionRecord, context: &mut Context) -> CoroutineState;
+    /// # Safety
+    ///
+    /// The write barrier of the coroutine that stores `captures` inline ran,
+    /// and no collection runs during the step. A trait object has no
+    /// `Write<Self>` receiver to project the captures from.
+    unsafe fn call(&self, completion: CompletionRecord, context: &mut Context) -> CoroutineState;
 }
 
 #[derive(Trace, Finalize)]
 struct Coroutine<F, T>
 where
-    F: Fn(CompletionRecord, &T, &mut Context) -> CoroutineState,
+    F: Fn(CompletionRecord, &Write<T>, &mut Context) -> CoroutineState,
     T: Trace,
 {
     // SAFETY: `NativeCoroutine`'s safe API ensures only `Copy` closures are stored; its unsafe API,
@@ -53,11 +63,13 @@ where
 
 impl<F, T> TraceableCoroutine for Coroutine<F, T>
 where
-    F: Fn(CompletionRecord, &T, &mut Context) -> CoroutineState,
+    F: Fn(CompletionRecord, &Write<T>, &mut Context) -> CoroutineState,
     T: Trace,
 {
-    fn call(&self, completion: CompletionRecord, context: &mut Context) -> CoroutineState {
-        (self.f)(completion, &self.captures, context)
+    unsafe fn call(&self, completion: CompletionRecord, context: &mut Context) -> CoroutineState {
+        // SAFETY: upheld by the caller.
+        let captures = unsafe { Write::assume(&self.captures) };
+        (self.f)(completion, captures, context)
     }
 }
 
@@ -72,7 +84,7 @@ where
 /// **Undefined Behaviour**.
 #[derive(Clone, Trace, Finalize)]
 pub(crate) struct NativeCoroutine {
-    inner: Gc<dyn TraceableCoroutine>,
+    inner: Gc<'static, dyn TraceableCoroutine>,
 }
 
 impl std::fmt::Debug for NativeCoroutine {
@@ -83,13 +95,17 @@ impl std::fmt::Debug for NativeCoroutine {
 
 impl NativeCoroutine {
     /// Creates a `NativeCoroutine` from a `Copy` closure and a list of traceable captures.
-    pub(crate) fn from_copy_closure_with_captures<F, T>(closure: F, captures: T) -> Self
+    pub(crate) fn from_copy_closure_with_captures<F, T>(
+        mc: &boa_gc::MutationContext<'static>,
+        closure: F,
+        captures: T,
+    ) -> Self
     where
-        F: Fn(CompletionRecord, &T, &mut Context) -> CoroutineState + Copy + 'static,
+        F: Fn(CompletionRecord, &Write<T>, &mut Context) -> CoroutineState + Copy + 'static,
         T: Trace + 'static,
     {
         // SAFETY: The `Copy` bound ensures there are no traceable types inside the closure.
-        unsafe { Self::from_closure_with_captures(closure, captures) }
+        unsafe { Self::from_closure_with_captures(mc, closure, captures) }
     }
 
     /// Create a new `NativeCoroutine` from a closure and a list of traceable captures.
@@ -100,23 +116,21 @@ impl NativeCoroutine {
     /// collector could cause an use after free, memory corruption or other kinds of **Undefined
     /// Behaviour**. See <https://github.com/Manishearth/rust-gc/issues/50> for a technical explanation
     /// on why that is the case.
-    pub(crate) unsafe fn from_closure_with_captures<F, T>(closure: F, captures: T) -> Self
+    pub(crate) unsafe fn from_closure_with_captures<F, T>(
+        mc: &boa_gc::MutationContext<'static>,
+        closure: F,
+        captures: T,
+    ) -> Self
     where
-        F: Fn(CompletionRecord, &T, &mut Context) -> CoroutineState + 'static,
+        F: Fn(CompletionRecord, &Write<T>, &mut Context) -> CoroutineState + 'static,
         T: Trace + 'static,
     {
-        // Hopefully, this unsafe operation will be replaced by the `CoerceUnsized` API in the
-        // future: https://github.com/rust-lang/rust/issues/18598
-        let ptr = Gc::into_raw(Gc::new(Coroutine {
+        let coroutine = mc.alloc(Coroutine {
             f: closure,
             captures,
-        }));
-        // SAFETY: The pointer returned by `into_raw` is only used to coerce to a trait object,
-        // meaning this is safe.
-        unsafe {
-            Self {
-                inner: Gc::from_raw(ptr),
-            }
+        });
+        Self {
+            inner: unsize!(coroutine => dyn TraceableCoroutine),
         }
     }
 
@@ -127,6 +141,8 @@ impl NativeCoroutine {
         completion: CompletionRecord,
         context: &mut Context,
     ) -> CoroutineState {
-        self.inner.call(completion, context)
+        // SAFETY: `write` runs this coroutine's barrier. No collection runs
+        // during a step: the JS it calls runs in a nested run.
+        unsafe { self.inner.write().call(completion, context) }
     }
 }

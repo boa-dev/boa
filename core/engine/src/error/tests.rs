@@ -1,10 +1,12 @@
 use std::path::Path;
 
 use crate::{
-    Context, JsError, Source,
+    Context, Source,
     builtins::promise::PromiseState,
-    module::Module,
-    vm::{shadow_stack::ShadowEntry, source_info::SourcePath},
+    context::Collected,
+    error::internal::JsError,
+    module::internal::Module,
+    vm::{native_frames::ShadowEntry, source_info::SourcePath},
 };
 use indoc::indoc;
 
@@ -164,7 +166,7 @@ fn eval_error_has_backtrace() {
         const b = a + 1;
     "#};
     let source = Source::from_reader(code.as_slice(), Some(Path::new("test.js")));
-    match context.eval(source) {
+    match context.internal_eval(source) {
         Ok(_) => panic!("Should have thrown a ReferenceError"),
         Err(e) => {
             assert!(e.backtrace.is_some(), "eval error should have a backtrace");
@@ -175,4 +177,90 @@ fn eval_error_has_backtrace() {
             );
         }
     }
+}
+
+/// A rooted panic error whose source is an object that only it holds.
+fn panic_with_object_source(context: &mut Context) -> crate::JsError {
+    let object = crate::JsObject::with_null_proto(context);
+    object
+        .set(crate::js_string!("marker"), 42, true, context)
+        .expect("define marker");
+    let source = JsError::from_opaque(object.raw().into());
+    JsError::from_panic(super::PanicError::new("x"), source).root(context)
+}
+
+/// The engine error copied out of a rooted `JsError` holds no handle, so it
+/// outlives the `JsError` and a collection, and converts back. Run with
+/// `OSCARS_POISON_FREED=1`.
+#[test]
+fn panic_engine_copy_survives_collection() {
+    let context = &mut Context::default();
+    let err = panic_with_object_source(context);
+    let copy = err.as_engine().expect("an engine error");
+    drop(err);
+    assert_eq!(context.collect(), Collected::Ran);
+    assert_eq!(copy, super::EngineError::Panic(super::PanicError::new("x")));
+    assert_eq!(copy.to_string(), "EnginePanic: x");
+    assert!(crate::JsError::from(copy).as_engine().is_some());
+}
+
+/// The panic's source stays in the rooted `JsError`, across a collection.
+/// Run with `OSCARS_POISON_FREED=1`.
+#[test]
+fn panic_source_survives_collection_in_js_error() {
+    let context = &mut Context::default();
+    let err = panic_with_object_source(context);
+    assert_eq!(context.collect(), Collected::Ran);
+    let raw = err.raw();
+    let super::Repr::Panic { source, .. } = &raw.inner else {
+        panic!("not a panic with a source");
+    };
+    let object = source
+        .as_opaque()
+        .and_then(crate::value::internal::JsValue::as_object)
+        .expect("an object source");
+    let marker = object
+        .get(crate::js_string!("marker"), context)
+        .expect("read marker");
+    assert_eq!(marker.as_number(), Some(42.0));
+}
+
+/// Every `JsNativeError` kind constructor can build a constant.
+#[test]
+fn native_error_constructors_are_const() {
+    use crate::{JsNativeError, JsNativeErrorKind};
+
+    const ERRORS: [JsNativeError; 7] = [
+        JsNativeError::error(),
+        JsNativeError::eval(),
+        JsNativeError::range(),
+        JsNativeError::reference(),
+        JsNativeError::syntax(),
+        JsNativeError::typ(),
+        JsNativeError::uri(),
+    ];
+    const AGGREGATE: JsNativeError = JsNativeError::aggregate(Vec::new());
+
+    let [error, eval, range, reference, syntax, typ, uri] = ERRORS;
+    assert!(error.is_error() && eval.is_eval() && range.is_range());
+    assert!(reference.is_reference() && syntax.is_syntax());
+    assert!(typ.is_type() && uri.is_uri());
+    assert!(matches!(AGGREGATE.kind(), JsNativeErrorKind::Aggregate(errors) if errors.is_empty()));
+}
+
+/// A `TemporalError` converts into the matching native error.
+#[cfg(feature = "temporal")]
+#[test]
+fn temporal_error_converts_to_a_native_error() {
+    use crate::{JsError, JsNativeError};
+    use temporal_rs::error::TemporalError;
+
+    let native = JsNativeError::from(TemporalError::range().with_message("out of range"));
+    assert!(native.is_range());
+    assert_eq!(native.message(), "out of range");
+
+    let error = JsError::from(TemporalError::r#type().with_message("wrong type"));
+    let native = error.as_native().expect("a native error");
+    assert!(native.is_type());
+    assert_eq!(native.message(), "wrong type");
 }

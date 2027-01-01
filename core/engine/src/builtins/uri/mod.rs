@@ -21,12 +21,14 @@ use self::consts::{
 
 use super::{BuiltInBuilder, BuiltInObject, IntrinsicObject};
 use crate::{
-    Context, JsArgs, JsExpect, JsNativeError, JsResult, JsString, JsValue,
-    context::intrinsics::Intrinsics,
+    Context, JsArgs, JsExpect, JsString,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsFunction, JsObject},
-    realm::Realm,
+    object::{JsFunction, internal::JsObject},
+    realm::internal::Realm,
     string::{CodePoint, StaticJsStrings},
+    value::internal::JsValue,
 };
 
 /// Intrinsics for the [`URI Handling Functions`][spec].
@@ -47,13 +49,13 @@ pub struct UriFunctions {
     encode_uri_component: JsFunction,
 }
 
-impl Default for UriFunctions {
-    fn default() -> Self {
+impl UriFunctions {
+    pub(crate) fn uninit_in(mc: &boa_gc::MutationContext<'static>) -> Self {
         Self {
-            decode_uri: JsFunction::empty_intrinsic_function(false),
-            decode_uri_component: JsFunction::empty_intrinsic_function(false),
-            encode_uri: JsFunction::empty_intrinsic_function(false),
-            encode_uri_component: JsFunction::empty_intrinsic_function(false),
+            decode_uri: JsFunction::empty_intrinsic_function_in(mc, false),
+            decode_uri_component: JsFunction::empty_intrinsic_function_in(mc, false),
+            encode_uri: JsFunction::empty_intrinsic_function_in(mc, false),
+            encode_uri_component: JsFunction::empty_intrinsic_function_in(mc, false),
         }
     }
 }
@@ -81,8 +83,8 @@ impl UriFunctions {
 pub(crate) struct DecodeUri;
 
 impl IntrinsicObject for DecodeUri {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, decode_uri)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, decode_uri, mc)
             .name(Self::NAME)
             .length(1)
             .build();
@@ -99,8 +101,8 @@ impl BuiltInObject for DecodeUri {
 pub(crate) struct DecodeUriComponent;
 
 impl IntrinsicObject for DecodeUriComponent {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, decode_uri_component)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, decode_uri_component, mc)
             .name(Self::NAME)
             .length(1)
             .build();
@@ -121,8 +123,8 @@ impl BuiltInObject for DecodeUriComponent {
 pub(crate) struct EncodeUri;
 
 impl IntrinsicObject for EncodeUri {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, encode_uri)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, encode_uri, mc)
             .name(Self::NAME)
             .length(1)
             .build();
@@ -138,8 +140,8 @@ impl BuiltInObject for EncodeUri {
 pub(crate) struct EncodeUriComponent;
 
 impl IntrinsicObject for EncodeUriComponent {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, encode_uri_component)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, encode_uri_component, mc)
             .name(Self::NAME)
             .length(1)
             .build();
@@ -585,7 +587,7 @@ mod tests {
         let s = js_string!("%E7%9A%8");
         let err = decode(&s, |_| false).expect_err("should error on incomplete escape");
         let native = err.as_native().expect("error should be native");
-        assert!(matches!(native.kind(), JsNativeErrorKind::Uri));
+        assert!(matches!(native.kind, JsNativeErrorKind::Uri));
     }
 
     #[test]

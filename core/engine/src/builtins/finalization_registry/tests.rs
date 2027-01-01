@@ -2,7 +2,7 @@ mod miri {
 
     use indoc::indoc;
 
-    use crate::{TestAction, run_test_actions};
+    use crate::{TestAction, context::Collected, run_test_actions};
 
     #[test]
     fn finalization_registry_simple() {
@@ -16,7 +16,7 @@ mod miri {
             registry.register(["foo"]);
         "#}),
             TestAction::assert_eq("counter", 0),
-            TestAction::inspect_context(|_| boa_gc::force_collect()),
+            TestAction::inspect_context(|ctx| assert_eq!(ctx.collect(), Collected::Ran)),
             TestAction::inspect_context(|ctx| ctx.run_jobs().unwrap()),
             // Callback should run at least once
             TestAction::assert_eq("counter", 1),
@@ -28,22 +28,23 @@ mod miri {
         run_test_actions([
             TestAction::run(indoc! {r#"
             let counter = 0;
-            const registry = new FinalizationRegistry(() => {
-                counter++;
+            const registry = new FinalizationRegistry((value) => {
+                counter += value;
             });
 
+            registry.register(["control"], 1);
             {
                 let array = ["foo"];
-                registry.register(array, undefined, array);
+                registry.register(array, 10, array);
                 registry.unregister(array);
             }
 
         "#}),
             TestAction::assert_eq("counter", 0),
-            TestAction::inspect_context(|_| boa_gc::force_collect()),
+            TestAction::inspect_context(|ctx| assert_eq!(ctx.collect(), Collected::Ran)),
             TestAction::inspect_context(|ctx| ctx.run_jobs().unwrap()),
-            // Callback shouldn't run
-            TestAction::assert_eq("counter", 0),
+            // Only the control target's callback runs.
+            TestAction::assert_eq("counter", 1),
         ]);
     }
 
@@ -59,7 +60,7 @@ mod miri {
             registry.register(["foo"], { increment: 5 });
         "#}),
             TestAction::assert_eq("counter", 0),
-            TestAction::inspect_context(|_| boa_gc::force_collect()),
+            TestAction::inspect_context(|ctx| assert_eq!(ctx.collect(), Collected::Ran)),
             TestAction::inspect_context(|ctx| ctx.run_jobs().unwrap()),
             // Registry should handover the held value as argument
             TestAction::assert_eq("counter", 5),
@@ -80,7 +81,7 @@ mod miri {
             registry.unregister({});
         "#}),
             TestAction::assert_eq("counter", 0),
-            TestAction::inspect_context(|_| boa_gc::force_collect()),
+            TestAction::inspect_context(|ctx| assert_eq!(ctx.collect(), Collected::Ran)),
             TestAction::inspect_context(|ctx| ctx.run_jobs().unwrap()),
             // Object should not have been unregistered if the token is not the correct one
             TestAction::assert_eq("counter", 1),

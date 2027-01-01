@@ -3,8 +3,11 @@
 
 // You can execute this example with `cargo run --example gcd`
 
+mod common;
+
 use boa_engine::object::builtins::{JsFunction, TypedJsFunction};
 use boa_engine::{Context, IntoJsFunctionCopied, JsResult, Module, Source, js_error, js_string};
+use common::new_context;
 use std::path::PathBuf;
 
 #[allow(clippy::needless_pass_by_value)]
@@ -43,7 +46,7 @@ fn fibonacci_test() {
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("tests/assets");
 
     // Create the engine.
-    let context = &mut Context::default();
+    let context = &mut new_context();
 
     // Load the JavaScript code.
     let gcd_path = assets_dir.join("fibonacci.js");
@@ -60,7 +63,7 @@ fn fibonacci_test() {
 
     let fibonacci_rust = fibonacci
         .into_js_function_copied(context)
-        .to_js_function(context.realm());
+        .to_js_function(&context.realm(), context);
 
     assert_eq!(
         fibonacci_js
@@ -78,7 +81,7 @@ fn fibonacci_test() {
 
     let fibonacci_throw = fibonacci_throw
         .into_js_function_copied(context)
-        .to_js_function(context.realm());
+        .to_js_function(&context.realm(), context);
     assert!(
         fibonacci_js
             .call(

@@ -5,19 +5,29 @@
 //! plus an interpreter to execute those instructions
 
 use crate::{
-    Context, JsError, JsExpect, JsNativeError, JsObject, JsResult, JsString, JsValue, Module,
+    Context, JsExpect, JsString,
     builtins::promise::{PromiseCapability, ResolvingFunctions},
     environments::EnvironmentStack,
-    error::RuntimeLimitError,
-    object::JsFunction,
-    realm::Realm,
-    script::Script,
-    vm::opcode::{OPCODE_HANDLERS, OPCODE_HANDLERS_BUDGET},
-    vm::shadow_stack::ErrorStack,
+    error::{
+        RuntimeLimitError,
+        internal::{JsError, JsNativeError, JsResult},
+    },
+    module::internal::Module,
+    object::internal::JsObject,
+    realm::internal::Realm,
+    script::internal::Script,
+    value::internal::JsValue,
+    vm::{
+        native_frames::ErrorStack,
+        opcode::{OPCODE_HANDLERS, OPCODE_HANDLERS_BUDGET},
+    },
 };
 use boa_gc::{Finalize, Gc, Trace, custom_trace};
-use shadow_stack::ShadowStack;
-use std::{future::Future, mem::DropGuard, ops::ControlFlow, path::Path, pin::Pin, task};
+use native_frames::{NativeEntry, NativeFrames};
+use std::{
+    cell::RefCell, future::Future, mem::DropGuard, ops::ControlFlow, pin::Pin, ptr::NonNull,
+    rc::Rc, task,
+};
 
 #[cfg(feature = "trace")]
 use crate::sys::time::Instant;
@@ -50,8 +60,8 @@ pub(crate) mod frame_layout;
 mod inline_cache;
 mod runtime_limits;
 
+pub(crate) mod native_frames;
 pub(crate) mod opcode;
-pub(crate) mod shadow_stack;
 pub(crate) mod source_info;
 
 #[cfg(feature = "flowgraph")]
@@ -84,25 +94,114 @@ pub struct Vm {
     pub(crate) pending_exception: Option<JsError>,
     pub(crate) runtime_limits: RuntimeLimits,
 
-    /// This is used to assign a native (rust) function as the active function,
-    /// because we don't push a frame for them.
-    pub(crate) native_active_function: Option<JsObject>,
+    host_call_depth: usize,
 
-    /// Number of nested host calls that re-enter the VM via `Context::run()`.
-    ///
-    /// This is incremented by high-level host entry points such as
-    /// [`JsObject::call`](crate::object::JsObject::call) and
-    /// [`JsObject::construct`](crate::object::JsObject::construct).
-    pub(crate) host_call_depth: usize,
+    run_depth: usize,
 
-    pub(crate) shadow_stack: ShadowStack,
+    /// How many [`Context::lend`] calls are active.
+    pub(crate) lent_depth: usize,
 
-    pub(crate) empty_code_block: Gc<CodeBlock>,
+    pub(crate) native_frames: NativeFrames,
+
+    /// Value stacks swapped out of [`Self::stack`] while a resumed generator
+    /// runs on its own: the caller's whole stack sits in a Rust local, which
+    /// tracing would not reach otherwise.
+    pub(crate) suspended_stacks: Vec<NonNull<Stack>>,
+
+    pub(crate) native_roots: Vec<JsObject>,
+
+    /// `this` and arguments of in-flight native calls, registered by
+    /// [`root_native_call_values_until_drop`]: the call pops them off [`Self::stack`] into
+    /// Rust locals, which tracing would not reach otherwise.
+    pub(crate) native_call_values: Vec<JsValue>,
+
+    /// Shared with the guards, which must unregister a local even when a
+    /// callback moved this context away.
+    extra_roots: Rc<RefCell<Vec<NonNull<dyn Trace + 'static>>>>,
+
+    pub(crate) empty_code_block: Gc<'static, CodeBlock>,
 
     #[cfg(feature = "trace")]
     pub(crate) trace: bool,
+    /// Trace the instructions of code blocks marked with
+    /// [`CodeBlock::set_traceable`].
+    #[cfg(feature = "trace")]
+    pub(crate) trace_marked: bool,
     #[cfg(feature = "trace")]
     pub(crate) current_frame: Option<*const CallFrame>,
+}
+
+impl Finalize for Vm {}
+
+// SAFETY: traces every field that can hold a `Gc`. `runtime_limits`,
+// `host_call_depth`, `run_depth` and `lent_depth` hold no GC pointers.
+unsafe impl Trace for Vm {
+    fn trace(&self, tracer: &mut boa_gc::Tracer<'_>) {
+        tracer.trace_child(&self.frames);
+        tracer.trace_child(&self.stack);
+        tracer.trace_child(&self.return_value);
+        tracer.trace_child(&self.pending_exception);
+        tracer.trace_child(&self.native_frames);
+        tracer.trace_child(&self.empty_code_block);
+        for stack in &self.suspended_stacks {
+            // SAFETY: each pointer stays valid while registered, and nothing
+            // else accesses the stack during a collection.
+            tracer.trace_child(unsafe { stack.as_ref() });
+        }
+        tracer.trace_child(&self.native_roots);
+        tracer.trace_child(&self.native_call_values);
+        for root in &*self.extra_roots.borrow() {
+            // SAFETY: a `root_local_until_drop` guard keeps each pointee alive
+            // and in place for as long as it is registered.
+            tracer.trace_child(unsafe { root.as_ref() });
+        }
+    }
+}
+
+/// Restores the previous length on drop, so nesting works and an unwind
+/// cannot leave stale roots behind.
+pub(crate) fn root_native_call_values_until_drop<'a>(
+    context: &'a mut Context,
+    this: &JsValue,
+    args: &[JsValue],
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    let vm = &mut context.vm;
+    let restore_to = vm.native_call_values.len();
+    vm.native_call_values.push(this.clone());
+    vm.native_call_values.extend_from_slice(args);
+    until_drop(context, move |context| {
+        context.vm.native_call_values.truncate(restore_to);
+    })
+}
+
+/// The value must not move while the guard is alive: drop the guard before
+/// moving it.
+///
+/// # Safety
+///
+/// `value` must point to a `T` that outlives the guard and does not move
+/// while registered, and no `&mut` to it may be live across a collection.
+pub(crate) unsafe fn root_local_until_drop<'a, T: Trace + 'static>(
+    context: &'a mut Context,
+    value: *const T,
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    let erased: NonNull<dyn Trace + 'static> =
+        NonNull::new(value.cast_mut()).expect("a pointer to a local");
+    let extra_roots = Rc::clone(&context.vm.extra_roots);
+    extra_roots.borrow_mut().push(erased);
+    DropGuard::new(context, move |_| {
+        extra_roots.borrow_mut().pop();
+    })
+}
+
+pub(crate) fn root_object_until_drop<'a>(
+    context: &'a mut Context,
+    object: JsObject,
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    context.vm.native_roots.push(object);
+    until_drop(context, |context| {
+        context.vm.native_roots.pop();
+    })
 }
 
 /// The stack holds the [`JsValue`]s for the calling convention and registers.
@@ -376,17 +475,84 @@ impl Stack {
     }
 }
 
-/// Active runnable in the current vm context.
-#[derive(Debug, Clone, Finalize)]
-pub enum ActiveRunnable {
-    /// A [**Script Record**](https://tc39.es/ecma262/#sec-script-records)
-    Script(Script),
-    /// A [**Source Text Module Record**](https://tc39.es/ecma262/#sec-source-text-module-records).
-    Module(Module),
+pub(crate) mod internal {
+    use super::{Finalize, Module, Script};
+
+    /// Active runnable in the current vm context.
+    #[derive(Debug, Clone, Finalize)]
+    pub(crate) enum ActiveRunnable {
+        /// A [**Script Record**](https://tc39.es/ecma262/#sec-script-records)
+        Script(Script),
+        /// A [**Source Text Module Record**](https://tc39.es/ecma262/#sec-source-text-module-records).
+        Module(Module),
+    }
 }
 
-unsafe impl Trace for ActiveRunnable {
-    custom_trace!(this, mark, {
+/// The script or module that is running; see
+/// [`Context::get_active_script_or_module`].
+#[derive(Clone)]
+pub struct ActiveRunnable(pub(crate) ActiveRunnableRepr);
+
+impl ActiveRunnable {
+    /// The script, if a script is running.
+    #[must_use]
+    pub const fn as_script(&self) -> Option<&crate::Script> {
+        match &self.0 {
+            ActiveRunnableRepr::Script(script) => Some(script),
+            ActiveRunnableRepr::Module(_) => None,
+        }
+    }
+
+    /// The module, if a module is running.
+    #[must_use]
+    pub const fn as_module(&self) -> Option<&crate::Module> {
+        match &self.0 {
+            ActiveRunnableRepr::Module(module) => Some(module),
+            ActiveRunnableRepr::Script(_) => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for ActiveRunnable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl PartialEq for ActiveRunnable {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for ActiveRunnable {}
+
+impl std::hash::Hash for ActiveRunnable {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum ActiveRunnableRepr {
+    Script(crate::Script),
+    Module(crate::Module),
+}
+
+impl crate::handles::IntoRooted for internal::ActiveRunnable {
+    type Rooted = ActiveRunnable;
+
+    fn into_rooted(self, context: &Context) -> ActiveRunnable {
+        ActiveRunnable(match self {
+            Self::Script(script) => ActiveRunnableRepr::Script(script.root(context)),
+            Self::Module(module) => ActiveRunnableRepr::Module(module.root(context)),
+        })
+    }
+}
+
+unsafe impl Trace for internal::ActiveRunnable {
+    custom_trace!(this, mark, needs_finalize: <Script as Trace>::needs_finalize()
+        || <Module as Trace>::needs_finalize(), {
         match this {
             Self::Script(script) => mark(script),
             Self::Module(module) => mark(module),
@@ -394,15 +560,32 @@ unsafe impl Trace for ActiveRunnable {
     });
 }
 
-impl ActiveRunnable {
-    /// Gets the path of the runnable, if it has one.
-    #[must_use]
-    pub fn path(&self) -> Option<&Path> {
-        match self {
-            Self::Script(script) => script.path(),
-            Self::Module(module) => module.path(),
+/// Runs `cleanup` on drop, unless a callback replaced the context: `cleanup`
+/// undoes state of the original, which an unwind cannot reach.
+pub(crate) fn until_drop<'a>(
+    context: &'a mut Context,
+    cleanup: impl FnOnce(&'a mut Context),
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    let heap = context.heap_id();
+    DropGuard::new(context, move |context| {
+        if context.heap_id() == heap {
+            cleanup(context);
         }
-    }
+    })
+}
+
+pub(crate) fn count_host_call_until_drop<'a>(
+    context: &'a mut Context,
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    context.vm.host_call_depth += 1;
+    until_drop(context, |context| context.vm.host_call_depth -= 1)
+}
+
+fn count_run_until_drop<'a>(
+    context: &'a mut Context,
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    context.vm.run_depth += 1;
+    until_drop(context, |context| context.vm.run_depth -= 1)
 }
 
 pub(crate) fn restore_frame_depth_on_drop<'a>(
@@ -410,22 +593,39 @@ pub(crate) fn restore_frame_depth_on_drop<'a>(
 ) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
     let vm = &context.vm;
     let frames = vm.frames.len();
-    let shadow_stack = vm.shadow_stack.len();
+    let native_frames = vm.native_frames.len();
     let stack = vm.stack.stack.len();
-    let host_call_depth = vm.host_call_depth;
-    DropGuard::new(context, move |context| {
+    until_drop(context, move |context| {
         let vm = &mut context.vm;
         vm.frames.truncate(frames);
-        vm.shadow_stack.truncate(shadow_stack);
+        vm.native_frames.truncate(native_frames);
         vm.stack.stack.truncate(stack);
-        vm.host_call_depth = host_call_depth;
     })
 }
 
 impl Vm {
+    /// Whether a safepoint may collect: it is in the outermost run, and
+    /// below that run is no host call and no native frame but the one
+    /// that entered it.
+    ///
+    /// A `Gc` has no root bit, so a handle in a Rust frame below is
+    /// invisible to tracing. A nested run sits under the Rust frame of a
+    /// builtin or opcode handler, and a native frame below the one entering
+    /// the run (`Array.from` under the generator `next` it called, from a
+    /// promise job) may hold handles. The native function that enters a run
+    /// itself (`eval`, `JSON.parse`, a generator resume, an `await`
+    /// continuation, an embedder's) holds none across it.
+    pub(crate) fn safepoint_may_collect(&self) -> bool {
+        self.run_depth == 1 && self.host_call_depth == 0 && self.native_frames.len() <= 1
+    }
+
+    pub(crate) fn in_engine_code(&self) -> bool {
+        self.run_depth > 0 || self.host_call_depth > 0 || !self.native_frames.is_empty()
+    }
+
     /// Creates a new virtual machine.
-    pub(crate) fn new(realm: Realm) -> Self {
-        let empty_code_block = Gc::new(CodeBlock::new(JsString::default(), 0, true));
+    pub(crate) fn new(realm: Realm, mc: &boa_gc::MutationContext<'static>) -> Self {
+        let empty_code_block = mc.alloc(CodeBlock::new(JsString::default(), 0, true));
         let mut frames = Vec::with_capacity(16);
         frames.push(CallFrame::new(
             empty_code_block.clone(),
@@ -439,12 +639,19 @@ impl Vm {
             return_value: JsValue::undefined(),
             pending_exception: None,
             runtime_limits: RuntimeLimits::default(),
-            native_active_function: None,
             host_call_depth: 0,
-            shadow_stack: ShadowStack::default(),
+            run_depth: 0,
+            lent_depth: 0,
+            native_frames: NativeFrames::default(),
+            suspended_stacks: Vec::new(),
+            native_roots: Vec::new(),
+            native_call_values: Vec::new(),
+            extra_roots: Rc::default(),
             empty_code_block,
             #[cfg(feature = "trace")]
             trace: false,
+            #[cfg(feature = "trace")]
+            trace_marked: false,
             #[cfg(feature = "trace")]
             current_frame: None,
         }
@@ -551,15 +758,13 @@ impl Vm {
             .stack
             .stack
             .get(rp + frame_layout::PROMISE_CAPABILITY_RESOLVE_REGISTER_INDEX)
-            .and_then(JsValue::as_object)
-            .and_then(JsFunction::from_object)
+            .and_then(JsValue::as_function)
             .js_expect("registers must have a resolve function")?;
         let reject = self
             .stack
             .stack
             .get(rp + frame_layout::PROMISE_CAPABILITY_REJECT_REGISTER_INDEX)
-            .and_then(JsValue::as_object)
-            .and_then(JsFunction::from_object)
+            .and_then(JsValue::as_function)
             .js_expect("registers must have a reject function")?;
 
         Ok(PromiseCapability {
@@ -634,10 +839,6 @@ impl Vm {
             frame.active_runnable.clone_from(&current.active_runnable);
         }
 
-        let current_pc = self.frame().pc;
-        self.shadow_stack
-            .push_bytecode(current_pc, frame.code_block().source_info.clone());
-
         self.frames.push(frame);
     }
 
@@ -653,13 +854,34 @@ impl Vm {
         self.push_frame(frame);
     }
 
+    /// Pops a bytecode frame. Native frames are popped by the native call
+    /// that pushed them, together with their native frame entry.
     pub(crate) fn pop_frame(&mut self) -> Option<CallFrame> {
         // Don't pop the dummy frame (index 0).
         if self.frames.len() <= 1 {
             return None;
         }
-        self.shadow_stack.pop();
+        debug_assert!(
+            !self.frame().is_native_frame(),
+            "native frames are popped with their native frame entry"
+        );
         self.frames.pop()
+    }
+
+    /// Pushes the lightweight frame of a native call, so the frame stack
+    /// represents the spec's execution context stack (§10.3), together with
+    /// its native frame entry. The caller's [`restore_frame_depth_on_drop`] guard pops both.
+    pub(crate) fn push_native_frame(&mut self, entry: NativeEntry, realm: Realm) {
+        self.native_frames
+            .push(self.frames.last().expect("frame must exist"), entry);
+        let frame = CallFrame::new(
+            self.empty_code_block.clone(),
+            None,
+            EnvironmentStack::new(),
+            realm,
+        )
+        .with_flags(CallFrameFlags::REGISTERS_ALREADY_PUSHED | CallFrameFlags::NATIVE_FRAME);
+        self.frames.push(frame);
     }
 
     /// Handles an exception thrown at position `pc`.
@@ -797,6 +1019,14 @@ impl Context {
         f(self, opcode)
     }
 
+    #[cfg_attr(
+        not(feature = "fuzz"),
+        expect(
+            clippy::inline_always,
+            reason = "the interpreter's hot dispatch path, without trace checks"
+        )
+    )]
+    #[inline(always)]
     fn execute_one<F>(&mut self, f: F, opcode: Opcode) -> ControlFlow<CompletionRecord>
     where
         F: FnOnce(&mut Context, Opcode) -> ControlFlow<CompletionRecord>,
@@ -812,15 +1042,68 @@ impl Context {
             self.instructions_remaining -= 1;
         }
 
-        #[cfg(feature = "trace")]
-        if self.vm.trace || self.vm.frame().code_block.traceable() {
-            self.trace_execute_instruction(f, opcode)
-        } else {
-            self.execute_instruction(f, opcode)
-        }
-
-        #[cfg(not(feature = "trace"))]
         self.execute_instruction(f, opcode)
+    }
+
+    #[cfg(feature = "trace")]
+    fn execute_one_checking_trace<F>(
+        &mut self,
+        f: F,
+        opcode: Opcode,
+    ) -> ControlFlow<CompletionRecord>
+    where
+        F: FnOnce(&mut Context, Opcode) -> ControlFlow<CompletionRecord>,
+    {
+        if self.vm.trace || self.vm.frame().code_block.traceable() {
+            self.execute_one(
+                |context, opcode| context.trace_execute_instruction(f, opcode),
+                opcode,
+            )
+        } else {
+            self.execute_one(f, opcode)
+        }
+    }
+
+    /// Whether the dispatch loop has to check, before each instruction,
+    /// whether to trace it. Read once per [`run`](Self::run), so the loop
+    /// that doesn't trace carries no per-instruction check.
+    #[cfg_attr(
+        not(feature = "trace"),
+        expect(
+            clippy::unused_self,
+            reason = "only the `trace` feature reads `self.vm`"
+        )
+    )]
+    #[inline]
+    fn checks_trace(&self) -> bool {
+        #[cfg(feature = "trace")]
+        {
+            self.vm.trace || self.vm.trace_marked
+        }
+        #[cfg(not(feature = "trace"))]
+        {
+            false
+        }
+    }
+
+    #[expect(
+        clippy::inline_always,
+        reason = "the interpreter's hot dispatch path; one instance per `CHECK_TRACE`"
+    )]
+    #[inline(always)]
+    fn dispatch<const CHECK_TRACE: bool, F>(
+        &mut self,
+        f: F,
+        opcode: Opcode,
+    ) -> ControlFlow<CompletionRecord>
+    where
+        F: FnOnce(&mut Context, Opcode) -> ControlFlow<CompletionRecord>,
+    {
+        #[cfg(feature = "trace")]
+        if CHECK_TRACE {
+            return self.execute_one_checking_trace(f, opcode);
+        }
+        self.execute_one(f, opcode)
     }
 
     fn handle_error(&mut self, mut err: JsError) -> ControlFlow<CompletionRecord> {
@@ -830,38 +1113,24 @@ impl Context {
         if err.backtrace.is_none() {
             err.backtrace = Some(
                 self.vm
-                    .shadow_stack
-                    .take(self.vm.runtime_limits.backtrace_limit(), self.vm.frame().pc),
+                    .native_frames
+                    .take(&self.vm.frames, self.vm.runtime_limits.backtrace_limit()),
             );
         }
 
         // If we hit the execution step limit, bubble up the error to the
         // (Rust) caller instead of trying to handle as an exception.
         if !err.is_catchable() {
-            let mut env_fp = self.vm.frame().environments.len();
-            loop {
-                if self.vm.frame().exit_early() {
-                    break;
-                }
-
-                env_fp = self.vm.frame().env_fp as usize;
-
-                if self.vm.pop_frame().is_none() {
-                    break;
-                }
-            }
-            self.vm.frame_mut().environments.truncate(env_fp);
-            let frame = self.vm.frames.last().expect("frame must exist");
-            self.vm.stack.truncate_to_frame(frame);
-            return ControlFlow::Break(CompletionRecord::Throw(err));
+            while !self.vm.frame().exit_early() && self.vm.pop_frame().is_some() {}
+            return self.exit_frame_with_throw(err);
         }
 
         if let Some(native) = err.as_native_mut()
             && let ErrorStack::Position(position) = &mut native.stack.0
         {
-            let backtrace = self.vm.shadow_stack.take_and_push(
+            let backtrace = self.vm.native_frames.take_and_push(
+                &self.vm.frames,
                 self.vm.runtime_limits.backtrace_limit(),
-                self.vm.frame().pc,
                 position.clone(),
             );
             native.stack.0 = ErrorStack::Backtrace(backtrace);
@@ -875,7 +1144,7 @@ impl Context {
         }
 
         // Inject realm before crossing the function boundary
-        let err = err.inject_realm(self.realm().clone());
+        let err = err.inject_realm(self.internal_realm().clone());
 
         self.vm.pending_exception = Some(err);
         self.handle_throw()
@@ -914,9 +1183,8 @@ impl Context {
             .as_ref()
             .is_some_and(|err| err.backtrace.is_none())
         {
-            let pc = self.vm.frames.last().expect("frame must exist").pc;
             let limit = self.vm.runtime_limits.backtrace_limit();
-            let backtrace = self.vm.shadow_stack.take(limit, pc);
+            let backtrace = self.vm.native_frames.take(&self.vm.frames, limit);
             self.vm
                 .pending_exception
                 .as_mut()
@@ -924,39 +1192,27 @@ impl Context {
                 .backtrace = Some(backtrace);
         }
 
-        let mut env_fp = self.vm.frame().env_fp;
+        let take_err = |vm: &mut Vm| {
+            vm.pending_exception
+                .take()
+                .expect("Err must exist for a CompletionType::Throw")
+        };
         if self.vm.frame().exit_early() {
-            self.vm.frame_mut().environments.truncate(env_fp as usize);
-            let frame = self.vm.frames.last().expect("frame must exist");
-            self.vm.stack.truncate_to_frame(frame);
-            return ControlFlow::Break(CompletionRecord::Throw(
-                self.vm
-                    .pending_exception
-                    .take()
-                    .expect("Err must exist for a CompletionType::Throw"),
-            ));
+            let err = take_err(&mut self.vm);
+            return self.exit_frame_with_throw(err);
         }
 
         let mut frame = self.vm.pop_frame().expect("frame must exist");
 
         loop {
-            env_fp = self.vm.frame().env_fp;
             let pc = self.vm.frame().pc;
-            let exit_early = self.vm.frame().exit_early();
-
             if self.vm.handle_exception_at(pc) {
                 return ControlFlow::Continue(());
             }
 
-            if exit_early {
-                let frame = self.vm.frames.last().expect("frame must exist");
-                self.vm.stack.truncate_to_frame(frame);
-                return ControlFlow::Break(CompletionRecord::Throw(
-                    self.vm
-                        .pending_exception
-                        .take()
-                        .expect("Err must exist for a CompletionType::Throw"),
-                ));
+            if self.vm.frame().exit_early() {
+                let err = take_err(&mut self.vm);
+                return self.exit_frame_with_throw(err);
             }
 
             let Some(f) = self.vm.pop_frame() else {
@@ -964,16 +1220,44 @@ impl Context {
             };
             frame = f;
         }
+        let env_fp = self.vm.frame().env_fp;
         self.vm.frame_mut().environments.truncate(env_fp as usize);
         self.vm.stack.truncate_to_frame(&frame);
         ControlFlow::Continue(())
+    }
+
+    fn exit_frame_with_throw(&mut self, err: JsError) -> ControlFlow<CompletionRecord> {
+        let frame = self.vm.frame_mut();
+        let env_fp = frame.env_fp as usize;
+        frame.environments.truncate(env_fp);
+        let frame = self.vm.frames.last().expect("frame must exist");
+        self.vm.stack.truncate_to_frame(frame);
+        ControlFlow::Break(CompletionRecord::Throw(err))
     }
 
     /// Runs the current frame to completion, yielding to the caller each time `budget`
     /// "clock cycles" have passed.
     #[allow(clippy::future_not_send)]
     pub(crate) async fn run_async_with_budget(&mut self, budget: u32) -> CompletionRecord {
+        let mut run = count_run_until_drop(self);
+        if run.checks_trace() {
+            run.run_async_with_budget_loop::<true>(budget).await
+        } else {
+            run.run_async_with_budget_loop::<false>(budget).await
+        }
+    }
+
+    #[allow(clippy::future_not_send)]
+    async fn run_async_with_budget_loop<const CHECK_TRACE: bool>(
+        &mut self,
+        budget: u32,
+    ) -> CompletionRecord {
         let mut runtime_budget: u32 = budget;
+
+        // The same safepoints as `run_loop`: entry, then the instructions
+        // whose `Operation::SAFEPOINT` is set. The future holds no `Gc`
+        // across `yield_now`; the frame it runs holds the script.
+        self.safepoint();
 
         while let Some(byte) = self
             .vm
@@ -985,7 +1269,7 @@ impl Context {
         {
             let opcode = Opcode::decode(*byte);
 
-            match self.execute_one(
+            match self.dispatch::<CHECK_TRACE, _>(
                 |context, opcode| {
                     let frame = context.vm.frame();
                     let pc = frame.pc as usize;
@@ -1008,6 +1292,17 @@ impl Context {
     }
 
     pub(crate) fn run(&mut self) -> CompletionRecord {
+        let mut run = count_run_until_drop(self);
+        if run.checks_trace() {
+            run.run_loop::<true>()
+        } else {
+            run.run_loop::<false>()
+        }
+    }
+
+    fn run_loop<const CHECK_TRACE: bool>(&mut self) -> CompletionRecord {
+        self.safepoint();
+
         while let Some(byte) = self
             .vm
             .frame()
@@ -1018,7 +1313,7 @@ impl Context {
         {
             let opcode = Opcode::decode(*byte);
 
-            match self.execute_one(
+            match self.dispatch::<CHECK_TRACE, _>(
                 |context, opcode| {
                     let frame = context.vm.frame();
                     let pc = frame.pc as usize;

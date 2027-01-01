@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use boa_engine::builtins::promise::PromiseState;
 use boa_engine::module::{ModuleLoader, Referrer};
-use boa_engine::{Context, JsResult, JsString, Module, Source, js_string};
+use boa_engine::{Context, JsResult, JsString, JsValue, Module, Source, js_string};
 
 #[test]
 fn test_json_module_from_str() {
@@ -29,6 +29,7 @@ fn test_json_module_from_str() {
 
     let json_string = js_string!(r#"{"key":"value","other":123}"#);
     let mut context = Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
         .module_loader(Rc::new(TestModuleLoader(json_string.clone())))
         .build()
         .unwrap();
@@ -92,6 +93,7 @@ fn test_json_module_dynamic_import() {
 
     let json_content = js_string!(r#"{"key":"value","other":123}"#);
     let mut context = Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
         .module_loader(Rc::new(TestModuleLoader(json_content.clone())))
         .build()
         .unwrap();
@@ -175,6 +177,7 @@ fn test_json_module_static_import_with_attributes() {
 
     let json_string = js_string!(r#"{"static":"import"}"#);
     let mut context = Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
         .module_loader(Rc::new(TestModuleLoader(json_string.clone())))
         .build()
         .unwrap();
@@ -192,7 +195,7 @@ fn test_json_module_static_import_with_attributes() {
 
     assert_eq!(
         promise.state(),
-        PromiseState::Fulfilled(boa_engine::JsValue::undefined())
+        PromiseState::Fulfilled(JsValue::undefined())
     );
 
     let value = module
@@ -232,6 +235,7 @@ fn test_json_module_reexport_with_attributes() {
 
     let json_string = js_string!(r#"{"re":"export"}"#);
     let mut context = Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
         .module_loader(Rc::new(TestModuleLoader(json_string.clone())))
         .build()
         .unwrap();
@@ -248,7 +252,7 @@ fn test_json_module_reexport_with_attributes() {
 
     assert_eq!(
         promise.state(),
-        PromiseState::Fulfilled(boa_engine::JsValue::undefined())
+        PromiseState::Fulfilled(JsValue::undefined())
     );
 
     let json = module
@@ -277,6 +281,7 @@ fn test_dynamic_import_invalid_options() {
     }
 
     let mut context = Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
         .module_loader(Rc::new(TestModuleLoader))
         .build()
         .unwrap();
@@ -330,6 +335,7 @@ fn test_dynamic_import_non_string_attribute_value() {
     }
 
     let mut context = Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
         .module_loader(Rc::new(TestModuleLoader))
         .build()
         .unwrap();
@@ -396,6 +402,7 @@ fn test_dynamic_import_symbol_key() {
 
     let json_content = js_string!(r#"{"ignore":"symbol"}"#);
     let mut context = Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
         .module_loader(Rc::new(TestModuleLoader(json_content.clone())))
         .build()
         .unwrap();

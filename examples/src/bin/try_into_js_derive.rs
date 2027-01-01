@@ -92,12 +92,9 @@ fn main() -> JsResult<()> {
         },
     };
 
-    let result = point_shift.call(
-        &JsValue::undefined(),
-        &[a.try_into_js(context)?, b.try_into_js(context)?],
-        context,
-    )?;
-    let verifier = ResultVerifier::try_from_js(&result, context)?;
+    let args = [a.try_into_js(context)?, b.try_into_js(context)?];
+    let result = point_shift.call(&JsValue::undefined(), &args, context)?;
+    let verifier = result.try_js_into::<ResultVerifier>(context)?;
     let expect = ResultVerifier {
         x: 10 + 2,
         y: 20 + 1,
@@ -108,11 +105,8 @@ fn main() -> JsResult<()> {
     };
     assert_eq!(verifier, expect);
 
-    let result = point_shift.call(
-        &JsValue::undefined(),
-        &[a.try_into_js(context)?, c.try_into_js(context)?],
-        context,
-    )?;
+    let args = [a.try_into_js(context)?, c.try_into_js(context)?];
+    let result = point_shift.call(&JsValue::undefined(), &args, context)?;
     assert!(result.is_undefined());
 
     Ok(())

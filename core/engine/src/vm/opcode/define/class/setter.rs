@@ -1,8 +1,9 @@
 use boa_macros::js_str;
 
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect,
     builtins::function::{OrdinaryFunction, set_function_name},
+    error::internal::JsResult,
     object::internal_methods::InternalMethodPropertyContext,
     property::{CompletePropertyDescriptor, PropertyDescriptor},
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
@@ -136,11 +137,11 @@ impl DefineClassStaticSetterByValue {
         (function, key, class): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let function = context.vm.get_register(function.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
+        let key = key.to_property_key(context)?;
+        let function = context.vm.get_register(function.into()).clone();
         let class = context.vm.get_register(class.into()).clone();
         let class = class.as_object().js_expect("class must be object")?;
-        let key = key.to_property_key(context)?;
         {
             let function_object = function
                 .as_object()
@@ -190,11 +191,11 @@ impl DefineClassSetterByValue {
         (function, key, class_proto): (RegisterOperand, RegisterOperand, RegisterOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let function = context.vm.get_register(function.into()).clone();
         let key = context.vm.get_register(key.into()).clone();
+        let key = key.to_property_key(context)?;
+        let function = context.vm.get_register(function.into()).clone();
         let class_proto = context.vm.get_register(class_proto.into()).clone();
         let class_proto = class_proto.as_object().js_expect("class must be object")?;
-        let key = key.to_property_key(context)?;
         {
             let function_object = function
                 .as_object()

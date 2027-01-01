@@ -2,10 +2,7 @@
 
 //! Benchmarks of the whole execution engine in Boa.
 
-use boa_engine::{
-    Context, Source, context::DefaultHooks, object::shape::RootShape, optimizer::OptimizerOptions,
-    realm::Realm, script::Script,
-};
+use boa_engine::{Context, Source, optimizer::OptimizerOptions, realm::Realm, script::Script};
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
@@ -18,8 +15,8 @@ static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 fn create_realm(c: &mut Criterion) {
     c.bench_function("Create Realm", move |b| {
-        let root_shape = RootShape::default();
-        b.iter(|| Realm::create(&DefaultHooks, &root_shape));
+        let context = new_context();
+        b.iter(|| Realm::create(&context));
     });
 }
 
@@ -29,7 +26,7 @@ macro_rules! full_benchmarks {
             $(
                 {
                     static CODE: &str = include_str!(concat!("bench_scripts/", stringify!($name), ".js"));
-                    let mut context = Context::default();
+                    let mut context = new_context();
 
                     // Disable optimizations
                     context.set_optimizer_options(OptimizerOptions::empty());
@@ -50,7 +47,7 @@ macro_rules! full_benchmarks {
             $(
                 {
                     static CODE: &str = include_str!(concat!("bench_scripts/", stringify!($name), ".js"));
-                    let context = &mut Context::default();
+                    let context = &mut new_context();
 
                     // Disable optimizations
                     context.set_optimizer_options(OptimizerOptions::empty());
@@ -62,7 +59,7 @@ macro_rules! full_benchmarks {
                     ).unwrap();
                     c.bench_function(concat!($id, " (Compiler)"), move |b| {
                         b.iter(|| {
-                            script.codeblock(context).unwrap()
+                            script.compile(context).unwrap()
                         })
                     });
                 }
@@ -72,7 +69,7 @@ macro_rules! full_benchmarks {
             $(
                 {
                     static CODE: &str = include_str!(concat!("bench_scripts/", stringify!($name), ".js"));
-                    let context = &mut Context::default();
+                    let context = &mut new_context();
 
                     // Disable optimizations
                     context.set_optimizer_options(OptimizerOptions::empty());
@@ -82,7 +79,7 @@ macro_rules! full_benchmarks {
                         None,
                         context,
                     ).unwrap();
-                    script.codeblock(context).unwrap();
+                    script.compile(context).unwrap();
                     c.bench_function(concat!($id, " (Execution)"), move |b| {
                         b.iter(|| {
                             script.evaluate(context).unwrap();
@@ -128,3 +125,11 @@ criterion_group!(
     bench_execution,
 );
 criterion_main!(benches);
+
+/// A context with the environment's GC config (`BOA_GC_*`, `OSCARS_*`).
+fn new_context() -> Context {
+    Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
+        .build()
+        .expect("context should build")
+}

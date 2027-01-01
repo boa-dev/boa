@@ -117,6 +117,15 @@ pub(crate) trait Operation {
     #[allow(unused)] // TODO: need to double check usage.
     const INSTRUCTION: &'static str;
     const COST: u8;
+    /// Whether the dispatch loop polls for a pending collection once this
+    /// instruction completes: loop back-edges, calls and returns.
+    ///
+    /// The poll runs in the generated handler, after the operation and its
+    /// error handling, so only the dispatch loops reach it; native code that
+    /// reuses an `operation` never does. A completed instruction holds no
+    /// `Gc` in a Rust local, so the VM's roots reach every live handle, as
+    /// at any other instruction boundary.
+    const SAFEPOINT: bool = false;
 }
 
 macro_rules! generate_handlers {
@@ -162,7 +171,11 @@ macro_rules! generate_handlers {
                     let (args, next_pc) = <($($($FieldType),*)?)>::decode(bytes, pc + 1);
                     context.vm.frame_mut().pc = next_pc as u32;
                     let result = $Variant::operation(args, context);
-                    IntoCompletionRecord::into_completion_record(result, context)
+                    let flow = IntoCompletionRecord::into_completion_record(result, context);
+                    if <$Variant as Operation>::SAFEPOINT && flow.is_continue() {
+                        context.safepoint();
+                    }
+                    flow
                 }
             }
         )*
@@ -177,7 +190,11 @@ macro_rules! generate_handlers {
                     let (args, next_pc) = <($($($FieldType),*)?)>::decode(bytes, pc + 1);
                     context.vm.frame_mut().pc = next_pc as u32;
                     let result = $Variant::operation(args, context);
-                    IntoCompletionRecord::into_completion_record(result, context)
+                    let flow = IntoCompletionRecord::into_completion_record(result, context);
+                    if <$Variant as Operation>::SAFEPOINT && flow.is_continue() {
+                        context.safepoint();
+                    }
+                    flow
                 }
             }
         )*

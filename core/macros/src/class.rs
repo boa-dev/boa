@@ -105,19 +105,20 @@ impl Function {
     ) -> SpannedResult<(TokenStream2, TokenStream2)> {
         let err = take_error_from_attrs(&mut receiver.attrs)?
             .unwrap_or("Invalid class for type".to_string());
+        let err = quote! { boa_engine::js_error!( #err ) };
 
         // `&mut self`
         let downcast = if let ReceiverKind::Reference(_, _, Some(_)) = receiver.kind {
             quote! {
                 let object = this.as_object();
                 let self_ = &mut *object.as_ref().and_then(|o| o.downcast_mut::< #class_ty >())
-                    .ok_or( boa_engine::js_error!( #err ))?;
+                    .ok_or_else(|| #err )?;
             }
         } else {
             quote! {
                 let object = this.as_object();
                 let self_ = &*object.as_ref().and_then(|o| o.downcast_ref::< #class_ty >())
-                    .ok_or( boa_engine::js_error!( #err ))?;
+                    .ok_or_else(|| #err )?;
             }
         };
 
@@ -411,10 +412,11 @@ impl Accessor {
         let getter = if let Some(getter) = self.getter.as_ref() {
             let body = getter.body.clone();
             quote! {
-                Some(
+                Some({
+                    let ctx = builder.context();
                     boa_engine::NativeFunction::from_fn_ptr( #body )
-                        .to_js_function(builder.context().realm())
-                )
+                        .to_js_function(&ctx.realm(), ctx)
+                })
             }
         } else {
             quote! { None }
@@ -422,10 +424,11 @@ impl Accessor {
         let setter = if let Some(setter) = self.setter.as_ref() {
             let body = setter.body.clone();
             quote! {
-                Some(
+                Some({
+                    let ctx = builder.context();
                     boa_engine::NativeFunction::from_fn_ptr( #body )
-                        .to_js_function(builder.context().realm())
-                )
+                        .to_js_function(&ctx.realm(), ctx)
+                })
             }
         } else {
             quote! { None }
@@ -567,7 +570,6 @@ impl ClassVisitor {
         }
     }
 
-    /// Serialize the `boa_engine::Class` implementation into a token stream.
     fn serialize_class_impl(&self, class_ty: &Type, class_name: &str) -> TokenStream2 {
         let arg_count = self.constructor.as_ref().map_or(0, |c| c.length);
 
@@ -760,7 +762,6 @@ pub(crate) fn class_impl(attr: TokenStream, input: TokenStream) -> TokenStream {
         #[allow(clippy::needless_pass_by_value)]
         #impl_
 
-        // The boa_engine::Class implementation.
         #class_impl
     };
 

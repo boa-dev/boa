@@ -84,7 +84,8 @@ pub fn register(
 #[cfg(test)]
 pub(crate) mod test {
     use crate::register;
-    use boa_engine::{Context, JsError, JsResult, JsValue, Source, builtins};
+
+    use boa_engine::{Context, JsError, JsNativeErrorKind, JsResult, JsValue, Source};
     use std::borrow::Cow;
     use std::path::{Path, PathBuf};
     use std::pin::Pin;
@@ -127,7 +128,7 @@ pub(crate) mod test {
         },
         AssertNativeError {
             source: Cow<'static, str>,
-            kind: builtins::error::ErrorKind,
+            kind: JsNativeErrorKind,
             message: &'static str,
         },
         AssertContext {
@@ -169,9 +170,17 @@ pub(crate) mod test {
     #[track_caller]
     #[allow(unused)]
     pub(crate) fn run_test_actions(actions: impl IntoIterator<Item = TestAction>) {
-        let context = &mut Context::default();
+        let context = &mut new_context();
         register(None, context).expect("failed to register WinterTC APIs");
         run_test_actions_with(actions, context);
+    }
+
+    /// A context with the environment's GC config (`BOA_GC_*`, `OSCARS_*`).
+    pub(crate) fn new_context() -> Context {
+        Context::builder()
+            .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
+            .build()
+            .expect("context should build")
     }
 
     /// Executes a list of test actions on the provided context.
@@ -277,7 +286,7 @@ pub(crate) mod test {
                         )
                     };
 
-                    assert_eq!(err, &expected, "{}", fmt_test(&source, i));
+                    assert_eq!(err, expected, "{}", fmt_test(&source, i));
                     i += 1;
                 }
                 Inner::AssertNativeError {

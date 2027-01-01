@@ -1,6 +1,6 @@
 use boa_macros::js_str;
 
-use crate::{JsValue, TestAction, run_test_actions};
+use crate::{TestAction, run_test_actions, value::internal::JsValue};
 
 // Temporal Object tests.
 

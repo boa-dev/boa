@@ -1,22 +1,21 @@
-use std::any::Any;
 use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use dynify::dynify;
 use rustc_hash::FxHashMap;
 
-use boa_gc::GcRefCell;
 use boa_parser::Source;
 
-use crate::script::Script;
 use crate::{
-    Context, JsError, JsNativeError, JsResult, JsString, js_error, js_string, object::JsObject,
-    realm::Realm, vm::ActiveRunnable,
+    Context, JsString,
+    error::internal::{JsError, JsNativeError, JsResult},
+    handles::IntoRooted,
+    internal_js_error, js_error, js_string,
 };
 
-use super::Module;
-use crate::module::{ImportAttribute, ModuleRequest};
+use crate::module::{ImportAttribute, ModuleRequest, internal::Module};
+use dynify::{Dynify, dynify};
+use std::{fmt, mem::MaybeUninit};
 
 pub mod embedded;
 
@@ -53,6 +52,16 @@ pub fn resolve_module_specifier(
     base: Option<&Path>,
     specifier: &JsString,
     referrer: Option<&Path>,
+    context: &mut Context,
+) -> crate::JsResult<PathBuf> {
+    internal_resolve_module_specifier(base, specifier, referrer, context)
+        .map_err(crate::JsError::from_handle_free)
+}
+
+pub(crate) fn internal_resolve_module_specifier(
+    base: Option<&Path>,
+    specifier: &JsString,
+    referrer: Option<&Path>,
     _context: &mut Context,
 ) -> JsResult<PathBuf> {
     let base_path = base.map_or_else(|| PathBuf::from(""), PathBuf::from);
@@ -74,14 +83,14 @@ pub fn resolve_module_specifier(
         if let Some(r_path) = referrer_dir {
             base_path.join(r_path).join(short_path)
         } else {
-            return Err(js_error!(TypeError: "relative path without referrer"));
+            return Err(internal_js_error!(TypeError: "relative path without referrer"));
         }
     } else {
         base_path.join(&*specifier)
     };
 
     if long_path.is_relative() && base.is_some() {
-        return Err(js_error!(TypeError: "resolved path is relative"));
+        return Err(internal_js_error!(TypeError: "resolved path is relative"));
     }
 
     // Normalize the path. We cannot use `canonicalize` here because it will fail
@@ -92,7 +101,7 @@ pub fn resolve_module_specifier(
         .try_fold(PathBuf::new(), |mut acc, c| {
             if c == Component::ParentDir {
                 if acc.as_os_str().is_empty() {
-                    return Err(js_error!(TypeError: "path is outside the module root"));
+                    return Err(internal_js_error!(TypeError: "path is outside the module root"));
                 }
                 acc.pop();
             } else {
@@ -104,39 +113,110 @@ pub fn resolve_module_specifier(
     if path.starts_with(&base_path) {
         Ok(path)
     } else {
-        Err(js_error!(TypeError: "path is outside the module root"))
+        Err(internal_js_error!(TypeError: "path is outside the module root"))
     }
 }
 
 /// The referrer from which a load request of a module originates.
-#[derive(Debug, Clone)]
-pub enum Referrer {
-    /// A [**Source Text Module Record**](https://tc39.es/ecma262/#sec-source-text-module-records).
-    Module(Module),
-    /// A [**Realm**](https://tc39.es/ecma262/#sec-code-realms).
-    Realm(Realm),
-    /// A [**Script Record**](https://tc39.es/ecma262/#sec-script-records)
-    Script(Script),
-}
+#[derive(Clone)]
+pub struct Referrer(pub(crate) ReferrerRepr);
 
 impl Referrer {
     /// Gets the path of the referrer, if it has one.
     #[must_use]
-    pub fn path(&self) -> Option<&Path> {
-        match self {
-            Self::Module(module) => module.path(),
-            Self::Realm(_) => None,
-            Self::Script(script) => script.path(),
+    pub fn path(&self) -> Option<PathBuf> {
+        match &self.0 {
+            ReferrerRepr::Module(module) => module.path(),
+            ReferrerRepr::Realm(_) => None,
+            ReferrerRepr::Script(script) => script.path(),
+        }
+    }
+
+    /// The module, if the request comes from a module.
+    #[must_use]
+    pub const fn as_module(&self) -> Option<&crate::Module> {
+        match &self.0 {
+            ReferrerRepr::Module(module) => Some(module),
+            _ => None,
+        }
+    }
+
+    /// The realm, if the request comes from a realm.
+    #[must_use]
+    pub const fn as_realm(&self) -> Option<&crate::Realm> {
+        match &self.0 {
+            ReferrerRepr::Realm(realm) => Some(realm),
+            _ => None,
+        }
+    }
+
+    /// The script, if the request comes from a script.
+    #[must_use]
+    pub const fn as_script(&self) -> Option<&crate::Script> {
+        match &self.0 {
+            ReferrerRepr::Script(script) => Some(script),
+            _ => None,
         }
     }
 }
 
-impl From<ActiveRunnable> for Referrer {
-    fn from(value: ActiveRunnable) -> Self {
-        match value {
-            ActiveRunnable::Script(script) => Self::Script(script),
-            ActiveRunnable::Module(module) => Self::Module(module),
-        }
+impl fmt::Debug for Referrer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl PartialEq for Referrer {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for Referrer {}
+
+impl std::hash::Hash for Referrer {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+impl From<crate::Module> for Referrer {
+    fn from(module: crate::Module) -> Self {
+        Referrer(ReferrerRepr::Module(module))
+    }
+}
+
+impl From<crate::Realm> for Referrer {
+    fn from(realm: crate::Realm) -> Self {
+        Referrer(ReferrerRepr::Realm(realm))
+    }
+}
+
+impl From<crate::Script> for Referrer {
+    fn from(script: crate::Script) -> Self {
+        Referrer(ReferrerRepr::Script(script))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum ReferrerRepr {
+    /// A source text module.
+    Module(crate::Module),
+    /// A realm.
+    Realm(crate::Realm),
+    /// A script.
+    Script(crate::Script),
+}
+
+impl IntoRooted for crate::module::internal::Referrer {
+    type Rooted = Referrer;
+
+    fn into_rooted(self, context: &Context) -> Referrer {
+        Referrer(match self {
+            Self::Module(module) => ReferrerRepr::Module(module.root(context)),
+            Self::Realm(realm) => ReferrerRepr::Realm(realm.root(context)),
+            Self::Script(script) => ReferrerRepr::Script(script.root(context)),
+        })
     }
 }
 
@@ -144,8 +224,42 @@ impl From<ActiveRunnable> for Referrer {
 ///
 /// This trait allows to customize the behaviour of the engine on module load requests and
 /// `import.meta` requests.
+///
+/// ```
+/// # use std::{cell::RefCell, rc::Rc};
+/// # use boa_engine::{module::Referrer, Context, JsNativeError, JsResult, JsValue, Module, Source, context::ContextBuilder, js_string, module::{ModuleLoader, ModuleRequest}};
+/// struct Constant;
+///
+/// impl ModuleLoader for Constant {
+///     async fn load_imported_module(
+///         self: Rc<Self>,
+///         _: Referrer,
+///         request: ModuleRequest,
+///         context: &RefCell<&mut Context>,
+///     ) -> JsResult<Module> {
+///         if request.specifier() != &js_string!("answer") {
+///             return Err(JsNativeError::typ().with_message("not found").into());
+///         }
+///         Ok(Module::from_value_as_default(JsValue::from(42), &mut context.borrow_mut()))
+///     }
+/// }
+///
+/// # fn main() -> JsResult<()> {
+/// let context = &mut ContextBuilder::new().module_loader(Rc::new(Constant)).build().unwrap();
+/// let module = Module::parse(
+///     Source::from_bytes("import answer from 'answer'; export default answer + 1;"),
+///     None,
+///     context,
+/// )?;
+/// let promise = module.load_link_evaluate(context);
+/// context.run_jobs()?;
+/// promise.await_blocking(context)?;
+/// assert_eq!(module.get_value(js_string!("default"), context)?, 43.into());
+/// # Ok(())
+/// # }
+/// ```
 #[dynify]
-pub trait ModuleLoader: Any {
+pub trait ModuleLoader: std::any::Any {
     /// Host hook [`HostLoadImportedModule ( referrer, specifier, hostDefined, payload )`][spec].
     ///
     /// This hook allows to customize the module loading functionality of the engine. Technically,
@@ -174,7 +288,7 @@ pub trait ModuleLoader: Any {
         referrer: Referrer,
         request: ModuleRequest,
         context: &RefCell<&mut Context>,
-    ) -> JsResult<Module>;
+    ) -> crate::JsResult<crate::Module>;
 
     /// Host hooks [`HostGetImportMetaProperties ( moduleRecord )`][meta] and
     /// [`HostFinalizeImportMeta ( importMeta, moduleRecord )`][final].
@@ -191,10 +305,46 @@ pub trait ModuleLoader: Any {
     #[allow(unused_variables, reason = "this should be overridden by implementors")]
     fn init_import_meta(
         self: Rc<Self>,
-        import_meta: &JsObject,
+        import_meta: &crate::JsObject,
+        module: &crate::Module,
+        context: &mut Context,
+    ) {
+    }
+}
+
+impl dyn DynModuleLoader {
+    pub(crate) fn internal_load_imported_module(
+        self: Rc<Self>,
+        referrer: crate::module::internal::Referrer,
+        request: ModuleRequest,
+        context: &RefCell<&mut Context>,
+    ) -> impl Future<Output = JsResult<Module>> {
+        let referrer = referrer.into_rooted(&context.borrow());
+        async move {
+            let mut stack = [MaybeUninit::<u8>::uninit(); 16];
+            let mut heap = Vec::<MaybeUninit<u8>>::new();
+            let module = Context::lend_async(context, async |context| {
+                self.load_imported_module(referrer, request, context)
+                    .init2(&mut stack, &mut heap)
+                    .await
+            })
+            .await;
+            let context = context.borrow();
+            module
+                .map(|module| module.raw_in(&context))
+                .map_err(|err| err.raw_in(&context))
+        }
+    }
+
+    pub(crate) fn internal_init_import_meta(
+        self: Rc<Self>,
+        import_meta: &crate::object::internal::JsObject,
         module: &Module,
         context: &mut Context,
     ) {
+        let import_meta = import_meta.root(context);
+        let module = module.root(context);
+        context.lend(|context| self.init_import_meta(&import_meta, &module, context));
     }
 }
 
@@ -210,7 +360,7 @@ impl ModuleLoader for IdleModuleLoader {
         _referrer: Referrer,
         _request: ModuleRequest,
         _context: &RefCell<&mut Context>,
-    ) -> impl Future<Output = JsResult<Module>> {
+    ) -> impl Future<Output = crate::JsResult<crate::Module>> {
         std::future::ready(Err(JsNativeError::typ()
             .with_message("module resolution is disabled for this context")
             .into()))
@@ -224,7 +374,7 @@ impl ModuleLoader for IdleModuleLoader {
 /// module.
 #[derive(Default, Debug, Clone)]
 pub struct MapModuleLoader {
-    inner: RefCell<FxHashMap<PathBuf, Module>>,
+    inner: RefCell<FxHashMap<PathBuf, crate::Module>>,
 }
 
 impl MapModuleLoader {
@@ -238,10 +388,23 @@ impl MapModuleLoader {
     /// Insert or replace a mapping in the inner map, returning any previous module
     /// if there was one.
     #[inline]
-    pub fn insert(&self, specifier: impl AsRef<str>, module: Module) -> Option<Module> {
+    pub fn insert(
+        &self,
+        specifier: impl AsRef<str>,
+        module: crate::Module,
+    ) -> Option<crate::Module> {
         self.inner
             .borrow_mut()
             .insert(PathBuf::from(specifier.as_ref()), module)
+    }
+
+    /// Gets the module mapped to `specifier`.
+    #[must_use]
+    pub fn get(&self, specifier: impl AsRef<str>) -> Option<crate::Module> {
+        self.inner
+            .borrow()
+            .get(Path::new(specifier.as_ref()))
+            .cloned()
     }
 
     /// Clear the map.
@@ -250,8 +413,8 @@ impl MapModuleLoader {
     }
 }
 
-impl FromIterator<(String, Module)> for MapModuleLoader {
-    fn from_iter<T: IntoIterator<Item = (String, Module)>>(iter: T) -> Self {
+impl FromIterator<(String, crate::Module)> for MapModuleLoader {
+    fn from_iter<T: IntoIterator<Item = (String, crate::Module)>>(iter: T) -> Self {
         Self {
             inner: RefCell::new(
                 iter.into_iter()
@@ -268,26 +431,23 @@ impl ModuleLoader for MapModuleLoader {
         referrer: Referrer,
         request: ModuleRequest,
         context: &RefCell<&mut Context>,
-    ) -> impl Future<Output = JsResult<Module>> {
+    ) -> impl Future<Output = crate::JsResult<crate::Module>> {
         let result = (|| {
             let path = resolve_module_specifier(
                 None,
                 request.specifier(),
-                referrer.path(),
+                referrer.path().as_deref(),
                 &mut context.borrow_mut(),
             )?;
-            if let Some(module) = self.inner.borrow().get(&path) {
-                Ok(module.clone())
-            } else {
-                Err(js_error!(TypeError: "Module could not be found."))
-            }
+            self.get(path.to_string_lossy())
+                .ok_or_else(|| js_error!(TypeError: "Module could not be found."))
         })();
 
         async { result }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, boa_gc::Trace, boa_gc::Finalize)]
 struct ModuleCacheKey {
     path: PathBuf,
     attributes: Box<[ImportAttribute]>,
@@ -314,12 +474,12 @@ impl ModuleCacheKey {
 #[derive(Debug)]
 pub struct SimpleModuleLoader {
     root: PathBuf,
-    module_map: GcRefCell<FxHashMap<ModuleCacheKey, Module>>,
+    module_map: RefCell<FxHashMap<ModuleCacheKey, crate::Module>>,
 }
 
 impl SimpleModuleLoader {
     /// Creates a new `SimpleModuleLoader` from a root module path.
-    pub fn new<P: AsRef<Path>>(root: P) -> JsResult<Self> {
+    pub fn new<P: AsRef<Path>>(root: P) -> crate::JsResult<Self> {
         if cfg!(target_family = "wasm") {
             return Err(JsNativeError::typ()
                 .with_message("cannot resolve a relative path in Wasm targets")
@@ -327,19 +487,19 @@ impl SimpleModuleLoader {
         }
         let root = root.as_ref();
         let absolute = root.canonicalize().map_err(|e| {
-            JsNativeError::typ()
+            crate::JsNativeError::typ()
                 .with_message(format!("could not set module root `{}`", root.display()))
-                .with_cause(JsError::from_rust(e))
+                .with_cause(crate::JsError::from_rust(e))
         })?;
         Ok(Self {
             root: absolute,
-            module_map: GcRefCell::default(),
+            module_map: RefCell::default(),
         })
     }
 
     /// Inserts a new module onto the module map.
     #[inline]
-    pub fn insert(&self, path: PathBuf, module: Module) {
+    pub fn insert(&self, path: PathBuf, module: crate::Module) {
         self.insert_with_attributes(path, &[], module);
     }
 
@@ -349,7 +509,7 @@ impl SimpleModuleLoader {
         &self,
         path: PathBuf,
         attributes: &[ImportAttribute],
-        module: Module,
+        module: crate::Module,
     ) {
         self.module_map
             .borrow_mut()
@@ -358,17 +518,19 @@ impl SimpleModuleLoader {
 
     /// Gets a module from its original path.
     #[inline]
-    pub fn get(&self, path: &Path) -> Option<Module> {
+    #[must_use]
+    pub fn get(&self, path: &Path) -> Option<crate::Module> {
         self.get_with_attributes(path, &[])
     }
 
     /// Gets a module from its original path and attributes.
     #[inline]
+    #[must_use]
     pub fn get_with_attributes(
         &self,
         path: &Path,
         attributes: &[ImportAttribute],
-    ) -> Option<Module> {
+    ) -> Option<crate::Module> {
         self.module_map
             .borrow()
             .get(&ModuleCacheKey::new(path.to_path_buf(), attributes))
@@ -382,91 +544,98 @@ impl ModuleLoader for SimpleModuleLoader {
         referrer: Referrer,
         request: ModuleRequest,
         context: &RefCell<&mut Context>,
-    ) -> impl Future<Output = JsResult<Module>> {
+    ) -> impl Future<Output = crate::JsResult<crate::Module>> {
         let result = (|| {
-            let short_path = request.specifier().to_std_string_escaped();
             let path = resolve_module_specifier(
                 Some(&self.root),
                 request.specifier(),
-                referrer.path(),
+                referrer.path().as_deref(),
                 &mut context.borrow_mut(),
             )?;
 
             if let Some(module) = self.get_with_attributes(&path, request.attributes()) {
                 return Ok(module);
             }
-
-            // Check for import attribute type
-            let mut module_type = None;
-            let type_key = js_string!("type");
-            for attr in request.attributes() {
-                if attr.key() == &type_key {
-                    module_type = Some(attr.value());
-                }
-            }
-
-            if path
-                .extension()
-                .is_some_and(|ext| ext.to_string_lossy() == "json")
-            {
-                let is_json_type = module_type.is_some_and(|t| t == &js_string!("json"));
-                if !is_json_type {
-                    return Err(JsNativeError::typ()
-                        .with_message(format!(
-                            "module `{short_path}` needs an import attribute of type \"json\""
-                        ))
-                        .into());
-                }
-            }
-            let module = if let Some(ty) = module_type {
-                // Handle different module types based on the type attribute
-                match ty.to_std_string_escaped().as_str() {
-                    "json" => {
-                        // Load and parse as JSON module
-                        let json_content = std::fs::read_to_string(&path).map_err(|err| {
-                            JsNativeError::typ()
-                                .with_message(format!("could not open file `{short_path}`"))
-                                .with_cause(JsError::from_rust(err))
-                        })?;
-                        let json_string = js_string!(json_content.as_str());
-                        Module::parse_json(json_string, &mut context.borrow_mut()).map_err(
-                            |err| {
-                                JsNativeError::syntax()
-                                    .with_message(format!(
-                                        "could not parse JSON module `{short_path}`"
-                                    ))
-                                    .with_cause(err)
-                            },
-                        )?
-                    }
-                    other => {
-                        // Unknown module type
-                        return Err(JsNativeError::typ()
-                            .with_message(format!(
-                                "unsupported module type `{other}` for module `{short_path}`"
-                            ))
-                            .into());
-                    }
-                }
-            } else {
-                // No type attribute, load as regular JavaScript module
-                let source = Source::from_filepath(&path).map_err(|err| {
-                    JsNativeError::typ()
-                        .with_message(format!("could not open file `{short_path}`"))
-                        .with_cause(JsError::from_rust(err))
-                })?;
-                Module::parse(source, None, &mut context.borrow_mut()).map_err(|err| {
-                    JsNativeError::syntax()
-                        .with_message(format!("could not parse module `{short_path}`"))
-                        .with_cause(err)
-                })?
-            };
-
+            let module = Self::parse(&path, &request, context).into_rooted(&context.borrow())?;
             self.insert_with_attributes(path, request.attributes(), module.clone());
             Ok(module)
         })();
 
         async { result }
+    }
+}
+
+impl SimpleModuleLoader {
+    fn parse(
+        path: &Path,
+        request: &ModuleRequest,
+        context: &RefCell<&mut Context>,
+    ) -> JsResult<Module> {
+        let short_path = request.specifier().to_std_string_escaped();
+
+        // Check for import attribute type
+        let mut module_type = None;
+        let type_key = js_string!("type");
+        for attr in request.attributes() {
+            if attr.key() == &type_key {
+                module_type = Some(attr.value());
+            }
+        }
+
+        if path
+            .extension()
+            .is_some_and(|ext| ext.to_string_lossy() == "json")
+        {
+            let is_json_type = module_type.is_some_and(|t| t == &js_string!("json"));
+            if !is_json_type {
+                return Err(JsNativeError::typ()
+                    .with_message(format!(
+                        "module `{short_path}` needs an import attribute of type \"json\""
+                    ))
+                    .into());
+            }
+        }
+        let module = if let Some(ty) = module_type {
+            // Handle different module types based on the type attribute
+            match ty.to_std_string_escaped().as_str() {
+                "json" => {
+                    // Load and parse as JSON module
+                    let json_content = std::fs::read_to_string(path).map_err(|err| {
+                        JsNativeError::typ()
+                            .with_message(format!("could not open file `{short_path}`"))
+                            .with_cause(JsError::from_rust(err))
+                    })?;
+                    let json_string = js_string!(json_content.as_str());
+                    Module::parse_json(json_string, &mut context.borrow_mut()).map_err(|err| {
+                        JsNativeError::syntax()
+                            .with_message(format!("could not parse JSON module `{short_path}`"))
+                            .with_cause(err)
+                    })?
+                }
+                other => {
+                    // Unknown module type
+                    return Err(JsNativeError::typ()
+                        .with_message(format!(
+                            "unsupported module type `{other}` for module `{short_path}`"
+                        ))
+                        .into());
+                }
+            }
+        } else {
+            // No type attribute, load as regular JavaScript module
+            let source = Source::from_filepath(path).map_err(|err| {
+                JsNativeError::typ()
+                    .with_message(format!("could not open file `{short_path}`"))
+                    .with_cause(JsError::from_rust(err))
+            })?;
+            Module::parse(source, None, &mut context.borrow_mut()).map_err(|err| {
+                JsNativeError::syntax()
+                    .with_message(format!("could not parse module `{short_path}`"))
+                    .with_cause(err)
+            })?
+        };
+
+        Ok(module)
     }
 }
 

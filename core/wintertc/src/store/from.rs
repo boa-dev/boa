@@ -12,28 +12,40 @@ use boa_engine::object::builtins::{
 };
 use boa_engine::property::PropertyKey;
 use boa_engine::{Context, JsError, JsObject, JsResult, JsString, JsValue, JsVariant, js_error};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxHashMap, FxHasher};
+use std::hash::{Hash, Hasher};
 
-/// A Map of seen objects when walking through the value. We use the address
-/// of the inner object as it is unique per JavaScript value.
+/// A Map of seen objects when walking through the value, keyed by object
+/// identity (compaction moves objects, so an address is not one).
 ///
 /// It also tracks the current recursion depth so that both conversions can
 /// reject overly deep object graphs before exhausting the native stack.
 #[derive(Default)]
 pub(super) struct SeenMap {
-    values: FxHashMap<usize, JsValueStore>,
+    values: FxHashMap<u64, Vec<(JsObject, JsValueStore)>>,
     depth: usize,
 }
 
 impl SeenMap {
+    fn key(object: &JsObject) -> u64 {
+        let mut hasher = FxHasher::default();
+        object.hash(&mut hasher);
+        hasher.finish()
+    }
+
     fn get(&self, object: &JsObject) -> Option<JsValueStore> {
-        let addr = std::ptr::from_ref(object.as_ref()).addr();
-        self.values.get(&addr).cloned()
+        self.values
+            .get(&Self::key(object))?
+            .iter()
+            .find(|(seen, _)| seen == object)
+            .map(|(_, store)| store.clone())
     }
 
     fn insert(&mut self, original: &JsObject, object: JsValueStore) {
-        let addr = std::ptr::from_ref(original.as_ref()).addr();
-        self.values.insert(addr, object);
+        self.values
+            .entry(Self::key(original))
+            .or_default()
+            .push((original.clone(), object));
     }
 }
 
@@ -46,7 +58,7 @@ pub(super) fn is_transferable(object: &JsObject) -> bool {
 /// The core logic of the [`JsValueStore::try_from_js`] function.
 fn try_from_js_object(
     value: &JsObject,
-    transfer: &FxHashSet<JsObject>,
+    transfer: &[JsObject],
     seen: &mut SeenMap,
     context: &mut Context,
 ) -> JsResult<JsValueStore> {
@@ -76,19 +88,20 @@ fn try_from_js_object_transfer(
     object: &JsObject,
     _context: &mut Context,
 ) -> JsResult<JsValueStore> {
-    if let Some(mut buffer) = object.downcast_mut::<ArrayBuffer>() {
-        let data = buffer.detach(&JsValue::undefined())?;
-        let data = data.ok_or_else(unsupported_type)?;
-
-        Ok(JsValueStore::new(ValueStoreInner::ArrayBuffer(data)))
-    } else {
-        Err(unsupported_type())
+    let Ok(buffer) = JsArrayBuffer::from_object(object.clone()) else {
+        return Err(unsupported_type());
+    };
+    if buffer.data().is_none() {
+        return Err(unsupported_type());
     }
+    let data = buffer.detach(&JsValue::undefined())?;
+
+    Ok(JsValueStore::new(ValueStoreInner::ArrayBuffer(data)))
 }
 
 fn try_from_array_clone(
     array: &JsArray,
-    transfer: &FxHashSet<JsObject>,
+    transfer: &[JsObject],
     seen: &mut SeenMap,
     context: &mut Context,
 ) -> JsResult<JsValueStore> {
@@ -102,11 +115,11 @@ fn try_from_array_clone(
     let length = usize::try_from(length).map_err(JsError::from_rust)?;
     let mut inner = Vec::with_capacity(length);
     for i in 0..length {
-        let v = array
-            .borrow()
-            .properties()
-            .get(&i.into())
-            .and_then(|x| x.value().cloned());
+        let v = if array.has_own_property(i, context)? {
+            Some(array.get(i, context)?)
+        } else {
+            None
+        };
         if let Some(v) = v {
             let v = try_from_js_value(&v, transfer, seen, context)?;
             inner.push(Some(v));
@@ -148,7 +161,7 @@ fn try_from_shared_array_buffer(
 fn clone_typed_array(
     original: &JsObject,
     buffer: &JsTypedArray,
-    transfer: &FxHashSet<JsObject>,
+    transfer: &[JsObject],
     seen: &mut SeenMap,
     context: &mut Context,
 ) -> JsResult<JsValueStore> {
@@ -193,7 +206,7 @@ fn clone_regexp(
 fn try_from_map(
     original: &JsObject,
     map: &JsMap,
-    transfer: &FxHashSet<JsObject>,
+    transfer: &[JsObject],
     seen: &mut SeenMap,
     context: &mut Context,
 ) -> JsResult<JsValueStore> {
@@ -220,7 +233,7 @@ fn try_from_map(
 fn try_from_set(
     original: &JsObject,
     set: &JsSet,
-    transfer: &FxHashSet<JsObject>,
+    transfer: &[JsObject],
     seen: &mut SeenMap,
     context: &mut Context,
 ) -> JsResult<JsValueStore> {
@@ -245,7 +258,7 @@ fn try_from_set(
 
 fn try_from_js_object_clone(
     object: &JsObject,
-    transfer: &FxHashSet<JsObject>,
+    transfer: &[JsObject],
     seen: &mut SeenMap,
     context: &mut Context,
 ) -> JsResult<JsValueStore> {
@@ -306,7 +319,7 @@ fn try_from_js_object_clone(
 
 pub(super) fn try_from_js_value(
     value: &JsValue,
-    transfer: &FxHashSet<JsObject>,
+    transfer: &[JsObject],
     seen: &mut SeenMap,
     context: &mut Context,
 ) -> JsResult<JsValueStore> {
@@ -322,7 +335,7 @@ pub(super) fn try_from_js_value(
 
 fn try_from_js_value_inner(
     value: &JsValue,
-    transfer: &FxHashSet<JsObject>,
+    transfer: &[JsObject],
     seen: &mut SeenMap,
     context: &mut Context,
 ) -> JsResult<JsValueStore> {

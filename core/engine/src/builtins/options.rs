@@ -7,7 +7,12 @@
 use std::{fmt, str::FromStr};
 
 use crate::value::JsVariant;
-use crate::{Context, JsNativeError, JsResult, JsString, JsValue, object::JsObject};
+use crate::{
+    Context, JsString,
+    error::internal::{JsNativeError, JsResult},
+    object::internal::JsObject,
+    value::internal::JsValue,
+};
 
 /// A type used as an option parameter for [`get_option`].
 pub(crate) trait OptionType: Sized {
@@ -78,12 +83,15 @@ pub(crate) fn get_option<T: OptionType>(
 /// default empty `JsObject`. It throws a `TypeError` if `options` is not undefined and not a `JsObject`.
 ///
 /// [spec]: https://tc39.es/ecma402/#sec-getoptionsobject
-pub(crate) fn get_options_object(options: &JsValue) -> JsResult<JsObject> {
+pub(crate) fn get_options_object(
+    options: &JsValue,
+    mc: &boa_gc::MutationContext<'static>,
+) -> JsResult<JsObject> {
     match options.variant() {
         // If options is undefined, then
         JsVariant::Undefined => {
             // a. Return OrdinaryObjectCreate(null).
-            Ok(JsObject::with_null_proto())
+            Ok(JsObject::with_null_proto(mc))
         }
         // 2. If Type(options) is Object, then
         JsVariant::Object(obj) => {

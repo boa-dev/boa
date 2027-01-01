@@ -1,5 +1,5 @@
 use super::RegisterOperand;
-use crate::{Context, JsResult, JsString, vm::opcode::Operation};
+use crate::{Context, JsString, error::internal::JsResult, vm::opcode::Operation};
 use thin_vec::ThinVec;
 
 /// `ConcatToString` implements the Opcode Operation for `Opcode::ConcatToString`

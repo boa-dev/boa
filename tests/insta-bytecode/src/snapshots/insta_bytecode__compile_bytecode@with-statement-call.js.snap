@@ -5,21 +5,21 @@ input_file: tests/insta-bytecode/scripts/with-statement-call.js
 ---
 -------------------------- Compiled Output: '<main>' ---------------------------
 Location     Handler      Opcode                            Operands
-  000000                    StoreEmptyObject                  dst:r01
-  000005                    GetFunction                       index:0, dst:r02
-  00000e                    SetHomeObject                     function:r02, home:r01
-  000017                    DefineOwnPropertyByName           object:r01, value:r02, name_index:1
-  000024                    PushObjectEnvironment             src:r01
-  000029                    GetNameAndLocator                 dst:r03, binding_index:0
-  000032                    ThisForObjectEnvironmentName      dst:r02
-  000037                    PushFromRegister                  src:r02
-  00003c                    PushFromRegister                  src:r03
-  000041                    Call                              argument_count:0
-  000046                    PopIntoRegister                   dst:r01
-  00004b                    SetAccumulator                    src:r01
-  000050                    PopEnvironment                    
-  000051                    CheckReturn                       
-  000052                    Return                            
+  000000                    StoreEmptyObject                  dst:r01, capacity:1
+  000009                    GetFunction                       index:0, dst:r02
+  000012                    SetHomeObject                     function:r02, home:r01
+  00001b                    DefineOwnPropertyByName           object:r01, value:r02, name_index:1
+  000028                    PushObjectEnvironment             src:r01
+  00002d                    GetNameAndLocator                 dst:r03, binding_index:0
+  000036                    ThisForObjectEnvironmentName      dst:r02
+  00003b                    PushFromRegister                  src:r02
+  000040                    PushFromRegister                  src:r03
+  000045                    Call                              argument_count:0
+  00004a                    PopIntoRegister                   dst:r01
+  00004f                    SetAccumulator                    src:r01
+  000054                    PopEnvironment                    
+  000055                    CheckReturn                       
+  000056                    Return                            
 
 Register Count: 4, Flags: CodeBlockFlags(HAS_PROTOTYPE_PROPERTY)
 Constants:
@@ -30,4 +30,4 @@ Bindings:
     0000: fn, scope: GlobalObject
 Handlers: <empty>
 Source Map:
-    0000: 65..75: (14, 5)
+    0000: 69..79: (14, 5)

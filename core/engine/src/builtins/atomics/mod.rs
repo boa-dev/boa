@@ -15,17 +15,18 @@ mod futex;
 use std::sync::atomic::Ordering;
 
 use crate::{
-    Context, JsArgs, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString,
     builtins::{BuiltInObject, OrdinaryObject},
-    context::intrinsics::Intrinsics,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, JsPromise},
+    object::{JsPromise, internal::JsObject},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
     sys::time::Duration,
-    value::IntegerOrInfinity,
+    value::{IntegerOrInfinity, internal::JsValue},
 };
 
 use super::{
@@ -39,8 +40,8 @@ use super::{
 pub(crate) struct Atomics;
 
 impl IntrinsicObject for Atomics {
-    fn init(realm: &Realm) {
-        let builder = BuiltInBuilder::with_intrinsic::<Self>(realm)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        let builder = BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .static_property(
                 JsSymbol::to_string_tag(),
                 Self::NAME,
@@ -491,10 +492,14 @@ impl Atomics {
             };
 
             Ok(context
-                .intrinsics()
+                .internal_intrinsics()
                 .templates()
                 .wait_async()
-                .create(OrdinaryObject, vec![is_async.into(), value])
+                .create(
+                    context.mc(),
+                    OrdinaryObject,
+                    [is_async.into(), value].into(),
+                )
                 .into())
         } else {
             let result = unsafe {

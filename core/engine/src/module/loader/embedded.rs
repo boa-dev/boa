@@ -7,8 +7,8 @@ use std::path::Path;
 use std::rc::Rc;
 use std::str::FromStr;
 
-use boa_engine::module::{ModuleLoader, Referrer};
-use boa_engine::{Context, JsNativeError, JsResult, JsString, Module, Source};
+use boa_engine::module::{ModuleLoader, ModuleRequest, internal::Module};
+use boa_engine::{Context, JsNativeError, JsString, Source, handles::IntoRooted};
 
 /// Create a module loader that embeds files from the filesystem at build
 /// time. This is useful for bundling assets with the binary.
@@ -30,7 +30,7 @@ macro_rules! embed_module {
 #[derive(Debug, Clone)]
 enum EmbeddedModuleEntry {
     Source(CompressType, JsString, &'static [u8]),
-    Module(Module),
+    Module(crate::Module),
 }
 
 impl EmbeddedModuleEntry {
@@ -38,7 +38,7 @@ impl EmbeddedModuleEntry {
         Self::Source(compress_type, path, source)
     }
 
-    fn cache(&mut self, context: &mut Context) -> JsResult<&Module> {
+    fn cache(&mut self, context: &mut Context) -> crate::JsResult<crate::Module> {
         if let Self::Source(compress, path, source) = self {
             let mut bytes: &[u8] = match compress {
                 CompressType::None => source,
@@ -49,23 +49,17 @@ impl EmbeddedModuleEntry {
             };
             let path = path.to_std_string_escaped();
             let source = Source::from_reader(&mut bytes, Some(Path::new(&path)));
-            match Module::parse(source, None, context) {
-                Ok(module) => {
-                    *self = Self::Module(module);
-                }
-                Err(err) => {
-                    return Err(err);
-                }
-            }
+            let module = Module::parse(source, None, context).into_rooted(context)?;
+            *self = Self::Module(module);
         }
 
         match self {
-            Self::Module(module) => Ok(module),
+            Self::Module(module) => Ok(module.clone()),
             EmbeddedModuleEntry::Source(_, _, _) => unreachable!(),
         }
     }
 
-    fn as_module(&self) -> Option<&Module> {
+    fn as_module(&self) -> Option<&crate::Module> {
         match self {
             Self::Module(module) => Some(module),
             Self::Source(_, _, _) => None,
@@ -116,7 +110,7 @@ impl EmbeddedModuleLoader {
     /// Get a module if it has been parsed and created. If the module is not found or
     /// was not loaded, this will return `None`.
     #[must_use]
-    pub fn get_module(&self, name: &JsString) -> Option<Module> {
+    pub fn get_module(&self, name: &JsString) -> Option<crate::Module> {
         self.map
             .get(name)
             .and_then(|module| module.borrow().as_module().cloned())
@@ -149,15 +143,15 @@ impl FromIterator<(&'static str, &'static str, &'static [u8])> for EmbeddedModul
 impl ModuleLoader for EmbeddedModuleLoader {
     fn load_imported_module(
         self: Rc<Self>,
-        referrer: Referrer,
-        request: boa_engine::module::ModuleRequest,
+        referrer: crate::Referrer,
+        request: ModuleRequest,
         context: &RefCell<&mut Context>,
-    ) -> impl Future<Output = JsResult<Module>> {
+    ) -> impl Future<Output = crate::JsResult<crate::Module>> {
         let result = (|| {
             let specifier_path = boa_engine::module::resolve_module_specifier(
                 None,
                 request.specifier(),
-                referrer.path(),
+                referrer.path().as_deref(),
                 &mut context.borrow_mut(),
             )
             .map_err(|e| {
@@ -180,7 +174,7 @@ impl ModuleLoader for EmbeddedModuleLoader {
                 })?;
 
             let mut embedded = module.borrow_mut();
-            embedded.cache(&mut context.borrow_mut()).cloned()
+            embedded.cache(&mut context.borrow_mut())
         })();
 
         async { result }

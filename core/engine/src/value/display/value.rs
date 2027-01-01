@@ -6,7 +6,7 @@ use crate::builtins::weak_map::WeakMap;
 use crate::builtins::weak_set::WeakSet;
 use crate::property::CompletePropertyDescriptor;
 use crate::{
-    JsError, JsString, JsValue, JsVariant,
+    JsString, JsVariant,
     builtins::{
         Array, Promise,
         error::Error,
@@ -18,8 +18,10 @@ use crate::{
         set::Set,
         typed_array::TypedArray,
     },
+    error::internal::JsError,
     js_string,
     property::PropertyKey,
+    value::internal::JsValue,
 };
 
 /// Maximum nesting depth before objects/arrays are collapsed
@@ -39,7 +41,7 @@ pub(crate) fn log_value_to(
             if let Some(s) = v.downcast_ref::<JsString>() {
                 write!(f, "String {{ {:?} }}", s.to_std_string_escaped())
             } else if let Some(b) = v.downcast_ref::<bool>() {
-                write!(f, "Boolean {{ {b} }}")
+                write!(f, "Boolean {{ {} }}", *b)
             } else if let Some(r) = v.downcast_ref::<f64>() {
                 f.write_str("Number { ")?;
                 super::primitives::format_rational(*r, f)?;

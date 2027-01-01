@@ -8,77 +8,45 @@
 //! [spec]: https://tc39.es/ecma262/#sec-scripts
 //! [script]: https://tc39.es/ecma262/#sec-script-records
 
-use std::path::{Path, PathBuf};
+pub(crate) mod internal;
 
-use rustc_hash::FxHashMap;
+pub(crate) use internal::*;
 
-use boa_gc::{Finalize, Gc, GcRefCell, Trace};
-use boa_parser::{Parser, Source, source::ReadChar};
-
-use crate::{
-    Context, HostDefined, JsResult, JsString, JsValue, Module, SpannedSourceText,
-    bytecompiler::{ByteCompiler, global_declaration_instantiation_context},
-    environments::EnvironmentStack,
-    js_string,
-    realm::Realm,
-    spanned_source_text::SourceText,
-    vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock, restore_frame_depth_on_drop},
-};
+use crate::handles::{IntoRooted, Ref, record::RecordRoot};
+use crate::{Context, HostDefined, JsResult, JsValue, Realm, vm::CodeBlock};
+use boa_parser::{Source, source::ReadChar};
+use std::{fmt, path::PathBuf};
 
 /// ECMAScript's [**Script Record**][spec].
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-script-records
-#[derive(Clone, Trace, Finalize)]
-pub struct Script {
-    inner: Gc<Inner>,
-}
-
-impl std::fmt::Debug for Script {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Script")
-            .field("realm", &self.inner.realm.addr())
-            .field("phase", &self.inner.phase.borrow())
-            .field("loaded_modules", &self.inner.loaded_modules)
-            .finish()
-    }
-}
-
-// TODO: address size differences on the AST
-#[allow(variant_size_differences)]
-#[derive(Trace, Debug, Finalize)]
-enum ScriptPhase {
-    Ast(#[unsafe_ignore_trace] boa_ast::Script),
-    Codeblock(Gc<CodeBlock>),
-}
-
-#[derive(Trace, Finalize)]
-struct Inner {
-    realm: Realm,
-    phase: GcRefCell<ScriptPhase>,
-    source_text: SourceText,
-    loaded_modules: GcRefCell<FxHashMap<JsString, Module>>,
-    host_defined: HostDefined,
-    path: Option<PathBuf>,
-}
+#[derive(Clone)]
+pub struct Script(RecordRoot<internal::Script>);
 
 impl Script {
-    /// Gets the realm of this script.
-    #[must_use]
-    pub fn realm(&self) -> &Realm {
-        &self.inner.realm
+    pub(crate) fn raw(&self) -> internal::Script {
+        self.0.raw()
     }
 
-    /// Returns the [`ECMAScript specification`][spec] defined [`\[\[HostDefined\]\]`][`HostDefined`] field of the [`Module`].
+    pub(crate) fn raw_in(&self, context: &Context) -> internal::Script {
+        self.0.raw_in(context)
+    }
+
+    /// Gets the realm of this script.
+    #[must_use]
+    pub fn realm(&self) -> Realm {
+        Realm::reached_from(self.0.anchor(), self.raw().realm())
+    }
+
+    /// Returns the [`ECMAScript specification`][spec] defined [`\[\[HostDefined\]\]`][`HostDefined`] field of the [`Script`].
     ///
     /// [spec]: https://tc39.es/ecma262/#script-record
     #[must_use]
-    pub fn host_defined(&self) -> &HostDefined {
-        &self.inner.host_defined
-    }
-
-    /// Gets the loaded modules of this script.
-    pub(crate) fn loaded_modules(&self) -> &GcRefCell<FxHashMap<JsString, Module>> {
-        &self.inner.loaded_modules
+    pub fn host_defined(&self) -> Ref<'_, HostDefined> {
+        let pin = self.0.pin();
+        // SAFETY: the root keeps the script alive while `self` is, and the
+        // pin keeps it in place while the guard is alive.
+        Ref::plain(unsafe { self.raw().host_defined_unbounded() }, pin)
     }
 
     /// Abstract operation [`ParseScript ( sourceText, realm, hostDefined )`][spec].
@@ -91,82 +59,8 @@ impl Script {
         realm: Option<Realm>,
         context: &mut Context,
     ) -> JsResult<Self> {
-        let path = src.path().map(Path::to_path_buf);
-        let mut parser = Parser::new(src);
-        parser.set_identifier(context.next_parser_identifier());
-        if context.is_strict() {
-            parser.set_strict();
-        }
-        let scope = context.realm().scope().clone();
-        let (mut code, source) = parser.parse_script_with_source(&scope, context.interner_mut())?;
-        if !context.optimizer_options().is_empty() {
-            context.optimize_statement_list(code.statements_mut());
-        }
-
-        let source_text = SourceText::new(source);
-
-        Ok(Self {
-            inner: Gc::new(Inner {
-                realm: realm.unwrap_or_else(|| context.realm().clone()),
-                phase: GcRefCell::new(ScriptPhase::Ast(code)),
-                source_text,
-                loaded_modules: GcRefCell::default(),
-                host_defined: HostDefined::default(),
-                path,
-            }),
-        })
-    }
-
-    /// Compiles the codeblock of this script.
-    ///
-    /// This is a no-op if this has been called previously.
-    pub fn codeblock(&self, context: &mut Context) -> JsResult<Gc<CodeBlock>> {
-        let cb = {
-            let phase = self.inner.phase.borrow();
-            let source = match &*phase {
-                ScriptPhase::Codeblock(codeblock) => return Ok(codeblock.clone()),
-                ScriptPhase::Ast(source) => source,
-            };
-
-            let mut annex_b_function_names = Vec::new();
-
-            global_declaration_instantiation_context(
-                &mut annex_b_function_names,
-                source,
-                self.inner.realm.scope(),
-                context,
-            )?;
-
-            let spanned_source_text = SpannedSourceText::new_source_only(self.get_source());
-
-            let mut compiler = ByteCompiler::new(
-                js_string!("<main>"),
-                source.strict(),
-                false,
-                self.inner.realm.scope().clone(),
-                self.inner.realm.scope().clone(),
-                false,
-                false,
-                context.interner_mut(),
-                false,
-                spanned_source_text,
-                self.path().map(Path::to_owned).into(),
-            );
-
-            #[cfg(feature = "annex-b")]
-            {
-                compiler.annex_b_function_names = annex_b_function_names;
-            }
-
-            compiler.global_declaration_instantiation(source);
-            compiler.compile_statement_list(source.statements(), true, false);
-
-            Gc::new(compiler.finish())
-        };
-
-        *self.inner.phase.borrow_mut() = ScriptPhase::Codeblock(cb.clone());
-
-        Ok(cb)
+        let realm = realm.map(|realm| realm.raw_in(context));
+        internal::Script::parse(src, realm, context).into_rooted(context)
     }
 
     /// Evaluates this script and returns its result.
@@ -176,9 +70,42 @@ impl Script {
     ///
     /// [`JobExecutor::run_jobs`]: crate::job::JobExecutor::run_jobs
     pub fn evaluate(&self, context: &mut Context) -> JsResult<JsValue> {
-        let mut context = restore_frame_depth_on_drop(context);
-        self.prepare_run(&mut context)?;
-        context.run().consume()
+        let raw = self.raw_in(context);
+        raw.evaluate(context).into_rooted(context)
+    }
+
+    /// Compiles the script's bytecode, without running it. Does nothing if
+    /// the script was already compiled.
+    ///
+    /// # Errors
+    ///
+    /// If compiling the script fails.
+    pub fn compile(&self, context: &mut Context) -> JsResult<()> {
+        let raw = self.raw_in(context);
+        raw.codeblock(context)
+            .map(|_| ())
+            .map_err(|err| err.into_rooted(context))
+    }
+
+    /// Compiles the script's bytecode, like [`compile`](Self::compile),
+    /// and calls `f` with it.
+    ///
+    /// `f` cannot run JavaScript, so the code block stays in place while `f`
+    /// reads it.
+    ///
+    /// # Errors
+    ///
+    /// If compiling the script fails.
+    pub fn with_codeblock<R>(
+        &self,
+        context: &mut Context,
+        f: impl FnOnce(&CodeBlock) -> R,
+    ) -> JsResult<R> {
+        let raw = self.raw_in(context);
+        match raw.codeblock(context) {
+            Ok(codeblock) => Ok(f(&codeblock)),
+            Err(err) => Err(err.into_rooted(context)),
+        }
     }
 
     /// Evaluates this script and returns its result, periodically yielding to the executor
@@ -205,38 +132,52 @@ impl Script {
         context: &mut Context,
         budget: u32,
     ) -> JsResult<JsValue> {
-        let mut context = restore_frame_depth_on_drop(context);
-        self.prepare_run(&mut context)?;
-        context.run_async_with_budget(budget).await.consume()
+        // The running frame holds the script while it runs, so the unrooted
+        // handle is not read across a collection.
+        let raw = self.raw_in(context);
+        let result = raw.evaluate_async_with_budget(context, budget).await;
+        result.into_rooted(context)
     }
 
-    fn prepare_run(&self, context: &mut Context) -> JsResult<()> {
-        let codeblock = self.codeblock(context)?;
-
-        let global_env = EnvironmentStack::new();
-        context.vm.push_frame_with_stack(
-            CallFrame::new(
-                codeblock.clone(),
-                Some(ActiveRunnable::Script(self.clone())),
-                global_env,
-                self.inner.realm.clone(),
-            )
-            .with_env_fp(0)
-            .with_flags(CallFrameFlags::EXIT_EARLY),
-            JsValue::undefined(),
-            JsValue::null(),
-        );
-
-        self.realm().resize_global_env();
-
-        context.global_declaration_instantiation(&codeblock)
+    /// The path of the file the script was parsed from, if any.
+    #[must_use]
+    pub fn path(&self) -> Option<PathBuf> {
+        self.raw().path().map(PathBuf::from)
     }
+}
 
-    pub(super) fn path(&self) -> Option<&Path> {
-        self.inner.path.as_deref()
+impl PartialEq for Script {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
     }
+}
 
-    pub(super) fn get_source(&self) -> SourceText {
-        self.inner.source_text.clone()
+impl Eq for Script {}
+
+impl std::hash::Hash for Script {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+impl fmt::Debug for Script {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl IntoRooted for internal::Script {
+    type Rooted = Script;
+
+    #[inline]
+    fn into_rooted(self, context: &Context) -> Script {
+        self.root(context)
+    }
+}
+
+impl internal::Script {
+    #[must_use]
+    pub(crate) fn root(&self, context: &Context) -> Script {
+        Script(RecordRoot::new(self, context))
     }
 }

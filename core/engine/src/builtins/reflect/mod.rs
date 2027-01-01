@@ -13,16 +13,17 @@
 use super::{Array, BuiltInBuilder, IntrinsicObject};
 use crate::value::JsVariant;
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString,
     builtins::{self, BuiltInObject},
-    context::intrinsics::Intrinsics,
-    error::JsNativeError,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, internal_methods::InternalMethodPropertyContext},
+    object::{internal::JsObject, internal_methods::InternalMethodPropertyContext},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 
 #[cfg(test)]
@@ -33,10 +34,10 @@ mod tests;
 pub(crate) struct Reflect;
 
 impl IntrinsicObject for Reflect {
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         let to_string_tag = JsSymbol::to_string_tag();
 
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
+        BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .static_method(Self::apply, js_string!("apply"), 3)
             .static_method(Self::construct, js_string!("construct"), 2)
             .static_method(Self::define_property, js_string!("defineProperty"), 3)

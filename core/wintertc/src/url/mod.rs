@@ -23,12 +23,11 @@
 #[cfg(test)]
 mod tests;
 
-use boa_engine::builtins::iterable::{IteratorRecord, create_iter_result_object};
-use boa_engine::builtins::object::OrdinaryObject;
+use boa_engine::builtins::iterable::IteratorRecord;
 use boa_engine::class::Class;
 use boa_engine::interop::{JsClass, TryFromJsArgument};
 use boa_engine::object::{
-    ObjectInitializer, WeakJsObject,
+    ObjectInitializer,
     builtins::{JsArray, TypedJsFunction},
 };
 use boa_engine::property::Attribute;
@@ -36,9 +35,9 @@ use boa_engine::realm::Realm;
 use boa_engine::value::Convert;
 use boa_engine::{
     Context, Finalize, JsData, JsError, JsObject, JsResult, JsString, JsSymbol, JsValue, Trace,
-    boa_class, boa_module, js_error, js_string, native_function::NativeFunction,
+    Traced, boa_class, boa_module, js_error, js_string, native_function::NativeFunction,
+    property::PropertyKey,
 };
-use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -104,64 +103,11 @@ impl SharedUrl {
         self.0.write().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn key(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
-    }
-
     fn into_url(self) -> url::Url {
         match Arc::try_unwrap(self.0) {
             Ok(url) => url.into_inner().unwrap_or_else(PoisonError::into_inner),
             Err(url) => url.read().unwrap_or_else(PoisonError::into_inner).clone(),
         }
-    }
-}
-
-#[derive(Debug, Trace, Finalize, JsData)]
-struct UrlSearchParamsCacheEntry {
-    owner: WeakJsObject<Url>,
-    search_params: JsObject<UrlSearchParams>,
-}
-
-#[derive(Debug, Trace, Finalize, JsData)]
-struct UrlSearchParamsCache {
-    entries: HashMap<usize, UrlSearchParamsCacheEntry>,
-    next_sweep: usize,
-}
-
-impl Default for UrlSearchParamsCache {
-    fn default() -> Self {
-        Self {
-            entries: HashMap::new(),
-            next_sweep: 64,
-        }
-    }
-}
-
-impl UrlSearchParamsCache {
-    fn get(&self, key: usize) -> Option<JsObject<UrlSearchParams>> {
-        self.entries
-            .get(&key)
-            .map(|entry| entry.search_params.clone())
-    }
-
-    fn insert(
-        &mut self,
-        key: usize,
-        owner: &JsObject<Url>,
-        search_params: JsObject<UrlSearchParams>,
-    ) {
-        if self.entries.len() >= self.next_sweep {
-            self.entries.retain(|_, entry| entry.owner.is_upgradable());
-            self.next_sweep = self.entries.len().saturating_mul(2).max(64);
-        }
-
-        self.entries.insert(
-            key,
-            UrlSearchParamsCacheEntry {
-                owner: WeakJsObject::new(owner),
-                search_params,
-            },
-        );
     }
 }
 
@@ -185,31 +131,79 @@ impl<'a> TryFromJsArgument<'a> for OptionalArg {
     }
 }
 
+/// Abstract operation `GetMethod ( V, P )` for an object `V`.
+fn get_method<K: Into<PropertyKey>>(
+    object: &JsObject,
+    key: K,
+    context: &mut Context,
+) -> JsResult<Option<JsObject>> {
+    let method = object.get(key, context)?;
+    if method.is_null_or_undefined() {
+        return Ok(None);
+    }
+    method
+        .as_callable()
+        .map(Some)
+        .ok_or_else(|| js_error!(TypeError: "value returned for property is not callable"))
+}
+
+/// Abstract operation `IteratorStepValue ( iteratorRecord )`; `None` once the
+/// iterator is done.
+fn iterator_step_value(
+    iterator: &IteratorRecord,
+    context: &mut Context,
+) -> JsResult<Option<JsValue>> {
+    let next = iterator
+        .next_method()
+        .as_callable()
+        .ok_or_else(|| js_error!(TypeError: "iterator `next` method is not callable"))?;
+    let result = next.call(&iterator.iterator().clone().into(), &[], context)?;
+    let Some(result) = result.as_object() else {
+        return Err(js_error!(TypeError: "iterator result is not an object"));
+    };
+    if result.get(js_string!("done"), context)?.to_boolean() {
+        return Ok(None);
+    }
+    result.get(js_string!("value"), context).map(Some)
+}
+
+/// Abstract operation `IteratorClose ( iteratorRecord, completion )` for a
+/// throw completion: `error` wins over anything the `return` method does.
 fn close_iterator_with_error<T>(
     iterator: &IteratorRecord,
     error: JsError,
     context: &mut Context,
 ) -> JsResult<T> {
-    match iterator.close(Err(error), context) {
-        Ok(_) => unreachable!("iterator close with error completion should not succeed"),
-        Err(err) => Err(err),
+    if let Ok(Some(return_method)) = get_method(iterator.iterator(), js_string!("return"), context)
+    {
+        drop(return_method.call(&iterator.iterator().clone().into(), &[], context));
     }
+    Err(error)
+}
+
+/// Abstract operation `CreateIteratorResultObject ( value, done )`.
+fn create_iter_result_object(value: JsValue, done: bool, context: &mut Context) -> JsValue {
+    ObjectInitializer::new(context)
+        .property(js_string!("value"), value, Attribute::all())
+        .property(js_string!("done"), done, Attribute::all())
+        .build()
+        .into()
 }
 
 fn collect_sequence_item_pair(
     item: &JsObject,
     context: &mut Context,
 ) -> JsResult<(JsString, JsString)> {
-    let Some(iterator_method) = item.get_method(JsSymbol::iterator(), context)? else {
+    let Some(iterator_method) = get_method(item, JsSymbol::iterator(), context)? else {
         return Err(js_error!(
             TypeError: "URLSearchParams constructor expects each sequence item to be an iterable pair"
         ));
     };
 
     let item_value = JsValue::from(item.clone());
-    let mut pair_iterator = item_value.get_iterator_from_method(&iterator_method, context)?;
+    let pair_iterator = item_value.get_iterator_from_method(&iterator_method, context)?;
 
-    let Some(name) = pair_iterator.step_value(context)? else {
+    let Some(name) = iterator_step_value(&pair_iterator, context)? else {
         return Err(js_error!(
             TypeError: "URLSearchParams constructor expects each sequence item to contain exactly two values"
         ));
@@ -219,7 +213,7 @@ fn collect_sequence_item_pair(
         Err(err) => return close_iterator_with_error(&pair_iterator, err, context),
     };
 
-    let Some(value) = pair_iterator.step_value(context)? else {
+    let Some(value) = iterator_step_value(&pair_iterator, context)? else {
         return Err(js_error!(
             TypeError: "URLSearchParams constructor expects each sequence item to contain exactly two values"
         ));
@@ -229,7 +223,7 @@ fn collect_sequence_item_pair(
         Err(err) => return close_iterator_with_error(&pair_iterator, err, context),
     };
 
-    if pair_iterator.step_value(context)?.is_some() {
+    if iterator_step_value(&pair_iterator, context)?.is_some() {
         return close_iterator_with_error(
             &pair_iterator,
             js_error!(
@@ -247,10 +241,10 @@ fn collect_sequence_pairs(
     iterator_method: &JsObject,
     context: &mut Context,
 ) -> JsResult<Vec<(JsString, JsString)>> {
-    let mut items = init.get_iterator_from_method(iterator_method, context)?;
+    let items = init.get_iterator_from_method(iterator_method, context)?;
     let mut pairs = Vec::new();
 
-    while let Some(item) = items.step_value(context)? {
+    while let Some(item) = iterator_step_value(&items, context)? {
         let Some(item_object) = item.as_object() else {
             return close_iterator_with_error(
                 &items,
@@ -279,13 +273,10 @@ fn collect_record_pairs(
     let mut pairs = Vec::new();
 
     for key in keys {
-        let enumerable = OrdinaryObject::property_is_enumerable(
-            &object.clone().into(),
-            &[key.clone().into()],
-            context,
-        )?
-        .to_boolean();
-
+        // A missing or non-enumerable own property is skipped.
+        let enumerable = object
+            .get_own_property(key.clone(), context)?
+            .is_some_and(|desc| desc.enumerable() == Some(true));
         if !enumerable {
             continue;
         }
@@ -354,7 +345,7 @@ impl UrlSearchParams {
 
 #[derive(Debug, JsData, Trace, Finalize)]
 struct UrlSearchParamsIterator {
-    search_params: JsObject<UrlSearchParams>,
+    search_params: Traced<JsObject<UrlSearchParams>>,
     next_index: usize,
     #[unsafe_ignore_trace]
     kind: UrlSearchParamsIteratorKind,
@@ -369,7 +360,7 @@ impl UrlSearchParamsIterator {
     ) -> JsValue {
         ObjectInitializer::with_native_data_and_proto(
             Self {
-                search_params,
+                search_params: Traced::new(&search_params, context),
                 next_index: 0,
                 kind,
                 done: false,
@@ -405,28 +396,35 @@ impl UrlSearchParamsIterator {
         let object = this
             .as_object()
             .ok_or_else(|| js_error!(TypeError: "`this` is not a URLSearchParams iterator"))?;
-        let mut iterator = object
-            .downcast_mut::<Self>()
-            .ok_or_else(|| js_error!(TypeError: "`this` is not a URLSearchParams iterator"))?;
 
-        if iterator.done {
-            return Ok(create_iter_result_object(
-                JsValue::undefined(),
-                true,
-                context,
-            ));
-        }
+        // Advance under a short borrow that ends before the result objects
+        // are built.
+        let step = {
+            let mut iterator = object
+                .downcast_mut::<Self>()
+                .ok_or_else(|| js_error!(TypeError: "`this` is not a URLSearchParams iterator"))?;
 
-        let pair = iterator
-            .search_params
-            .borrow()
-            .data()
-            .pairs()
-            .get(iterator.next_index)
-            .cloned();
+            if iterator.done {
+                None
+            } else {
+                let pair = iterator
+                    .search_params
+                    .root(context)
+                    .borrow()
+                    .data()
+                    .pairs()
+                    .get(iterator.next_index)
+                    .cloned();
+                if pair.is_some() {
+                    iterator.next_index += 1;
+                } else {
+                    iterator.done = true;
+                }
+                pair.map(|pair| (pair, iterator.kind))
+            }
+        };
 
-        let Some((name, value)) = pair else {
-            iterator.done = true;
+        let Some(((name, value), kind)) = step else {
             return Ok(create_iter_result_object(
                 JsValue::undefined(),
                 true,
@@ -434,9 +432,7 @@ impl UrlSearchParamsIterator {
             ));
         };
 
-        iterator.next_index += 1;
-
-        let result: JsValue = match iterator.kind {
+        let result: JsValue = match kind {
             UrlSearchParamsIteratorKind::Key => name.into(),
             UrlSearchParamsIteratorKind::Value => value.into(),
             UrlSearchParamsIteratorKind::KeyAndValue => {
@@ -463,7 +459,7 @@ impl UrlSearchParams {
         let list = if init.is_undefined() || init.is_null() {
             Vec::new()
         } else if let Some(object) = init.as_object() {
-            if let Some(iterator_method) = object.get_method(JsSymbol::iterator(), context)? {
+            if let Some(iterator_method) = get_method(&object, JsSymbol::iterator(), context)? {
                 collect_sequence_pairs(&init, &iterator_method, context)?
             } else {
                 collect_record_pairs(&object, context)?
@@ -650,11 +646,16 @@ impl UrlSearchParams {
 /// The `URL` class represents a (properly parsed) Uniform Resource Locator.
 #[derive(Debug, JsData, Trace, Finalize)]
 #[boa_gc(unsafe_no_drop)]
-pub struct Url(#[unsafe_ignore_trace] SharedUrl);
+pub struct Url(
+    #[unsafe_ignore_trace] SharedUrl,
+    /// The object returned by `searchParams`, created on first access so that
+    /// every access returns the same object.
+    Option<Traced<JsObject<UrlSearchParams>>>,
+);
 
 impl Clone for Url {
     fn clone(&self) -> Self {
-        Self(SharedUrl::new(self.0.read().clone()))
+        Self(SharedUrl::new(self.0.read().clone()), None)
     }
 }
 
@@ -706,7 +707,7 @@ impl Display for Url {
 
 impl From<url::Url> for Url {
     fn from(url: url::Url) -> Self {
-        Self(SharedUrl::new(url))
+        Self(SharedUrl::new(url), None)
     }
 }
 
@@ -838,29 +839,17 @@ impl Url {
 
     #[boa(getter)]
     fn search_params(this: JsClass<Self>, context: &mut Context) -> JsResult<JsObject> {
-        let (key, url) = {
-            let url = this.borrow();
-            (url.0.key(), url.0.clone())
+        let (url, search_params) = {
+            let this = this.borrow();
+            let search_params = this.1.as_ref().map(|params| params.root(context));
+            (this.0.clone(), search_params)
         };
-
-        if let Some(search_params) = context
-            .get_data::<UrlSearchParamsCache>()
-            .and_then(|cache| cache.get(key))
-        {
+        if let Some(search_params) = search_params {
             return Ok(search_params.upcast());
         }
 
         let search_params = UrlSearchParams::from_url(url, context)?;
-        let owner = this.inner();
-
-        if let Some(cache) = context.host_defined_mut().get_mut::<UrlSearchParamsCache>() {
-            cache.insert(key, &owner, search_params.clone());
-        } else {
-            let mut cache = UrlSearchParamsCache::default();
-            cache.insert(key, &owner, search_params.clone());
-            context.insert_data(cache);
-        }
-
+        this.borrow_mut().1 = Some(Traced::new(&search_params, context));
         Ok(search_params.upcast())
     }
 

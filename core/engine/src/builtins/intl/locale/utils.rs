@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsNativeError, JsResult, JsValue,
+    Context,
     builtins::{
         Array,
         intl::{
@@ -9,8 +9,10 @@ use crate::{
         options::get_option,
     },
     context::icu::IntlProvider,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::JsObject,
+    object::internal::JsObject,
+    value::internal::JsValue,
 };
 
 use icu_locale::extensions::unicode::value;
@@ -52,7 +54,7 @@ pub(crate) fn locale_from_value(tag: &JsValue, context: &mut Context) -> JsResul
     if let Some(tag) = object.as_ref().and_then(|obj| obj.downcast_ref::<Locale>()) {
         // 1. Let tag be kValue.[[Locale]].
         // No need to canonicalize since all `Locale` objects should already be canonicalized.
-        return Ok(tag.clone());
+        return Ok((*tag).clone());
     }
 
     // iv. Else,

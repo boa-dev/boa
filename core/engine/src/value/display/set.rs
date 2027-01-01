@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use crate::{JsObject, builtins::set::Set};
+use crate::{builtins::set::Set, object::internal::JsObject};
 
 pub(super) fn log_set_to(
     f: &mut fmt::Formatter<'_>,

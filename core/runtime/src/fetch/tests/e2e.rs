@@ -1,7 +1,9 @@
 use crate::fetch::request::JsRequest;
 use crate::fetch::response::JsResponse;
 use crate::test::{TestAction, run_test_actions};
-use boa_engine::{Context, Finalize, JsData, JsError, JsResult, JsString, Trace, js_error, js_str};
+use boa_engine::{
+    Context, Finalize, JsData, JsError, JsObject, JsResult, JsString, Trace, js_error, js_str,
+};
 use http::Response;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -46,7 +48,7 @@ impl crate::fetch::Fetcher for E2eFetcher {
     fn fetch(
         self: Rc<Self>,
         request: JsRequest,
-        _signal: Option<boa_engine::JsObject>,
+        _signal: Option<JsObject>,
         context: &RefCell<&mut Context>,
     ) -> impl Future<Output = JsResult<JsResponse>> {
         std::future::ready(match request.uri().path() {

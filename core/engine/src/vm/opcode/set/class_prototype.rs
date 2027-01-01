@@ -3,7 +3,9 @@ use crate::vm::opcode::RegisterOperand;
 use crate::{
     Context,
     builtins::{OrdinaryObject, function::OrdinaryFunction},
-    object::{CONSTRUCTOR, JsObject, PROTOTYPE, internal_methods::InternalMethodPropertyContext},
+    object::{
+        CONSTRUCTOR, PROTOTYPE, internal::JsObject, internal_methods::InternalMethodPropertyContext,
+    },
     property::PropertyDescriptorBuilder,
     vm::opcode::Operation,
 };
@@ -25,12 +27,19 @@ impl SetClassPrototype {
         let prototype = match prototype.variant() {
             JsVariant::Object(proto) => Some(proto.clone()),
             JsVariant::Null => None,
-            JsVariant::Undefined => Some(context.intrinsics().constructors().object().prototype()),
+            JsVariant::Undefined => Some(
+                context
+                    .internal_intrinsics()
+                    .constructors()
+                    .object()
+                    .prototype(),
+            ),
             _ => unreachable!(),
         };
 
         // 9.Let proto be OrdinaryObjectCreate(protoParent).
         let proto = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             OrdinaryObject,

@@ -41,3 +41,5 @@ pub use jssharedarraybuffer::*;
 pub use jstypedarray::*;
 pub use jsweakmap::JsWeakMap;
 pub use jsweakset::JsWeakSet;
+
+pub(crate) mod internal;

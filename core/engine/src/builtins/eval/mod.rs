@@ -10,24 +10,24 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsString, JsValue, SpannedSourceText,
+    Context, JsArgs, JsExpect, JsString, SpannedSourceText,
     builtins::{BuiltInObject, function::OrdinaryFunction},
     bytecompiler::{ByteCompiler, prepare_eval_declaration_instantiation},
-    context::intrinsics::Intrinsics,
-    environments::SavedEnvironments,
-    error::JsNativeError,
+    context::intrinsics::internal::Intrinsics,
+    environments::{DeclarativeEnvironment, SavedEnvironments},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::JsObject,
-    realm::Realm,
+    object::internal::JsObject,
+    realm::internal::Realm,
     spanned_source_text::SourceText,
     string::StaticJsStrings,
+    value::internal::JsValue,
     vm::{CallFrame, CallFrameFlags, source_info::SourcePath},
 };
 use boa_ast::{
     operations::{ContainsSymbol, contains, contains_arguments},
     scope::Scope,
 };
-use boa_gc::Gc;
 use boa_parser::{Parser, Source};
 
 use super::{BuiltInBuilder, IntrinsicObject};
@@ -36,8 +36,8 @@ use super::{BuiltInBuilder, IntrinsicObject};
 pub(crate) struct Eval;
 
 impl IntrinsicObject for Eval {
-    fn init(realm: &Realm) {
-        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, Self::eval)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        BuiltInBuilder::callable_with_intrinsic::<Self>(realm, Self::eval, mc)
             .name(Self::NAME)
             .length(1)
             .build();
@@ -109,12 +109,16 @@ impl Eval {
         // 3. Let evalRealm be the current Realm Record.
         // 4. NOTE: In the case of a direct eval, evalRealm is the realm of both the caller of eval
         // and of the eval function itself.
-        let eval_realm = context.realm().clone();
+        let eval_realm = context.internal_realm().clone();
 
         // 5. Perform ? HostEnsureCanCompileStrings(evalRealm, « », x, direct).
-        context
-            .host_hooks()
-            .ensure_can_compile_strings(eval_realm, &[], &x, direct, context)?;
+        context.host_hooks().internal_ensure_can_compile_strings(
+            &eval_realm,
+            &[],
+            &x,
+            direct,
+            context,
+        )?;
 
         // 11. Perform the following substeps in an implementation-defined order, possibly interleaving parsing and error detection:
         //     a. Let script be ParseText(StringToCodePoints(x), Script).
@@ -142,6 +146,7 @@ impl Eval {
                 .environments
                 .get_this_environment(frame.realm.environment())
         }
+        .kind()
         .as_function()
         {
             // 10. If direct is true, then
@@ -214,7 +219,7 @@ impl Eval {
                 {
                     let frame = context.vm.frame_mut();
                     let global = frame.realm.environment();
-                    frame.environments.poison_until_last_function(global);
+                    frame.environments.poison_until_last_function(*global);
                 }
             }
 
@@ -246,12 +251,12 @@ impl Eval {
                 (e.0, e.1)
             } else {
                 (
-                    context.realm().environment().clone(),
-                    context.realm().scope().clone(),
+                    context.internal_realm().environment().clone(),
+                    context.internal_realm().scope().clone(),
                 )
             };
 
-        let lexical_scope = lexical_scope.unwrap_or(context.realm().scope().clone());
+        let lexical_scope = lexical_scope.unwrap_or(context.internal_realm().scope().clone());
         let lexical_scope = Scope::new(lexical_scope, strict);
 
         let mut annex_b_function_names = Vec::new();
@@ -274,6 +279,7 @@ impl Eval {
         let source_text = SourceText::new(source);
         let spanned_source_text = SpannedSourceText::new_source_only(source_text);
 
+        let mc = *context.mc();
         let mut compiler = ByteCompiler::new(
             js_string!("<eval>"),
             body.strict(),
@@ -283,6 +289,7 @@ impl Eval {
             false,
             false,
             context.interner_mut(),
+            &mc,
             in_with,
             spanned_source_text,
             // TODO: Could give more information from previous shadow stack.
@@ -320,17 +327,18 @@ impl Eval {
 
         compiler.compile_statement_list(body.statements(), true, false);
 
-        let code_block = Gc::new(compiler.finish());
+        let finished = compiler.finish();
+        let code_block = context.mc().alloc(finished);
 
         // Strict calls don't need extensions, since all strict eval calls push a new
         // function environment before evaluating.
         if !strict {
-            var_environment.extend_from_compile();
+            DeclarativeEnvironment::extend_from_compile(var_environment);
         }
 
         let env_fp = context.vm.frame().environments.len() as u32;
         let environments = context.vm.frame().environments.clone();
-        let realm = context.realm().clone();
+        let realm = context.internal_realm().clone();
         context.vm.push_frame_with_stack(
             CallFrame::new(code_block.clone(), None, environments, realm)
                 .with_env_fp(env_fp)
@@ -339,7 +347,7 @@ impl Eval {
             JsValue::null(),
         );
 
-        context.realm().resize_global_env();
+        context.internal_realm().resize_global_env();
 
         // Pushing the scope here ensures any function objects created
         // in `eval_declaration_instantiation` get their proper
@@ -349,7 +357,7 @@ impl Eval {
             let global = frame.realm.environment();
             frame
                 .environments
-                .push_lexical(lexical_scope.num_bindings_non_local(), global);
+                .push_lexical(lexical_scope.num_bindings_non_local(), *global, &mc);
         }
 
         context

@@ -26,7 +26,7 @@ workspace = true
 
 [features]
 # Implement the GC traits of oscars' collectors, which `boa_gc` enables.
-oscars_backend = ["dep:oscars"]
+oscars = ["dep:oscars"]
 
 [package.metadata.docs.rs]
 all-features = true

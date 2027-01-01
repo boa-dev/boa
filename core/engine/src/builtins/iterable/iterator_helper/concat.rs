@@ -1,13 +1,12 @@
-use std::{cell::Cell, collections::VecDeque};
+use std::collections::VecDeque;
 
-use boa_gc::{Finalize, Trace};
+use boa_gc::{Finalize, GcCell, Trace};
 
 use crate::{
-    JsObject,
-    builtins::iterable::IteratorRecord,
-    js_error,
+    builtins::iterable::internal::IteratorRecord,
+    internal_js_error,
     native_function::{CoroutineBranch, CoroutineState, NativeCoroutine},
-    object::JsFunction,
+    object::{JsFunction, internal::JsObject},
 };
 
 use super::super::get_iterator_direct;
@@ -43,10 +42,14 @@ impl Concat {
         clippy::new_ret_no_self,
         reason = "slightly cleaner to have this be a `new` method"
     )]
-    pub(crate) fn new(iterables: VecDeque<IterableRecord>) -> NativeCoroutine {
+    pub(crate) fn new(
+        mc: &boa_gc::MutationContext<'static>,
+        iterables: VecDeque<IterableRecord>,
+    ) -> NativeCoroutine {
         // 3. Let closure be a new Abstract Closure with no parameters that captures
         //    iterables and performs the following steps when called:
         NativeCoroutine::from_copy_closure_with_captures(
+            mc,
             // a. For each Record iterable of iterables, do
             |completion, state, context| {
                 let st = state.take();
@@ -83,7 +86,7 @@ impl Concat {
                             let Some(iter) = iter.as_object() else {
                                 // ii. If iter is not an Object, throw a TypeError exception.
                                 return CoroutineState::Break(Err(
-                                    js_error!(TypeError: "Iterator.concat: open method of iterable did not return an object"),
+                                    internal_js_error!(TypeError: "Iterator.concat: open method of iterable did not return an object"),
                                 ));
                             };
                             // iii. Let iteratorRecord be ? GetIteratorDirect(iter).
@@ -113,7 +116,7 @@ impl Concat {
                     }
                 }
             },
-            Cell::new(Self::OpeningNextIterable { iterables }),
+            GcCell::new(Self::OpeningNextIterable { iterables }),
         )
     }
 }

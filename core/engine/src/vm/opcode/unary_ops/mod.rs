@@ -1,5 +1,8 @@
 use super::RegisterOperand;
-use crate::{Context, JsBigInt, JsResult, builtins::Number, value::Numeric, vm::opcode::Operation};
+use crate::{
+    Context, JsBigInt, builtins::Number, error::internal::JsResult, value::Numeric,
+    vm::opcode::Operation,
+};
 use std::ops::Neg as StdNeg;
 
 pub(crate) mod decrement;

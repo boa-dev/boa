@@ -1,5 +1,6 @@
 use crate::{
-    Context, JsResult,
+    Context, JsSymbol,
+    error::internal::{JsNativeError, JsResult},
     vm::opcode::{Operation, RegisterOperand},
 };
 
@@ -24,18 +25,18 @@ impl AddDisposableResource {
 
         // Per spec: If Type(V) is not Object, throw a TypeError
         if !value.is_object() {
-            return Err(crate::JsNativeError::typ()
+            return Err(JsNativeError::typ()
                 .with_message("The value is not disposable")
                 .into());
         }
 
         // Get the dispose method (value[Symbol.dispose])
-        let key = crate::JsSymbol::dispose();
+        let key = JsSymbol::dispose();
         let dispose_method = value.get_method(key, context)?;
 
         // If dispose method is None, throw TypeError (per spec)
         let Some(dispose_method) = dispose_method else {
-            return Err(crate::JsNativeError::typ()
+            return Err(JsNativeError::typ()
                 .with_message("The value is not disposable")
                 .into());
         };
@@ -48,7 +49,7 @@ impl AddDisposableResource {
             .disposal_stack
             .push((value, dispose_method.into()));
         #[cfg(not(feature = "experimental"))]
-        drop(dispose_method);
+        let _ = dispose_method;
 
         Ok(())
     }

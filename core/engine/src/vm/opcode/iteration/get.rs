@@ -1,6 +1,7 @@
 use crate::{
-    Context, JsResult,
+    Context,
     builtins::iterable::IteratorHint,
+    error::internal::JsResult,
     vm::opcode::{Operation, RegisterOperand},
 };
 

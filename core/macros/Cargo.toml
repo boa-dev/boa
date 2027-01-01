@@ -31,7 +31,3 @@ all-features = true
 
 [features]
 embedded_lz4 = ["lz4_flex"]
-# `#[derive(Trace)]` emits the oscars trace methods instead of the `boa_gc` ones.
-oscars_backend = []
-# Keeps the `boa_gc` derive when `oscars_backend` is also on.
-boa_gc_backend = []

@@ -1,4 +1,4 @@
-use crate::{TestAction, run_test_actions};
+use crate::{JsNativeErrorKind, TestAction, run_test_actions};
 use boa_macros::js_str;
 use indoc::indoc;
 
@@ -41,7 +41,7 @@ fn class_field_initializer_name() {
 fn class_superclass_from_regex_error() {
     run_test_actions([TestAction::assert_native_error(
         "class A extends /=/ {}",
-        crate::JsNativeErrorKind::Type,
+        JsNativeErrorKind::Type,
         "superclass must be a constructor",
     )]);
 }
@@ -247,12 +247,12 @@ fn derived_constructor_primitive_return_after_this_access() {
         "#}),
         TestAction::assert_native_error(
             "new PrimitiveAfterThis()",
-            crate::JsNativeErrorKind::Type,
+            JsNativeErrorKind::Type,
             NOT_OBJECT,
         ),
         TestAction::assert_native_error(
             "new PrimitiveThroughFinally()",
-            crate::JsNativeErrorKind::Type,
+            JsNativeErrorKind::Type,
             NOT_OBJECT,
         ),
         TestAction::assert_eq("new UndefinedAfterThis().b", 2),

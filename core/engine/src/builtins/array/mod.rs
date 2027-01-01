@@ -13,13 +13,17 @@ use boa_gc::{Finalize, Trace};
 use thin_vec::ThinVec;
 
 use crate::{
-    Context, JsArgs, JsExpect, JsResult, JsString,
+    Context, JsArgs, JsExpect, JsString,
     builtins::{BuiltInObject, Number, iterable::if_abrupt_close_iterator},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::{JsNativeError, PanicError},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::{
+        PanicError,
+        internal::{JsNativeError, JsResult},
+    },
     js_string,
     object::{
-        CONSTRUCTOR, IndexedProperties, JsData, JsObject,
+        CONSTRUCTOR, IndexedProperties, JsData, ObjectStorage,
+        internal::JsObject,
         internal_methods::{
             InternalMethodPropertyContext, InternalObjectMethods, ORDINARY_INTERNAL_METHODS,
             get_prototype_from_constructor, ordinary_define_own_property,
@@ -29,10 +33,11 @@ use crate::{
     property::{
         Attribute, CompletePropertyDescriptor, PropertyDescriptor, PropertyKey, PropertyNameKind,
     },
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::{IntegerOrInfinity, JsValue},
+    value::{IntegerOrInfinity, internal::JsValue},
+    vm::count_host_call_until_drop,
 };
 use std::cmp::{Ordering, min};
 
@@ -85,11 +90,11 @@ impl JsData for Array {
 }
 
 impl IntrinsicObject for Array {
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         let symbol_iterator = JsSymbol::iterator();
         let symbol_unscopables = JsSymbol::unscopables();
 
-        let get_species = BuiltInBuilder::callable(realm, Self::get_species)
+        let get_species = BuiltInBuilder::callable(realm, Self::get_species, mc)
             .name(js_string!("get [Symbol.species]"))
             .build();
 
@@ -97,6 +102,7 @@ impl IntrinsicObject for Array {
             realm,
             realm.intrinsics().objects().array_prototype_values().into(),
             Self::values,
+            mc,
         )
         .name(js_string!("values"))
         .build();
@@ -109,13 +115,14 @@ impl IntrinsicObject for Array {
                 .array_prototype_to_string()
                 .into(),
             Self::to_string,
+            mc,
         )
         .name(js_string!("toString"))
         .build();
 
-        let unscopables_object = Self::unscopables_object();
+        let unscopables_object = Self::unscopables_object(mc);
 
-        let builder = BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        let builder = BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             // Static Methods
             .static_method(Self::from, js_string!("from"), 1)
             .static_method(Self::is_array, js_string!("isArray"), 1)
@@ -221,7 +228,13 @@ impl BuiltInConstructor for Array {
         let new_target = &if new_target.is_undefined() {
             context
                 .active_function_object()
-                .unwrap_or_else(|| context.intrinsics().constructors().array().constructor())
+                .unwrap_or_else(|| {
+                    context
+                        .internal_intrinsics()
+                        .constructors()
+                        .array()
+                        .constructor()
+                })
                 .into()
         } else {
             new_target.clone()
@@ -304,9 +317,9 @@ impl Array {
     fn set_length(o: &JsObject, len: u64, context: &mut Context) -> JsResult<()> {
         if o.is_array() && len < (2u64.pow(32) - 1) {
             let mut borrowed_object = o.borrow_mut();
-            if borrowed_object.properties().shape.to_addr_usize()
+            if borrowed_object.shape().to_addr_usize()
                 == context
-                    .intrinsics()
+                    .internal_intrinsics()
                     .templates()
                     .array()
                     .shape()
@@ -320,6 +333,20 @@ impl Array {
 
         o.set(StaticJsStrings::LENGTH, len, true, context)?;
         Ok(())
+    }
+
+    pub(crate) fn array_create_with_named_capacity(
+        length: u32,
+        named: usize,
+        context: &Context,
+    ) -> JsObject {
+        let mut storage = ObjectStorage::with_capacity(1 + named);
+        storage.push(JsValue::new(length));
+        context
+            .internal_intrinsics()
+            .templates()
+            .array()
+            .create(context.mc(), Array, storage)
     }
 
     /// Utility for constructing `Array` objects.
@@ -342,11 +369,11 @@ impl Array {
 
         // Fast path:
         if prototype.is_none() {
-            return Ok(context
-                .intrinsics()
-                .templates()
-                .array()
-                .create(Array, vec![JsValue::new(length)]));
+            return Ok(context.internal_intrinsics().templates().array().create(
+                context.mc(),
+                Array,
+                [JsValue::new(length)].into(),
+            ));
         }
 
         // 7. Return A.
@@ -354,26 +381,35 @@ impl Array {
         // 3. Let A be ! MakeBasicObject(« [[Prototype]], [[Extensible]] »).
         // 4. Set A.[[Prototype]] to proto.
         // 5. Set A.[[DefineOwnProperty]] as specified in 10.4.2.1.
-        let prototype =
-            prototype.unwrap_or_else(|| context.intrinsics().constructors().array().prototype());
+        let prototype = prototype.unwrap_or_else(|| {
+            context
+                .internal_intrinsics()
+                .constructors()
+                .array()
+                .prototype()
+        });
 
         // Fast path:
         if context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .array()
             .has_prototype(&prototype)
         {
-            return Ok(context
-                .intrinsics()
-                .templates()
-                .array()
-                .create(Array, vec![JsValue::new(length)]));
+            return Ok(context.internal_intrinsics().templates().array().create(
+                context.mc(),
+                Array,
+                [JsValue::new(length)].into(),
+            ));
         }
 
-        let array =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, Array)
-                .upcast();
+        let array = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
+            context.root_shape(),
+            prototype,
+            Array,
+        )
+        .upcast();
 
         // 6. Perform ! OrdinaryDefineOwnProperty(A, "length", PropertyDescriptor { [[Value]]: 𝔽(length), [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: false }).
         ordinary_define_own_property(
@@ -413,12 +449,13 @@ impl Array {
         let length = elements.len();
 
         context
-            .intrinsics()
+            .internal_intrinsics()
             .templates()
             .array()
             .create_with_indexed_properties(
+                context.mc(),
                 Array,
-                vec![JsValue::new(length)],
+                [JsValue::new(length)].into(),
                 IndexedProperties::from_dense_js_value(elements),
             )
     }
@@ -482,7 +519,7 @@ impl Array {
         // 4. If IsConstructor(C) is true, then
         if let Some(c) = c.as_constructor() {
             // a. Let thisRealm be the current Realm Record.
-            let this_realm = context.realm().clone();
+            let this_realm = context.internal_realm().clone();
             // b. Let realmC be ? GetFunctionRealm(C).
             let realm_c = c.get_function_realm(context)?;
 
@@ -1936,13 +1973,9 @@ impl Array {
                     // OS stack. Account for each native level like a nested host call and
                     // enforce the configured runtime recursion limit, mirroring what the
                     // VM does on entry into `Context::run()`.
-                    context.vm.host_call_depth += 1;
-                    if let Err(err) = context.check_runtime_limits() {
-                        context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
-                        return Err(err);
-                    }
-
-                    let result = Self::flatten_into_array(
+                    let context = &mut count_host_call_until_drop(context);
+                    context.check_runtime_limits()?;
+                    target_index = Self::flatten_into_array(
                         target,
                         &element,
                         element_len,
@@ -1951,9 +1984,7 @@ impl Array {
                         None,
                         &JsValue::undefined(),
                         context,
-                    );
-                    context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
-                    target_index = result?;
+                    )?;
 
                 // vi. Else
                 } else {
@@ -2577,7 +2608,8 @@ impl Array {
             // b. Let kPresent be ? HasProperty(O, Pk).
             // c. If kPresent is true, then
             // c.i. Let kValue be ? Get(O, Pk).
-            if let Some(element) = o.try_get(idx, context)? {
+            let element = o.try_get(idx, context)?;
+            if let Some(element) = element {
                 let args = [element.clone(), JsValue::new(idx), JsValue::new(o.clone())];
 
                 // ii. Let selected be ! ToBoolean(? Call(callbackfn, thisArg, « kValue, 𝔽(k), O »)).
@@ -2687,7 +2719,8 @@ impl Array {
             if read {
                 // i. Let kValue be ? Get(obj, Pk).
                 // ii. Append kValue to items.
-                items.push(obj.get(i, context)?);
+                let value = obj.get(i, context)?;
+                items.push(value);
             }
             // e. Set k to k + 1.
         }
@@ -3308,9 +3341,9 @@ impl Array {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-array.prototype-@@unscopables
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/@@unscopables
-    pub(crate) fn unscopables_object() -> JsObject {
+    pub(crate) fn unscopables_object(mc: &boa_gc::MutationContext<'static>) -> JsObject {
         // 1. Let unscopableList be OrdinaryObjectCreate(null).
-        let unscopable_list = JsObject::with_null_proto();
+        let unscopable_list = JsObject::with_null_proto(mc);
         let true_prop = CompletePropertyDescriptor::Data {
             value: JsValue::new(true),
             writable: true,
@@ -3320,37 +3353,37 @@ impl Array {
         {
             let mut obj = unscopable_list.borrow_mut();
             // 2. Perform ! CreateDataPropertyOrThrow(unscopableList, "at", true).
-            obj.insert(js_string!("at"), true_prop.clone());
+            obj.insert(mc, js_string!("at"), true_prop.clone());
             // 3. Perform ! CreateDataPropertyOrThrow(unscopableList, "copyWithin", true).
-            obj.insert(js_string!("copyWithin"), true_prop.clone());
+            obj.insert(mc, js_string!("copyWithin"), true_prop.clone());
             // 4. Perform ! CreateDataPropertyOrThrow(unscopableList, "entries", true).
-            obj.insert(js_string!("entries"), true_prop.clone());
+            obj.insert(mc, js_string!("entries"), true_prop.clone());
             // 5. Perform ! CreateDataPropertyOrThrow(unscopableList, "fill", true).
-            obj.insert(js_string!("fill"), true_prop.clone());
+            obj.insert(mc, js_string!("fill"), true_prop.clone());
             // 6. Perform ! CreateDataPropertyOrThrow(unscopableList, "find", true).
-            obj.insert(js_string!("find"), true_prop.clone());
+            obj.insert(mc, js_string!("find"), true_prop.clone());
             // 7. Perform ! CreateDataPropertyOrThrow(unscopableList, "findIndex", true).
-            obj.insert(js_string!("findIndex"), true_prop.clone());
+            obj.insert(mc, js_string!("findIndex"), true_prop.clone());
             // 8. Perform ! CreateDataPropertyOrThrow(unscopableList, "findLast", true).
-            obj.insert(js_string!("findLast"), true_prop.clone());
+            obj.insert(mc, js_string!("findLast"), true_prop.clone());
             // 9. Perform ! CreateDataPropertyOrThrow(unscopableList, "findLastIndex", true).
-            obj.insert(js_string!("findLastIndex"), true_prop.clone());
+            obj.insert(mc, js_string!("findLastIndex"), true_prop.clone());
             // 10. Perform ! CreateDataPropertyOrThrow(unscopableList, "flat", true).
-            obj.insert(js_string!("flat"), true_prop.clone());
+            obj.insert(mc, js_string!("flat"), true_prop.clone());
             // 11. Perform ! CreateDataPropertyOrThrow(unscopableList, "flatMap", true).
-            obj.insert(js_string!("flatMap"), true_prop.clone());
+            obj.insert(mc, js_string!("flatMap"), true_prop.clone());
             // 12. Perform ! CreateDataPropertyOrThrow(unscopableList, "includes", true).
-            obj.insert(js_string!("includes"), true_prop.clone());
+            obj.insert(mc, js_string!("includes"), true_prop.clone());
             // 13. Perform ! CreateDataPropertyOrThrow(unscopableList, "keys", true).
-            obj.insert(js_string!("keys"), true_prop.clone());
+            obj.insert(mc, js_string!("keys"), true_prop.clone());
             // 14. Perform ! CreateDataPropertyOrThrow(unscopableList, "toReversed", true).
-            obj.insert(js_string!("toReversed"), true_prop.clone());
+            obj.insert(mc, js_string!("toReversed"), true_prop.clone());
             // 15. Perform ! CreateDataPropertyOrThrow(unscopableList, "toSorted", true).
-            obj.insert(js_string!("toSorted"), true_prop.clone());
+            obj.insert(mc, js_string!("toSorted"), true_prop.clone());
             // 16. Perform ! CreateDataPropertyOrThrow(unscopableList, "toSpliced", true).
-            obj.insert(js_string!("toSpliced"), true_prop.clone());
+            obj.insert(mc, js_string!("toSpliced"), true_prop.clone());
             // 17. Perform ! CreateDataPropertyOrThrow(unscopableList, "values", true).
-            obj.insert(js_string!("values"), true_prop);
+            obj.insert(mc, js_string!("values"), true_prop);
         }
 
         // 13. Return unscopableList.
@@ -3471,7 +3504,7 @@ pub(crate) fn find_via_predicate(
 fn array_exotic_define_own_property(
     obj: &JsObject,
     key: &PropertyKey,
-    desc: PropertyDescriptor,
+    desc: PropertyDescriptor<JsValue>,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<bool> {
     // 1. Assert: IsPropertyKey(P) is true.
@@ -3491,9 +3524,9 @@ fn array_exotic_define_own_property(
             // we know the position of the "length" property.
             if u64::from(new_len) < (2u64.pow(32) - 1) {
                 let borrowed_object = obj.borrow();
-                if borrowed_object.properties().shape.to_addr_usize()
+                if borrowed_object.shape().to_addr_usize()
                     == context
-                        .intrinsics()
+                        .internal_intrinsics()
                         .templates()
                         .array()
                         .shape()
@@ -3587,7 +3620,7 @@ fn array_exotic_define_own_property(
 /// [spec]: https://tc39.es/ecma262/#sec-arraysetlength
 fn array_set_length(
     obj: &JsObject,
-    desc: PropertyDescriptor,
+    desc: PropertyDescriptor<JsValue>,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<bool> {
     // 1. If Desc.[[Value]] is absent, then

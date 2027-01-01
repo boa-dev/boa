@@ -18,24 +18,24 @@ use std::{borrow::Cow, iter::once};
 use rustc_hash::FxHashSet;
 
 use boa_ast::scope::Scope;
-use boa_gc::{Finalize, Gc, Trace};
+use boa_gc::{Finalize, Trace};
 use boa_macros::utf16;
 use itertools::Itertools;
 
 use crate::JsExpect;
 use crate::{
-    Context, JsArgs, JsBigInt, JsData, JsResult, JsString, JsValue, SpannedSourceText,
+    Context, JsArgs, JsBigInt, JsData, JsString, SpannedSourceText,
     builtins::BuiltInObject,
     bytecompiler::ByteCompiler,
-    context::intrinsics::Intrinsics,
-    error::JsNativeError,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{IntegrityLevel, JsObject, internal_methods::InternalMethodPropertyContext},
+    object::{IntegrityLevel, internal::JsObject, internal_methods::InternalMethodPropertyContext},
     property::{Attribute, PropertyNameKind},
-    realm::Realm,
+    realm::internal::Realm,
     string::{CodePoint, StaticJsStrings},
     symbol::JsSymbol,
-    value::IntegerOrInfinity,
+    value::{IntegerOrInfinity, internal::JsValue},
     vm::{CallFrame, CallFrameFlags, source_info::SourcePath},
 };
 use boa_parser::{Parser, Source};
@@ -200,11 +200,11 @@ impl<'ast> boa_ast::visitor::Visitor<'ast> for JsonSourceVisitor<'_> {
 pub(crate) struct Json;
 
 impl IntrinsicObject for Json {
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         let to_string_tag = JsSymbol::to_string_tag();
         let attribute = Attribute::READONLY | Attribute::NON_ENUMERABLE | Attribute::CONFIGURABLE;
 
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
+        BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .static_method(Self::parse, js_string!("parse"), 2)
             .static_method(Self::stringify, js_string!("stringify"), 3)
             .static_method(Self::raw_json, js_string!("rawJSON"), 1)
@@ -296,24 +296,27 @@ impl Json {
             let spanned_source_text = SpannedSourceText::new_source_only(
                 crate::spanned_source_text::SourceText::new(source_text),
             );
+            let gc = *context.mc();
             let mut compiler = ByteCompiler::new(
                 js_string!("<json>"),
                 script.strict(),
                 true,
-                context.realm().scope().clone(),
-                context.realm().scope().clone(),
+                context.internal_realm().scope().clone(),
+                context.internal_realm().scope().clone(),
                 false,
                 false,
                 context.interner_mut(),
+                &gc,
                 in_with,
                 spanned_source_text,
                 SourcePath::Json,
             );
             compiler.compile_statement_list(script.statements(), true, false);
-            Gc::new(compiler.finish())
+            let finished = compiler.finish();
+            context.mc().alloc(finished)
         };
 
-        let realm = context.realm().clone();
+        let realm = context.internal_realm().clone();
 
         let env_fp = context.vm.frame().environments.len() as u32;
         context.vm.push_frame_with_stack(
@@ -329,7 +332,7 @@ impl Json {
             JsValue::null(),
         );
 
-        context.realm().resize_global_env();
+        context.internal_realm().resize_global_env();
         let record = context.run();
         context.vm.pop_frame();
 
@@ -338,7 +341,7 @@ impl Json {
         // 11. If IsCallable(reviver) is true, then
         if let Some(obj) = args.get_or_undefined(1).as_callable() {
             // a. Let root be ! OrdinaryObjectCreate(%Object.prototype%).
-            let root = JsObject::with_object_proto(context.intrinsics());
+            let root = JsObject::with_object_proto(context.mc(), context.internal_intrinsics());
 
             // b. Let rootName be the empty String.
             // c. Perform ! CreateDataPropertyOrThrow(root, rootName, unfiltered).
@@ -467,7 +470,7 @@ impl Json {
         // For objects/arrays or modified values: context = {} (no source property)
         // Per spec, source is only provided when the value is still the same
         // primitive that was produced by parsing the original JSON text.
-        let ctx_obj = JsObject::with_object_proto(context.intrinsics());
+        let ctx_obj = JsObject::with_object_proto(context.mc(), context.internal_intrinsics());
         if let Some(JsonNode::Primitive(source_text)) = source_node {
             // Check if the current value matches what the source text produces.
             // If the reviver modified the value, it won't match and we skip source.
@@ -571,7 +574,7 @@ impl Json {
 
         // 3. Let internalSlotsList be « [[IsRawJSON]] ».
         // 4. Let obj be OrdinaryObjectCreate(null, internalSlotsList).
-        let obj = JsObject::from_proto_and_data(None::<JsObject>, RawJson);
+        let obj = JsObject::from_proto_and_data(context.mc(), None::<JsObject>, RawJson);
 
         // 5. Perform ! CreateDataPropertyOrThrow(obj, "rawJSON", jsonString).
         obj.create_data_property_or_throw(js_string!("rawJSON"), json_string, context)
@@ -738,7 +741,7 @@ impl Json {
         };
 
         // 9. Let wrapper be ! OrdinaryObjectCreate(%Object.prototype%).
-        let wrapper = JsObject::with_object_proto(context.intrinsics());
+        let wrapper = JsObject::with_object_proto(context.mc(), context.internal_intrinsics());
 
         // 10. Perform ! CreateDataPropertyOrThrow(wrapper, the empty String, value).
         wrapper
@@ -814,7 +817,7 @@ impl Json {
             // d. Else if value has a [[BigIntData]] internal slot, then
             else if let Some(bigint) = obj.downcast_ref::<JsBigInt>() {
                 // i. Set value to value.[[BigIntData]].
-                value = bigint.clone().into();
+                value = (*bigint).clone().into();
             }
             // e. Else if value has a [[IsRawJSON]] internal slot, then
             else if obj.is::<RawJson>() {
@@ -1011,7 +1014,7 @@ impl Json {
                 Err(e) => {
                     let removed = state.stack_set.remove(value);
                     debug_assert!(removed);
-                    return Err(e.into());
+                    return Err(e);
                 }
             }
         };

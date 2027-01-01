@@ -13,18 +13,22 @@
 use std::fmt::Write;
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsString,
     builtins::BuiltInObject,
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::{IgnoreEq, JsNativeError},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::{
+        IgnoreEq,
+        internal::{JsNativeError, JsResult},
+    },
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
     vm::{
         NativeSourceInfo,
-        shadow_stack::{ErrorStack, ShadowEntry},
+        native_frames::{ErrorStack, ShadowEntry},
     },
 };
 use boa_gc::{Finalize, Trace};
@@ -135,10 +139,10 @@ pub enum ErrorKind {
 
 /// A built-in `Error` object, per the [ECMAScript spec][spec].
 ///
-/// This is used internally to convert between [`JsObject`] and
-/// [`JsNativeError`] correctly, but it can also be used to manually create `Error`
+/// This is used internally to convert between [`JsObject`](crate::JsObject) and
+/// [`JsNativeError`](crate::JsNativeError) correctly, but it can also be used to manually create `Error`
 /// objects. However, the recommended way to create them is to construct a
-/// `JsNativeError` first, then call [`JsNativeError::into_opaque`],
+/// `JsNativeError` first, then call [`JsNativeError::into_opaque`](crate::JsNativeError::into_opaque),
 /// which will assign its prototype, properties and kind automatically.
 ///
 /// For a description of every error kind and its usage, see
@@ -180,7 +184,10 @@ impl Error {
     /// Get the position from the last called function.
     pub(crate) fn with_caller_position(tag: ErrorKind, context: &Context) -> Self {
         let limit = context.runtime_limits().backtrace_limit();
-        let backtrace = context.vm.shadow_stack.caller_position(limit);
+        let backtrace = context
+            .vm
+            .native_frames
+            .caller_position(&context.vm.frames, limit);
         Self {
             tag,
             stack: IgnoreEq(ErrorStack::Backtrace(backtrace)),
@@ -189,20 +196,20 @@ impl Error {
 }
 
 impl IntrinsicObject for Error {
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         let property_attribute =
             Attribute::WRITABLE | Attribute::NON_ENUMERABLE | Attribute::CONFIGURABLE;
         let accessor_attribute = Attribute::NON_ENUMERABLE | Attribute::CONFIGURABLE;
 
-        let get_stack = BuiltInBuilder::callable(realm, Self::get_stack)
+        let get_stack = BuiltInBuilder::callable(realm, Self::get_stack, mc)
             .name(js_string!("get stack"))
             .build();
 
-        let set_stack = BuiltInBuilder::callable(realm, Self::set_stack)
+        let set_stack = BuiltInBuilder::callable(realm, Self::set_stack, mc)
             .name(js_string!("set stack"))
             .build();
 
-        let builder = BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        let builder = BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .property(js_string!("name"), Self::NAME, property_attribute)
             .property(js_string!("message"), js_string!(), property_attribute)
             .method(Self::to_string, js_string!("toString"), 0)
@@ -248,7 +255,13 @@ impl BuiltInConstructor for Error {
         let new_target = &if new_target.is_undefined() {
             context
                 .active_function_object()
-                .unwrap_or_else(|| context.intrinsics().constructors().error().constructor())
+                .unwrap_or_else(|| {
+                    context
+                        .internal_intrinsics()
+                        .constructors()
+                        .error()
+                        .constructor()
+                })
                 .into()
         } else {
             new_target.clone()
@@ -258,6 +271,7 @@ impl BuiltInConstructor for Error {
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::error, context)?;
         let o = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             Error::with_caller_position(ErrorKind::Error, context),
@@ -469,7 +483,7 @@ impl Error {
             context
                 .active_function_object()
                 .unwrap_or_else(|| {
-                    constructor_fn(context.intrinsics().constructors()).constructor()
+                    constructor_fn(context.internal_intrinsics().constructors()).constructor()
                 })
                 .into()
         } else {
@@ -478,6 +492,7 @@ impl Error {
 
         let prototype = get_prototype_from_constructor(new_target, constructor_fn, context)?;
         let o = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             Error::with_caller_position(error_kind, context),

@@ -6,3 +6,15 @@ that uses JavaScript stored in a file can be found in [loadfile.rs](./src/bin/lo
 
 You can also find examples of specific Rust APIs for arrays, maps, sets, typed arrays and much
 more.
+
+## Handles
+
+The handles `boa_engine` gives you (`JsValue`, `JsObject`, `JsFunction`, `Module`, `Realm`, …)
+are rooted: each one keeps its JavaScript value alive and follows it when the garbage collector
+moves it, so you can keep them in Rust locals and structs across `eval`, `run_jobs` and any other
+call. Dropping the last handle lets the value be collected.
+
+A handle stored _inside_ a value the collector manages (the data of a `#[boa_class]`, the
+captures of a closure, a `JsData` field) must be a `Traced<T>` instead: the collector traces it
+through its owner, so a cycle through it can still be collected. Call `traced.root(context)` to
+use it. [closures.rs](./src/bin/closures.rs) and [classes.rs](./src/bin/classes.rs) show both.

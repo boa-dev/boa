@@ -1,6 +1,7 @@
 use boa_macros::js_str;
 use indoc::indoc;
 
+use super::internal::JsValue;
 use super::*;
 use crate::object::internal_methods::InternalMethodPropertyContext;
 use crate::{TestAction, js_string, run_test_actions};
@@ -26,7 +27,7 @@ fn undefined() {
 #[test]
 fn get_set_field() {
     run_test_actions([TestAction::assert_context(|ctx| {
-        let obj = &JsObject::with_object_proto(ctx.intrinsics());
+        let obj = &JsObject::with_object_proto(ctx.mc(), ctx.internal_intrinsics());
         // Create string and convert it to a Value
         let s = JsValue::new(js_str!("bar"));
         obj.set(js_str!("foo"), s, false, ctx).unwrap();
@@ -128,11 +129,12 @@ fn hash_rational() {
 
 #[test]
 fn hash_object() {
-    let object1 = JsValue::new(JsObject::with_null_proto());
+    let context = &Context::default();
+    let object1 = JsValue::new(JsObject::with_null_proto(context.mc()));
     assert_eq!(object1, object1);
     assert_eq!(object1, object1.clone());
 
-    let object2 = JsValue::new(JsObject::with_null_proto());
+    let object2 = JsValue::new(JsObject::with_null_proto(context.mc()));
     assert_ne!(object1, object2);
 
     assert_eq!(hash_value(&object1), hash_value(&object1.clone()));
@@ -1593,111 +1595,106 @@ mod abstract_relational_comparison {
 }
 
 mod js_value_macro {
-    use crate::value::TryIntoJs;
-    use crate::{JsValue, TestAction, js_string, run_test_actions};
-    use boa_engine::{Context, JsResult, js_value};
+
+    use crate::JsValue;
+    use crate::{Context, Source, js_string, js_value, value::TryIntoJs};
     use boa_string::JsString;
     use std::ops::Neg;
 
+    fn eval(source: &str, context: &mut Context) -> JsValue {
+        context
+            .eval(Source::from_bytes(source))
+            .expect("the source evaluates")
+    }
+
+    /// Whether evaluating `source` gives a value deeply equal to `expected`.
+    fn deep_equals(source: &str, expected: &JsValue, context: &mut Context) -> bool {
+        eval(source, context)
+            .deep_strict_equals(expected, context)
+            .expect("No error should happen.")
+    }
+
     #[test]
     fn primitive_values() {
-        run_test_actions([
-            TestAction::assert_eq("true", js_value!(true)),
-            TestAction::assert_eq("false", js_value!(false)),
-            TestAction::assert_eq("1", js_value!(1)),
-            TestAction::assert_eq("0xFFFF_FFFF", js_value!(4_294_967_295u32)),
-            TestAction::assert_eq("1.5", js_value!(1.5)),
-            TestAction::assert_eq("Infinity", js_value!(f32::INFINITY)),
-            TestAction::assert_eq("-Infinity", js_value!(f32::INFINITY.neg())),
-        ]);
+        let context = &mut Context::default();
+        for (source, expected) in [
+            ("true", js_value!(true)),
+            ("false", js_value!(false)),
+            ("1", js_value!(1)),
+            ("0xFFFF_FFFF", js_value!(4_294_967_295u32)),
+            ("1.5", js_value!(1.5)),
+            ("Infinity", js_value!(f32::INFINITY)),
+            ("-Infinity", js_value!(f32::INFINITY.neg())),
+        ] {
+            assert_eq!(eval(source, context), expected, "{source}");
+        }
     }
 
     #[test]
     fn arrays() {
-        run_test_actions([
-            TestAction::assert_with_op("[1, 2, 3]", |value, context| {
-                let v = js_value!([1, 2, 3], context);
-                value.deep_strict_equals(&v, context).unwrap()
-            }),
-            TestAction::assert_with_op("[1, [2], 3]", |value, context| {
-                value
-                    .deep_strict_equals(&js_value!([1, [2], 3], context), context)
-                    .unwrap()
-            }),
-            TestAction::assert_with_op("[1, [2], [], [[false]], 3]", |value, context| {
-                value
-                    .deep_strict_equals(&js_value!([1, [2], [], [[false]], 3], context), context)
-                    .unwrap()
-            }),
-        ]);
+        let context = &mut Context::default();
+        let v = js_value!([1, 2, 3], context);
+        assert!(deep_equals("[1, 2, 3]", &v, context));
+        let v = js_value!([1, [2], 3], context);
+        assert!(deep_equals("[1, [2], 3]", &v, context));
+        let v = js_value!([1, [2], [], [[false]], 3], context);
+        assert!(deep_equals("[1, [2], [], [[false]], 3]", &v, context));
     }
 
     #[test]
     fn objects() {
-        run_test_actions([TestAction::assert_with_op(
+        let context = &mut Context::default();
+        let v = js_value!({ "hello": 1, "world": () }, context);
+        assert!(deep_equals(
             r#"({ "hello": 1, "world": null })"#,
-            |value, context| {
-                value
-                    .deep_strict_equals(&js_value!({ "hello": 1, "world": () }, context), context)
-                    .unwrap()
-            },
-        )]);
+            &v,
+            context
+        ));
     }
 
     #[test]
     fn vars() {
-        run_test_actions([TestAction::assert_with_op(
+        let context = &mut Context::default();
+        let hello = JsValue::from(1);
+        let world = JsValue::null();
+        let v = js_value!({ "hello": hello, "world": world }, context);
+        assert!(deep_equals(
             r#"({ "hello": 1, "world": null })"#,
-            |value, context| {
-                let hello = JsValue::from(1);
-                let world = JsValue::null();
-
-                value
-                    .deep_strict_equals(
-                        &js_value!({ "hello": hello, "world": world }, context),
-                        context,
-                    )
-                    .expect("No error should happen.")
-            },
-        )]);
+            &v,
+            context
+        ));
     }
 
     #[test]
     fn complex() {
-        run_test_actions([TestAction::assert_with_op(
+        let context = &mut Context::default();
+        let bar = false;
+        let other = js_value!({
+            "hello": [{ "foo": [1, []] }],
+            // Allow comments
+            "world": { "bar": bar },
+        }, context);
+        assert!(deep_equals(
             r#"({ "hello": [{ "foo": [1, []] }], "world": { "bar": false } })"#,
-            |value, context| {
-                let bar = false;
-                let other = js_value!({
-                    "hello": [{ "foo": [1, []] }],
-                    // Allow comments
-                    "world": { "bar": bar },
-                }, context);
-
-                value
-                    .deep_strict_equals(&other, context)
-                    .expect("No error should happen here.")
-            },
-        )]);
+            &other,
+            context
+        ));
     }
 
     #[test]
     fn context() {
-        run_test_actions([TestAction::assert_with_op(
+        let context = &mut Context::default();
+        let bar = JsValue::from(false);
+        let other = js_value!({
+            "hello": [{ "foo": [1, []] }],
+            // Allow comments
+            "world": { "bar": bar },
+        }, context);
+        assert!(deep_equals(
             r#"({ "hello": [{ "foo": [1, []] }], "world": { "bar": false } })"#,
-            |value, ctx| {
-                let bar = JsValue::from(false);
-                let other = js_value!({
-                    "hello": [{ "foo": [1, []] }],
-                    // Allow comments
-                    "world": { "bar": bar },
-                }, ctx);
-
-                value
-                    .deep_strict_equals(&other, ctx)
-                    .expect("No error should happen here.")
-            },
-        )]);
+            &other,
+            context
+        ));
     }
 
     #[test]
@@ -1707,8 +1704,8 @@ mod js_value_macro {
             field_2: u32,
         }
 
-        impl TryIntoJs for Test {
-            fn try_into_js(&self, context: &mut Context) -> JsResult<JsValue> {
+        impl TryIntoJs<JsValue> for Test {
+            fn try_into_js(&self, context: &mut Context) -> crate::JsResult<JsValue> {
                 Ok(js_value!({
                     "fOne": self.field_1.clone(),
                     "field2": self.field_2

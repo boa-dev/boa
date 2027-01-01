@@ -26,13 +26,16 @@ mod module;
 mod utils;
 mod value;
 
-/// The `js_value!` macro creates a `JsValue` instance based on a JSON-like DSL.
+/// The `js_value!` macro creates a `boa_engine::JsValue` based on a JSON-like
+/// DSL. Objects and arrays need a context identifier as the last argument,
+/// e.g. `js_value!({ a: 1 }, context)`.
 #[proc_macro]
 pub fn js_value(input: TokenStream) -> TokenStream {
     value::js_value_impl(proc_macro2::TokenStream::from(input)).into()
 }
 
-/// Create a `JsObject` object from a simpler DSL that resembles JSON.
+/// Create a `boa_engine::JsObject` from a simpler DSL that resembles JSON,
+/// e.g. `js_object!({ a: 1 }, context)`.
 #[proc_macro]
 pub fn js_object(input: TokenStream) -> TokenStream {
     value::js_object_impl(proc_macro2::TokenStream::from(input)).into()
@@ -50,7 +53,12 @@ pub fn embed_module_inner(input: TokenStream) -> TokenStream {
 }
 
 /// `boa_class` proc macro attribute that applies to an `impl XYZ` block and
-/// add a `[boa_engine::JsClass]` implementation for it.
+/// adds a `boa_engine::class::Class` implementation for it.
+///
+/// Arguments, `this` and results are rooted handles (`boa_engine::JsValue`,
+/// `boa_engine::JsObject`, …), so the generated functions may run anything,
+/// collections included. Handles held in the class's data must be stored as
+/// `boa_engine::Traced<T>` fields.
 ///
 /// It will transform functions in the `impl ...` block as follow (by default, see
 /// below):
@@ -97,11 +105,14 @@ pub fn boa_class(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// `boa_module` proc macro attribute for declaring a `boa_engine::Module` based
 /// on a Rust module. The original Rust module will also be exposed as is.
 ///
+/// The module's functions take and return rooted handles, as in `#[boa_class]`.
+///
 /// This macro exports two functions out of the existing module (and those
 /// functions must not exist in the declared module):
 ///
-/// ## `boa_module(realm: Option<Realm>, context: &mut Context) -> JsResult<Module>`
-/// Create a JavaScript module from the rust module's content.
+/// ## `boa_module(realm: Option<Realm>, context: &mut Context) -> Module`
+/// Create a JavaScript module from the rust module's content. `Realm` is
+/// `boa_engine::realm::Realm` and `Module` is `boa_engine::Module`.
 ///
 /// ## `boa_register(realm: Option<Realm>, context: &mut Context) -> JsResult<()>`
 /// Register the constants, classes and functions from the module in the global
@@ -297,22 +308,10 @@ decl_derive! {
     derive_trace
 }
 
-const OSCARS: bool = cfg!(all(
-    feature = "oscars_backend",
-    not(feature = "boa_gc_backend")
-));
-
 /// Derives the `Trace` trait.
-fn derive_trace(s: Structure<'_>) -> proc_macro2::TokenStream {
-    if OSCARS {
-        derive_trace_oscars(&s)
-    } else {
-        derive_trace_boa_gc(s)
-    }
-}
-
 #[allow(clippy::too_many_lines)]
-fn derive_trace_oscars(s: &Structure<'_>) -> proc_macro2::TokenStream {
+#[allow(clippy::needless_pass_by_value)]
+fn derive_trace(s: Structure<'_>) -> proc_macro2::TokenStream {
     struct EmptyTrace {
         copy: bool,
         drop: bool,
@@ -355,26 +354,32 @@ fn derive_trace_oscars(s: &Structure<'_>) -> proc_macro2::TokenStream {
                 continue;
             }
 
-            return s.unsafe_bound_impl(
+            let relocatable = quote! {
+                #[inline(always)]
+                fn is_relocatable(&self) -> bool {
+                    true
+                }
+
+                #[inline(always)]
+                fn needs_finalize() -> bool
+                where
+                    Self: Sized,
+                {
+                    <Self as ::boa_gc::Finalize>::custom()
+                }
+            };
+            let normal_impl = s.unsafe_bound_impl(
                 quote!(::boa_gc::Trace),
                 quote! {
                     #[inline(always)]
                     fn trace(&self, _tracer: &mut ::boa_gc::Tracer<'_>) {}
-
-                    #[inline(always)]
-                    fn is_relocatable(&self) -> bool {
-                        true
-                    }
-
-                    #[inline(always)]
-                    fn needs_finalize() -> bool
-                    where
-                        Self: Sized,
-                    {
-                        <Self as ::boa_gc::Finalize>::custom()
-                    }
+                    #relocatable
                 },
             );
+
+            return quote! {
+                #normal_impl
+            };
         }
     }
 
@@ -397,13 +402,24 @@ fn derive_trace_oscars(s: &Structure<'_>) -> proc_macro2::TokenStream {
 
     let mut s_ref = s.clone();
     s_ref.bind_with(|_| synstructure::BindStyle::Ref);
-    let trace_body = s_ref.each(|bi| quote!(::boa_gc::Tracer::trace_child(tracer, #bi)));
 
+    let trace_body_ref = s_ref.each(|bi| quote!(::boa_gc::Tracer::trace_child(tracer, #bi)));
     let mut s_mut = s.clone();
     s_mut.bind_with(|_| synstructure::BindStyle::RefMut);
     let relocate_body =
         s_mut.each(|bi| quote!(::boa_gc::Relocator::relocate_child(relocator, #bi)));
+    let relocate = quote! {
+        #[inline]
+        fn is_relocatable(&self) -> bool {
+            true
+        }
 
+        #[inline]
+        #[allow(unused_variables)]
+        fn relocate(&mut self, relocator: &mut ::boa_gc::Relocator<'_>) {
+            match *self { #relocate_body }
+        }
+    };
     let finalize_body = s_ref.each(|bi| quote!(::boa_gc::Trace::run_finalizer(#bi)));
     // A field whose type mentions this type (e.g. an error's boxed source
     // error) adds nothing to the answer, and asking it would recurse forever.
@@ -415,45 +431,43 @@ fn derive_trace_oscars(s: &Structure<'_>) -> proc_macro2::TokenStream {
         .flat_map(|v| v.bindings().iter())
         .map(|bi| &bi.ast().ty)
         .filter(|ty| !mentions_type(ty.to_token_stream(), own_ident));
+    let finalize = quote! {
+        #[inline]
+        fn run_finalizer(&self) {
+            ::boa_gc::Finalize::finalize(self);
+            ::boa_gc::Trace::finalize_fields(self);
+        }
 
-    let trace_impl = s.unsafe_bound_impl(
+        #[inline]
+        fn finalize_fields(&self) {
+            match *self { #finalize_body }
+        }
+
+        #[inline]
+        fn needs_finalize() -> bool
+        where
+            Self: Sized,
+        {
+            <Self as ::boa_gc::Finalize>::custom()
+                #( || <#field_types as ::boa_gc::Trace>::needs_finalize() )*
+        }
+    };
+
+    let normal_impl = s.unsafe_bound_impl(
         quote!(::boa_gc::Trace),
         quote! {
             #[inline]
             fn trace(&self, tracer: &mut ::boa_gc::Tracer<'_>) {
-                match *self { #trace_body }
+                #[allow(dead_code)]
+                fn mark<T: ::boa_gc::Trace + ?Sized>(it: &T, tracer: &mut ::boa_gc::Tracer<'_>) {
+                    ::boa_gc::Trace::trace(it, tracer);
+                }
+                match *self { #trace_body_ref }
             }
 
-            #[inline]
-            fn is_relocatable(&self) -> bool {
-                true
-            }
+            #relocate
 
-            #[inline]
-            #[allow(unused_variables)]
-            fn relocate(&mut self, relocator: &mut ::boa_gc::Relocator<'_>) {
-                match *self { #relocate_body }
-            }
-
-            #[inline]
-            fn run_finalizer(&self) {
-                ::boa_gc::Finalize::finalize(self);
-                ::boa_gc::Trace::finalize_fields(self);
-            }
-
-            #[inline]
-            fn finalize_fields(&self) {
-                match *self { #finalize_body }
-            }
-
-            #[inline]
-            fn needs_finalize() -> bool
-            where
-                Self: Sized,
-            {
-                <Self as ::boa_gc::Finalize>::custom()
-                    #( || <#field_types as ::boa_gc::Trace>::needs_finalize() )*
-            }
+            #finalize
         },
     );
 
@@ -480,7 +494,7 @@ fn derive_trace_oscars(s: &Structure<'_>) -> proc_macro2::TokenStream {
     };
 
     quote! {
-        #trace_impl
+        #normal_impl
 
         #drop_impl
     }
@@ -518,140 +532,6 @@ fn mentions_type(tokens: proc_macro2::TokenStream, ident: &Ident) -> bool {
     })
 }
 
-#[allow(clippy::too_many_lines)]
-fn derive_trace_boa_gc(mut s: Structure<'_>) -> proc_macro2::TokenStream {
-    struct EmptyTrace {
-        copy: bool,
-        drop: bool,
-    }
-
-    impl Parse for EmptyTrace {
-        fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-            let i: Ident = input.parse()?;
-
-            if i != "empty_trace" && i != "unsafe_empty_trace" && i != "unsafe_no_drop" {
-                let msg = format!(
-                    "expected token \"empty_trace\", \"unsafe_empty_trace\" or \"unsafe_no_drop\", found {i:?}"
-                );
-                return Err(syn::Error::new_spanned(i.clone(), msg));
-            }
-
-            Ok(Self {
-                copy: i == "empty_trace",
-                drop: i == "empty_trace" || i != "unsafe_no_drop",
-            })
-        }
-    }
-
-    let mut drop = true;
-
-    for attr in &s.ast().attrs {
-        if attr.path().is_ident("boa_gc") {
-            let trace = match attr.parse_args::<EmptyTrace>() {
-                Ok(t) => t,
-                Err(e) => return e.into_compile_error(),
-            };
-
-            if trace.copy {
-                s.add_where_predicate(syn::parse_quote!(Self: Copy));
-            }
-
-            if !trace.drop {
-                drop = false;
-                continue;
-            }
-
-            return s.unsafe_bound_impl(
-                quote!(::boa_gc::Trace),
-                quote! {
-                    #[inline(always)]
-                    unsafe fn trace(&self, _tracer: &mut ::boa_gc::Tracer) {}
-                    #[inline(always)]
-                    unsafe fn trace_non_roots(&self) {}
-                    #[inline]
-                    fn run_finalizer(&self) {
-                        ::boa_gc::Finalize::finalize(self)
-                    }
-                },
-            );
-        }
-    }
-
-    s.filter(|bi| {
-        !bi.ast()
-            .attrs
-            .iter()
-            .any(|attr| attr.path().is_ident("unsafe_ignore_trace"))
-    });
-    let trace_body = s.each(|bi| quote!(::boa_gc::Trace::trace(#bi, tracer)));
-    let trace_other_body = s.each(|bi| quote!(mark(#bi)));
-
-    s.add_bounds(AddBounds::Fields);
-    let trace_impl = s.unsafe_bound_impl(
-        quote!(::boa_gc::Trace),
-        quote! {
-            #[inline]
-            unsafe fn trace(&self, tracer: &mut ::boa_gc::Tracer) {
-                #[allow(dead_code)]
-                let mut mark = |it: &dyn ::boa_gc::Trace| {
-                    // SAFETY: The implementor must ensure that `trace` is correctly implemented.
-                    unsafe {
-                        ::boa_gc::Trace::trace(it, tracer);
-                    }
-                };
-                match *self { #trace_body }
-            }
-            #[inline]
-            unsafe fn trace_non_roots(&self) {
-                #[allow(dead_code)]
-                fn mark<T: ::boa_gc::Trace + ?Sized>(it: &T) {
-                    // SAFETY: The implementor must ensure that `trace_non_roots` is correctly implemented.
-                    unsafe {
-                        ::boa_gc::Trace::trace_non_roots(it);
-                    }
-                }
-                match *self { #trace_other_body }
-            }
-            #[inline]
-            fn run_finalizer(&self) {
-                ::boa_gc::Finalize::finalize(self);
-                #[allow(dead_code)]
-                fn mark<T: ::boa_gc::Trace + ?Sized>(it: &T) {
-                    unsafe {
-                        ::boa_gc::Trace::run_finalizer(it);
-                    }
-                }
-                match *self { #trace_other_body }
-            }
-        },
-    );
-
-    // We also implement drop to prevent unsafe drop implementations on this
-    // type and encourage people to use Finalize. This implementation will
-    // call `Finalize::finalize` if it is safe to do so.
-    let drop_impl = if drop {
-        s.unbound_impl(
-            quote!(::core::ops::Drop),
-            quote! {
-                #[allow(clippy::inline_always)]
-                #[inline(always)]
-                fn drop(&mut self) {
-                    if ::boa_gc::finalizer_safe() {
-                        ::boa_gc::Finalize::finalize(self);
-                    }
-                }
-            },
-        )
-    } else {
-        quote!()
-    };
-
-    quote! {
-        #trace_impl
-        #drop_impl
-    }
-}
-
 decl_derive! {
     [Finalize] =>
     /// Derive the `Finalize` trait.
@@ -661,19 +541,15 @@ decl_derive! {
 /// Derives the `Finalize` trait.
 #[allow(clippy::needless_pass_by_value)]
 fn derive_finalize(s: Structure<'_>) -> proc_macro2::TokenStream {
-    if OSCARS {
-        s.unbound_impl(
-            quote!(::boa_gc::Finalize),
-            quote!(
-                #[inline(always)]
-                fn custom() -> bool {
-                    false
-                }
-            ),
-        )
-    } else {
-        s.unbound_impl(quote!(::boa_gc::Finalize), quote!())
-    }
+    s.unbound_impl(
+        quote!(::boa_gc::Finalize),
+        quote!(
+            #[inline(always)]
+            fn custom() -> bool {
+                false
+            }
+        ),
+    )
 }
 
 decl_derive! {
@@ -726,8 +602,8 @@ pub fn derive_try_from_js(input: TokenStream) -> TokenStream {
     // Build the output, possibly using quasi-quotation
     let expanded = quote! {
         impl ::boa_engine::value::TryFromJs for #type_name {
-            fn try_from_js(value: &boa_engine::JsValue, context: &mut boa_engine::Context)
-                -> boa_engine::JsResult<Self> {
+            fn try_from_js(value: &::boa_engine::JsValue, context: &mut ::boa_engine::Context)
+                -> ::boa_engine::JsResult<Self> {
                 let o = value.as_object().ok_or_else(|| ::boa_engine::JsError::from(
                     ::boa_engine::JsNativeError::typ()
                         .with_message("value is not an object")
@@ -796,28 +672,20 @@ fn generate_conversion(
             .map_err(|err| vec![err])?;
         }
 
-        let error_str = format!("cannot get property {name} of value");
-        final_fields.push(quote! {
-            let #name = match props.get(&::boa_engine::js_string!(#field_name).into()) {
-                Some(pd) => pd.value().ok_or_else(|| ::boa_engine::JsError::from(
-                        ::boa_engine::JsNativeError::typ().with_message(#error_str)
-                    ))?.clone().try_js_into(context)?,
-                None => ::boa_engine::JsValue::undefined().try_js_into(context)?,
-            };
-        });
-
+        let value = quote! { o.get(::boa_engine::js_string!(#field_name), context)? };
         if let Some(method) = from_js_with {
             let ident = Ident::new(&method.value(), method.span());
             final_fields.push(quote! {
-                let #name = #ident(&#name, context)?;
+                let #name = #ident(&#value, context)?;
+            });
+        } else {
+            final_fields.push(quote! {
+                let #name = ::boa_engine::value::TryFromJs::<::boa_engine::JsValue>::try_from_js(&#value, context)?;
             });
         }
     }
 
-    // TODO: this could possibly skip accessors. Consider using `JsObject::get` instead.
     Ok(quote! {
-        let o = o.borrow();
-        let props = o.properties();
         #(#final_fields)*
         Ok(Self {
             #(#field_list),*
@@ -865,10 +733,11 @@ pub fn derive_try_into_js(input: TokenStream) -> TokenStream {
     // Build the output, possibly using quasi-quotation
     let expanded = quote! {
         impl ::boa_engine::value::TryIntoJs for #type_name {
-            fn try_into_js(&self, context: &mut boa_engine::Context) -> boa_engine::JsResult<boa_engine::JsValue> {
-                let obj = boa_engine::JsObject::default(context.intrinsics());
+            fn try_into_js(&self, context: &mut ::boa_engine::Context)
+                -> ::boa_engine::JsResult<::boa_engine::JsValue> {
+                let obj = ::boa_engine::JsObject::with_object_proto(context);
                 #props
-                boa_engine::JsResult::Ok(obj.into())
+                ::boa_engine::JsResult::Ok(obj.into())
             }
         }
     };
@@ -940,10 +809,10 @@ fn generate_obj_properties(
             let into_js_with = Ident::new(&into_js_with.value(), into_js_with.span());
             quote! { #into_js_with(&self.#name, context)? }
         } else {
-            quote! { boa_engine::value::TryIntoJs::try_into_js(&self.#name, context)? }
+            quote! { ::boa_engine::value::TryIntoJs::<::boa_engine::JsValue>::try_into_js(&self.#name, context)? }
         };
         prop_ctors.push(quote! {
-            obj.create_data_property_or_throw(boa_engine::js_string!(#prop_key), #value, context)?;
+            obj.create_data_property_or_throw(::boa_engine::js_string!(#prop_key), #value, context)?;
         });
     }
 

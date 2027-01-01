@@ -13,14 +13,17 @@ use crate::object::internal_methods::{
 };
 use crate::object::{JsData, JsPrototype};
 use crate::property::{CompletePropertyDescriptor, PropertyDescriptor, PropertyKey};
-use crate::{Context, JsExpect, JsResult, JsString, JsValue, js_string, object::JsObject};
-use crate::{JsNativeError, Module};
+use crate::{
+    Context, JsExpect, JsString, error::internal::JsResult, js_string, object::internal::JsObject,
+    value::internal::JsValue,
+};
+use crate::{error::internal::JsNativeError, module::internal::Module};
 
 use super::{BindingName, ResolvedBinding};
 
 /// Module namespace exotic object.
 ///
-/// Exposes the bindings exported by a [`Module`] to be accessed from ECMAScript code.
+/// Exposes the bindings exported by a [`Module`](crate::Module) to be accessed from ECMAScript code.
 #[derive(Debug, Trace, Finalize)]
 pub struct ModuleNamespace {
     module: Module,
@@ -29,14 +32,10 @@ pub struct ModuleNamespace {
     /// Cached binding resolutions for each export name.
     /// Populated once during namespace creation; bindings are immutable after linking.
     ///
-    /// SAFETY: Every `Module` inside a `ResolvedBinding` is a transitive dependency
-    /// of the parent `module` field (which IS traced). Those modules are reachable
-    /// through `SourceTextModule::loaded_modules` / `SyntheticModule`, so tracing
-    /// them again here would be redundant. Skipping the trace avoids walking the
-    /// entire hashmap on every GC cycle. This is a performance optimization:
-    /// our GC already ignores pointers that were already traced, but this avoids
-    /// a lookup to check if the pointer is alive. The logic is correct either way.
-    #[unsafe_ignore_trace]
+    /// Traced even though every `Module` inside is also reachable through
+    /// the parent `module` field: a compacting collection rewrites only the
+    /// references it visits, so an untraced copy would be left pointing at
+    /// a module's old address.
     resolved_bindings: FxHashMap<JsString, ResolvedBinding>,
 }
 
@@ -106,14 +105,19 @@ impl ModuleNamespace {
         // Ignored because this is done by `Module::namespace`
 
         // 10. Return M.
-        context.intrinsics().templates().namespace().create(
-            Self {
-                module,
-                exports,
-                resolved_bindings,
-            },
-            vec![js_string!("Module").into()],
-        )
+        context
+            .internal_intrinsics()
+            .templates()
+            .namespace()
+            .create(
+                context.mc(),
+                Self {
+                    module,
+                    exports,
+                    resolved_bindings,
+                },
+                [js_string!("Module").into()].into(),
+            )
     }
 
     /// Gets the export names of the Module Namespace object.
@@ -139,7 +143,7 @@ impl ModuleNamespace {
 fn module_namespace_exotic_get_prototype_of(
     _: &JsObject,
     _: &mut Context,
-) -> JsResult<JsPrototype> {
+) -> JsResult<JsPrototype<JsObject>> {
     // 1. Return null.
     Ok(None)
 }
@@ -150,14 +154,12 @@ fn module_namespace_exotic_get_prototype_of(
 #[allow(clippy::unnecessary_wraps)]
 fn module_namespace_exotic_set_prototype_of(
     obj: &JsObject,
-    val: JsPrototype,
+    val: JsPrototype<JsObject>,
     context: &mut Context,
 ) -> JsResult<bool> {
     // 1. Return ! SetImmutablePrototype(O, V).
-    Ok(
-        immutable_prototype_exotic_set_prototype_of(obj, val, context)
-            .js_expect("this must not fail per the spec")?,
-    )
+    immutable_prototype_exotic_set_prototype_of(obj, val, context)
+        .js_expect("this must not fail per the spec")
 }
 
 /// [`[[IsExtensible]] ( )`][spec].
@@ -223,7 +225,7 @@ fn module_namespace_exotic_get_own_property(
 fn module_namespace_exotic_define_own_property(
     obj: &JsObject,
     key: &PropertyKey,
-    desc: PropertyDescriptor,
+    desc: PropertyDescriptor<JsValue>,
     context: &mut InternalMethodPropertyContext<'_>,
 ) -> JsResult<bool> {
     // 1. If P is a Symbol, return ! OrdinaryDefineOwnProperty(O, P, Desc).

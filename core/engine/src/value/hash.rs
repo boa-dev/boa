@@ -1,4 +1,4 @@
-use super::JsValue;
+use super::internal::JsValue;
 use crate::JsVariant;
 use crate::builtins::Number;
 use std::hash::{Hash, Hasher};

@@ -1,4 +1,4 @@
-use crate::{builtins::options::get_option, realm::Realm, string::StaticJsStrings};
+use crate::{builtins::options::get_option, realm::internal::Realm, string::StaticJsStrings};
 use icu_locale::{
     extensions::unicode::Value,
     extensions_unicode_key as key, extensions_unicode_value as value,
@@ -14,13 +14,15 @@ pub(crate) use utils::*;
 mod options;
 
 use crate::{
-    Context, JsArgs, JsNativeError, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString,
     builtins::{BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 
 use super::options::coerce_options_to_object;
@@ -29,52 +31,52 @@ use super::options::coerce_options_to_object;
 pub(crate) struct Locale;
 
 impl IntrinsicObject for Locale {
-    fn init(realm: &Realm) {
-        let base_name = BuiltInBuilder::callable(realm, Self::base_name)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        let base_name = BuiltInBuilder::callable(realm, Self::base_name, mc)
             .name(js_string!("get baseName"))
             .build();
 
-        let calendar = BuiltInBuilder::callable(realm, Self::calendar)
+        let calendar = BuiltInBuilder::callable(realm, Self::calendar, mc)
             .name(js_string!("get calendar"))
             .build();
 
-        let case_first = BuiltInBuilder::callable(realm, Self::case_first)
+        let case_first = BuiltInBuilder::callable(realm, Self::case_first, mc)
             .name(js_string!("get caseFirst"))
             .build();
 
-        let collation = BuiltInBuilder::callable(realm, Self::collation)
+        let collation = BuiltInBuilder::callable(realm, Self::collation, mc)
             .name(js_string!("get collation"))
             .build();
 
-        let hour_cycle = BuiltInBuilder::callable(realm, Self::hour_cycle)
+        let hour_cycle = BuiltInBuilder::callable(realm, Self::hour_cycle, mc)
             .name(js_string!("get hourCycle"))
             .build();
 
-        let numeric = BuiltInBuilder::callable(realm, Self::numeric)
+        let numeric = BuiltInBuilder::callable(realm, Self::numeric, mc)
             .name(js_string!("get numeric"))
             .build();
 
-        let numbering_system = BuiltInBuilder::callable(realm, Self::numbering_system)
+        let numbering_system = BuiltInBuilder::callable(realm, Self::numbering_system, mc)
             .name(js_string!("get numberingSystem"))
             .build();
 
-        let language = BuiltInBuilder::callable(realm, Self::language)
+        let language = BuiltInBuilder::callable(realm, Self::language, mc)
             .name(js_string!("get language"))
             .build();
 
-        let script = BuiltInBuilder::callable(realm, Self::script)
+        let script = BuiltInBuilder::callable(realm, Self::script, mc)
             .name(js_string!("get script"))
             .build();
 
-        let region = BuiltInBuilder::callable(realm, Self::region)
+        let region = BuiltInBuilder::callable(realm, Self::region, mc)
             .name(js_string!("get region"))
             .build();
 
-        let variants = BuiltInBuilder::callable(realm, Self::variants)
+        let variants = BuiltInBuilder::callable(realm, Self::variants, mc)
             .name(js_string!("get variants"))
             .build();
 
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .property(
                 JsSymbol::to_string_tag(),
                 js_string!("Intl.Locale"),
@@ -325,8 +327,12 @@ impl BuiltInConstructor for Locale {
             .locale_canonicalizer()?
             .canonicalize(&mut tag);
 
-        let locale =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, tag);
+        let locale = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
+            context.root_shape(),
+            prototype,
+            tag,
+        );
 
         // 39. Return locale.
         Ok(locale.into())
@@ -355,8 +361,8 @@ impl Locale {
             .ok_or_else(|| {
                 JsNativeError::typ()
                     .with_message("`Locale.maximize` can only be called on a `Locale` object")
-            })?
-            .clone();
+            })
+            .map(|r| (*r).clone())?;
 
         // 3. Let maximal be the result of the Add Likely Subtags algorithm applied to loc.[[Locale]]. If an error is signaled, set maximal to loc.[[Locale]].
         context
@@ -365,11 +371,18 @@ impl Locale {
             .maximize(&mut loc.id);
 
         // 4. Return ! Construct(%Locale%, maximal).
-        let prototype = context.intrinsics().constructors().locale().prototype();
-        Ok(
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, loc)
-                .into(),
+        let prototype = context
+            .internal_intrinsics()
+            .constructors()
+            .locale()
+            .prototype();
+        Ok(JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
+            context.root_shape(),
+            prototype,
+            loc,
         )
+        .into())
     }
 
     /// [`Intl.Locale.prototype.minimize ( )`][spec]
@@ -394,8 +407,8 @@ impl Locale {
                 JsNativeError::typ().with_message(
                     "`Locale.prototype.minimize` can only be called on a `Locale` object",
                 )
-            })?
-            .clone();
+            })
+            .map(|r| (*r).clone())?;
 
         // 3. Let minimal be the result of the Remove Likely Subtags algorithm applied to loc.[[Locale]]. If an error is signaled, set minimal to loc.[[Locale]].
         context
@@ -404,11 +417,18 @@ impl Locale {
             .minimize(&mut loc.id);
 
         // 4. Return ! Construct(%Locale%, minimal).
-        let prototype = context.intrinsics().constructors().locale().prototype();
-        Ok(
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, loc)
-                .into(),
+        let prototype = context
+            .internal_intrinsics()
+            .constructors()
+            .locale()
+            .prototype();
+        Ok(JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
+            context.root_shape(),
+            prototype,
+            loc,
         )
+        .into())
     }
 
     /// [`Intl.Locale.prototype.toString ( )`][spec].

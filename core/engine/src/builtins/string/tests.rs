@@ -1,7 +1,7 @@
 use boa_macros::js_str;
 use indoc::indoc;
 
-use crate::{JsNativeErrorKind, JsValue, TestAction, js_string, run_test_actions};
+use crate::{JsNativeErrorKind, TestAction, js_string, run_test_actions, value::internal::JsValue};
 
 #[test]
 fn length() {

@@ -1,20 +1,22 @@
 use crate::{
-    Context, JsArgs, JsObject, JsResult, JsSymbol, JsValue,
+    Context, JsArgs, JsSymbol,
     builtins::{
         IntrinsicObject, Number,
         array::Array,
         builder::BuiltInBuilder,
         iterable::{
-            IteratorRecord, get_iterator_direct, if_abrupt_close_iterator,
+            get_iterator_direct, if_abrupt_close_iterator,
+            internal::IteratorRecord,
             iterator_helper::{self, IteratorHelper},
         },
     },
-    context::intrinsics::Intrinsics,
-    js_error, js_string,
-    object::{CONSTRUCTOR, JsFunction},
+    context::intrinsics::internal::Intrinsics,
+    error::internal::JsResult,
+    internal_js_error, js_string,
+    object::{CONSTRUCTOR, JsFunction, internal::JsObject},
     property::{Attribute, PropertyKey},
-    realm::Realm,
-    value::{IntegerOrInfinity, TryFromJs},
+    realm::internal::Realm,
+    value::{IntegerOrInfinity, TryFromJs, internal::JsValue},
 };
 
 /// `%IteratorPrototype%` object
@@ -26,20 +28,20 @@ use crate::{
 pub(crate) struct Iterator;
 
 impl IntrinsicObject for Iterator {
-    fn init(realm: &Realm) {
-        let get_constructor = BuiltInBuilder::callable(realm, Self::get_constructor)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        let get_constructor = BuiltInBuilder::callable(realm, Self::get_constructor, mc)
             .name(js_string!("get constructor"))
             .build();
-        let set_constructor = BuiltInBuilder::callable(realm, Self::set_constructor)
+        let set_constructor = BuiltInBuilder::callable(realm, Self::set_constructor, mc)
             .name(js_string!("set constructor"))
             .build();
-        let get_to_string_tag = BuiltInBuilder::callable(realm, Self::get_to_string_tag)
+        let get_to_string_tag = BuiltInBuilder::callable(realm, Self::get_to_string_tag, mc)
             .name(js_string!("get [Symbol.toStringTag]"))
             .build();
-        let set_to_string_tag = BuiltInBuilder::callable(realm, Self::set_to_string_tag)
+        let set_to_string_tag = BuiltInBuilder::callable(realm, Self::set_to_string_tag, mc)
             .name(js_string!("set [Symbol.toStringTag]"))
             .build();
-        let builder = BuiltInBuilder::with_intrinsic::<Self>(realm)
+        let builder = BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .static_method(|v, _, _| Ok(v.clone()), JsSymbol::iterator(), 0)
             .static_method(Self::map, js_string!("map"), 1)
             .static_method(Self::filter, js_string!("filter"), 1)
@@ -92,7 +94,7 @@ impl Iterator {
         context: &mut Context,
     ) -> JsResult<JsValue> {
         Ok(context
-            .intrinsics()
+            .internal_intrinsics()
             .constructors()
             .iterator()
             .constructor()
@@ -114,7 +116,11 @@ impl Iterator {
     ) -> JsResult<JsValue> {
         Self::setter_that_ignores_prototype_properties(
             this,
-            &context.intrinsics().constructors().iterator().prototype(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .iterator()
+                .prototype(),
             js_string!("constructor"),
             args.get_or_undefined(0),
             context,
@@ -151,7 +157,11 @@ impl Iterator {
     ) -> JsResult<JsValue> {
         Self::setter_that_ignores_prototype_properties(
             this,
-            &context.intrinsics().constructors().iterator().prototype(),
+            &context
+                .internal_intrinsics()
+                .constructors()
+                .iterator()
+                .prototype(),
             JsSymbol::to_string_tag(),
             args.get_or_undefined(0),
             context,
@@ -176,14 +186,16 @@ impl Iterator {
         // 1. If this is not an Object, then
         let Some(this_obj) = this.as_object() else {
             // a. Throw a TypeError exception.
-            return Err(js_error!(TypeError: "Cannot set property on a non-object"));
+            return Err(internal_js_error!(TypeError: "Cannot set property on a non-object"));
         };
 
         // 2. If this is home, then
         if JsObject::equals(&this_obj, home) {
             // a. NOTE: Throwing here emulates the behavior of a Set handler ...
             // b. Throw a TypeError exception.
-            return Err(js_error!(TypeError: "Cannot set property directly on the prototype"));
+            return Err(
+                internal_js_error!(TypeError: "Cannot set property directly on the prototype"),
+            );
         }
 
         // 3. Let desc be ? this.[[GetOwnProperty]](p).
@@ -214,12 +226,12 @@ impl Iterator {
     fn map(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
-        let o = this
-            .as_object()
-            .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.map called on non-object"))?;
+        let o = this.as_object().ok_or_else(
+            || internal_js_error!(TypeError: "Iterator.prototype.map called on non-object"),
+        )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, JsValue::undefined(), context.mc());
 
         // 4. If IsCallable(mapper) is false, then
         //    a. Let error be ThrowCompletion(a newly created TypeError object).
@@ -227,7 +239,7 @@ impl Iterator {
         let mapper = args.get_or_undefined(0);
         let Ok(mapper) = JsFunction::try_from_js(mapper, context) else {
             return iterated.close(
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "Iterator.prototype.map: mapper is not callable"
                 )),
                 context,
@@ -237,7 +249,10 @@ impl Iterator {
         let iterated = get_iterator_direct(iterated.iterator(), context)?;
 
         // 6-8 are deferred to `IteratorHelper::create` and `Map::new`.
-        let result = IteratorHelper::create(iterator_helper::Map::new(iterated, mapper), context);
+        let result = IteratorHelper::create(
+            iterator_helper::Map::new(context.mc(), iterated, mapper),
+            context,
+        );
 
         // 9. Return result.
         Ok(result.into())
@@ -253,11 +268,11 @@ impl Iterator {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this.as_object().ok_or_else(
-            || js_error!(TypeError: "Iterator.prototype.filter called on non-object"),
+            || internal_js_error!(TypeError: "Iterator.prototype.filter called on non-object"),
         )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, JsValue::undefined(), context.mc());
 
         // 4. If IsCallable(predicate) is false, then
         //    a. Let error be ThrowCompletion(a newly created TypeError object).
@@ -265,7 +280,7 @@ impl Iterator {
         let predicate = args.get_or_undefined(0);
         let Ok(predicate) = JsFunction::try_from_js(predicate, context) else {
             return iterated.close(
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "Iterator.prototype.filter: predicate is not callable"
                 )),
                 context,
@@ -276,8 +291,10 @@ impl Iterator {
         let iterated = get_iterator_direct(iterated.iterator(), context)?;
 
         // 6-8 are deferred to `IteratorHelper::create` and `Filter::new`.
-        let result =
-            IteratorHelper::create(iterator_helper::Filter::new(iterated, predicate), context);
+        let result = IteratorHelper::create(
+            iterator_helper::Filter::new(context.mc(), iterated, predicate),
+            context,
+        );
 
         // 9. Return result.
         Ok(result.into())
@@ -292,12 +309,12 @@ impl Iterator {
     fn take(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
-        let o = this
-            .as_object()
-            .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.take called on non-object"))?;
+        let o = this.as_object().ok_or_else(
+            || internal_js_error!(TypeError: "Iterator.prototype.take called on non-object"),
+        )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, JsValue::undefined(), context.mc());
 
         // 4. Let numLimit be Completion(ToNumber(limit)).
         // 5. IfAbruptCloseIterator(numLimit, iterated).
@@ -309,7 +326,7 @@ impl Iterator {
         //    b. Return ? IteratorClose(iterated, error).
         if num_limit.is_nan() {
             return iterated.close(
-                Err(js_error!(
+                Err(internal_js_error!(
                     RangeError: "Iterator.prototype.take: limit cannot be NaN"
                 )),
                 context,
@@ -321,7 +338,7 @@ impl Iterator {
         //    b. Return ? IteratorClose(iterated, error).
         if num_limit.is_finite() && num_limit > Number::MAX_SAFE_INTEGER {
             return iterated.close(
-                Err(js_error!(
+                Err(internal_js_error!(
                     RangeError: "Iterator.prototype.take: limit cannot be greater than 2^53 - 1"
                 )),
                 context,
@@ -339,7 +356,7 @@ impl Iterator {
                 // a. Let error be ThrowCompletion(a newly created RangeError object).
                 // b. Return ? IteratorClose(iterated, error).
                 return iterated.close(
-                    Err(js_error!(
+                    Err(internal_js_error!(
                         RangeError: "Iterator.prototype.take: limit cannot be negative"
                     )),
                     context,
@@ -351,8 +368,10 @@ impl Iterator {
         let iterated = get_iterator_direct(iterated.iterator(), context)?;
 
         // 11-13 are deferred to `IteratorHelper::create` and `Take::new`.
-        let result =
-            IteratorHelper::create(iterator_helper::Take::new(iterated, integer_limit), context);
+        let result = IteratorHelper::create(
+            iterator_helper::Take::new(context.mc(), iterated, integer_limit),
+            context,
+        );
 
         // 14. Return result.
         Ok(result.into())
@@ -367,12 +386,12 @@ impl Iterator {
     fn drop(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
-        let o = this
-            .as_object()
-            .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.drop called on non-object"))?;
+        let o = this.as_object().ok_or_else(
+            || internal_js_error!(TypeError: "Iterator.prototype.drop called on non-object"),
+        )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o.clone(), JsValue::undefined());
+        let iterated = IteratorRecord::new(o.clone(), JsValue::undefined(), context.mc());
 
         // 4. Let numLimit be Completion(ToNumber(limit)).
         // 5. IfAbruptCloseIterator(numLimit, iterated).
@@ -384,7 +403,7 @@ impl Iterator {
         //    b. Return ? IteratorClose(iterated, error).
         if num_limit.is_nan() {
             return iterated.close(
-                Err(js_error!(
+                Err(internal_js_error!(
                     RangeError: "Iterator.prototype.drop: limit cannot be NaN"
                 )),
                 context,
@@ -396,7 +415,7 @@ impl Iterator {
         //    b. Return ? IteratorClose(iterated, error).
         if num_limit.is_finite() && num_limit > Number::MAX_SAFE_INTEGER {
             return iterated.close(
-                Err(js_error!(
+                Err(internal_js_error!(
                     RangeError: "Iterator.prototype.drop: limit cannot be greater than 2^53 - 1"
                 )),
                 context,
@@ -414,7 +433,7 @@ impl Iterator {
                 // a. Let error be ThrowCompletion(a newly created RangeError object).
                 // b. Return ? IteratorClose(iterated, error).
                 return iterated.close(
-                    Err(js_error!(
+                    Err(internal_js_error!(
                         RangeError: "Iterator.prototype.drop: limit cannot be negative"
                     )),
                     context,
@@ -425,8 +444,10 @@ impl Iterator {
         let iterated = get_iterator_direct(iterated.iterator(), context)?;
 
         // 11-13 are deferred to `IteratorHelper::create` and `Drop::new`.
-        let result =
-            IteratorHelper::create(iterator_helper::Drop::new(iterated, integer_limit), context);
+        let result = IteratorHelper::create(
+            iterator_helper::Drop::new(context.mc(), iterated, integer_limit),
+            context,
+        );
 
         // 14. Return result.
         Ok(result.into())
@@ -442,11 +463,11 @@ impl Iterator {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this.as_object().ok_or_else(
-            || js_error!(TypeError: "Iterator.prototype.flatMap called on non-object"),
+            || internal_js_error!(TypeError: "Iterator.prototype.flatMap called on non-object"),
         )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, JsValue::undefined(), context.mc());
 
         // 4. If IsCallable(mapper) is false, then
         //    a. Let error be ThrowCompletion(a newly created TypeError object).
@@ -454,7 +475,7 @@ impl Iterator {
         let mapper = args.get_or_undefined(0);
         let Ok(mapper) = JsFunction::try_from_js(mapper, context) else {
             return iterated.close(
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "Iterator.prototype.flatMap: mapper is not callable"
                 )),
                 context,
@@ -465,8 +486,10 @@ impl Iterator {
         let iterated = get_iterator_direct(iterated.iterator(), context)?;
 
         // 6-8 are deferred to `IteratorHelper::create` and `FlatMap::new`.
-        let helper =
-            IteratorHelper::create(iterator_helper::FlatMap::new(iterated, mapper), context);
+        let helper = IteratorHelper::create(
+            iterator_helper::FlatMap::new(context.mc(), iterated, mapper),
+            context,
+        );
 
         // 9. Return result.
         Ok(helper.into())
@@ -480,11 +503,11 @@ impl Iterator {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let obj = this.as_object().ok_or_else(
-            || js_error!(TypeError: "Iterator.prototype.includes called on non-object"),
+            || internal_js_error!(TypeError: "Iterator.prototype.includes called on non-object"),
         )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(obj.clone(), JsValue::undefined());
+        let iterated = IteratorRecord::new(obj.clone(), JsValue::undefined(), context.mc());
 
         let search_element = args.get_or_undefined(0);
 
@@ -504,7 +527,7 @@ impl Iterator {
             }
             // Step 5.a
             _ => {
-                let error = js_error!(TypeError: "skippedElements must be a number");
+                let error = internal_js_error!(TypeError: "skippedElements must be a number");
                 return iterated.close(Err(error), context);
             }
         };
@@ -512,7 +535,7 @@ impl Iterator {
         // 6. If toSkip < 0, then
         if to_skip < 0 {
             // a. Let error be ThrowCompletion(a newly created RangeError object).
-            let error = js_error!(RangeError: "skippedElements must be a positive number");
+            let error = internal_js_error!(RangeError: "skippedElements must be a positive number");
             // b. Return ? IteratorClose(iterated, error).
             return iterated.close(Err(error), context);
         }
@@ -555,12 +578,12 @@ impl Iterator {
     fn join(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
-        let o = this
-            .as_object()
-            .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.join called on non-object"))?;
+        let o = this.as_object().ok_or_else(
+            || internal_js_error!(TypeError: "Iterator.prototype.join called on non-object"),
+        )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o.clone(), JsValue::undefined());
+        let iterated = IteratorRecord::new(o.clone(), JsValue::undefined(), context.mc());
 
         // 4. If separator is undefined, let sep be ",".
         //    Else,
@@ -619,18 +642,18 @@ impl Iterator {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this.as_object().ok_or_else(
-            || js_error!(TypeError: "Iterator.prototype.reduce called on non-object"),
+            || internal_js_error!(TypeError: "Iterator.prototype.reduce called on non-object"),
         )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, JsValue::undefined(), context.mc());
 
         // 4. If IsCallable(reducer) is false, then
         let Some(reducer) = args.get_or_undefined(0).as_callable() else {
             // a. Let error be ThrowCompletion(a newly created TypeError object).
             // b. Return ? IteratorClose(iterated, error).
             return iterated.close(
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "Iterator.prototype.reduce: reducer is not callable"
                 )),
                 context,
@@ -652,15 +675,19 @@ impl Iterator {
             (first, 1u64)
         } else {
             // b. If accumulator is done, throw a TypeError exception.
-            return Err(js_error!(
+            return Err(internal_js_error!(
                 TypeError: "Iterator.prototype.reduce: cannot reduce empty iterator with no initial value"
             ));
         };
 
         // 8. Repeat,
-        //    a. Let value be ? IteratorStepValue(iterated).
-        //    b. If value is done, return accumulator.
-        while let Some(value) = iterated.step_value(context)? {
+        loop {
+            //    a. Let value be ? IteratorStepValue(iterated).
+            //    b. If value is done, return accumulator.
+            let Some(value) = iterated.step_value(context)? else {
+                break;
+            };
+
             // c. Let result be Completion(Call(reducer, undefined, « accumulator, value, 𝔽(counter) »)).
             let result = reducer.call(
                 &JsValue::undefined(),
@@ -690,7 +717,7 @@ impl Iterator {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this.as_object().ok_or_else(
-            || js_error!(TypeError: "Iterator.prototype.toArray called on non-object"),
+            || internal_js_error!(TypeError: "Iterator.prototype.toArray called on non-object"),
         )?;
 
         // 3. Let iterated be ? GetIteratorDirect(O).
@@ -714,18 +741,18 @@ impl Iterator {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
         let o = this.as_object().ok_or_else(
-            || js_error!(TypeError: "Iterator.prototype.forEach called on non-object"),
+            || internal_js_error!(TypeError: "Iterator.prototype.forEach called on non-object"),
         )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, JsValue::undefined(), context.mc());
 
         // 4. If IsCallable(fn) is false, then
         let Some(func) = args.get_or_undefined(0).as_callable() else {
             // a. Let error be ThrowCompletion(a newly created TypeError object).
             // b. Return ? IteratorClose(iterated, error).
             return iterated.close(
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "Iterator.prototype.forEach: argument is not callable"
                 )),
                 context,
@@ -769,19 +796,19 @@ impl Iterator {
     fn some(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
-        let o = this
-            .as_object()
-            .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.some called on non-object"))?;
+        let o = this.as_object().ok_or_else(
+            || internal_js_error!(TypeError: "Iterator.prototype.some called on non-object"),
+        )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, JsValue::undefined(), context.mc());
 
         // 4. If IsCallable(predicate) is false, then
         let Some(predicate) = args.get_or_undefined(0).as_callable() else {
             // a. Let error be ThrowCompletion(a newly created TypeError object).
             // b. Return ? IteratorClose(iterated, error).
             return iterated.close(
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "Iterator.prototype.some: predicate is not callable"
                 )),
                 context,
@@ -828,19 +855,19 @@ impl Iterator {
     fn every(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
-        let o = this
-            .as_object()
-            .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.every called on non-object"))?;
+        let o = this.as_object().ok_or_else(
+            || internal_js_error!(TypeError: "Iterator.prototype.every called on non-object"),
+        )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, JsValue::undefined(), context.mc());
 
         // 4. If IsCallable(predicate) is false, then
         let Some(predicate) = args.get_or_undefined(0).as_callable() else {
             // a. Let error be ThrowCompletion(a newly created TypeError object).
             // b. Return ? IteratorClose(iterated, error).
             return iterated.close(
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "Iterator.prototype.every: predicate is not callable"
                 )),
                 context,
@@ -888,19 +915,19 @@ impl Iterator {
     fn find(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let O be the this value.
         // 2. If O is not an Object, throw a TypeError exception.
-        let o = this
-            .as_object()
-            .ok_or_else(|| js_error!(TypeError: "Iterator.prototype.find called on non-object"))?;
+        let o = this.as_object().ok_or_else(
+            || internal_js_error!(TypeError: "Iterator.prototype.find called on non-object"),
+        )?;
 
         // 3. Let iterated be the Iterator Record { [[Iterator]]: O, [[NextMethod]]: undefined, [[Done]]: false }.
-        let iterated = IteratorRecord::new(o, JsValue::undefined());
+        let iterated = IteratorRecord::new(o, JsValue::undefined(), context.mc());
 
         // 4. If IsCallable(predicate) is false, then
         let Some(predicate) = args.get_or_undefined(0).as_callable() else {
             // a. Let error be ThrowCompletion(a newly created TypeError object).
             // b. Return ? IteratorClose(iterated, error).
             return iterated.close(
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "Iterator.prototype.find: predicate is not callable"
                 )),
                 context,

@@ -1,14 +1,14 @@
 #[cfg(feature = "annex-b")]
 use crate::builtins::is_html_dda::IsHTMLDDA;
-use crate::{JsBigInt, JsObject, JsSymbol, JsValue};
+use crate::{JsBigInt, JsSymbol, object::internal::JsObject, value::internal::JsValue};
 use boa_engine::js_string;
 use boa_string::JsString;
 
 /// A non-mutable variant of a `JsValue`.
 /// Represents either a primitive value ([`bool`], [`f64`], [`i32`]) or a reference
 /// to a heap allocated value ([`JsString`], [`JsSymbol`]).
-#[derive(Debug, PartialEq)]
-pub enum JsVariant {
+#[derive(Debug, Clone, PartialEq)]
+pub enum JsVariant<O = crate::JsObject> {
     /// `null` - A null value, for when a value doesn't exist.
     Null,
     /// `undefined` - An undefined value, for when a field or index doesn't exist.
@@ -26,13 +26,13 @@ pub enum JsVariant {
     /// `BigInt` - holds any arbitrary large signed integer.
     BigInt(JsBigInt),
     /// `Object` - An object, such as `Math`, represented by a binary tree of string keys to Javascript values.
-    Object(JsObject),
+    Object(O),
     /// `Symbol` - A Symbol Primitive type.
     Symbol(JsSymbol),
 }
 
-impl From<JsVariant> for JsValue {
-    fn from(value: JsVariant) -> Self {
+impl From<JsVariant<JsObject>> for JsValue {
+    fn from(value: JsVariant<JsObject>) -> Self {
         match value {
             JsVariant::Null => JsValue::null(),
             JsVariant::Undefined => JsValue::undefined(),
@@ -47,14 +47,16 @@ impl From<JsVariant> for JsValue {
     }
 }
 
-impl JsVariant {
+impl<O> JsVariant<O> {
     /// Check if the variant is an `undefined` value.
     #[inline]
     #[must_use]
     pub fn is_undefined(&self) -> bool {
-        matches!(self, JsVariant::Undefined)
+        matches!(self, Self::Undefined)
     }
+}
 
+impl JsVariant<JsObject> {
     /// `typeof` operator. Returns a string representing the type of the
     /// given ECMA Value.
     ///

@@ -1,13 +1,16 @@
 //! Boa's implementation of `Temporal.Now` ECMAScript global namespace object.
 
 use crate::{
-    Context, JsArgs, JsObject, JsResult, JsString, JsSymbol, JsValue,
+    Context, JsArgs, JsString, JsSymbol,
     builtins::{BuiltInBuilder, BuiltInObject, IntrinsicObject},
-    context::intrinsics::Intrinsics,
+    context::intrinsics::internal::Intrinsics,
+    error::internal::JsResult,
     js_string,
+    object::internal::JsObject,
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
+    value::internal::JsValue,
 };
 use temporal_rs::{
     TemporalResult, TimeZone,
@@ -39,13 +42,13 @@ pub struct Now;
 
 impl IntrinsicObject for Now {
     /// Initializes the `Temporal.Now` object.
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         // is an ordinary object.
         // has a [[Prototype]] internal slot whose value is %Object.prototype%.
         // is not a function object.
         // does not have a [[Construct]] internal method; it cannot be used as a constructor with the new operator.
         // does not have a [[Call]] internal method; it cannot be invoked as a function.
-        BuiltInBuilder::with_intrinsic::<Self>(realm)
+        BuiltInBuilder::with_intrinsic::<Self>(realm, mc)
             .static_property(
                 JsSymbol::to_string_tag(),
                 StaticJsStrings::NOW_TAG,

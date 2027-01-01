@@ -1,6 +1,7 @@
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect,
     builtins::function::OrdinaryFunction,
+    error::internal::JsResult,
     object::JsFunction,
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
@@ -23,12 +24,12 @@ impl PushClassField {
         ),
         context: &mut Context,
     ) -> JsResult<()> {
-        let class = context.vm.get_register(class.into()).clone();
         let name = context.vm.get_register(name.into()).clone();
+        let name = name.to_property_key(context)?;
+        let class = context.vm.get_register(class.into()).clone();
         let function = context.vm.get_register(function.into()).clone();
         let is_anonymous_function = u32::from(is_anonymous_function) != 0;
 
-        let name = name.to_property_key(context)?;
         let function = function
             .as_object()
             .js_expect("field value must be function object")?;

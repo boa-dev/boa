@@ -1,6 +1,6 @@
 use std::{cell::RefCell, fmt::Debug};
 
-use boa_gc::{Finalize, Gc, GcRefCell, Trace, WeakGc};
+use boa_gc::{Finalize, Gc, GcRefCell, Trace, WeakGc, field};
 
 use crate::property::PropertyKey;
 
@@ -8,6 +8,7 @@ use super::{
     ChangeTransition, ChangeTransitionAction, JsPrototype, Shape, Slot,
     property_table::PropertyTableInner, shared_shape::TransitionKey,
 };
+use crate::object::internal::JsObject;
 
 /// The internal representation of [`UniqueShape`].
 #[derive(Default, Debug, Trace, Finalize)]
@@ -19,7 +20,7 @@ struct Inner {
     property_table: RefCell<PropertyTableInner>,
 
     /// The prototype of the shape.
-    prototype: GcRefCell<JsPrototype>,
+    prototype: GcRefCell<JsPrototype<JsObject>>,
 }
 
 /// Represents a [`Shape`] that is not shared with any other object.
@@ -28,16 +29,24 @@ struct Inner {
 /// the builtin object.
 ///
 /// Cloning this does a shallow clone.
-#[derive(Default, Debug, Clone, Trace, Finalize)]
+#[derive(Debug, Clone, Trace, Finalize)]
 pub(crate) struct UniqueShape {
-    inner: Gc<Inner>,
+    inner: Gc<'static, Inner>,
 }
 
 impl UniqueShape {
+    pub(crate) fn empty_in(mc: &boa_gc::MutationContext<'static>) -> Self {
+        Self::new(mc, None, PropertyTableInner::default())
+    }
+
     /// Create a new [`UniqueShape`].
-    pub(crate) fn new(prototype: JsPrototype, property_table: PropertyTableInner) -> Self {
+    pub(crate) fn new(
+        mc: &boa_gc::MutationContext<'static>,
+        prototype: JsPrototype<JsObject>,
+        property_table: PropertyTableInner,
+    ) -> Self {
         Self {
-            inner: Gc::new(Inner {
+            inner: mc.alloc(Inner {
                 property_table: RefCell::new(property_table),
                 prototype: GcRefCell::new(prototype),
             }),
@@ -47,15 +56,15 @@ impl UniqueShape {
     pub(crate) fn override_internal(
         &self,
         property_table: PropertyTableInner,
-        prototype: JsPrototype,
+        prototype: JsPrototype<JsObject>,
     ) {
         *self.inner.property_table.borrow_mut() = property_table;
-        *self.inner.prototype.borrow_mut() = prototype;
+        *field!(self.inner.write(), Inner, prototype).borrow_mut() = prototype;
     }
 
     /// Get the prototype of the [`UniqueShape`].
-    pub(crate) fn prototype(&self) -> JsPrototype {
-        self.inner.prototype.borrow().clone()
+    pub(crate) fn prototype(&self) -> JsPrototype<JsObject> {
+        (*self.inner.prototype.borrow()).clone()
     }
 
     /// Get the property table of the [`UniqueShape`].
@@ -73,7 +82,11 @@ impl UniqueShape {
     /// Remove a property from the [`UniqueShape`].
     ///
     /// This will cause the current shape to be invalidated, and a new [`UniqueShape`] will be returned.
-    pub(crate) fn remove_property_transition(&self, key: &PropertyKey) -> Self {
+    pub(crate) fn remove_property_transition(
+        &self,
+        mc: &boa_gc::MutationContext<'static>,
+        key: &PropertyKey,
+    ) -> Self {
         let mut property_table = self.property_table().borrow_mut();
         let Some((index, _attributes)) = property_table.map.remove(key) else {
             return self.clone();
@@ -112,8 +125,10 @@ impl UniqueShape {
             }
         }
 
-        let prototype = self.inner.prototype.borrow_mut().take();
-        Self::new(prototype, property_table)
+        let prototype = field!(self.inner.write(), Inner, prototype)
+            .borrow_mut()
+            .take();
+        Self::new(mc, prototype, property_table)
     }
 
     /// Does a property lookup on the [`UniqueShape`] returning the [`Slot`] where it's
@@ -134,6 +149,7 @@ impl UniqueShape {
     /// NOTE: This assumes that the property had already been inserted.
     pub(crate) fn change_attributes_transition(
         &self,
+        mc: &boa_gc::MutationContext<'static>,
         key: &TransitionKey,
     ) -> ChangeTransition<Shape> {
         let mut property_table = self.property_table().borrow_mut();
@@ -151,9 +167,11 @@ impl UniqueShape {
             // Create a new unique shape to invalidate any pointers to this shape,
             // i.e. inline caches that cached the old attributes (e.g. writability).
             let property_table = std::mem::take(&mut *property_table);
-            let prototype = self.inner.prototype.borrow_mut().take();
+            let prototype = field!(self.inner.write(), Inner, prototype)
+                .borrow_mut()
+                .take();
             return ChangeTransition {
-                shape: Self::new(prototype, property_table).into(),
+                shape: Self::new(mc, prototype, property_table).into(),
                 action: ChangeTransitionAction::Nothing,
             };
         }
@@ -211,8 +229,10 @@ impl UniqueShape {
             previous_slot = *slot;
         }
 
-        let prototype = self.inner.prototype.borrow_mut().take();
-        let shape = Self::new(prototype, property_table);
+        let prototype = field!(self.inner.write(), Inner, prototype)
+            .borrow_mut()
+            .take();
+        let shape = Self::new(mc, prototype, property_table);
 
         ChangeTransition {
             shape: shape.into(),
@@ -223,13 +243,17 @@ impl UniqueShape {
     /// Change the prototype of the [`UniqueShape`].
     ///
     /// This will cause the current shape to be invalidated, and a new [`UniqueShape`] will be returned.
-    pub(crate) fn change_prototype_transition(&self, prototype: JsPrototype) -> Self {
+    pub(crate) fn change_prototype_transition(
+        &self,
+        mc: &boa_gc::MutationContext<'static>,
+        prototype: JsPrototype<JsObject>,
+    ) -> Self {
         let mut property_table = self.inner.property_table.borrow_mut();
 
         // We need to create a new unique shape,
         // to invalidate any pointers to this shape i.e inline caches.
         let property_table = std::mem::take(&mut *property_table);
-        Self::new(prototype, property_table)
+        Self::new(mc, prototype, property_table)
     }
 
     /// Gets all keys first strings then symbols in creation order.
@@ -242,12 +266,16 @@ impl UniqueShape {
         let ptr: *const _ = self.inner.as_ref();
         ptr as usize
     }
+
+    pub(super) fn identity(&self) -> boa_gc::ObjectId {
+        self.inner.identity()
+    }
 }
 
 /// Represents a weak reference to [`UniqueShape`].
 #[derive(Debug, Clone, Trace, Finalize, PartialEq)]
 pub(crate) struct WeakUniqueShape {
-    inner: WeakGc<Inner>,
+    inner: WeakGc<'static, Inner>,
 }
 
 impl WeakUniqueShape {
@@ -255,17 +283,20 @@ impl WeakUniqueShape {
     /// or [`None`] if the value was already garbage collected.
     #[inline]
     #[must_use]
-    pub(crate) fn upgrade(&self) -> Option<UniqueShape> {
+    pub(crate) fn upgrade(&self, mc: &boa_gc::MutationContext<'static>) -> Option<UniqueShape> {
         Some(UniqueShape {
-            inner: self.inner.upgrade()?,
+            inner: self.inner.upgrade(mc)?,
         })
     }
-}
 
-impl From<&UniqueShape> for WeakUniqueShape {
-    fn from(value: &UniqueShape) -> Self {
+    #[allow(dead_code)]
+    pub(crate) fn is_upgradable(&self, mc: &boa_gc::MutationContext<'static>) -> bool {
+        self.inner.is_upgradable(mc)
+    }
+
+    pub(crate) fn new(mc: &boa_gc::MutationContext<'static>, value: &UniqueShape) -> Self {
         WeakUniqueShape {
-            inner: WeakGc::new(&value.inner),
+            inner: mc.downgrade(value.inner),
         }
     }
 }

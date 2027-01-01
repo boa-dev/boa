@@ -1,4 +1,4 @@
-use crate::{JsValue, TestAction, run_test_actions};
+use crate::{TestAction, run_test_actions, value::internal::JsValue};
 use boa_macros::js_str;
 use indoc::indoc;
 

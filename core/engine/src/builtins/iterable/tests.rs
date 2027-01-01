@@ -1,6 +1,6 @@
 //! Tests for the Iterator Helpers proposal implementation (#4444).
 
-use crate::{JsNativeErrorKind, JsValue, TestAction, run_test_actions};
+use crate::{JsNativeErrorKind, TestAction, run_test_actions, value::internal::JsValue};
 use boa_macros::js_str;
 
 // ── Iterator Constructor ──────────────────────────────────────────────────────

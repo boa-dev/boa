@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 #[rstest]
 fn clone(#[files("tests/clone/**/*.js")] path: PathBuf) {
-    let context = &mut Context::default();
+    let context = &mut new_context();
     boa_runtime::clone::register(None, context).expect("Could not register runtime");
     boa_runtime::extensions::ConsoleExtension::default()
         .register(None, context)
@@ -26,4 +26,12 @@ fn clone(#[files("tests/clone/**/*.js")] path: PathBuf) {
     if let Err(e) = context.run_jobs() {
         panic!("Execution error: {e}");
     }
+}
+
+/// A context with the environment's GC config (`BOA_GC_*`, `OSCARS_*`).
+fn new_context() -> Context {
+    Context::builder()
+        .gc_config(boa_engine::gc::GcConfig::from_env().expect("invalid GC config"))
+        .build()
+        .expect("context should build")
 }

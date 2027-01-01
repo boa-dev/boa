@@ -20,20 +20,22 @@ use crate::builtins::function::arguments::{MappedArguments, UnmappedArguments};
 use crate::property::CompletePropertyDescriptor;
 use crate::value::JsVariant;
 use crate::{
-    Context, JsArgs, JsData, JsExpect, JsResult, JsString,
+    Context, JsArgs, JsData, JsExpect, JsString,
     builtins::{BuiltInObject, iterable::IteratorHint, map},
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    js_error, js_string,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::JsResult,
+    internal_js_error, js_string,
     native_function::NativeFunction,
     object::{
-        FunctionObjectBuilder, IntegrityLevel, JsObject,
+        FunctionObjectBuilder, IntegrityLevel,
+        internal::JsObject,
         internal_methods::{InternalMethodPropertyContext, get_prototype_from_constructor},
     },
     property::{Attribute, PropertyDescriptor, PropertyKey, PropertyNameKind},
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::JsValue,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, Trace};
 use boa_macros::js_str;
@@ -48,17 +50,17 @@ mod tests;
 pub struct OrdinaryObject;
 
 impl IntrinsicObject for OrdinaryObject {
-    fn init(realm: &Realm) {
-        let legacy_proto_getter = BuiltInBuilder::callable(realm, Self::legacy_proto_getter)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        let legacy_proto_getter = BuiltInBuilder::callable(realm, Self::legacy_proto_getter, mc)
             .name(js_string!("get __proto__"))
             .build();
 
-        let legacy_setter_proto = BuiltInBuilder::callable(realm, Self::legacy_proto_setter)
+        let legacy_setter_proto = BuiltInBuilder::callable(realm, Self::legacy_proto_setter, mc)
             .name(js_string!("set __proto__"))
             .length(1)
             .build();
 
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .inherits(None)
             .accessor(
                 js_string!("__proto__"),
@@ -165,13 +167,20 @@ impl BuiltInConstructor for OrdinaryObject {
             && new_target
                 != &context
                     .active_function_object()
-                    .unwrap_or_else(|| context.intrinsics().constructors().object().constructor())
+                    .unwrap_or_else(|| {
+                        context
+                            .internal_intrinsics()
+                            .constructors()
+                            .object()
+                            .constructor()
+                    })
                     .into()
         {
             //     a. Return ? OrdinaryCreateFromConstructor(NewTarget, "%Object.prototype%").
             let prototype =
                 get_prototype_from_constructor(new_target, StandardConstructors::object, context)?;
             let object = JsObject::from_proto_and_data_with_shared_shape(
+                context.mc(),
                 context.root_shape(),
                 prototype,
                 OrdinaryObject,
@@ -183,7 +192,7 @@ impl BuiltInConstructor for OrdinaryObject {
 
         // 2. If value is undefined or null, return OrdinaryObjectCreate(%Object.prototype%).
         if value.is_null_or_undefined() {
-            Ok(JsObject::with_object_proto(context.intrinsics()).into())
+            Ok(JsObject::with_object_proto(context.mc(), context.internal_intrinsics()).into())
         } else {
             // 3. Return ! ToObject(value).
             value.to_object(context).map(JsValue::from)
@@ -203,7 +212,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-object.prototype.__proto__
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/proto
-    pub fn legacy_proto_getter(
+    pub(crate) fn legacy_proto_getter(
         this: &JsValue,
         _: &[JsValue],
         context: &mut Context,
@@ -228,7 +237,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-set-object.prototype.__proto__
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/proto
-    pub fn legacy_proto_setter(
+    pub(crate) fn legacy_proto_setter(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -254,7 +263,7 @@ impl OrdinaryObject {
 
         // 5. If status is false, throw a TypeError exception.
         if !status {
-            return Err(js_error!(TypeError: "__proto__ called on null or undefined"));
+            return Err(internal_js_error!(TypeError: "__proto__ called on null or undefined"));
         }
 
         // 6. Return undefined.
@@ -271,7 +280,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.__defineGetter__
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/__defineGetter__
-    pub fn legacy_define_getter(
+    pub(crate) fn legacy_define_getter(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -283,7 +292,7 @@ impl OrdinaryObject {
 
         // 2. If IsCallable(getter) is false, throw a TypeError exception.
         if !getter.is_callable() {
-            return Err(js_error!(TypeError:
+            return Err(internal_js_error!(TypeError:
                 "Object.prototype.__defineGetter__: expected 'getter' to be a Function object",
             ));
         }
@@ -314,7 +323,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.__defineSetter__
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/__defineSetter__
-    pub fn legacy_define_setter(
+    pub(crate) fn legacy_define_setter(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -326,7 +335,7 @@ impl OrdinaryObject {
 
         // 2. If IsCallable(setter) is false, throw a TypeError exception.
         if !setter.is_callable() {
-            return Err(js_error!(TypeError:
+            return Err(internal_js_error!(TypeError:
                 "Object.prototype.__defineSetter__: expected 'setter' to be a Function object",
             ));
         }
@@ -357,7 +366,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.__lookupGetter__
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/__lookupGetter__
-    pub fn legacy_lookup_getter(
+    pub(crate) fn legacy_lookup_getter(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -403,7 +412,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.__lookupSetter__
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/__lookupSetter__
-    pub fn legacy_lookup_setter(
+    pub(crate) fn legacy_lookup_setter(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -450,13 +459,18 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.create
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/create
-    pub fn create(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn create(
+        _: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         let prototype = args.get_or_undefined(0);
         let properties = args.get_or_undefined(1);
 
         let obj = match prototype.variant() {
             JsVariant::Object(_) | JsVariant::Null => {
                 JsObject::from_proto_and_data_with_shared_shape(
+                    context.mc(),
                     context.root_shape(),
                     prototype.as_object(),
                     OrdinaryObject,
@@ -464,7 +478,7 @@ impl OrdinaryObject {
                 .upcast()
             }
             _ => {
-                return Err(js_error!(TypeError:
+                return Err(internal_js_error!(TypeError:
                     "Object.create: expected 'proto' to be an Object or null, got `{}`",
                     prototype.type_of()
                 ));
@@ -489,7 +503,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.getownpropertydescriptor
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/getOwnPropertyDescriptor
-    pub fn get_own_property_descriptor(
+    pub(crate) fn get_own_property_descriptor(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -519,7 +533,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.getownpropertydescriptors
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/getOwnPropertyDescriptors
-    pub fn get_own_property_descriptors(
+    pub(crate) fn get_own_property_descriptors(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -532,7 +546,7 @@ impl OrdinaryObject {
             obj.__own_property_keys__(&mut InternalMethodPropertyContext::new(context))?;
 
         // 3. Let descriptors be OrdinaryObjectCreate(%Object.prototype%).
-        let descriptors = JsObject::with_object_proto(context.intrinsics());
+        let descriptors = JsObject::with_object_proto(context.mc(), context.internal_intrinsics());
 
         // 4. For each element key of ownKeys, do
         for key in own_keys {
@@ -564,7 +578,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-frompropertydescriptor
     pub(crate) fn from_property_descriptor(
-        desc: Option<PropertyDescriptor>,
+        desc: Option<PropertyDescriptor<JsValue>>,
         context: &mut Context,
     ) -> JsResult<JsValue> {
         // 1. If Desc is undefined, return undefined.
@@ -574,7 +588,7 @@ impl OrdinaryObject {
 
         // 2. Let obj be ! OrdinaryObjectCreate(%Object.prototype%).
         // 3. Assert: obj is an extensible ordinary object with no own properties.
-        let obj = JsObject::with_object_proto(context.intrinsics());
+        let obj = JsObject::with_object_proto(context.mc(), context.internal_intrinsics());
 
         // 4. If Desc has a [[Value]] field, then
         if let Some(value) = desc.value() {
@@ -623,7 +637,8 @@ impl OrdinaryObject {
     }
 
     /// Uses the `SameValue` algorithm to check equality of objects
-    pub fn is(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    #[allow(clippy::unnecessary_wraps)]
+    pub(crate) fn is(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
         let x = args.get_or_undefined(0);
         let y = args.get_or_undefined(1);
 
@@ -635,13 +650,13 @@ impl OrdinaryObject {
     /// [More information][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.setprototypeof
-    pub fn get_prototype_of(
+    pub(crate) fn get_prototype_of(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
     ) -> JsResult<JsValue> {
         if args.is_empty() {
-            return Err(js_error!(TypeError:
+            return Err(internal_js_error!(TypeError:
                 "Object.getPrototypeOf: At least 1 argument required, but only 0 passed",
             ));
         }
@@ -660,13 +675,13 @@ impl OrdinaryObject {
     /// [More information][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.setprototypeof
-    pub fn set_prototype_of(
+    pub(crate) fn set_prototype_of(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
     ) -> JsResult<JsValue> {
         if args.len() < 2 {
-            return Err(js_error!(TypeError:
+            return Err(internal_js_error!(TypeError:
                 "Object.setPrototypeOf: At least 2 arguments required, but only {} passed",
                 args.len()
             ));
@@ -685,7 +700,7 @@ impl OrdinaryObject {
             JsVariant::Null => None,
             // 2. If Type(proto) is neither Object nor Null, throw a TypeError exception.
             val => {
-                return Err(js_error!(TypeError:
+                return Err(internal_js_error!(TypeError:
                     "Object.setPrototypeOf: expected 'proto' to be an Object or null, got `{}`",
                     val.type_of()
                 ));
@@ -702,7 +717,7 @@ impl OrdinaryObject {
             obj.__set_prototype_of__(proto, &mut InternalMethodPropertyContext::new(context))?;
 
         if !status {
-            return Err(js_error!(TypeError: "can't set prototype of this object"));
+            return Err(internal_js_error!(TypeError: "can't set prototype of this object"));
         }
 
         // 6. Return O.
@@ -719,7 +734,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.isprototypeof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/isPrototypeOf
-    pub fn is_prototype_of(
+    pub(crate) fn is_prototype_of(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -742,7 +757,7 @@ impl OrdinaryObject {
     }
 
     /// Define a property in an object
-    pub fn define_property(
+    pub(crate) fn define_property(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -761,7 +776,9 @@ impl OrdinaryObject {
 
             Ok(object.clone().into())
         } else {
-            Err(js_error!(TypeError: "Object.defineProperty: expected 'this' to be an Object"))
+            Err(
+                internal_js_error!(TypeError: "Object.defineProperty: expected 'this' to be an Object"),
+            )
         }
     }
 
@@ -775,7 +792,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.defineproperties
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/defineProperties
-    pub fn define_properties(
+    pub(crate) fn define_properties(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -786,7 +803,9 @@ impl OrdinaryObject {
             object_define_properties(&obj, props, context)?;
             Ok(arg.clone())
         } else {
-            Err(js_error!(TypeError: "Object.defineProperties: expected 'this' to be an Object"))
+            Err(
+                internal_js_error!(TypeError: "Object.defineProperties: expected 'this' to be an Object"),
+            )
         }
     }
 
@@ -798,7 +817,11 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.valueof
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/valueOf
-    pub fn value_of(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn value_of(
+        this: &JsValue,
+        _: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         // 1. Return ? ToObject(this value).
         Ok(this.to_object(context)?.into())
     }
@@ -814,7 +837,11 @@ impl OrdinaryObject {
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.tostring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/toString
     #[allow(clippy::wrong_self_convention)]
-    pub fn to_string(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn to_string(
+        this: &JsValue,
+        _: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         // 1. If the this value is undefined, return "[object Undefined]".
         if this.is_undefined() {
             return Ok(js_string!("[object Undefined]").into());
@@ -881,7 +908,7 @@ impl OrdinaryObject {
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/toLocaleString
     #[allow(clippy::wrong_self_convention)]
-    pub fn to_locale_string(
+    pub(crate) fn to_locale_string(
         this: &JsValue,
         _: &[JsValue],
         context: &mut Context,
@@ -902,7 +929,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.hasownproperty
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/hasOwnProperty
-    pub fn has_own_property(
+    pub(crate) fn has_own_property(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -928,7 +955,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.prototype.propertyisenumerable
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/propertyIsEnumerable
-    pub fn property_is_enumerable(
+    pub(crate) fn property_is_enumerable(
         this: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -960,7 +987,11 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.assign
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/assign
-    pub fn assign(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn assign(
+        _: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         // 1. Let to be ? ToObject(target).
         let to = args.get_or_undefined(0).to_object(context)?;
 
@@ -1015,7 +1046,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.keys
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/keys
-    pub fn keys(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn keys(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         // 1. Let obj be ? ToObject(target).
         let obj = args
             .first()
@@ -1040,7 +1071,11 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.values
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/values
-    pub fn values(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn values(
+        _: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         // 1. Let obj be ? ToObject(target).
         let obj = args
             .first()
@@ -1069,7 +1104,11 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.entries
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/entries
-    pub fn entries(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn entries(
+        _: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         // 1. Let obj be ? ToObject(target).
         let obj = args
             .first()
@@ -1095,7 +1134,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.seal
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/seal
-    pub fn seal(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn seal(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
         let o = args.get_or_undefined(0);
 
         if let Some(o) = o.as_object() {
@@ -1103,7 +1142,7 @@ impl OrdinaryObject {
             let status = o.set_integrity_level(IntegrityLevel::Sealed, context)?;
             // 3. If status is false, throw a TypeError exception.
             if !status {
-                return Err(js_error!(TypeError: "cannot seal object"));
+                return Err(internal_js_error!(TypeError: "cannot seal object"));
             }
         }
         // 1. If Type(O) is not Object, return O.
@@ -1119,7 +1158,11 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.issealed
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/isSealed
-    pub fn is_sealed(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn is_sealed(
+        _: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         let o = args.get_or_undefined(0);
 
         // 1. If Type(O) is not Object, return true.
@@ -1140,7 +1183,11 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.freeze
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/freeze
-    pub fn freeze(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn freeze(
+        _: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         let o = args.get_or_undefined(0);
 
         if let Some(o) = o.as_object() {
@@ -1148,7 +1195,7 @@ impl OrdinaryObject {
             let status = o.set_integrity_level(IntegrityLevel::Frozen, context)?;
             // 3. If status is false, throw a TypeError exception.
             if !status {
-                return Err(js_error!(TypeError: "cannot freeze object"));
+                return Err(internal_js_error!(TypeError: "cannot freeze object"));
             }
         }
         // 1. If Type(O) is not Object, return O.
@@ -1164,7 +1211,11 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.isfrozen
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/isFrozen
-    pub fn is_frozen(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn is_frozen(
+        _: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         let o = args.get_or_undefined(0);
 
         // 1. If Type(O) is not Object, return true.
@@ -1185,7 +1236,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.preventextensions
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/preventExtensions
-    pub fn prevent_extensions(
+    pub(crate) fn prevent_extensions(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -1198,7 +1249,7 @@ impl OrdinaryObject {
                 o.__prevent_extensions__(&mut InternalMethodPropertyContext::new(context))?;
             // 3. If status is false, throw a TypeError exception.
             if !status {
-                return Err(js_error!(TypeError: "cannot prevent extensions"));
+                return Err(internal_js_error!(TypeError: "cannot prevent extensions"));
             }
         }
         // 1. If Type(O) is not Object, return O.
@@ -1214,7 +1265,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.isextensible
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/isExtensible
-    pub fn is_extensible(
+    pub(crate) fn is_extensible(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -1237,7 +1288,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.getownpropertynames
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/getOwnPropertyNames
-    pub fn get_own_property_names(
+    pub(crate) fn get_own_property_names(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -1255,7 +1306,7 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.getownpropertysymbols
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/getOwnPropertySymbols
-    pub fn get_own_property_symbols(
+    pub(crate) fn get_own_property_symbols(
         _: &JsValue,
         args: &[JsValue],
         context: &mut Context,
@@ -1273,7 +1324,11 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.hasown
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/hasOwn
-    pub fn has_own(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn has_own(
+        _: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         // 1. Let obj be ? ToObject(O).
         let obj = args.get_or_undefined(0).to_object(context)?;
 
@@ -1292,19 +1347,25 @@ impl OrdinaryObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-object.fromentries
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/fromEntries
-    pub fn from_entries(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    pub(crate) fn from_entries(
+        _: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         // 1. Perform ? RequireObjectCoercible(iterable).
         let iterable = args.get_or_undefined(0).require_object_coercible()?;
 
         // 2. Let obj be ! OrdinaryObjectCreate(%Object.prototype%).
         // 3. Assert: obj is an extensible ordinary object with no own properties.
-        let obj = JsObject::with_object_proto(context.intrinsics());
+        let obj = JsObject::with_object_proto(context.mc(), context.internal_intrinsics());
 
         // 4. Let closure be a new Abstract Closure with parameters (key, value) that captures
         // obj and performs the following steps when called:
-        let closure = FunctionObjectBuilder::new(
-            context.realm(),
-            NativeFunction::from_copy_closure_with_captures(
+        let closure = FunctionObjectBuilder::internal_new(
+            context.internal_realm(),
+            context,
+            NativeFunction::internal_from_copy_closure_with_captures(
+                context.mc(),
                 |_, args, obj, context| {
                     let key = args.get_or_undefined(0);
                     let value = args.get_or_undefined(1);
@@ -1323,7 +1384,7 @@ impl OrdinaryObject {
         );
 
         // 5. Let adder be ! CreateBuiltinFunction(closure, 2, "", « »).
-        let adder = closure.length(2).name("").build();
+        let adder = closure.length(2).name("").internal_build(context);
 
         // 6. Return ? AddEntriesFromIterable(obj, iterable, adder).
         map::add_entries_from_iterable(&obj, iterable, &adder, context)
@@ -1358,7 +1419,7 @@ impl OrdinaryObject {
         // 2. If IsCallable(callbackfn) is false, throw a TypeError exception.
         let callback = callback
             .as_callable()
-            .ok_or_else(|| js_error!(TypeError: "callback must be a callable object"))?;
+            .ok_or_else(|| internal_js_error!(TypeError: "callback must be a callable object"))?;
 
         // 3. Let groups be a new empty List.
         let mut groups: IndexMap<PropertyKey, Vec<JsValue>, BuildHasherDefault<FxHasher>> =
@@ -1375,7 +1436,7 @@ impl OrdinaryObject {
             // a. If k ≥ 2^53 - 1, then
             if k >= Number::MAX_SAFE_INTEGER as u64 {
                 // i. Let error be ThrowCompletion(a newly created TypeError object).
-                let error = js_error!(TypeError: "exceeded maximum safe integer");
+                let error = internal_js_error!(TypeError: "exceeded maximum safe integer");
 
                 // ii. Return ? IteratorClose(iteratorRecord, error).
                 return iterator.close(Err(error), context);
@@ -1412,7 +1473,7 @@ impl OrdinaryObject {
         }
 
         // 2. Let obj be OrdinaryObjectCreate(null).
-        let obj = JsObject::with_null_proto();
+        let obj = JsObject::with_null_proto(context.mc());
 
         // 3. For each Record { [[Key]], [[Elements]] } g of groups, do
         for (key, elements) in groups {
@@ -1448,7 +1509,7 @@ fn object_define_properties(
     let keys = props.__own_property_keys__(&mut InternalMethodPropertyContext::new(context))?;
 
     // 4. Let descriptors be a new empty List.
-    let mut descriptors: Vec<(PropertyKey, PropertyDescriptor)> = Vec::new();
+    let mut descriptors: Vec<(PropertyKey, PropertyDescriptor<JsValue>)> = Vec::new();
 
     // 5. For each element nextKey of keys, do
     for next_key in keys {

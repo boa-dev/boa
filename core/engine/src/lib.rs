@@ -71,6 +71,10 @@
 
     // Add temporarily - Needs addressing
     clippy::missing_panics_doc,
+
+    // Expected: `Gc` is `Copy`
+    clippy::clone_on_copy,
+    clippy::cloned_instead_of_copied,
 )]
 
 extern crate self as boa_engine;
@@ -78,7 +82,15 @@ extern crate self as boa_engine;
 compile_error!("Boa requires a lock free `AtomicUsize` in order to work properly.");
 
 pub use boa_ast as ast;
-pub use boa_gc as gc;
+/// What an embedder needs from the garbage collector: the traits and macros
+/// for implementing [`Trace`] on data stored in the heap, the
+/// cells for mutable heap data, and the collector's config.
+pub mod gc {
+    pub use boa_gc::{
+        CollectTrigger, Finalize, GcConfig, GcRef, GcRefCell, GcRefMut, Relocator, Trace, Tracer,
+        custom_trace, empty_trace,
+    };
+}
 pub use boa_interner as interner;
 pub use boa_parser as parser;
 
@@ -89,6 +101,7 @@ pub mod class;
 pub mod context;
 pub mod environments;
 pub mod error;
+pub(crate) mod handles;
 pub mod interop;
 pub mod job;
 pub mod module;
@@ -119,16 +132,18 @@ pub mod prelude {
     pub use crate::{
         bigint::JsBigInt,
         context::Context,
-        error::{EngineError, JsError, JsNativeError, JsNativeErrorKind, RuntimeLimitError},
+        error::{EngineError, JsNativeErrorKind, RuntimeLimitError},
+        handles::{JsError, JsNativeError, JsObject, JsValue},
         host_defined::HostDefined,
         interop::{IntoJsFunctionCopied, UnsafeIntoJsFunction},
-        module::{IntoJsModule, Module},
+        module::IntoJsModule,
+        module::Module,
         native_function::NativeFunction,
-        object::{JsData, JsObject, NativeObject},
+        object::{JsData, NativeObject},
         script::Script,
         string::{JsStr, JsString},
         symbol::JsSymbol,
-        value::{JsValue, JsVariant, js_object, js_value},
+        value::{JsVariant, js_object, js_value},
     };
     pub use boa_gc::{Finalize, Trace};
     pub use boa_macros::{JsData, js_str};
@@ -148,8 +163,19 @@ pub use prelude::*;
 #[doc(inline)]
 pub use boa_parser::Source;
 
-/// The result of a Javascript expression is represented like this so it can succeed (`Ok`) or fail (`Err`)
-pub type JsResult<T> = StdResult<T, JsError>;
+pub use crate::handles::{JsResult, Traced, TracedHandle, ValueHandle};
+
+pub(crate) use crate::object::builtins::{
+    JsArray, JsArrayBuffer, JsFunction, JsGenerator, JsPromise, JsRegExp, JsSharedArrayBuffer,
+};
+pub(crate) use crate::{
+    context::intrinsics::{Intrinsics, StandardConstructor},
+    module::Referrer,
+    realm::Realm,
+    vm::ActiveRunnable,
+};
+
+pub(crate) use crate::error::internal_js_error;
 
 /// Create a [`JsResult`] from a Rust value. This trait is used to
 /// convert Rust types to JS types, including [`JsResult`] of
@@ -169,6 +195,9 @@ mod try_into_js_result_impls;
 
 /// A utility trait to make working with function arguments easier.
 pub trait JsArgs {
+    /// The value an argument is.
+    type Value;
+
     /// Utility function to `get` a parameter from a `[JsValue]` or default to
     /// `JsValue::undefined()` if `get` returns `None`.
     ///
@@ -177,10 +206,21 @@ pub trait JsArgs {
     /// `args.get(n).unwrap_or(&undefined)`.
     ///
     /// This returns a reference for efficiency, in case you only need to call methods of `JsValue`.
-    fn get_or_undefined(&self, index: usize) -> &JsValue;
+    fn get_or_undefined(&self, index: usize) -> &Self::Value;
+}
+
+impl JsArgs for [value::internal::JsValue] {
+    type Value = value::internal::JsValue;
+
+    fn get_or_undefined(&self, index: usize) -> &value::internal::JsValue {
+        const UNDEFINED: &value::internal::JsValue = &value::internal::JsValue::undefined();
+        self.get(index).unwrap_or(UNDEFINED)
+    }
 }
 
 impl JsArgs for [JsValue] {
+    type Value = JsValue;
+
     fn get_or_undefined(&self, index: usize) -> &JsValue {
         const UNDEFINED: &JsValue = &JsValue::undefined();
         self.get(index).unwrap_or(UNDEFINED)
@@ -190,17 +230,23 @@ impl JsArgs for [JsValue] {
 /// Utility trait to "expect" a `JsResult`, but returning a `PanicError` instead of panicking.
 #[allow(dead_code)]
 pub(crate) trait JsExpect<V> {
+    type Error;
+
     /// "expects" a `JsResult`, wrapping the error with a `PanicError`.
-    fn js_expect<S: Into<Box<str>>>(self, msg: S) -> StdResult<V, PanicError>;
+    fn js_expect<S: Into<Box<str>>>(self, msg: S) -> StdResult<V, Self::Error>;
 }
 
-impl<V> JsExpect<V> for JsResult<V> {
-    fn js_expect<S: Into<Box<str>>>(self, msg: S) -> StdResult<V, PanicError> {
-        self.map_err(|err| PanicError::new(msg).with_source(err))
+impl<V> JsExpect<V> for error::internal::JsResult<V> {
+    type Error = error::internal::JsError;
+
+    fn js_expect<S: Into<Box<str>>>(self, msg: S) -> error::internal::JsResult<V> {
+        self.map_err(|err| error::internal::JsError::from_panic(PanicError::new(msg), err))
     }
 }
 
 impl<V> JsExpect<V> for Option<V> {
+    type Error = PanicError;
+
     fn js_expect<S: Into<Box<str>>>(self, msg: S) -> StdResult<V, PanicError> {
         self.ok_or_else(|| PanicError::new(msg))
     }
@@ -233,19 +279,19 @@ enum Inner {
     },
     AssertEq {
         source: Cow<'static, str>,
-        expected: JsValue,
+        expected: value::internal::JsValue,
     },
     AssertWithOp {
         source: Cow<'static, str>,
-        op: fn(JsValue, &mut Context) -> bool,
+        op: fn(value::internal::JsValue, &mut Context) -> bool,
     },
     AssertOpaqueError {
         source: Cow<'static, str>,
-        expected: JsValue,
+        expected: value::internal::JsValue,
     },
     AssertNativeError {
         source: Cow<'static, str>,
-        kind: JsNativeErrorKind,
+        kind: JsNativeErrorKind<error::internal::JsError>,
         message: &'static str,
     },
     AssertContext {
@@ -293,7 +339,10 @@ impl TestAction {
     }
 
     /// Asserts that the script returns `expected` when evaluating `source`.
-    fn assert_eq(source: impl Into<Cow<'static, str>>, expected: impl Into<JsValue>) -> Self {
+    fn assert_eq(
+        source: impl Into<Cow<'static, str>>,
+        expected: impl Into<value::internal::JsValue>,
+    ) -> Self {
         Self(Inner::AssertEq {
             source: source.into(),
             expected: expected.into(),
@@ -305,7 +354,7 @@ impl TestAction {
     /// Useful to check properties of the obtained value that cannot be checked from JS code.
     fn assert_with_op(
         source: impl Into<Cow<'static, str>>,
-        op: fn(JsValue, &mut Context) -> bool,
+        op: fn(value::internal::JsValue, &mut Context) -> bool,
     ) -> Self {
         Self(Inner::AssertWithOp {
             source: source.into(),
@@ -316,7 +365,7 @@ impl TestAction {
     /// Asserts that evaluating `source` throws the opaque error `value`.
     fn assert_opaque_error(
         source: impl Into<Cow<'static, str>>,
-        value: impl Into<JsValue>,
+        value: impl Into<value::internal::JsValue>,
     ) -> Self {
         Self(Inner::AssertOpaqueError {
             source: source.into(),
@@ -327,7 +376,7 @@ impl TestAction {
     /// Asserts that evaluating `source` throws a native error of `kind` and `message`.
     fn assert_native_error(
         source: impl Into<Cow<'static, str>>,
-        kind: JsNativeErrorKind,
+        kind: JsNativeErrorKind<error::internal::JsError>,
         message: &'static str,
     ) -> Self {
         Self(Inner::AssertNativeError {
@@ -374,13 +423,24 @@ fn run_test_actions(actions: impl IntoIterator<Item = TestAction>) {
     run_test_actions_with(actions, &mut context.build().unwrap());
 }
 
+/// Collects everything unreachable, including what `WeakRef.prototype.deref`
+/// kept alive for the current job.
+#[cfg(test)]
+fn collect_all(context: &mut Context) {
+    context.clear_kept_objects();
+    assert_eq!(context.collect(), context::Collected::Ran);
+}
+
 /// Executes a list of test actions on the provided context.
 #[cfg(test)]
 #[track_caller]
 fn run_test_actions_with(actions: impl IntoIterator<Item = TestAction>, context: &mut Context) {
     #[track_caller]
-    fn forward_val(context: &mut Context, source: &str) -> JsResult<JsValue> {
-        context.eval(Source::from_bytes(source))
+    fn forward_val(
+        context: &mut Context,
+        source: &str,
+    ) -> error::internal::JsResult<value::internal::JsValue> {
+        context.internal_eval(Source::from_bytes(source))
     }
 
     #[track_caller]
@@ -499,8 +559,8 @@ fn run_test_actions_with(actions: impl IntoIterator<Item = TestAction>, context:
                     ),
                 };
 
-                assert_eq!(native.kind(), &kind, "{}", fmt_test(&source, i));
-                assert_eq!(native.message(), message, "{}", fmt_test(&source, i));
+                assert_eq!(native.kind, kind, "{}", fmt_test(&source, i));
+                assert_eq!(&*native.message, message, "{}", fmt_test(&source, i));
                 i += 1;
             }
             Inner::AssertEngineError { source, error } => {
@@ -520,7 +580,7 @@ fn run_test_actions_with(actions: impl IntoIterator<Item = TestAction>, context:
                     )
                 };
 
-                assert_eq!(*err, error);
+                assert_eq!(err, error);
                 i += 1;
             }
             Inner::AssertContext { op } => {

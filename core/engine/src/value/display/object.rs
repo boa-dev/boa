@@ -1,8 +1,12 @@
 use std::collections::HashSet;
 use std::fmt::{self, Display, Write};
 
-use crate::property::CompletePropertyDescriptor;
-use crate::{JsObject, JsString, JsValue, js_string, property::PropertyKey};
+use crate::{
+    JsString, js_string,
+    object::internal::JsObject,
+    property::{CompletePropertyDescriptor, PropertyKey},
+    value::internal::JsValue,
+};
 
 fn print_obj_value_internals(
     f: &mut fmt::Formatter<'_>,
@@ -40,7 +44,7 @@ fn print_obj_value_props(
         .index_property_keys()
         .map(PropertyKey::from)
         .collect();
-    keys.extend(obj.borrow().properties().shape.keys());
+    keys.extend(obj.borrow().shape().keys());
 
     let mut first = true;
     for key in keys {
@@ -91,7 +95,7 @@ pub(super) fn log_object_to_internal(
 ) -> fmt::Result {
     if let Some(v) = data.as_object() {
         // The in-memory address of the current object
-        let addr = std::ptr::from_ref(v.as_ref()).addr();
+        let addr = v.addr();
 
         // We need not continue if this object has already been
         // printed up the current chain
@@ -170,7 +174,7 @@ pub(super) fn log_plain_object_compact(
     print_internals: bool,
     encounters: &mut HashSet<usize>,
 ) -> fmt::Result {
-    let addr = std::ptr::from_ref(obj.as_ref()).addr();
+    let addr = obj.addr();
     if encounters.contains(&addr) {
         return f.write_str("[Circular *]");
     }
@@ -182,7 +186,7 @@ pub(super) fn log_plain_object_compact(
         .index_property_keys()
         .map(PropertyKey::from)
         .collect();
-    keys.extend(obj.borrow().properties().shape.keys());
+    keys.extend(obj.borrow().shape().keys());
 
     if keys.is_empty() {
         encounters.remove(&addr);
@@ -231,7 +235,7 @@ pub(super) fn log_plain_object_compact(
 impl JsValue {
     /// A helper function for specifically printing object values
     #[must_use]
-    pub fn display_obj(&self, print_internals: bool) -> String {
+    pub(crate) fn display_obj(&self, print_internals: bool) -> String {
         struct DisplayObj<'a>(&'a JsValue, bool);
         impl Display for DisplayObj<'_> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -6,9 +6,8 @@
 //! [spec]: https://fetch.spec.whatwg.org/#headers-class
 
 use boa_engine::{
-    Context, JsData, JsResult, JsString, JsValue, boa_class,
-    builtins::iterable::create_iter_result_object, error::JsNativeError, interop::JsClass,
-    object::JsObject, object::builtins::JsArray,
+    Context, JsData, JsResult, JsString, JsValue, Traced, boa_class, error::JsNativeError,
+    interop::JsClass, js_error, js_string, object::JsObject, object::builtins::JsArray,
 };
 use boa_gc::{Finalize, Trace};
 
@@ -34,7 +33,7 @@ pub(crate) enum IterationKind {
 /// [spec]: https://fetch.spec.whatwg.org/#headers-class
 #[derive(Debug, Finalize, Trace, JsData)]
 pub(crate) struct HeadersIterator {
-    iterated_headers: JsObject<JsHeaders>,
+    iterated_headers: Traced<JsObject<JsHeaders>>,
     next_index: usize,
     #[unsafe_ignore_trace]
     iteration_kind: IterationKind,
@@ -58,8 +57,8 @@ impl HeadersIterator {
     fn next(&mut self, context: &mut Context) -> JsValue {
         let item_kind = self.iteration_kind;
 
-        let element = self
-            .iterated_headers
+        let iterated_headers = self.iterated_headers.root(context);
+        let element = iterated_headers
             .borrow()
             .data()
             .headers
@@ -77,16 +76,16 @@ impl HeadersIterator {
             self.next_index += 1;
 
             return match item_kind {
-                IterationKind::Key => create_iter_result_object(key, false, context),
-                IterationKind::Value => create_iter_result_object(value, false, context),
+                IterationKind::Key => iter_result(key, false, context),
+                IterationKind::Value => iter_result(value, false, context),
                 IterationKind::KeyAndValue => {
                     let result = JsArray::from_iter([key, value], context);
-                    create_iter_result_object(result.into(), false, context)
+                    iter_result(result.into(), false, context)
                 }
             };
         }
 
-        create_iter_result_object(JsValue::undefined(), true, context)
+        iter_result(JsValue::undefined(), true, context)
     }
 
     /// Returns `this`, making the iterator itself iterable (`for...of` support).
@@ -97,15 +96,27 @@ impl HeadersIterator {
     }
 }
 
+/// `CreateIteratorResultObject ( value, done )`.
+fn iter_result(value: JsValue, done: bool, context: &mut Context) -> JsValue {
+    let object = JsObject::with_object_proto(context);
+    object
+        .create_data_property_or_throw(js_string!("value"), value, context)
+        .expect("this CreateDataPropertyOrThrow call must not fail");
+    object
+        .create_data_property_or_throw(js_string!("done"), done, context)
+        .expect("this CreateDataPropertyOrThrow call must not fail");
+    object.into()
+}
+
 impl HeadersIterator {
     /// Creates a new iterator over the given `Headers` object.
     pub(crate) fn create_headers_iterator(
-        headers: JsObject<JsHeaders>,
+        headers: &JsObject<JsHeaders>,
         kind: IterationKind,
         context: &mut Context,
     ) -> JsResult<JsValue> {
         let iter = Self {
-            iterated_headers: headers,
+            iterated_headers: Traced::new(headers, context),
             next_index: 0,
             iteration_kind: kind,
         };
@@ -113,10 +124,10 @@ impl HeadersIterator {
         let proto = context
             .realm()
             .get_class::<Self>()
-            .ok_or_else(|| boa_engine::js_error!(Error: "Headers Iterator not registered"))?
+            .ok_or_else(|| js_error!(Error: "Headers Iterator not registered"))?
             .prototype();
 
-        let headers_iterator = JsObject::from_proto_and_data(proto, iter);
+        let headers_iterator = JsObject::from_proto_and_data(context, proto, iter);
         Ok(headers_iterator.into())
     }
 }

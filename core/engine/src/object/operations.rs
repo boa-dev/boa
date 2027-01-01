@@ -1,21 +1,22 @@
 use super::internal_methods::InternalMethodPropertyContext;
-use crate::js_error;
+use crate::internal_js_error;
 use crate::property::CompletePropertyDescriptor;
 use crate::value::JsVariant;
 use crate::{
-    Context, JsExpect, JsResult, JsSymbol, JsValue,
+    Context, JsExpect, JsSymbol,
     builtins::{
         Array, Proxy,
         function::{BoundFunction, ClassFieldDefinition, OrdinaryFunction, set_function_name},
     },
-    context::intrinsics::{StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     native_function::NativeFunctionObject,
-    object::{CONSTRUCTOR, JsObject, PROTOTYPE, PrivateElement, PrivateName},
+    object::{CONSTRUCTOR, PROTOTYPE, PrivateElement, PrivateName, internal::JsObject},
     property::{PropertyDescriptor, PropertyDescriptorBuilder, PropertyKey, PropertyNameKind},
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
-    value::Type,
+    value::{Type, internal::JsValue},
+    vm::count_host_call_until_drop,
 };
 
 /// Object integrity level.
@@ -61,7 +62,7 @@ impl JsObject {
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-isextensible-o
     #[inline]
-    pub fn is_extensible(&self, context: &mut Context) -> JsResult<bool> {
+    pub(crate) fn is_extensible(&self, context: &mut Context) -> JsResult<bool> {
         // 1. Return ? O.[[IsExtensible]]().
         self.__is_extensible__(context)
     }
@@ -72,7 +73,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-get-o-p
-    pub fn get<K>(&self, key: K, context: &mut Context) -> JsResult<JsValue>
+    pub(crate) fn get<K>(&self, key: K, context: &mut Context) -> JsResult<JsValue>
     where
         K: Into<PropertyKey>,
     {
@@ -92,7 +93,13 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-set-o-p-v-throw
-    pub fn set<K, V>(&self, key: K, value: V, throw: bool, context: &mut Context) -> JsResult<bool>
+    pub(crate) fn set<K, V>(
+        &self,
+        key: K,
+        value: V,
+        throw: bool,
+        context: &mut Context,
+    ) -> JsResult<bool>
     where
         K: Into<PropertyKey>,
         V: Into<JsValue>,
@@ -124,7 +131,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createdataproperty
-    pub fn create_data_property<K, V>(
+    pub(crate) fn create_data_property<K, V>(
         &self,
         key: K,
         value: V,
@@ -220,7 +227,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-createdatapropertyorthrow
-    pub fn create_data_property_or_throw<K, V>(
+    pub(crate) fn create_data_property_or_throw<K, V>(
         &self,
         key: K,
         value: V,
@@ -288,7 +295,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-definepropertyorthrow
-    pub fn define_property_or_throw<K, P>(
+    pub(crate) fn define_property_or_throw<K, P>(
         &self,
         key: K,
         desc: P,
@@ -296,7 +303,7 @@ impl JsObject {
     ) -> JsResult<bool>
     where
         K: Into<PropertyKey>,
-        P: Into<PropertyDescriptor>,
+        P: Into<PropertyDescriptor<JsValue>>,
     {
         let key = key.into();
         // 1. Assert: Type(O) is Object.
@@ -323,7 +330,11 @@ impl JsObject {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-deletepropertyorthrow
-    pub fn delete_property_or_throw<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
+    pub(crate) fn delete_property_or_throw<K>(
+        &self,
+        key: K,
+        context: &mut Context,
+    ) -> JsResult<bool>
     where
         K: Into<PropertyKey>,
     {
@@ -348,7 +359,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-hasproperty
-    pub fn has_property<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
+    pub(crate) fn has_property<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
     where
         K: Into<PropertyKey>,
     {
@@ -390,7 +401,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-hasownproperty
-    pub fn has_own_property<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
+    pub(crate) fn has_own_property<K>(&self, key: K, context: &mut Context) -> JsResult<bool>
     where
         K: Into<PropertyKey>,
     {
@@ -411,7 +422,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-ownpropertykeys
-    pub fn own_property_keys(&self, context: &mut Context) -> JsResult<Vec<PropertyKey>> {
+    pub(crate) fn own_property_keys(&self, context: &mut Context) -> JsResult<Vec<PropertyKey>> {
         self.__own_property_keys__(context)
     }
 
@@ -427,7 +438,7 @@ impl JsObject {
     /// [spec]: https://tc39.es/ecma262/#sec-call
     #[track_caller]
     #[inline]
-    pub fn call(
+    pub(crate) fn call(
         &self,
         this: &JsValue,
         args: &[JsValue],
@@ -455,9 +466,7 @@ impl JsObject {
             context.vm.frames[frame_index + 1].set_exit_early(true);
         }
 
-        context.vm.host_call_depth += 1;
-        let result = context.run().consume();
-        context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
+        let result = count_host_call_until_drop(context).run().consume();
 
         context.vm.pop_frame().js_expect("frame must exist")?;
 
@@ -478,7 +487,7 @@ impl JsObject {
     /// [spec]: https://tc39.es/ecma262/#sec-construct
     #[track_caller]
     #[inline]
-    pub fn construct(
+    pub(crate) fn construct(
         &self,
         args: &[JsValue],
         new_target: Option<&Self>,
@@ -511,9 +520,7 @@ impl JsObject {
             context.vm.frames[frame_index + 1].set_exit_early(true);
         }
 
-        context.vm.host_call_depth += 1;
-        let result = context.run().consume();
-        context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
+        let result = count_host_call_until_drop(context).run().consume();
 
         context.vm.pop_frame().js_expect("frame must exist")?;
 
@@ -529,7 +536,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-setintegritylevel
-    pub fn set_integrity_level(
+    pub(crate) fn set_integrity_level(
         &self,
         level: IntegrityLevel,
         context: &mut Context,
@@ -602,7 +609,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-testintegritylevel
-    pub fn test_integrity_level(
+    pub(crate) fn test_integrity_level(
         &self,
         level: IntegrityLevel,
         context: &mut Context,
@@ -698,7 +705,9 @@ impl JsObject {
 
         // 3. If C is undefined, return defaultConstructor.
         if c.is_undefined() {
-            return Ok(default_constructor(context.intrinsics().constructors()).constructor());
+            return Ok(
+                default_constructor(context.internal_intrinsics().constructors()).constructor(),
+            );
         }
 
         // 4. If Type(C) is not Object, throw a TypeError exception.
@@ -711,7 +720,9 @@ impl JsObject {
 
         // 6. If S is either undefined or null, return defaultConstructor.
         if s.is_null_or_undefined() {
-            return Ok(default_constructor(context.intrinsics().constructors()).constructor());
+            return Ok(
+                default_constructor(context.internal_intrinsics().constructors()).constructor(),
+            );
         }
 
         // 7. If IsConstructor(S) is true, return S.
@@ -767,19 +778,19 @@ impl JsObject {
                         // a. Let value be ? Get(O, key).
                         // b. If kind is value, append value to properties.
                         PropertyNameKind::Value => {
-                            properties.push(self.get(key.clone(), context)?);
+                            let value = self.get(key.clone(), context)?;
+                            properties.push(value);
                         }
                         // c. Else,
                         // i. Assert: kind is key+value.
                         // ii. Let entry be ! CreateArrayFromList(« key, value »).
                         // iii. Append entry to properties.
-                        PropertyNameKind::KeyAndValue => properties.push(
-                            Array::create_array_from_list(
-                                [key_str.into(), self.get(key.clone(), context)?],
-                                context,
-                            )
-                            .into(),
-                        ),
+                        PropertyNameKind::KeyAndValue => {
+                            let value = self.get(key.clone(), context)?;
+                            let entry =
+                                Array::create_array_from_list([key_str.into(), value], context);
+                            properties.push(entry.into());
+                        }
                     }
                 }
             }
@@ -797,7 +808,7 @@ impl JsObject {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-getmethod
-    pub fn get_method<K>(&self, key: K, context: &mut Context) -> JsResult<Option<Self>>
+    pub(crate) fn get_method<K>(&self, key: K, context: &mut Context) -> JsResult<Option<Self>>
     where
         K: Into<PropertyKey>,
     {
@@ -866,7 +877,10 @@ impl JsObject {
         }
 
         if let Some(f) = self.downcast_ref::<NativeFunctionObject>() {
-            return Ok(f.realm.clone().unwrap_or_else(|| context.realm().clone()));
+            return Ok(f
+                .realm
+                .clone()
+                .unwrap_or_else(|| context.internal_realm().clone()));
         }
 
         if let Some(bound) = self.downcast_ref::<BoundFunction>() {
@@ -879,7 +893,7 @@ impl JsObject {
             return fun.get_function_realm(context);
         }
 
-        Ok(context.realm().clone())
+        Ok(context.internal_realm().clone())
     }
 
     /// `7.3.26 CopyDataProperties ( target, source, excludedItems )`
@@ -888,7 +902,7 @@ impl JsObject {
     ///  - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-copydataproperties
-    pub fn copy_data_properties<K>(
+    pub(crate) fn copy_data_properties<K>(
         &self,
         source: &JsValue,
         excluded_keys: Vec<K>,
@@ -1002,12 +1016,12 @@ impl JsObject {
         //    a. Perform ? HostEnsureCanAddPrivateElement(O).
         context
             .host_hooks()
-            .ensure_can_add_private_element(self, context)?;
+            .internal_ensure_can_add_private_element(self, context)?;
 
         // 2. If ? IsExtensible(O) is false, throw a TypeError exception.
         // NOTE: From <https://tc39.es/proposal-nonextensible-applies-to-private/#sec-privatefieldadd>
         if !self.is_extensible(context)? {
-            return Err(js_error!(
+            return Err(internal_js_error!(
                 TypeError: "cannot add private field to non-extensible class instance"
             ));
         }
@@ -1017,7 +1031,7 @@ impl JsObject {
 
         // 4. If entry is not empty, throw a TypeError exception.
         if entry.is_some() {
-            return Err(js_error!(TypeError: "private field already exists on prototype"));
+            return Err(internal_js_error!(TypeError: "private field already exists on prototype"));
         }
 
         // 5. Append PrivateElement { [[Key]]: P, [[Kind]]: field, [[Value]]: value } to O.[[PrivateElements]].
@@ -1059,17 +1073,17 @@ impl JsObject {
         // a. Perform ? HostEnsureCanAddPrivateElement(O).
         context
             .host_hooks()
-            .ensure_can_add_private_element(self, context)?;
+            .internal_ensure_can_add_private_element(self, context)?;
 
         // 3. If ? IsExtensible(O) is false, throw a TypeError exception.
         // NOTE: From <https://tc39.es/proposal-nonextensible-applies-to-private/#sec-privatemethodoraccessoradd>
         if !self.is_extensible(context)? {
             return if getter || setter {
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "cannot add private accessor to non-extensible class instance"
                 ))
             } else {
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "cannot add private method to non-extensible class instance"
                 ))
             };
@@ -1081,11 +1095,11 @@ impl JsObject {
         // 4. If entry is not empty, throw a TypeError exception.
         if entry.is_some() {
             return if getter || setter {
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "private accessor already exists on class instance"
                 ))
             } else {
-                Err(js_error!(
+                Err(internal_js_error!(
                     TypeError: "private method already exists on class instance"
                 ))
             };
@@ -1495,7 +1509,7 @@ impl JsValue {
     /// - [ECMAScript reference][spec]
     ///
     /// [spec]: https://tc39.es/ecma262/#sec-ordinaryhasinstance
-    pub fn ordinary_has_instance(
+    pub(crate) fn ordinary_has_instance(
         function: &Self,
         object: &Self,
         context: &mut Context,

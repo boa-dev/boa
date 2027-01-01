@@ -18,21 +18,22 @@ mod tests;
 pub mod ordered_set;
 
 use self::ordered_set::OrderedSet;
-use super::iterable::IteratorHint;
+use super::iterable::{IteratorHint, LockToken, Lockable};
 use crate::{
-    Context, JsArgs, JsResult, JsString, JsValue,
+    Context, JsArgs, JsString,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         canonicalize_keyed_collection_key, set::ordered_set::SetLock,
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
-    js_error, js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
+    internal_js_error, js_string,
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::{Attribute, PropertyNameKind},
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 use boa_engine::value::IntegerOrInfinity;
 use boa_gc::{Finalize, Trace};
@@ -40,7 +41,7 @@ use boa_macros::JsData;
 pub(crate) use set_iterator::SetIterator;
 
 /// A record containing information about a Set-like object.
-#[derive(Debug)]
+#[derive(Debug, Trace, Finalize)]
 struct SetRecord {
     /// The size of the Set-like object.
     size: usize,
@@ -128,24 +129,34 @@ impl AsMut<OrderedSet> for Set {
     }
 }
 
+impl Lockable for Set {
+    fn lock(&mut self, _: LockToken) {
+        self.0.lock();
+    }
+
+    fn unlock(&mut self, _: LockToken) {
+        self.0.unlock();
+    }
+}
+
 impl IntrinsicObject for Set {
     fn get(intrinsics: &Intrinsics) -> JsObject {
         Self::STANDARD_CONSTRUCTOR(intrinsics.constructors()).constructor()
     }
-    fn init(realm: &Realm) {
-        let get_species = BuiltInBuilder::callable(realm, Self::get_species)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        let get_species = BuiltInBuilder::callable(realm, Self::get_species, mc)
             .name(js_string!("get [Symbol.species]"))
             .build();
 
-        let size_getter = BuiltInBuilder::callable(realm, Self::size_getter)
+        let size_getter = BuiltInBuilder::callable(realm, Self::size_getter, mc)
             .name(js_string!("get size"))
             .build();
 
-        let values_function = BuiltInBuilder::callable(realm, Self::values)
+        let values_function = BuiltInBuilder::callable(realm, Self::values, mc)
             .name(js_string!("values"))
             .build();
 
-        BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .static_accessor(
                 JsSymbol::species(),
                 Some(get_species),
@@ -230,6 +241,7 @@ impl BuiltInConstructor for Set {
         let prototype =
             get_prototype_from_constructor(new_target, StandardConstructors::set, context)?;
         let set = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             Set(OrderedSet::default()),
@@ -410,7 +422,7 @@ impl Set {
 
         // 3. If IsCallable(callbackfn) is false, throw a TypeError exception.
         let Some(callback_fn) = args.get_or_undefined(0).as_callable() else {
-            return Err(js_error!(
+            return Err(internal_js_error!(
                 TypeError:
                     "Method Set.prototype.forEach called with non-callable callback function"
             ));
@@ -798,8 +810,13 @@ impl Set {
         //     9. Set result.[[SetData]] to resultSetData.
         //     10. Return result.
         Ok(JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
-            context.intrinsics().constructors().set().prototype(),
+            context
+                .internal_intrinsics()
+                .constructors()
+                .set()
+                .prototype(),
             Set(result_set),
         )
         .into())
@@ -844,15 +861,21 @@ impl Set {
         //               ii. If SetDataHas(resultSetData, next) is false, then
         //                       1. Append next to resultSetData.
         while let Some(next) = keys_iter.step_value(context)? {
-            result_set.add(canonicalize_keyed_collection_key(next));
+            let next = canonicalize_keyed_collection_key(next);
+            result_set.add(next);
         }
 
         // 8. Let result be OrdinaryObjectCreate(%Set.prototype%, « [[SetData]] »).
         // 9. Set result.[[SetData]] to resultSetData.
         // 10. Return result.
         Ok(JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
-            context.intrinsics().constructors().set().prototype(),
+            context
+                .internal_intrinsics()
+                .constructors()
+                .set()
+                .prototype(),
             Set(result_set),
         )
         .into())
@@ -951,8 +974,13 @@ impl Set {
         // 8. Set result.[[SetData]] to resultSetData.
         // 9. Return result.
         Ok(JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
-            context.intrinsics().constructors().set().prototype(),
+            context
+                .internal_intrinsics()
+                .constructors()
+                .set()
+                .prototype(),
             Set(result_set),
         )
         .into())
@@ -1041,8 +1069,13 @@ impl Set {
         // 8. Set result.[[SetData]] to resultSetData.
         // 9. Return result.
         Ok(JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
-            context.intrinsics().constructors().set().prototype(),
+            context
+                .internal_intrinsics()
+                .constructors()
+                .set()
+                .prototype(),
             Set(result_set),
         )
         .into())
@@ -1052,6 +1085,6 @@ impl Set {
         Ok(this
             .as_object()
             .and_then(|o| o.downcast_ref::<Self>().map(|o| o.0.len()))
-            .ok_or_else(|| js_error!(TypeError: "method `get Set.prototype.size` called on incompatible receiver"))?.into())
+            .ok_or_else(|| internal_js_error!(TypeError: "method `get Set.prototype.size` called on incompatible receiver"))?.into())
     }
 }

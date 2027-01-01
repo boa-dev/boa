@@ -1,6 +1,11 @@
 //! Implements a set type that preserves insertion order.
 
-use crate::{JsData, JsValue, NativeObject, builtins::map::ordered_map::MapKey, object::JsObject};
+use crate::{
+    JsData,
+    builtins::map::ordered_map::MapKey,
+    object::{NativeObject, internal::JsObject},
+    value::internal::JsValue,
+};
 use boa_gc::{Finalize, Trace, custom_trace};
 use indexmap::IndexSet;
 use std::fmt::Debug;
@@ -14,10 +19,10 @@ pub struct OrderedSet {
 }
 
 unsafe impl Trace for OrderedSet {
-    custom_trace!(this, mark, {
-        for v in &this.inner {
-            if let MapKey::Key(v) = v {
-                mark(v);
+    custom_trace!(this, mark, needs_finalize: <JsValue as Trace>::needs_finalize(), {
+        for k in &this.inner {
+            if let MapKey::Key(key) = k {
+                mark(key);
             }
         }
     });
@@ -79,7 +84,7 @@ impl OrderedSet {
     /// the new value at the end of the set.
     ///
     /// Computes in **O(1)** time (amortized average).
-    pub fn add(&mut self, value: JsValue) -> bool {
+    pub(crate) fn add(&mut self, value: JsValue) -> bool {
         self.inner.insert(MapKey::Key(value))
     }
 
@@ -88,7 +93,7 @@ impl OrderedSet {
     /// Return `false` if `value` is not in set.
     ///
     /// Computes in **O(n)** time (average).
-    pub fn delete(&mut self, value: &JsValue) -> bool {
+    pub(crate) fn delete(&mut self, value: &JsValue) -> bool {
         if self.lock == 0 {
             self.inner.shift_remove(value)
         } else if self.inner.contains(value) {
@@ -122,7 +127,7 @@ impl OrderedSet {
     ///
     /// Computes in **O(n)** time (average).
     #[must_use]
-    pub fn contains(&self, value: &JsValue) -> bool {
+    pub(crate) fn contains(&self, value: &JsValue) -> bool {
         self.inner.contains(value)
     }
 
@@ -130,7 +135,7 @@ impl OrderedSet {
     /// Valid indices are 0 <= `index` < `self.len()`
     /// Computes in O(1) time.
     #[must_use]
-    pub fn get_index(&self, index: usize) -> Option<&JsValue> {
+    pub(crate) fn get_index(&self, index: usize) -> Option<&JsValue> {
         if let MapKey::Key(value) = self.inner.get_index(index)? {
             Some(value)
         } else {
@@ -139,7 +144,7 @@ impl OrderedSet {
     }
 
     /// Return an iterator over the values of the set, in their order
-    pub fn iter(&self) -> impl Iterator<Item = &JsValue> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &JsValue> {
         self.inner.iter().filter_map(|v| {
             if let MapKey::Key(v) = v {
                 Some(v)

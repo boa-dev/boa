@@ -1,5 +1,5 @@
 use super::{IndexOperand, RegisterOperand};
-use crate::{Context, JsResult, JsValue, vm::opcode::Operation};
+use crate::{Context, error::internal::JsResult, value::internal::JsValue, vm::opcode::Operation};
 
 pub(crate) mod class;
 pub(crate) mod own_property;
@@ -27,7 +27,7 @@ impl DefVar {
                 binding_locator.scope(),
                 binding_locator.binding_index(),
                 JsValue::undefined(),
-                global,
+                *global,
             );
         }
     }
@@ -57,7 +57,7 @@ impl DefEvalVar {
                 binding_locator.scope(),
                 binding_locator.binding_index(),
                 JsValue::undefined(),
-                global,
+                *global,
             );
         }
     }
@@ -81,7 +81,6 @@ impl DefInitVar {
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let value = context.vm.get_register(value.into()).clone();
         let frame = context.vm.frame();
         let strict = frame.code_block.strict();
         let mut binding_locator = frame.code_block.bindings[usize::from(index)].clone();
@@ -91,7 +90,9 @@ impl DefInitVar {
         }
 
         context.find_runtime_binding(&mut binding_locator)?;
-        context.set_binding(&binding_locator, value.clone(), strict)?;
+        // The lookup above can run JS (a `with` object's `has` trap).
+        let value = context.vm.get_register(value.into()).clone();
+        context.set_binding(&binding_locator, value, strict)?;
 
         Ok(())
     }
@@ -124,7 +125,7 @@ impl PutLexicalValue {
                 binding_locator.scope(),
                 binding_locator.binding_index(),
                 value,
-                global,
+                *global,
             );
         }
     }

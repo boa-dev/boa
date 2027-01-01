@@ -9,8 +9,11 @@ use boa_engine::builtins::promise::PromiseState;
 use boa_engine::module::{SimpleModuleLoader, SyntheticModuleInitializer};
 use boa_engine::object::FunctionObjectBuilder;
 use boa_engine::{
-    Context, JsArgs, JsError, JsNativeError, JsValue, Module, NativeFunction, Source, js_string,
+    Context, JsArgs, JsError, JsNativeError, JsObject, JsValue, Module, NativeFunction, Source,
+    Traced, js_string,
 };
+use boa_gc::Finalize;
+use boa_gc::Trace;
 
 fn main() -> Result<(), Box<dyn Error>> {
     // A simple module that we want to compile from Rust code.
@@ -101,46 +104,47 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 // Creates the synthetic equivalent to the `./modules/operations.mjs` file.
 fn create_operations_module(context: &mut Context) -> Module {
+    let realm = context.realm();
     // We first create the function objects that will be exported by the module. More
     // on that below.
     let sum = FunctionObjectBuilder::new(
-        context.realm(),
+        &realm,
         NativeFunction::from_fn_ptr(|_, args, ctx| {
             args.get_or_undefined(0).add(args.get_or_undefined(1), ctx)
         }),
     )
     .length(2)
     .name("sum")
-    .build();
+    .build(context);
     let sub = FunctionObjectBuilder::new(
-        context.realm(),
+        &realm,
         NativeFunction::from_fn_ptr(|_, args, ctx| {
             args.get_or_undefined(0).sub(args.get_or_undefined(1), ctx)
         }),
     )
     .length(2)
     .name("sub")
-    .build();
+    .build(context);
     let mult = FunctionObjectBuilder::new(
-        context.realm(),
+        &realm,
         NativeFunction::from_fn_ptr(|_, args, ctx| {
             args.get_or_undefined(0).mul(args.get_or_undefined(1), ctx)
         }),
     )
     .length(2)
     .name("mult")
-    .build();
+    .build(context);
     let div = FunctionObjectBuilder::new(
-        context.realm(),
+        &realm,
         NativeFunction::from_fn_ptr(|_, args, ctx| {
             args.get_or_undefined(0).div(args.get_or_undefined(1), ctx)
         }),
     )
     .length(2)
     .name("div")
-    .build();
+    .build(context);
     let sqrt = FunctionObjectBuilder::new(
-        context.realm(),
+        &realm,
         NativeFunction::from_fn_ptr(|_, args, ctx| {
             let a = args.get_or_undefined(0).to_number(ctx)?;
             Ok(JsValue::from(a.sqrt()))
@@ -148,7 +152,7 @@ fn create_operations_module(context: &mut Context) -> Module {
     )
     .length(1)
     .name("sqrt")
-    .build();
+    .build(context);
 
     Module::synthetic(
         // Make sure to list all exports beforehand.
@@ -161,20 +165,43 @@ fn create_operations_module(context: &mut Context) -> Module {
         ],
         // The initializer is evaluated every time a module imports this synthetic module,
         // so we avoid creating duplicate objects by capturing and cloning them instead.
+        // The captures are traced by the initializer, so they hold `Traced` handles.
         SyntheticModuleInitializer::from_copy_closure_with_captures(
-            |module, fns, _| {
+            context,
+            |module, fns: &Operations, context| {
                 println!("Running initializer!");
-                module.set_export(&js_string!("sum"), fns.0.clone().into())?;
-                module.set_export(&js_string!("sub"), fns.1.clone().into())?;
-                module.set_export(&js_string!("mult"), fns.2.clone().into())?;
-                module.set_export(&js_string!("div"), fns.3.clone().into())?;
-                module.set_export(&js_string!("sqrt"), fns.4.clone().into())?;
+                for (name, function) in [
+                    ("sum", &fns.sum),
+                    ("sub", &fns.sub),
+                    ("mult", &fns.mult),
+                    ("div", &fns.div),
+                    ("sqrt", &fns.sqrt),
+                ] {
+                    let function = function.root(context);
+                    module.set_export(&js_string!(name), function, context)?;
+                }
                 Ok(())
             },
-            (sum, sub, mult, div, sqrt),
+            Operations {
+                sum: Traced::new(&sum.into(), context),
+                sub: Traced::new(&sub.into(), context),
+                mult: Traced::new(&mult.into(), context),
+                div: Traced::new(&div.into(), context),
+                sqrt: Traced::new(&sqrt.into(), context),
+            },
         ),
         None,
         None,
         context,
     )
+}
+
+/// The functions the synthetic `operations` module exports.
+#[derive(Trace, Finalize)]
+struct Operations {
+    sum: Traced<JsObject>,
+    sub: Traced<JsObject>,
+    mult: Traced<JsObject>,
+    div: Traced<JsObject>,
+    sqrt: Traced<JsObject>,
 }

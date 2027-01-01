@@ -8,7 +8,7 @@
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString,
+    Context, JsArgs, JsData, JsString,
     builtins::{
         BuiltInBuilder, BuiltInConstructor, BuiltInObject, IntrinsicObject,
         date::utils::{
@@ -19,15 +19,15 @@ use crate::{
             year_from_time,
         },
     },
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
-    value::{JsValue, PreferredType},
+    value::{PreferredType, internal::JsValue},
 };
 use boa_gc::{Finalize, Trace};
 use boa_macros::js_str;
@@ -88,18 +88,18 @@ impl Date {
 }
 
 impl IntrinsicObject for Date {
-    fn init(realm: &Realm) {
-        let to_utc_string = BuiltInBuilder::callable(realm, Self::to_utc_string)
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
+        let to_utc_string = BuiltInBuilder::callable(realm, Self::to_utc_string, mc)
             .name(js_string!("toUTCString"))
             .length(0)
             .build();
 
-        let to_primitive = BuiltInBuilder::callable(realm, Self::to_primitive)
+        let to_primitive = BuiltInBuilder::callable(realm, Self::to_primitive, mc)
             .name(js_string!("[Symbol.toPrimitive]"))
             .length(1)
             .build();
 
-        let builder = BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        let builder = BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .static_method(Self::now, js_string!("now"), 0)
             .static_method(Self::parse, js_string!("parse"), 1)
             .static_method(Self::utc, js_string!("UTC"), 7)
@@ -340,8 +340,12 @@ impl BuiltInConstructor for Date {
             get_prototype_from_constructor(new_target, StandardConstructors::date, context)?;
 
         // 7. Set O.[[DateValue]] to dv.
-        let obj =
-            JsObject::from_proto_and_data_with_shared_shape(context.root_shape(), prototype, dv);
+        let obj = JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
+            context.root_shape(),
+            prototype,
+            dv,
+        );
 
         // 8. Return O.
         Ok(obj.into())
@@ -1803,7 +1807,7 @@ impl Date {
         _: &[JsValue],
         context: &mut Context,
     ) -> JsResult<JsValue> {
-        use crate::{builtins::temporal::create_temporal_instant, js_error};
+        use crate::{builtins::temporal::create_temporal_instant, internal_js_error};
         use num_traits::FromPrimitive;
         use temporal_rs::Instant;
 
@@ -1816,7 +1820,7 @@ impl Date {
 
         // 4. Let ns be ? NumberToBigInt(t) × ℤ(10**6).
         let ns = i128::from_f64(t)
-            .ok_or(js_error!(RangeError: "[[DateValue]] is not an integral number."))?
+            .ok_or(internal_js_error!(RangeError: "[[DateValue]] is not an integral number."))?
             * NS_PER_MILLISECOND;
         // 5. Return ! CreateTemporalInstant(ns).
         create_temporal_instant(Instant::try_new(ns)?, None, context)

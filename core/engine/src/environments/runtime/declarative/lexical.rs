@@ -1,6 +1,6 @@
-use boa_gc::{Finalize, GcRefCell, Trace};
+use boa_gc::{Finalize, GcRefCell, Trace, Write, field};
 
-use crate::JsValue;
+use crate::value::internal::JsValue;
 
 #[derive(Debug, Trace, Finalize)]
 pub(crate) struct LexicalEnvironment {
@@ -31,8 +31,8 @@ impl LexicalEnvironment {
     ///
     /// Panics if the binding value is out of range.
     #[track_caller]
-    pub(crate) fn set(&self, index: u32, value: JsValue) {
-        self.bindings.borrow_mut()[index as usize] = Some(value);
+    pub(super) fn set(this: &Write<Self>, index: u32, value: JsValue) {
+        field!(this, LexicalEnvironment, bindings).borrow_mut()[index as usize] = Some(value);
     }
 
     /// Gets the bindings of this poisonable environment.

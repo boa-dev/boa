@@ -23,16 +23,17 @@ pub use shared::SharedArrayBuffer;
 use std::sync::atomic::Ordering;
 
 use crate::{
-    Context, JsArgs, JsData, JsResult, JsString, JsValue,
+    Context, JsArgs, JsData, JsString,
     builtins::BuiltInObject,
-    context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
-    error::JsNativeError,
+    context::intrinsics::internal::{Intrinsics, StandardConstructor, StandardConstructors},
+    error::internal::{JsNativeError, JsResult},
     js_string,
-    object::{JsObject, internal_methods::get_prototype_from_constructor},
+    object::{internal::JsObject, internal_methods::get_prototype_from_constructor},
     property::Attribute,
-    realm::Realm,
+    realm::internal::Realm,
     string::StaticJsStrings,
     symbol::JsSymbol,
+    value::internal::JsValue,
 };
 use boa_gc::{Finalize, GcRef, GcRefMut, Trace};
 
@@ -268,7 +269,7 @@ impl ArrayBuffer {
     }
 
     /// Resizes the buffer to the new size, clamped to the maximum byte length if present.
-    pub fn resize(&mut self, new_byte_length: u64) -> JsResult<()> {
+    pub(crate) fn resize(&mut self, new_byte_length: u64) -> JsResult<()> {
         let Some(max_byte_len) = self.max_byte_len else {
             return Err(JsNativeError::typ()
                 .with_message("ArrayBuffer.resize: cannot resize a fixed-length buffer")
@@ -299,7 +300,7 @@ impl ArrayBuffer {
     /// # Errors
     ///
     /// Throws an error if the provided detach key is invalid.
-    pub fn detach(&mut self, key: &JsValue) -> JsResult<Option<AlignedVec<u8>>> {
+    pub(crate) fn detach(&mut self, key: &JsValue) -> JsResult<Option<AlignedVec<u8>>> {
         if !JsValue::same_value(&self.detach_key, key) {
             return Err(JsNativeError::typ()
                 .with_message("Cannot detach array buffer with different key")
@@ -327,31 +328,31 @@ impl ArrayBuffer {
 }
 
 impl IntrinsicObject for ArrayBuffer {
-    fn init(realm: &Realm) {
+    fn init(realm: &Realm, mc: &boa_gc::MutationContext<'static>) {
         let flag_attributes = Attribute::CONFIGURABLE | Attribute::NON_ENUMERABLE;
 
-        let get_species = BuiltInBuilder::callable(realm, Self::get_species)
+        let get_species = BuiltInBuilder::callable(realm, Self::get_species, mc)
             .name(js_string!("get [Symbol.species]"))
             .build();
 
-        let get_byte_length = BuiltInBuilder::callable(realm, Self::get_byte_length)
+        let get_byte_length = BuiltInBuilder::callable(realm, Self::get_byte_length, mc)
             .name(js_string!("get byteLength"))
             .build();
 
-        let get_resizable = BuiltInBuilder::callable(realm, Self::get_resizable)
+        let get_resizable = BuiltInBuilder::callable(realm, Self::get_resizable, mc)
             .name(js_string!("get resizable"))
             .build();
 
-        let get_max_byte_length = BuiltInBuilder::callable(realm, Self::get_max_byte_length)
+        let get_max_byte_length = BuiltInBuilder::callable(realm, Self::get_max_byte_length, mc)
             .name(js_string!("get maxByteLength"))
             .build();
 
         #[cfg(feature = "experimental")]
-        let get_detached = BuiltInBuilder::callable(realm, Self::get_detached)
+        let get_detached = BuiltInBuilder::callable(realm, Self::get_detached, mc)
             .name(js_string!("get detached"))
             .build();
 
-        let builder = BuiltInBuilder::from_standard_constructor::<Self>(realm)
+        let builder = BuiltInBuilder::from_standard_constructor::<Self>(realm, mc)
             .static_accessor(
                 JsSymbol::species(),
                 Some(get_species),
@@ -797,12 +798,13 @@ impl ArrayBuffer {
         }
 
         let prototype = context
-            .intrinsics()
+            .internal_intrinsics()
             .constructors()
             .array_buffer()
             .prototype();
 
         Ok(JsObject::from_proto_and_data_with_shared_shape(
+            context.mc(),
             context.root_shape(),
             prototype,
             ArrayBuffer {
@@ -854,6 +856,7 @@ impl ArrayBuffer {
         let block = create_byte_data_block(byte_len, max_byte_len, context)?;
 
         let obj = JsObject::new(
+            context.mc(),
             context.root_shape(),
             prototype,
             Self {
@@ -901,7 +904,7 @@ fn reserve_for_transfer(
     new_len: u64,
     context: &mut Context,
 ) -> JsResult<()> {
-    if new_len > context.host_hooks().max_buffer_size(context) {
+    if new_len > context.host_hooks().internal_max_buffer_size(context) {
         return Err(JsNativeError::range()
             .with_message("cannot allocate a buffer that exceeds the maximum buffer size")
             .into());
@@ -932,7 +935,7 @@ pub(crate) fn create_byte_data_block(
 
     assert!(size <= alloc_size);
 
-    if alloc_size > context.host_hooks().max_buffer_size(context) {
+    if alloc_size > context.host_hooks().internal_max_buffer_size(context) {
         return Err(JsNativeError::range()
             .with_message("cannot allocate a buffer that exceeds the maximum buffer size")
             .into());

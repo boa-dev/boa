@@ -1,8 +1,9 @@
 use boa_ast::scope::{BindingLocator, BindingLocatorScope};
 
 use crate::{
-    Context, JsError, JsExpect, JsNativeError, JsResult,
+    Context, JsExpect,
     environments::Environment,
+    error::internal::{JsError, JsNativeError, JsResult},
     vm::opcode::{IndexOperand, Operation, RegisterOperand},
 };
 
@@ -49,7 +50,6 @@ impl SetName {
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        let value = context.vm.get_register(value.into()).clone();
         let code_block = context.vm.frame().code_block();
         let mut binding_locator = code_block.bindings[usize::from(index)].clone();
         let strict = code_block.strict();
@@ -58,7 +58,9 @@ impl SetName {
 
         verify_initialized(&binding_locator, context)?;
 
-        context.set_binding(&binding_locator, value.clone(), strict)?;
+        // The lookups above can run JS (a `with` object's `has` trap).
+        let value = context.vm.get_register(value.into()).clone();
+        context.set_binding(&binding_locator, value, strict)?;
 
         Ok(())
     }
@@ -85,7 +87,6 @@ impl SetNameByLocator {
             .binding_stack
             .pop()
             .js_expect("locator should have been popped before")?;
-        let value = context.vm.get_register(value.into()).clone();
 
         if context.is_deleted_binding(&binding_locator) {
             context.find_runtime_binding(&mut binding_locator)?;
@@ -93,7 +94,8 @@ impl SetNameByLocator {
 
         verify_initialized(&binding_locator, context)?;
 
-        context.set_binding(&binding_locator, value.clone(), strict)?;
+        let value = context.vm.get_register(value.into()).clone();
+        context.set_binding(&binding_locator, value, strict)?;
 
         Ok(())
     }

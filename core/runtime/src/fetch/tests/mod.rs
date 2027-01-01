@@ -2,7 +2,7 @@
 
 use crate::fetch::request::JsRequest;
 use crate::fetch::response::JsResponse;
-use boa_engine::{Context, Finalize, JsData, JsResult, JsString, Trace, js_error};
+use boa_engine::{Context, Finalize, JsData, JsObject, JsResult, JsString, Trace, js_error};
 use http::{Request, Response, Uri};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -41,7 +41,7 @@ impl crate::fetch::Fetcher for TestFetcher {
     fn fetch(
         self: Rc<Self>,
         request: JsRequest,
-        _signal: Option<boa_engine::JsObject>,
+        _signal: Option<JsObject>,
         _context: &RefCell<&mut Context>,
     ) -> impl Future<Output = JsResult<JsResponse>> {
         let request = request.into_inner();

@@ -1,4 +1,4 @@
-use super::JsValue;
+use super::internal::JsValue;
 
 /// Possible types of values as defined at <https://tc39.es/ecma262/#sec-typeof-operator>.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -37,7 +37,7 @@ impl JsValue {
     /// Check [`JsValue::type_of`] if you need to call the `typeof` operator.
     #[must_use]
     #[inline]
-    pub fn get_type(&self) -> Type {
+    pub(crate) fn get_type(&self) -> Type {
         self.0.get_type()
     }
 }
