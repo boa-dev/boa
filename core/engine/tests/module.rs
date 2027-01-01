@@ -1,46 +1,95 @@
 #![allow(unused_crate_dependencies, missing_docs)]
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::future;
 use std::rc::Rc;
 
 use boa_engine::builtins::promise::PromiseState;
-use boa_engine::module::{MapModuleLoader, ModuleLoader, Referrer};
-use boa_engine::{Context, JsResult, JsString, Module, Source, js_string};
+use boa_engine::module::{ModuleLoader, ModuleRequest, Referrer};
+use boa_engine::{Context, JsResult, JsString, JsValue, Module, Source, js_string};
+use serde_json::{Value, json};
 
-#[test]
-fn test_json_module_from_str() {
-    struct TestModuleLoader(JsString);
-    impl ModuleLoader for TestModuleLoader {
-        fn load_imported_module(
-            self: Rc<Self>,
-            _referrer: Referrer,
-            request: boa_engine::module::ModuleRequest,
-            context: &RefCell<&mut Context>,
-        ) -> impl Future<Output = JsResult<Module>> {
-            assert_eq!(request.specifier().to_std_string_escaped(), "basic");
-            let src = self.0.clone();
+/// Module loader that serves a fixed set of modules and records the requests it gets.
+#[derive(Default)]
+struct TestModuleLoader {
+    modules: RefCell<BTreeMap<String, Module>>,
+    requests: RefCell<Vec<ModuleRequest>>,
+}
 
-            future::ready(Ok(
-                Module::parse_json(src, &mut context.borrow_mut()).unwrap()
-            ))
-        }
+impl TestModuleLoader {
+    /// Gets the module registered for `specifier`.
+    fn get(&self, specifier: &str) -> Module {
+        self.modules.borrow()[specifier].clone()
     }
 
-    let json_string = js_string!(r#"{"key":"value","other":123}"#);
+    /// Gets the only request the loader has received.
+    fn single_request(&self) -> ModuleRequest {
+        let requests = self.requests.borrow();
+        assert_eq!(requests.len(), 1);
+        requests[0].clone()
+    }
+}
+
+impl ModuleLoader for TestModuleLoader {
+    fn load_imported_module(
+        self: Rc<Self>,
+        _referrer: Referrer,
+        request: ModuleRequest,
+        _context: &RefCell<&mut Context>,
+    ) -> impl Future<Output = JsResult<Module>> {
+        let specifier = request.specifier().to_std_string_escaped();
+        let module = self
+            .modules
+            .borrow()
+            .get(&specifier)
+            .cloned()
+            .unwrap_or_else(|| panic!("`{specifier}` is not in the module graph"));
+        self.requests.borrow_mut().push(request);
+
+        future::ready(Ok(module))
+    }
+}
+
+/// Creates a context that can import the modules of `graph`, a JSON object with one module
+/// per specifier.
+///
+/// A string is the source of a JavaScript module, any other value is the content of a JSON
+/// module.
+fn module_graph(graph: &Value) -> (Context, Rc<TestModuleLoader>) {
+    let loader = Rc::new(TestModuleLoader::default());
     let mut context = Context::builder()
-        .module_loader(Rc::new(TestModuleLoader(json_string.clone())))
+        .module_loader(loader.clone())
         .build()
         .unwrap();
 
-    let source = Source::from_bytes(
-        b"
-        import basic_json from 'basic';
-        export let json = basic_json;
-    ",
-    );
+    for (specifier, module) in graph.as_object().unwrap() {
+        let module = match module {
+            Value::String(source) => Module::parse(Source::from_bytes(source), None, &mut context),
+            json => Module::parse_json(JsString::from(json.to_string()), &mut context),
+        }
+        .unwrap();
+        loader
+            .modules
+            .borrow_mut()
+            .insert(specifier.clone(), module);
+    }
 
-    let module = Module::parse(source, None, &mut context).unwrap();
+    (context, loader)
+}
+
+#[test]
+fn test_json_module_from_str() {
+    let graph = json!({
+        "main": "
+            import basic_json from 'basic';
+            export let json = basic_json;
+        ",
+        "basic": { "key": "value", "other": 123 },
+    });
+    let (mut context, loader) = module_graph(&graph);
+
+    let module = loader.get("main");
     let promise = module.load_link_evaluate(&mut context);
     context.run_jobs().unwrap();
 
@@ -59,50 +108,18 @@ fn test_json_module_from_str() {
         .get(js_string!("json"), &mut context)
         .unwrap();
 
-    assert_eq!(
-        JsString::from(json.to_json(&mut context).unwrap().unwrap().to_string()),
-        json_string
-    );
+    assert_eq!(json.to_json(&mut context).unwrap().unwrap(), graph["basic"]);
 }
 
 #[test]
 fn test_json_module_dynamic_import() {
-    struct TestModuleLoader(JsString);
-    impl ModuleLoader for TestModuleLoader {
-        fn load_imported_module(
-            self: Rc<Self>,
-            _referrer: Referrer,
-            request: boa_engine::module::ModuleRequest,
-            context: &RefCell<&mut Context>,
-        ) -> impl Future<Output = JsResult<Module>> {
-            assert_eq!(request.specifier().to_std_string_escaped(), "basic");
+    let graph = json!({
+        "main": "export let p = import('basic', { with: { type: 'json' } });",
+        "basic": { "key": "value", "other": 123 },
+    });
+    let (mut context, loader) = module_graph(&graph);
 
-            // Verify attributes were passed correctly
-            let type_attr = request
-                .get_attribute("type")
-                .expect("should have type attribute");
-            assert_eq!(type_attr.to_std_string_escaped(), "json");
-
-            let src = self.0.clone();
-            future::ready(Ok(
-                Module::parse_json(src, &mut context.borrow_mut()).unwrap()
-            ))
-        }
-    }
-
-    let json_content = js_string!(r#"{"key":"value","other":123}"#);
-    let mut context = Context::builder()
-        .module_loader(Rc::new(TestModuleLoader(json_content.clone())))
-        .build()
-        .unwrap();
-
-    let source = Source::from_bytes(
-        b"
-        export let p = import('basic', { with: { type: 'json' } });
-    ",
-    );
-
-    let module = Module::parse(source, None, &mut context).unwrap();
+    let module = loader.get("main");
     let promise = module.load_link_evaluate(&mut context);
     context.run_jobs().unwrap();
 
@@ -110,6 +127,12 @@ fn test_json_module_dynamic_import() {
         PromiseState::Fulfilled(_) => {}
         _ => panic!("Module evaluation failed"),
     }
+
+    // Verify attributes were passed correctly
+    assert_eq!(
+        loader.single_request().get_attribute("type"),
+        Some(&js_string!("json"))
+    );
 
     // Get the exported promise 'p'
     let p = module
@@ -129,14 +152,8 @@ fn test_json_module_dynamic_import() {
                 .unwrap();
 
             assert_eq!(
-                JsString::from(
-                    default_export
-                        .to_json(&mut context)
-                        .unwrap()
-                        .unwrap()
-                        .to_string()
-                ),
-                json_content
+                default_export.to_json(&mut context).unwrap().unwrap(),
+                graph["basic"]
             );
         }
         PromiseState::Rejected(e) => {
@@ -151,48 +168,26 @@ fn test_json_module_dynamic_import() {
 
 #[test]
 fn test_json_module_static_import_with_attributes() {
-    struct TestModuleLoader(JsString);
-    impl ModuleLoader for TestModuleLoader {
-        fn load_imported_module(
-            self: Rc<Self>,
-            _referrer: Referrer,
-            request: boa_engine::module::ModuleRequest,
-            context: &RefCell<&mut Context>,
-        ) -> impl Future<Output = JsResult<Module>> {
-            assert_eq!(request.specifier().to_std_string_escaped(), "basic");
+    let graph = json!({
+        "main": "
+            import json from 'basic' with { type: 'json' };
+            export let value = json;
+        ",
+        "basic": { "static": "import" },
+    });
+    let (mut context, loader) = module_graph(&graph);
 
-            let type_attr = request
-                .get_attribute("type")
-                .expect("should have type attribute");
-            assert_eq!(type_attr.to_std_string_escaped(), "json");
-
-            let src = self.0.clone();
-            future::ready(Ok(
-                Module::parse_json(src, &mut context.borrow_mut()).unwrap()
-            ))
-        }
-    }
-
-    let json_string = js_string!(r#"{"static":"import"}"#);
-    let mut context = Context::builder()
-        .module_loader(Rc::new(TestModuleLoader(json_string.clone())))
-        .build()
-        .unwrap();
-
-    let source = Source::from_bytes(
-        b"
-        import json from 'basic' with { type: 'json' };
-        export let value = json;
-    ",
-    );
-
-    let module = Module::parse(source, None, &mut context).unwrap();
+    let module = loader.get("main");
     let promise = module.load_link_evaluate(&mut context);
     context.run_jobs().unwrap();
 
     assert_eq!(
         promise.state(),
-        PromiseState::Fulfilled(boa_engine::JsValue::undefined())
+        PromiseState::Fulfilled(JsValue::undefined())
+    );
+    assert_eq!(
+        loader.single_request().get_attribute("type"),
+        Some(&js_string!("json"))
     );
 
     let value = module
@@ -201,54 +196,30 @@ fn test_json_module_static_import_with_attributes() {
         .unwrap();
 
     assert_eq!(
-        JsString::from(value.to_json(&mut context).unwrap().unwrap().to_string()),
-        json_string
+        value.to_json(&mut context).unwrap().unwrap(),
+        graph["basic"]
     );
 }
 
 #[test]
 fn test_json_module_reexport_with_attributes() {
-    struct TestModuleLoader(JsString);
-    impl ModuleLoader for TestModuleLoader {
-        fn load_imported_module(
-            self: Rc<Self>,
-            _referrer: Referrer,
-            request: boa_engine::module::ModuleRequest,
-            context: &RefCell<&mut Context>,
-        ) -> impl Future<Output = JsResult<Module>> {
-            assert_eq!(request.specifier().to_std_string_escaped(), "basic");
+    let graph = json!({
+        "main": "export { default as json } from 'basic' with { type: 'json' };",
+        "basic": { "re": "export" },
+    });
+    let (mut context, loader) = module_graph(&graph);
 
-            let type_attr = request
-                .get_attribute("type")
-                .expect("should have type attribute");
-            assert_eq!(type_attr.to_std_string_escaped(), "json");
-
-            let src = self.0.clone();
-            future::ready(Ok(
-                Module::parse_json(src, &mut context.borrow_mut()).unwrap()
-            ))
-        }
-    }
-
-    let json_string = js_string!(r#"{"re":"export"}"#);
-    let mut context = Context::builder()
-        .module_loader(Rc::new(TestModuleLoader(json_string.clone())))
-        .build()
-        .unwrap();
-
-    let source = Source::from_bytes(
-        b"
-        export { default as json } from 'basic' with { type: 'json' };
-    ",
-    );
-
-    let module = Module::parse(source, None, &mut context).unwrap();
+    let module = loader.get("main");
     let promise = module.load_link_evaluate(&mut context);
     context.run_jobs().unwrap();
 
     assert_eq!(
         promise.state(),
-        PromiseState::Fulfilled(boa_engine::JsValue::undefined())
+        PromiseState::Fulfilled(JsValue::undefined())
+    );
+    assert_eq!(
+        loader.single_request().get_attribute("type"),
+        Some(&js_string!("json"))
     );
 
     let json = module
@@ -256,38 +227,18 @@ fn test_json_module_reexport_with_attributes() {
         .get(js_string!("json"), &mut context)
         .unwrap();
 
-    assert_eq!(
-        JsString::from(json.to_json(&mut context).unwrap().unwrap().to_string()),
-        json_string
-    );
+    assert_eq!(json.to_json(&mut context).unwrap().unwrap(), graph["basic"]);
 }
 
 #[test]
 fn test_dynamic_import_invalid_options() {
-    struct TestModuleLoader;
-    impl ModuleLoader for TestModuleLoader {
-        async fn load_imported_module(
-            self: Rc<Self>,
-            _referrer: Referrer,
-            _request: boa_engine::module::ModuleRequest,
-            _context: &RefCell<&mut Context>,
-        ) -> JsResult<Module> {
-            panic!("Module loading should not be triggered for invalid options");
-        }
-    }
+    // `basic` is not in the graph, so the loader panics if the import gets that far.
+    let graph = json!({
+        "main": "export let p = import('basic', 'invalid-option-string');",
+    });
+    let (mut context, loader) = module_graph(&graph);
 
-    let mut context = Context::builder()
-        .module_loader(Rc::new(TestModuleLoader))
-        .build()
-        .unwrap();
-
-    let source = Source::from_bytes(
-        b"
-        export let p = import('basic', 'invalid-option-string');
-    ",
-    );
-
-    let module = Module::parse(source, None, &mut context).unwrap();
+    let module = loader.get("main");
     let promise = module.load_link_evaluate(&mut context);
     context.run_jobs().unwrap();
 
@@ -317,30 +268,13 @@ fn test_dynamic_import_invalid_options() {
 
 #[test]
 fn test_dynamic_import_non_string_attribute_value() {
-    struct TestModuleLoader;
-    impl ModuleLoader for TestModuleLoader {
-        async fn load_imported_module(
-            self: Rc<Self>,
-            _referrer: Referrer,
-            _request: boa_engine::module::ModuleRequest,
-            _context: &RefCell<&mut Context>,
-        ) -> JsResult<Module> {
-            panic!("Module loading should not be triggered for invalid attribute values");
-        }
-    }
+    // `basic` is not in the graph, so the loader panics if the import gets that far.
+    let graph = json!({
+        "main": "export let p = import('basic', { with: { type: 123 } });",
+    });
+    let (mut context, loader) = module_graph(&graph);
 
-    let mut context = Context::builder()
-        .module_loader(Rc::new(TestModuleLoader))
-        .build()
-        .unwrap();
-
-    let source = Source::from_bytes(
-        b"
-        export let p = import('basic', { with: { type: 123 } });
-    ",
-    );
-
-    let module = Module::parse(source, None, &mut context).unwrap();
+    let module = loader.get("main");
     let promise = module.load_link_evaluate(&mut context);
     context.run_jobs().unwrap();
 
@@ -374,40 +308,16 @@ fn test_dynamic_import_non_string_attribute_value() {
 
 #[test]
 fn test_dynamic_import_symbol_key() {
-    struct TestModuleLoader(JsString);
-    impl ModuleLoader for TestModuleLoader {
-        fn load_imported_module(
-            self: Rc<Self>,
-            _referrer: Referrer,
-            request: boa_engine::module::ModuleRequest,
-            context: &RefCell<&mut Context>,
-        ) -> impl Future<Output = JsResult<Module>> {
-            assert_eq!(request.specifier().to_std_string_escaped(), "basic");
+    let graph = json!({
+        "main": "
+            let sym = Symbol('type');
+            export let p = import('basic', { with: { [sym]: 'json' } });
+        ",
+        "basic": { "ignore": "symbol" },
+    });
+    let (mut context, loader) = module_graph(&graph);
 
-            // Verify attributes were passed correctly (symbol key should be ignored)
-            assert!(request.get_attribute("type").is_none());
-
-            let src = self.0.clone();
-            future::ready(Ok(
-                Module::parse_json(src, &mut context.borrow_mut()).unwrap()
-            ))
-        }
-    }
-
-    let json_content = js_string!(r#"{"ignore":"symbol"}"#);
-    let mut context = Context::builder()
-        .module_loader(Rc::new(TestModuleLoader(json_content.clone())))
-        .build()
-        .unwrap();
-
-    let source = Source::from_bytes(
-        b"
-        let sym = Symbol('type');
-        export let p = import('basic', { with: { [sym]: 'json' } });
-    ",
-    );
-
-    let module = Module::parse(source, None, &mut context).unwrap();
+    let module = loader.get("main");
     let promise = module.load_link_evaluate(&mut context);
     context.run_jobs().unwrap();
 
@@ -415,6 +325,9 @@ fn test_dynamic_import_symbol_key() {
         PromiseState::Fulfilled(_) => {}
         _ => panic!("Module evaluation failed"),
     }
+
+    // Verify attributes were passed correctly (symbol key should be ignored)
+    assert!(loader.single_request().get_attribute("type").is_none());
 
     let p = module
         .namespace(&mut context)
@@ -433,14 +346,8 @@ fn test_dynamic_import_symbol_key() {
                 .unwrap();
 
             assert_eq!(
-                JsString::from(
-                    default_export
-                        .to_json(&mut context)
-                        .unwrap()
-                        .unwrap()
-                        .to_string()
-                ),
-                json_content
+                default_export.to_json(&mut context).unwrap().unwrap(),
+                graph["basic"]
             );
         }
         PromiseState::Rejected(e) => {
@@ -456,30 +363,21 @@ fn test_dynamic_import_symbol_key() {
 #[test]
 fn test_failed_link_in_import_cycle() {
     // In both graphs `a` cannot be linked, and the other modules are in a cycle with it.
-    let graphs: [&[(&str, &str)]; 2] = [
-        &[("a", "import { missing } from 'b';"), ("b", "import 'a';")],
-        &[
-            ("a", "import 'b'; import { missing } from 'c';"),
-            ("b", "import 'c';"),
-            ("c", "import 'a'; export let value = 1;"),
-        ],
+    let graphs = [
+        json!({
+            "a": "import { missing } from 'b';",
+            "b": "import 'a';",
+        }),
+        json!({
+            "a": "import 'b'; import { missing } from 'c';",
+            "b": "import 'c';",
+            "c": "import 'a'; export let value = 1;",
+        }),
     ];
 
-    for sources in graphs {
-        let loader = Rc::new(MapModuleLoader::new());
-        let mut context = Context::builder()
-            .module_loader(loader.clone())
-            .build()
-            .unwrap();
-
-        let modules: Vec<_> = sources
-            .iter()
-            .map(|(specifier, source)| {
-                let module = Module::parse(Source::from_bytes(source), None, &mut context).unwrap();
-                loader.insert(specifier, module.clone());
-                module
-            })
-            .collect();
+    for graph in graphs {
+        let (mut context, loader) = module_graph(&graph);
+        let modules: Vec<_> = loader.modules.borrow().values().cloned().collect();
 
         // No module of the cycle can be linked, no matter which one is imported or how often.
         for module in modules.iter().chain(&modules) {
