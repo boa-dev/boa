@@ -87,6 +87,33 @@ impl ByteCompiler<'_> {
         }
     }
 
+    /// Compiles `NamedEvaluation` with a property key known only at runtime.
+    pub(crate) fn compile_named_evaluation(
+        &mut self,
+        expr: &Expression,
+        name: &Register,
+        dst: &Register,
+    ) {
+        match expr {
+            Expression::Parenthesized(expr) => {
+                self.compile_named_evaluation(expr.expression(), name, dst);
+            }
+            Expression::ClassExpression(class) if class.name().is_none() => {
+                self.compile_class(class.deref().into(), Some(dst), Some(name));
+            }
+            _ => {
+                self.compile_expr(expr, dst);
+                if expr.is_anonymous_function_definition() {
+                    self.bytecode.emit_set_function_name(
+                        dst.variable(),
+                        name.variable(),
+                        0u32.into(),
+                    );
+                }
+            }
+        }
+    }
+
     pub(crate) fn compile_expr_impl(&mut self, expr: &Expression, dst: &Register) {
         match expr {
             Expression::Literal(lit) => self.compile_literal(lit, dst),
@@ -337,7 +364,7 @@ impl ByteCompiler<'_> {
                 self.pop_into_register(dst);
             }
             Expression::ClassExpression(class) => {
-                self.compile_class(class.deref().into(), Some(dst));
+                self.compile_class(class.deref().into(), Some(dst), None);
             }
             Expression::SuperCall(super_call) => {
                 let value = self.register_allocator.alloc();

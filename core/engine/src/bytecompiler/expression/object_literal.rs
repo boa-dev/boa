@@ -47,14 +47,7 @@ impl ByteCompiler<'_> {
                         self.bytecode
                             .emit_to_property_key(key.variable(), key.variable());
                         let function = self.register_allocator.alloc();
-                        self.compile_expr(expr, &function);
-                        if expr.is_anonymous_function_definition() {
-                            self.bytecode.emit_set_function_name(
-                                function.variable(),
-                                key.variable(),
-                                0u32.into(),
-                            );
-                        }
+                        self.compile_named_evaluation(expr, &key, &function);
                         self.bytecode.emit_define_own_property_by_value(
                             function.variable(),
                             key.variable(),
