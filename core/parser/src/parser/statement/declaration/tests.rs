@@ -1559,6 +1559,8 @@ fn destructuring_declaration_without_initializer_invalid() {
     check_invalid_script("for (var [a];;) {}");
     check_invalid_script("for (let { a };;) {}");
     check_invalid_script("for (let a = 1, [b];;) {}");
+    check_invalid_script("var [a] of b;");
+    check_invalid_script("let [a] in b;");
     check_invalid_module("export var { a };");
     check_invalid_module("export let [a];");
 }
@@ -1581,6 +1583,9 @@ fn destructuring_declaration_without_initializer_error_position() {
         ("let a, { b }, c;", 8),
         ("for (var a, { b }, c;;) {}", 13),
         ("for (let a, [b], c;;) {}", 13),
+        ("const a = 1, [b];", 14),
+        ("for (const [a];;) {}", 12),
+        ("var [a]\nof;", 5),
     ] {
         let error = Parser::new(Source::from_bytes(js))
             .parse_script(

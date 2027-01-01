@@ -16,7 +16,7 @@ use crate::{
         expression::Initializer,
         statement::{
             ArrayBindingPattern, BindingIdentifier, ObjectBindingPattern,
-            variable::uninitialized_pattern_position,
+            variable::parse_pattern_initializer,
         },
     },
     source::ReadChar,
@@ -393,13 +393,6 @@ where
                         next.span().start(),
                     ));
                 }
-            } else if !self.loop_init
-                && let Some(position) = uninitialized_pattern_position(&decl)
-            {
-                return Err(Error::general(
-                    "Expected initializer for destructuring declaration",
-                    position,
-                ));
             } else {
                 decls.push(decl);
             }
@@ -516,18 +509,14 @@ where
                 let bindings = ObjectBindingPattern::new(self.allow_yield, self.allow_await)
                     .parse(cursor, interner)?;
 
-                let init = if cursor
-                    .peek(0, interner)?
-                    .as_ref()
-                    .is_some_and(|t| *t.kind() == TokenKind::Punctuator(Punctuator::Assign))
-                {
-                    Some(
-                        Initializer::new(self.allow_in, self.allow_yield, self.allow_await)
-                            .parse(cursor, interner)?,
-                    )
-                } else {
-                    None
-                };
+                let init = parse_pattern_initializer(
+                    cursor,
+                    interner,
+                    position,
+                    self.allow_in,
+                    self.allow_yield,
+                    self.allow_await,
+                )?;
 
                 let declaration = bindings.into();
 
@@ -557,18 +546,14 @@ where
                 let bindings = ArrayBindingPattern::new(self.allow_yield, self.allow_await)
                     .parse(cursor, interner)?;
 
-                let init = if cursor
-                    .peek(0, interner)?
-                    .as_ref()
-                    .is_some_and(|t| *t.kind() == TokenKind::Punctuator(Punctuator::Assign))
-                {
-                    Some(
-                        Initializer::new(self.allow_in, self.allow_yield, self.allow_await)
-                            .parse(cursor, interner)?,
-                    )
-                } else {
-                    None
-                };
+                let init = parse_pattern_initializer(
+                    cursor,
+                    interner,
+                    position,
+                    self.allow_in,
+                    self.allow_yield,
+                    self.allow_await,
+                )?;
 
                 let declaration = bindings.into();
 
