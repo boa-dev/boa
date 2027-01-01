@@ -713,7 +713,8 @@ pub enum BindingLocatorError {
     /// Trying to mutate immutable binding,
     MutateImmutable,
 
-    /// Indicates that any action is silently ignored.
+    /// Trying to mutate an immutable binding that only throws in strict mode code,
+    /// like the name of a function expression.
     Silent,
 }
 
