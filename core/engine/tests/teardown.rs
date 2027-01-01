@@ -29,8 +29,13 @@ mod miri {
     use std::{mem, rc::Rc};
 
     use boa_engine::{
-        Context, JsObject, JsValue, Module, Script, Source, context::ContextBuilder, js_string,
-        module::IdleModuleLoader, object::WeakJsObject, property::Attribute, realm::Realm,
+        Context, JsObject, JsValue, Module, Script, Source,
+        context::{Collected, ContextBuilder},
+        js_string,
+        module::IdleModuleLoader,
+        object::WeakJsObject,
+        property::Attribute,
+        realm::Realm,
     };
 
     /// A context that reads no file, which Miri's isolation forbids.
@@ -103,15 +108,38 @@ mod miri {
         drop(object.prototype());
     }
 
+    /// Runs JavaScript, allocates and collects in `context`, whose heap holds
+    /// `held`.
+    fn assert_heap_works(context: &mut Context, held: &JsObject, expected: i32) {
+        let fresh = object(context, 10);
+        let dropped = object(context, 20);
+        let weak = WeakJsObject::new(&dropped, context);
+        drop(dropped);
+
+        assert_eq!(context.collect(), Collected::Ran);
+
+        assert!(!weak.is_upgradable(context), "garbage is collected");
+        assert_eq!(marker(held, context), JsValue::from(expected));
+        assert_eq!(marker(&fresh, context), JsValue::from(10));
+        let sum = context
+            .eval(Source::from_bytes("[1, 2, 3].reduce((a, b) => a + b)"))
+            .expect("the script runs");
+        assert_eq!(sum, JsValue::from(6));
+    }
+
     #[test]
-    fn contexts_may_be_swapped_and_moved() {
+    fn heaps_work_after_their_contexts_are_swapped_and_moved() {
         let (mut a, mut b) = (context(), context());
         let (from_a, from_b) = (object(&mut a, 1), object(&mut b, 2));
 
         mem::swap(&mut a, &mut b);
         let mut boxed = Box::new(a);
 
-        assert_eq!(marker(&from_a, &mut b), JsValue::from(1));
-        assert_eq!(marker(&from_b, &mut boxed), JsValue::from(2));
+        assert_heap_works(&mut b, &from_a, 1);
+        assert_heap_works(&mut boxed, &from_b, 2);
+
+        // Dropping one context leaves the other's heap alone.
+        drop(b);
+        assert_heap_works(&mut boxed, &from_b, 2);
     }
 }
