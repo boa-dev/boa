@@ -143,7 +143,7 @@ async fn fetch_inner<T: Fetcher>(
             };
 
             signal = signal.or_else(|| request_ref.data().signal());
-            request_ref.data().inner().clone()
+            request_ref.data().inner()
         }
     };
 

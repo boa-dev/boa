@@ -83,20 +83,27 @@ impl RequestInit {
                 ));
             }
 
-            let is_get_or_head_method =
-                method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD");
-
-            // Fetch Standard §5.4 Request constructor:
-            // If either init["body"] exists and is non-null or inputBody is non-null,
-            // and request's method is GET or HEAD, then throw a TypeError.
-            // https://fetch.spec.whatwg.org/#dom-request
-            if is_get_or_head_method && (self.body.is_some() || inherited_body.is_some()) {
-                return Err(js_error!(TypeError: "Request with GET/HEAD method cannot have body."));
-            }
             builder = builder.method(method.as_str());
         }
 
-        let request_body = if let Some(body) = &self.body {
+        // A `null` body is the same as no body.
+        let init_body = self.body.take().filter(|body| !body.is_null());
+
+        // The method may come from `init`, from the input request, or be the default `GET`.
+        let is_get_or_head_method = builder.method_ref().is_some_and(|method| {
+            method.as_str().eq_ignore_ascii_case("GET")
+                || method.as_str().eq_ignore_ascii_case("HEAD")
+        });
+
+        // Fetch Standard §5.4 Request constructor:
+        // If either init["body"] exists and is non-null or inputBody is non-null,
+        // and request's method is GET or HEAD, then throw a TypeError.
+        // https://fetch.spec.whatwg.org/#dom-request
+        if is_get_or_head_method && (init_body.is_some() || inherited_body.is_some()) {
+            return Err(js_error!(TypeError: "Request with GET/HEAD method cannot have body."));
+        }
+
+        let request_body = if let Some(body) = init_body {
             // TODO: add more support types.
             if let Some(body) = body.as_string() {
                 let body = body.to_std_string().map_err(
@@ -126,27 +133,40 @@ impl RequestInit {
 /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API
 #[derive(Clone, Debug, JsData, Trace, Finalize)]
 pub struct JsRequest {
+    /// The request without its headers, which are in `headers`.
     #[unsafe_ignore_trace]
     inner: HttpRequest<Option<Vec<u8>>>,
+    headers: JsHeaders,
     signal: Option<JsObject>,
 }
 
 impl JsRequest {
+    fn new(mut inner: HttpRequest<Option<Vec<u8>>>, signal: Option<JsObject>) -> Self {
+        let headers = JsHeaders::from_http(mem::take(inner.headers_mut()));
+        Self {
+            inner,
+            headers,
+            signal,
+        }
+    }
+
     /// Get the inner `http::Request` object.
     pub fn into_inner(mut self) -> HttpRequest<Option<Vec<u8>>> {
-        mem::replace(&mut self.inner, HttpRequest::new(None))
+        let mut request = mem::replace(&mut self.inner, HttpRequest::new(None));
+        // The header map can be shared with JavaScript `Headers` objects, so copy it.
+        *request.headers_mut() = self.headers.as_header_map().borrow().clone();
+        request
     }
 
     /// Split this request into its HTTP request and abort signal.
     fn into_parts(mut self) -> (HttpRequest<Option<Vec<u8>>>, Option<JsObject>) {
-        let request = mem::replace(&mut self.inner, HttpRequest::new(None));
         let signal = self.signal.take();
-        (request, signal)
+        (self.into_inner(), signal)
     }
 
-    /// Get a reference to the inner `http::Request` object.
-    pub fn inner(&self) -> &HttpRequest<Option<Vec<u8>>> {
-        &self.inner
+    /// Get a copy of the inner `http::Request` object, with the current headers.
+    pub fn inner(&self) -> HttpRequest<Option<Vec<u8>>> {
+        self.clone().into_inner()
     }
 
     /// Get the abort signal associated with this request, if any.
@@ -187,22 +207,16 @@ impl JsRequest {
         if let Some(mut options) = options {
             let signal = options.take_signal().or(signal);
             let inner = options.into_request_builder(Some(request))?;
-            Ok(Self { inner, signal })
+            Ok(Self::new(inner, signal))
         } else {
-            Ok(Self {
-                inner: request,
-                signal,
-            })
+            Ok(Self::new(request, signal))
         }
     }
 }
 
 impl From<HttpRequest<Option<Vec<u8>>>> for JsRequest {
     fn from(inner: HttpRequest<Option<Vec<u8>>>) -> Self {
-        Self {
-            inner,
-            signal: None,
-        }
+        Self::new(inner, None)
     }
 }
 
@@ -234,7 +248,11 @@ impl JsRequest {
 
     #[boa(rename = "clone")]
     fn clone_request(&self) -> Self {
-        self.clone()
+        Self {
+            inner: self.inner.clone(),
+            headers: self.headers.deep_clone(),
+            signal: self.signal.clone(),
+        }
     }
 
     /// Returns the HTTP method of the request.
@@ -258,7 +276,7 @@ impl JsRequest {
     /// See <https://fetch.spec.whatwg.org/#dom-request-headers>
     #[boa(getter)]
     fn headers(&self) -> JsHeaders {
-        JsHeaders::from_http(self.inner.headers().clone())
+        self.headers.clone()
     }
 
     /// Reads the request body as a UTF-8 string.
@@ -307,8 +325,9 @@ impl JsRequest {
     fn form_data(&self, context: &mut Context) -> JsPromise {
         let body = self.inner.body().clone().unwrap_or_default();
         let content_type = self
-            .inner
-            .headers()
+            .headers
+            .as_header_map()
+            .borrow()
             .get("content-type")
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
