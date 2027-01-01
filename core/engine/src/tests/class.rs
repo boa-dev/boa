@@ -335,3 +335,84 @@ fn static_field_throws_if_property_cannot_be_defined() {
         TestAction::assert_eq("(class { static x = 1; static x = 2; }).x", 2),
     ]);
 }
+
+// https://github.com/boa-dev/boa/issues/5635
+#[test]
+fn class_computed_key_order_and_tdz() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            let n = 0;
+            const key = { toString() { n++; return "k" + n; } };
+            class X {
+                [key]() { return 1; }
+                static [key] = 2;
+                [key] = 3;
+            }
+
+            let fnKeyCalls = 0;
+            const fnKey = { toString() { fnKeyCalls++; return "f" + fnKeyCalls; } };
+            class F {
+                static [fnKey] = function() {};
+                [fnKey] = 1;
+            }
+
+            const order = [];
+            const throwKey = { toString() { order.push("static"); throw new RangeError("boom"); } };
+            const laterKey = { toString() { order.push("instance"); return "after"; } };
+            let caught = "";
+            try {
+                class T {
+                    static [throwKey] = 1;
+                    [laterKey] = 2;
+                }
+            } catch (e) {
+                caught = e.name;
+            }
+
+            class SelfRef {
+                static self = SelfRef;
+                static { this.blockSelf = SelfRef; }
+            }
+        "#}),
+        TestAction::assert("Object.getOwnPropertyNames(X).includes('k2')"),
+        TestAction::assert_eq("X.k2", 2),
+        TestAction::assert_eq("new X().k3", 3),
+        TestAction::assert_eq("fnKeyCalls", 2),
+        TestAction::assert_eq("F.f1.name", js_str!("f1")),
+        TestAction::assert_eq("new F().f2", 1),
+        TestAction::assert_eq("caught", js_str!("RangeError")),
+        TestAction::assert_eq("order.join(',')", js_str!("static")),
+        TestAction::assert("SelfRef.self === SelfRef"),
+        TestAction::assert("SelfRef.blockSelf === SelfRef"),
+        TestAction::assert_native_error(
+            "{ class Z { [Z] = 1; } }",
+            crate::JsNativeErrorKind::Reference,
+            "Z is not defined",
+        ),
+        TestAction::assert_native_error(
+            "{ class Z { static [Z] = 1; } }",
+            crate::JsNativeErrorKind::Reference,
+            "Z is not defined",
+        ),
+        TestAction::assert_native_error(
+            "{ class Z { [Z]() {} } }",
+            crate::JsNativeErrorKind::Reference,
+            "Z is not defined",
+        ),
+        TestAction::assert_native_error(
+            "{ const A = class Z { [Z] = 1; }; }",
+            crate::JsNativeErrorKind::Reference,
+            "Z is not defined",
+        ),
+        TestAction::assert_native_error(
+            "{ const Shadow = 'outer'; { class Shadow { [Shadow] = 1; } } }",
+            crate::JsNativeErrorKind::Reference,
+            "Shadow is not defined",
+        ),
+        TestAction::assert_native_error(
+            "{ class Z { static [eval('Z')] = 1; } }",
+            crate::JsNativeErrorKind::Reference,
+            "Z is not defined",
+        ),
+    ]);
+}
