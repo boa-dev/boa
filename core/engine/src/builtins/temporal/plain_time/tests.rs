@@ -1,6 +1,6 @@
 use indoc::indoc;
 
-use crate::{JsNativeErrorKind, TestAction, run_test_actions};
+use crate::{JsNativeErrorKind, TestAction, js_string, run_test_actions};
 
 #[test]
 fn with_overflow_reject_throws_on_negative_components() {
@@ -41,4 +41,13 @@ fn with_overflow_reject_throws_on_negative_components() {
             "time value 'nanosecond' not in 0..999: -1",
         ),
     ]);
+}
+
+#[cfg(feature = "intl_bundled")]
+#[test]
+fn to_locale_string_uses_locale_and_options() {
+    run_test_actions([TestAction::assert_eq(
+        "new Temporal.PlainTime(15, 23, 30).toLocaleString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' })",
+        js_string!("3:23:30\u{202f}PM"),
+    )]);
 }

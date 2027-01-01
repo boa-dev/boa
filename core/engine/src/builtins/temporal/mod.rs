@@ -28,6 +28,10 @@ pub use self::{
     plain_time::*, plain_year_month::*, zoneddatetime::*,
 };
 
+#[cfg(feature = "intl")]
+use crate::builtins::intl::date_time_format::{
+    FormatDefaults, FormatType, create_date_time_format, format_date_time,
+};
 use crate::{
     Context, JsNativeError, JsObject, JsResult, JsString, JsSymbol, JsValue,
     builtins::{
@@ -45,6 +49,24 @@ use temporal_rs::{
     partial::PartialZonedDateTime, primitive::FiniteF64,
 };
 use temporal_rs::{options::RelativeTo, partial::PartialDate};
+
+#[cfg(feature = "intl")]
+pub(crate) fn format_temporal_to_locale_string(
+    locales: &JsValue,
+    options: &JsValue,
+    epoch_nanoseconds: i128,
+    format_type: FormatType,
+    defaults: FormatDefaults,
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let date_time_format =
+        create_date_time_format(locales, options, format_type, defaults, context)?;
+    format_date_time(
+        &date_time_format,
+        epoch_nanoseconds as f64 / 1_000_000.0,
+        context,
+    )
+}
 
 // An enum representing common fields across `Temporal` objects.
 pub(crate) enum DateTimeValues {

@@ -41,6 +41,27 @@ use super::{create_temporal_month_day, create_temporal_year_month};
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "intl")]
+fn intl_to_locale_string_impl(
+    date: &InnerDate,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    super::format_temporal_to_locale_string(
+        args.get_or_undefined(0),
+        args.get_or_undefined(1),
+        date.epoch_ns_for_utc().as_i128(),
+        crate::builtins::intl::date_time_format::FormatType::Date,
+        crate::builtins::intl::date_time_format::FormatDefaults::Date,
+        context,
+    )
+}
+
+#[cfg(not(feature = "intl"))]
+fn to_locale_string_impl(date: &InnerDate) -> JsValue {
+    JsString::from(date.to_string()).into()
+}
+
 /// `Temporal.PlainDate` built-in implementation
 ///
 /// A `Temporal.PlainDate` is a calendar date represented by ISO date fields
@@ -1160,11 +1181,21 @@ impl PlainDate {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainDate/toLocaleString
-    fn to_locale_string(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-        // TODO: Update for ECMA-402 compliance
+    fn to_locale_string(
+        this: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         let date = this.require_internal_slot::<Self>()?;
 
-        Ok(JsString::from(date.borrow().data().inner.to_string()).into())
+        #[cfg(not(feature = "intl"))]
+        let _ = (&args, &context);
+
+        #[cfg(feature = "intl")]
+        return intl_to_locale_string_impl(&date.borrow().data().inner, args, context);
+
+        #[cfg(not(feature = "intl"))]
+        Ok(to_locale_string_impl(&date.borrow().data().inner))
     }
 
     /// 3.3.32 `Temporal.PlainDate.prototype.toJSON ( )`

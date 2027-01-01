@@ -34,6 +34,28 @@ use temporal_rs::{
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "intl")]
+fn intl_to_locale_string_impl(
+    time: &PlainTimeInner,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    super::format_temporal_to_locale_string(
+        args.get_or_undefined(0),
+        args.get_or_undefined(1),
+        time.epoch_ns_for_utc().as_i128(),
+        crate::builtins::intl::date_time_format::FormatType::Time,
+        crate::builtins::intl::date_time_format::FormatDefaults::Time,
+        context,
+    )
+}
+
+#[cfg(not(feature = "intl"))]
+fn to_locale_string_impl(time: &PlainTimeInner) -> JsResult<JsValue> {
+    let ixdtf = time.to_ixdtf_string(ToStringRoundingOptions::default())?;
+    Ok(JsString::from(ixdtf).into())
+}
+
 /// The `Temporal.PlainTime` built-in implementation.
 ///
 /// More information:
@@ -702,16 +724,21 @@ impl PlainTime {
     ///
     /// [spec]: https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.tolocalestring
     /// [mdn]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/PlainTime/toLocaleString
-    fn to_locale_string(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-        // TODO: Update for ECMA-402 compliance
+    fn to_locale_string(
+        this: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
         let time = this.require_internal_slot::<Self>()?;
 
-        let ixdtf = time
-            .borrow()
-            .data()
-            .inner
-            .to_ixdtf_string(ToStringRoundingOptions::default())?;
-        Ok(JsString::from(ixdtf).into())
+        #[cfg(not(feature = "intl"))]
+        let _ = (&args, &context);
+
+        #[cfg(feature = "intl")]
+        return intl_to_locale_string_impl(&time.borrow().data().inner, args, context);
+
+        #[cfg(not(feature = "intl"))]
+        to_locale_string_impl(&time.borrow().data().inner)
     }
 
     /// 4.3.18 `Temporal.PlainTime.prototype.toJSON ( )`
