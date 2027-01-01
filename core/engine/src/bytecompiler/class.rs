@@ -74,12 +74,50 @@ impl<'a> From<&'a ClassExpression> for ClassSpec<'a> {
 }
 
 impl ByteCompiler<'_> {
+    /// `NamedEvaluation` with a property key known only at runtime.
+    pub(super) fn compile_named_expr(&mut self, expr: &Expression, dst: &Register, key: &Register) {
+        if let Expression::ClassExpression(class) = expr.flatten()
+            && class.name().is_none()
+        {
+            self.compile_class_with_name(class.as_ref().into(), Some(dst), Some(key));
+        } else {
+            self.compile_expr(expr, dst);
+            if expr.is_anonymous_function_definition() {
+                self.bytecode
+                    .emit_set_function_name(dst.variable(), key.variable(), 0u32.into());
+            }
+        }
+    }
+
+    fn compile_field_initializer(&mut self, expr: &Expression, dst: &Register) -> bool {
+        if !expr.is_anonymous_function_definition() {
+            self.compile_expr(expr, dst);
+            return false;
+        }
+
+        // The initializer receives the already evaluated property key as its first argument.
+        let key = self.register_allocator.alloc();
+        self.bytecode.emit_get_argument(0u32.into(), key.variable());
+        self.compile_named_expr(expr, dst, &key);
+        self.register_allocator.dealloc(key);
+        true
+    }
+
     /// This function compiles a class declaration or expression.
     ///
     /// The compilation of a class declaration and expression is mostly equal.
     /// A class declaration binds the resulting class object to it's identifier.
     /// A class expression leaves the resulting class object on the stack for following operations.
     pub(crate) fn compile_class(&mut self, class: ClassSpec<'_>, dst: Option<&Register>) {
+        self.compile_class_with_name(class, dst, None);
+    }
+
+    fn compile_class_with_name(
+        &mut self,
+        class: ClassSpec<'_>,
+        dst: Option<&Register>,
+        inferred_name: Option<&Register>,
+    ) {
         // 11.2.2 Strict Mode Code - <https://tc39.es/ecma262/#sec-strict-mode-code>
         //  - All parts of a ClassDeclaration or a ClassExpression are strict mode code.
         let strict = self.strict();
@@ -188,6 +226,15 @@ impl ByteCompiler<'_> {
             class_register.variable(),
         );
         self.register_allocator.dealloc(prototype_register);
+
+        // ClassDefinitionEvaluation names the constructor before defining class elements.
+        if let Some(key) = inferred_name {
+            self.bytecode.emit_set_function_name(
+                class_register.variable(),
+                key.variable(),
+                0u32.into(),
+            );
+        }
 
         let mut name_indices = ThinVec::new();
         for element in class.elements {
@@ -435,8 +482,7 @@ impl ByteCompiler<'_> {
                     let _ = field_compiler.push_scope(field.scope());
                     let value = field_compiler.register_allocator.alloc();
                     let is_anonymous_function = if let Some(node) = &field.initializer() {
-                        field_compiler.compile_expr(node, &value);
-                        node.is_anonymous_function_definition()
+                        field_compiler.compile_field_initializer(node, &value)
                     } else {
                         field_compiler
                             .bytecode
@@ -540,8 +586,7 @@ impl ByteCompiler<'_> {
                     let _ = field_compiler.push_scope(field.scope());
                     let value = field_compiler.register_allocator.alloc();
                     let is_anonymous_function = if let Some(node) = &field.initializer() {
-                        field_compiler.compile_expr(node, &value);
-                        node.is_anonymous_function_definition()
+                        field_compiler.compile_field_initializer(node, &value)
                     } else {
                         field_compiler
                             .bytecode
@@ -682,7 +727,17 @@ impl ByteCompiler<'_> {
                     self.push_from_register(&class_register);
                     self.push_from_register(&function);
                     self.register_allocator.dealloc(function);
-                    self.bytecode.emit_call(0u32.into());
+                    let argc = if let StaticFieldName::Register(key) = &name_index
+                        && is_anonymous_function
+                    {
+                        self.bytecode
+                            .emit_to_property_key(key.variable(), key.variable());
+                        self.push_from_register(key);
+                        1u32
+                    } else {
+                        0
+                    };
+                    self.bytecode.emit_call(argc.into());
                     let value = self.register_allocator.alloc();
                     self.pop_into_register(&value);
                     match name_index {
@@ -701,15 +756,6 @@ impl ByteCompiler<'_> {
                             );
                         }
                         StaticFieldName::Register(key) => {
-                            if is_anonymous_function {
-                                self.bytecode
-                                    .emit_to_property_key(key.variable(), key.variable());
-                                self.bytecode.emit_set_function_name(
-                                    value.variable(),
-                                    key.variable(),
-                                    0u32.into(),
-                                );
-                            }
                             self.bytecode.emit_define_own_property_by_value(
                                 value.variable(),
                                 key.variable(),

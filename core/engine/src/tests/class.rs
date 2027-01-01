@@ -3,6 +3,45 @@ use boa_macros::js_str;
 use indoc::indoc;
 
 #[test]
+fn computed_class_name_before_static_elements() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            const key = "a b";
+            const obj = { [key]: class { static name = "own" } };
+            class Holder {
+                [key] = class { static name = "own" };
+                static [key] = class { static name() { return "method"; } };
+            }
+        "#}),
+        TestAction::assert_eq("obj[key].name", js_str!("own")),
+        TestAction::assert_eq("new Holder()[key].name", js_str!("own")),
+        TestAction::assert_eq("Holder[key].name()", js_str!("method")),
+    ]);
+}
+
+#[test]
+fn computed_class_name_inference() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            let calls = 0;
+            const sym = Symbol("key");
+            const key = { [Symbol.toPrimitive]() { calls++; return sym; } };
+            const obj = { [key]: (class { static { this.seen = this.name; } }) };
+            class Holder {
+                [key] = class { static seen = this.name };
+                static [key] = class { static seen = this.name };
+            }
+        "#}),
+        TestAction::assert_eq("obj[sym].seen", js_str!("[key]")),
+        TestAction::assert_eq("Holder[sym].seen", js_str!("[key]")),
+        TestAction::assert_eq("new Holder()[sym].seen", js_str!("[key]")),
+        TestAction::assert_eq("new Holder()[sym].name", js_str!("[key]")),
+        TestAction::assert_eq("calls", 3),
+        TestAction::assert_eq("({ [sym]: class Named {} })[sym].name", js_str!("Named")),
+    ]);
+}
+
+#[test]
 fn class_field_initializer_name_static() {
     run_test_actions([
         TestAction::run(indoc! {r#"

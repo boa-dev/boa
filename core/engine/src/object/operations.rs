@@ -6,7 +6,7 @@ use crate::{
     Context, JsExpect, JsResult, JsSymbol, JsValue,
     builtins::{
         Array, Proxy,
-        function::{BoundFunction, ClassFieldDefinition, OrdinaryFunction, set_function_name},
+        function::{BoundFunction, ClassFieldDefinition, OrdinaryFunction},
     },
     context::intrinsics::{StandardConstructor, StandardConstructors},
     error::JsNativeError,
@@ -1219,15 +1219,14 @@ impl JsObject {
         context: &mut Context,
     ) -> JsResult<()> {
         // 2. Let initializer be fieldRecord.[[Initializer]].
-        let initializer = match field_record {
-            ClassFieldDefinition::Public(_, function, _)
-            | ClassFieldDefinition::Private(_, function) => function,
+        let (initializer, name) = match field_record {
+            ClassFieldDefinition::Public(_, function, name) => (function, name.as_ref()),
+            ClassFieldDefinition::Private(_, function) => (function, None),
         };
 
-        // 3. If initializer is not empty, then
-        // a. Let initValue be ? Call(initializer, receiver).
-        // 4. Else, let initValue be undefined.
-        let init_value = initializer.call(&self.clone().into(), &[], context)?;
+        // Pass the key to the synthetic initializer for NamedEvaluation.
+        let name = name.cloned().map(JsValue::from);
+        let init_value = initializer.call(&self.clone().into(), name.as_slice(), context)?;
 
         match field_record {
             // 1. Let fieldName be fieldRecord.[[Name]].
@@ -1238,18 +1237,7 @@ impl JsObject {
             }
             // 1. Let fieldName be fieldRecord.[[Name]].
             // 6. Else,
-            ClassFieldDefinition::Public(field_name, _, function_name) => {
-                if let Some(function_name) = function_name {
-                    set_function_name(
-                        &init_value
-                            .as_object()
-                            .js_expect("init value must be a function object")?,
-                        function_name,
-                        None,
-                        context,
-                    )?;
-                }
-
+            ClassFieldDefinition::Public(field_name, _, _) => {
                 // a. Assert: IsPropertyKey(fieldName) is true.
                 // b. Perform ? CreateDataPropertyOrThrow(receiver, fieldName, initValue).
                 self.create_data_property_or_throw(field_name.clone(), init_value, context)?;
