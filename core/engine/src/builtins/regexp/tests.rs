@@ -631,3 +631,29 @@ fn regexp_call_active_function_after_nested_native_construct() {
          RegExp(re) === re",
     )]);
 }
+
+#[test]
+fn unicode_sets_negated_property_ignore_case() {
+    run_test_actions([TestAction::run(indoc! {r#"
+        for (const property of ["Lowercase_Letter", "Ll", "Uppercase_Letter"]) {
+            for (const pattern of ["\\P{" + property + "}", "[\\P{" + property + "}]"]) {
+                const unicode = new RegExp(pattern, "iu");
+                const sets = new RegExp(pattern, "iv");
+                for (const letter of ["a", "A", "é", "É", "ſ", "S", "\u212A", "k"]) {
+                    if (!unicode.test(letter) || sets.test(letter)) {
+                        throw new Error(pattern + " incorrectly matched " + letter);
+                    }
+                }
+                for (const other of ["1", "!", "😀"]) {
+                    if (!sets.test(other)) throw new Error("Excluded non-letter " + other);
+                }
+            }
+        }
+        if (!/\P{Lowercase_Letter}/iu.test("a")) throw new Error("iu literal");
+        if (/\P{Lowercase_Letter}/iv.test("a")) throw new Error("iv literal");
+        if (/[\P{Lowercase_Letter}]/iv.test("a")) throw new Error("iv class");
+        if (!/[^\P{Lowercase_Letter}]/iv.test("a")) throw new Error("double negation");
+        if (/\P{Lowercase_Letter}/v.test("a")) throw new Error("v lowercase");
+        if (!/\P{Lowercase_Letter}/v.test("A")) throw new Error("v uppercase");
+    "#})]);
+}
