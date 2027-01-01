@@ -6,6 +6,258 @@ fn register(ctx: &mut boa_engine::Context) {
 }
 
 #[test]
+fn headers_for_each_sets_current_value() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers({ a: "1" });
+                headers.forEach((value, name, owner) => {
+                    assertEq(owner, headers);
+                    assertEq(value, "1");
+                    owner.set(name, "2");
+                });
+                assertEq(headers.get("a"), "2");
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn headers_for_each_visits_appended_header() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers({ a: "1" });
+                const visited = [];
+                headers.forEach((value, name) => {
+                    visited.push(name);
+                    if (name === "a") headers.append("b", "2");
+                });
+                assertArrayEqual(visited, ["a", "b"]);
+                assertEq(headers.get("b"), "2");
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn headers_for_each_deletes_only_header() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers({ a: "1" });
+                headers.forEach((value, name) => headers.delete(name));
+                assertEq(headers.has("a"), false);
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn headers_for_each_skips_deleted_header() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers({ a: "1", b: "2", c: "3" });
+                const visited = [];
+                headers.forEach((value, name) => {
+                    visited.push(name);
+                    if (name === "a") headers.delete("b");
+                });
+                assertArrayEqual(visited, ["a", "c"]);
+                assertEq(headers.has("b"), false);
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn headers_for_each_advances_after_deleting_current_header() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers({ a: "1", b: "2", c: "3" });
+                const visited = [];
+                headers.forEach((value, name) => {
+                    visited.push(name);
+                    if (name === "a") headers.delete(name);
+                });
+                // "b" moves to index 0, so the next callback sees "c" at index 1.
+                assertArrayEqual(visited, ["a", "c"]);
+                assertEq(headers.has("a"), false);
+                assertEq(headers.get("b"), "2");
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn headers_for_each_passes_callback_arguments_and_this_arg() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers({ a: "1" });
+                const receiver = {};
+                let calls = 0;
+                headers.forEach(function (value, name, owner) {
+                    calls++;
+                    assertEq(this, receiver);
+                    assertEq(owner, headers);
+                    assertEq(name, "a");
+                    assertEq(value, "1");
+                    assertEq(owner.get(name), value);
+                }, receiver);
+                assertEq(calls, 1);
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn headers_for_each_sees_updated_value() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers({ a: "1", b: "2" });
+                const values = [];
+                headers.forEach((value, name) => {
+                    values.push(value);
+                    if (name === "a") headers.set("b", "updated");
+                });
+                assertArrayEqual(values, ["1", "updated"]);
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn headers_for_each_revisits_header_after_earlier_insertion() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers({ b: "2" });
+                const visited = [];
+                headers.forEach((value, name) => {
+                    visited.push(name);
+                    if (visited.length === 1) headers.append("a", "1");
+                });
+                assertArrayEqual(visited, ["b", "b"]);
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn headers_for_each_sorts_and_combines_duplicate_values() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers([["a", "1"], ["c", "3"], ["b", ""]]);
+                const visited = [];
+                headers.forEach((value, name) => {
+                    visited.push([name, value]);
+                    if (name === "a") {
+                        headers.append("a", "another");
+                        headers.append("b", "2µs");
+                    }
+                });
+                assertEq(visited.length, 3);
+                assertArrayEqual(visited[0], ["a", "1"]);
+                assertArrayEqual(visited[1], ["b", ", 2µs"]);
+                assertArrayEqual(visited[2], ["c", "3"]);
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn headers_for_each_keeps_set_cookie_values_separate() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers({ "set-cookie": "first=µ" });
+                const cookies = [];
+                headers.forEach((value, name) => {
+                    assertEq(name, "set-cookie");
+                    cookies.push(value);
+                    if (value === "first=µ") headers.append(name, "second=2");
+                });
+                assertArrayEqual(cookies, ["first=µ", "second=2"]);
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn headers_for_each_allows_nested_mutation() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers({ a: "1", b: "2" });
+                const values = [];
+                headers.forEach((value, name) => {
+                    values.push(value);
+                    if (name === "a") {
+                        headers.forEach((innerValue, innerName, owner) => {
+                            assertEq(owner, headers);
+                            owner.set(innerName, innerValue + "!");
+                        });
+                    }
+                });
+                assertArrayEqual(values, ["1", "2!"]);
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn headers_for_each_propagates_callback_exception() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(register),
+        TestAction::run(
+            r#"
+                const headers = new Headers({ a: "1" });
+                const sentinel = new Error("callback sentinel");
+                let caught;
+                try {
+                    headers.forEach(() => {
+                        throw sentinel;
+                    });
+                } catch (error) {
+                    caught = error;
+                }
+                assertEq(caught, sentinel);
+                headers.set("a", "after catch");
+                assertEq(headers.get("a"), "after catch");
+            "#,
+        ),
+    ]);
+}
+
+#[test]
 fn headers_are_iterable() {
     run_test_actions([
         TestAction::harness(),
