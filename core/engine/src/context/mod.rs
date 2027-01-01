@@ -144,11 +144,9 @@ pub struct Context {
     /// The heap lives behind a pointer, so moving the `Context` cannot
     /// invalidate the window.
     ///
-    /// **Declared last on purpose.** Rust drops fields in declaration
-    /// order, and `GcContext::drop` runs every object's destructor. Any
-    /// field above still holding a `Gc` -- `vm`, `kept_alive`, `root_shape`
-    /// -- must therefore be dropped *before* the heap, or its `Drop` reads
-    /// freed memory. Moving this field up corrupts the system allocator.
+    /// Declared last so that no `Gc` in the fields above outlives the heap,
+    /// as oscars' `DetachedContext` asks. Dropping those fields never reads
+    /// the heap: a `Gc` is `Copy` and has no destructor.
     pub(crate) gc: boa_gc::GcContext,
 }
 

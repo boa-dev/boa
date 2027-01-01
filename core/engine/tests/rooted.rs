@@ -107,15 +107,14 @@ fn eval(context: &mut Context, source: &str) -> JsResult<JsValue> {
     context.eval(Source::from_bytes(source))
 }
 
-/// The program's state: `api` comes first so that it drops before its
-/// context.
+/// The program's state. The handles drop after their context, which is allowed.
 struct Program {
+    context: Context,
     api: JsObject,
     /// The `tally` closure's target, which only the closure's captures hold.
     tally_target: WeakJsObject,
     loader: Rc<SimpleModuleLoader>,
     assets: PathBuf,
-    context: Context,
 }
 
 /// A context over small pages with `Counter` registered and the global `api`
@@ -136,11 +135,11 @@ fn program() -> JsResult<Program> {
     let (api, tally_target) = install_api(&mut context)?;
 
     Ok(Program {
+        context,
         api,
         tally_target,
         loader,
         assets,
-        context,
     })
 }
 

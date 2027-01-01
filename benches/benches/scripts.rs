@@ -14,10 +14,9 @@ static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 #[global_allocator]
 static ALLOC: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
-/// `function` comes first so that it drops before its context.
 struct PreparedScriptBench {
-    function: JsObject,
     context: Context,
+    function: JsObject,
 }
 
 fn prepare_script_bench(path: &Path) -> PreparedScriptBench {
@@ -45,7 +44,7 @@ fn prepare_script_bench(path: &Path) -> PreparedScriptBench {
         .unwrap_or_else(|| panic!("'main' is not a function in script: {}", path.display()))
         .clone();
 
-    PreparedScriptBench { function, context }
+    PreparedScriptBench { context, function }
 }
 
 fn bench_scripts(c: &mut Criterion) {
