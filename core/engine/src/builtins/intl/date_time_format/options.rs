@@ -1,11 +1,11 @@
 //! Intl.DateTimeFormat options module
 
 use crate::{
-    Context, JsError, JsNativeError, JsObject, JsResult, JsValue,
+    Context, JsNativeError, JsObject, JsResult, JsValue,
     builtins::{
         intl::{
-            ServicePreferences, date_time_format::FormatType, locale::validate_extension,
-            options::get_number_option,
+            ServicePreferences, ToJsValue, date_time_format::FormatType,
+            locale::validate_extension, options::get_number_option,
         },
         options::{OptionType, get_option},
     },
@@ -19,9 +19,17 @@ use icu_calendar::cal::{
 };
 use icu_datetime::{
     DateTimeFormatterPreferences,
-    fieldsets::builder::{DateFields, ZoneStyle},
-    options::{Length, SubsecondDigits as IcuSubsecondDigits, TimePrecision, YearStyle},
+    fieldbag::{
+        DateTimeFieldBag,
+        field::{
+            Day, DayPeriod, Era, FractionalSecondDigits, Hour, HourKind, Minute, Month, Second,
+            TimeZoneName, Weekday, Year,
+        },
+    },
+    fieldsets::builder::DateFields,
+    options::{Length, SubsecondDigits, TimePrecision},
     preferences::{CalendarAlgorithm, HourCycle as IcuHourCycle},
+    provider::fields::components,
     scaffold::CldrCalendar,
 };
 
@@ -34,6 +42,7 @@ use icu_provider::{
     },
 };
 
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum HourCycle {
     H11,
     H12,
@@ -53,16 +62,27 @@ impl OptionType for HourCycle {
     }
 }
 
-impl TryFrom<HourCycle> for IcuHourCycle {
-    type Error = JsError;
-    fn try_from(hc: HourCycle) -> Result<Self, Self::Error> {
+impl From<HourCycle> for IcuHourCycle {
+    fn from(hc: HourCycle) -> Self {
         match hc {
-            HourCycle::H11 => Ok(IcuHourCycle::H11),
-            HourCycle::H12 => Ok(IcuHourCycle::H12),
+            HourCycle::H11 => IcuHourCycle::H11,
+            HourCycle::H12 => IcuHourCycle::H12,
             // According to https://github.com/tc39/ecma402/issues/1002#issuecomment-3190537710
             // the target is to make h24 fallback to h23, so we do the same here.
-            HourCycle::H23 | HourCycle::H24 => Ok(IcuHourCycle::H23),
+            HourCycle::H23 | HourCycle::H24 => IcuHourCycle::H23,
         }
+    }
+}
+
+impl From<HourCycle> for Value {
+    fn from(hc: HourCycle) -> Self {
+        IcuHourCycle::from(hc).into()
+    }
+}
+
+impl ToJsValue for HourCycle {
+    fn to_js_value(&self) -> JsResult<JsValue> {
+        Ok(js_string!(IcuHourCycle::from(*self).as_str()).into())
     }
 }
 
@@ -154,204 +174,59 @@ impl OptionType for CalendarAlgorithm {
     }
 }
 
-// TODO: track https://github.com/unicode-org/icu4x/issues/6597 and
-// https://github.com/tc39/ecma402/issues/1002 for resolution on
-// `HourCycle::H24`.
-impl OptionType for IcuHourCycle {
-    fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
-        match value.to_string(context)?.to_std_string_escaped().as_str() {
-            "h11" => Ok(IcuHourCycle::H11),
-            "h12" => Ok(IcuHourCycle::H12),
-            "h23" => Ok(IcuHourCycle::H23),
-            _ => Err(js_error!(RangeError: "provided hour cycle was not `h11`, `h12` or `h23`")),
-        }
-    }
-}
-
 // ==== Formatting options ====
 //
 // This section includes formatting options that act as an intermediary between
 // user space and ICU4X's datetimeformat composite fields.
 
-pub(super) struct FormatOptions {
-    week_day: Option<WeekDay>,                         // e -> Maps to DateField
-    era: Option<Era>,                                  // G -> Maps to YearStyle
-    year: Option<Year>,                                // Y -> Maps to DateField
-    month: Option<Month>,                              // M -> Maps to DateField
-    day: Option<Day>,                                  // D -> Maps to DateField
-    day_period: Option<DayPeriod>,                     // a -> ???
-    hour: Option<Hour>,                                // Maps to TimePrecision
-    minute: Option<Minute>,                            // Maps to TimePrecision
-    second: Option<Second>,                            // Maps to TimePrecision
-    fractional_second_digits: Option<SubsecondDigits>, // Maps to TimePrecision
-    time_zone_name: Option<TimeZoneName>,              // Maps to ZoneStyle
+pub(crate) fn parse_dt_field_bag(
+    options: &JsObject,
+    context: &mut Context,
+) -> JsResult<DateTimeFieldBag> {
+    let mut bag = DateTimeFieldBag::default();
+    // Below is adapted and inlined from Step 24 of `CreateDateTimeFormat`
+    bag.weekday = get_option::<Weekday>(options, js_string!("weekday"), context)?;
+    bag.era = get_option::<Era>(options, js_string!("era"), context)?;
+    bag.year = get_option::<Year>(options, js_string!("year"), context)?;
+    bag.month = get_option::<Month>(options, js_string!("month"), context)?;
+    bag.day = get_option::<Day>(options, js_string!("day"), context)?;
+    bag.day_period = get_option::<DayPeriod>(options, js_string!("dayPeriod"), context)?;
+    bag.hour = get_option::<Hour>(options, js_string!("hour"), context)?;
+    bag.minute = get_option::<Minute>(options, js_string!("minute"), context)?;
+    bag.second = get_option::<Second>(options, js_string!("second"), context)?;
+    bag.fractional_second_digits =
+        get_number_option::<i32>(options, js_string!("fractionalSecondDigits"), 1, 3, context)?
+            .map(|n| match n {
+                1 => FractionalSecondDigits::F1,
+                2 => FractionalSecondDigits::F2,
+                _ => FractionalSecondDigits::F3,
+            });
+    bag.time_zone_name = get_option::<TimeZoneName>(options, js_string!("timeZoneName"), context)?;
+
+    Ok(bag)
 }
 
-impl FormatOptions {
-    pub(super) fn try_init(options: &JsObject, context: &mut Context) -> JsResult<Self> {
-        // Below is adapted and inlined from Step 24 of `CreateDateTimeFormat`
-        let week_day = get_option::<WeekDay>(options, js_string!("weekday"), context)?;
-        let era = get_option::<Era>(options, js_string!("era"), context)?;
-        let year = get_option::<Year>(options, js_string!("year"), context)?;
-        let month = get_option::<Month>(options, js_string!("month"), context)?;
-        let day = get_option::<Day>(options, js_string!("day"), context)?;
-        let day_period = get_option::<DayPeriod>(options, js_string!("dayPeriod"), context)?;
-        let hour = get_option::<Hour>(options, js_string!("hour"), context)?;
-        let minute = get_option::<Minute>(options, js_string!("minute"), context)?;
-        let second = get_option::<Second>(options, js_string!("second"), context)?;
-        let fractional_second_digits =
-            get_number_option(options, js_string!("fractionalSecondDigits"), 1, 3, context)?
-                .map(SubsecondDigits::from_i32);
-        let time_zone_name =
-            get_option::<TimeZoneName>(options, js_string!("timeZoneName"), context)?;
-
-        Ok(Self {
-            week_day,
-            era,
-            year,
-            month,
-            day,
-            day_period,
-            hour,
-            minute,
-            second,
-            fractional_second_digits,
-            time_zone_name,
-        })
+pub(crate) fn dt_field_bag_needs_defaults(bag: &DateTimeFieldBag, required: FormatType) -> bool {
+    if required != FormatType::Time
+        && (bag.weekday.is_some() || bag.year.is_some() || bag.month.is_some() || bag.day.is_some())
+    {
+        return false;
     }
-
-    pub(super) fn fractional_second_digits(&self) -> Option<SubsecondDigits> {
-        self.fractional_second_digits
+    if required != FormatType::Date
+        && (bag.day_period.is_some()
+            || bag.hour.is_some()
+            || bag.minute.is_some()
+            || bag.second.is_some()
+            || bag.fractional_second_digits.is_some())
+    {
+        return false;
     }
-
-    pub(super) fn set_date_defaults(&mut self) {
-        self.year = Some(Year::Numeric);
-        self.month = Some(Month::Numeric);
-        self.day = Some(Day::Numeric);
-    }
-
-    pub(super) fn set_time_defaults(&mut self) {
-        self.hour = Some(Hour::Numeric);
-        self.minute = Some(Minute::Numeric);
-        self.second = Some(Second::Numeric);
-    }
-
-    pub(super) fn has_explicit_format_components(&self) -> bool {
-        match self {
-            Self {
-                week_day: None,
-                era: None,
-                year: None,
-                month: None,
-                day: None,
-                day_period: None,
-                hour: None,
-                minute: None,
-                second: None,
-                fractional_second_digits: None,
-                time_zone_name: None,
-                ..
-            } => false,
-            // If any of the format fields is Some(_), return true
-            _ => true,
-        }
-    }
-
-    pub(super) fn check_dtf_type(&self, required: FormatType) -> bool {
-        // a. Let needDefaults be true.
-        // b. If required is date or any, then
-        // i. For each property name prop of « "weekday", "year", "month", "day" », do
-        // 1. Let value be formatOptions.[[<prop>]].
-        // 2. If value is not undefined, set needDefaults to false.
-        // c. If required is time or any, then
-        // i. For each property name prop of « "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits" », do
-        // 1. Let value be formatOptions.[[<prop>]].
-        // 2. If value is not undefined, set needDefaults to false.
-        if required != FormatType::Time && self.has_date_defaults() {
-            return false;
-        }
-        if required != FormatType::Date && self.has_time_defaults() {
-            return false;
-        }
-        true
-    }
-
-    pub(super) fn has_date_defaults(&self) -> bool {
-        self.week_day.is_some() || self.year.is_some() || self.month.is_some() || self.day.is_some()
-    }
-
-    pub(super) fn has_time_defaults(&self) -> bool {
-        self.day_period.is_some()
-            || self.hour.is_some()
-            || self.minute.is_some()
-            || self.second.is_some()
-            || self.fractional_second_digits.is_some()
-    }
-
-    pub(super) fn to_length(&self) -> Option<Length> {
-        match (self.month, self.week_day, self.day_period, self.era) {
-            (Some(month), _, _, _) => Some(month.to_length()),
-            (None, Some(week_day), _, _) => Some(week_day.to_length()),
-            (None, None, Some(day_period), _) => Some(day_period.to_length()),
-            (None, None, None, Some(era)) => Some(era.to_length()),
-            (None, None, None, None) => None,
-        }
-    }
-
-    /// Preserve numeric years instead of ICU's locale-dependent abbreviation.
-    pub(super) fn to_year_style(&self) -> Option<YearStyle> {
-        matches!(self.year, Some(Year::Numeric)).then_some(YearStyle::Full)
-    }
-
-    /// Convert the current `FormatOptions` to a [`DateFields`].
-    pub(super) fn to_date_fields(&self) -> Option<DateFields> {
-        match (self.year, self.month, self.day, self.week_day) {
-            (Some(_y), _m, _d, Some(_e)) => Some(DateFields::YMDE),
-            (Some(_y), _m, Some(_d), None) => Some(DateFields::YMD),
-            (Some(_y), Some(_m), None, None) => Some(DateFields::YM),
-            (Some(_y), None, None, None) => Some(DateFields::Y),
-            (None, Some(_m), _d, Some(_e)) => Some(DateFields::MDE),
-            (None, Some(_m), Some(_d), None) => Some(DateFields::MD),
-            (None, Some(_m), None, None) => Some(DateFields::M),
-            (None, None, Some(_d), Some(_e)) => Some(DateFields::DE),
-            (None, None, Some(_d), None) => Some(DateFields::D),
-            (None, None, None, Some(_e)) => Some(DateFields::E),
-            (None, None, None, None) => None,
-        }
-    }
-
-    /// Convert the current `FormatOptions` to a [`TimePrecision`].
-    pub(super) fn to_time_fields(&self) -> Option<TimePrecision> {
-        match (
-            self.hour,
-            self.minute,
-            self.second,
-            self.fractional_second_digits,
-        ) {
-            (_h, _m, _s, Some(digits)) => Some(TimePrecision::Subsecond(digits.into())),
-            (_h, _m, Some(_s), None) => Some(TimePrecision::Second),
-            (_h, Some(_m), None, None) => Some(TimePrecision::Minute),
-            (Some(_h), None, None, None) => Some(TimePrecision::Hour),
-            (None, None, None, None) => None,
-        }
-    }
-
-    /// Convert the current `FormatOptions` to a [`ZoneStyle`].
-    pub(super) fn to_zone_style(&self) -> Option<ZoneStyle> {
-        self.time_zone_name.map(TimeZoneName::to_zone_style)
-    }
+    true
 }
 
 // ==== Format Options ====
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum WeekDay {
-    Narrow,
-    Short,
-    Long,
-}
-
-impl OptionType for WeekDay {
+impl OptionType for Weekday {
     fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
             "narrow" => Ok(Self::Narrow),
@@ -362,30 +237,15 @@ impl OptionType for WeekDay {
     }
 }
 
-impl WeekDay {
-    pub(crate) fn to_length(self) -> Length {
-        match self {
-            Self::Long => Length::Long,
-            Self::Short => Length::Medium,
-            Self::Narrow => Length::Short,
+impl ToJsValue for Weekday {
+    fn to_js_value(&self) -> JsResult<JsValue> {
+        Ok(match self {
+            Weekday::Narrow => js_string!("narrow"),
+            Weekday::Short => js_string!("short"),
+            Weekday::Long => js_string!("long"),
+            _ => return Err(js_error!(RangeError: "unknown weekDay option")),
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Era {
-    Narrow,
-    Short,
-    Long,
-}
-
-impl Era {
-    pub(crate) fn to_length(self) -> Length {
-        match self {
-            Self::Long => Length::Long,
-            Self::Short => Length::Medium,
-            Self::Narrow => Length::Short,
-        }
+        .into())
     }
 }
 
@@ -400,10 +260,16 @@ impl OptionType for Era {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Year {
-    TwoDigit,
-    Numeric,
+impl ToJsValue for Era {
+    fn to_js_value(&self) -> JsResult<JsValue> {
+        Ok(match self {
+            Era::Narrow => js_string!("narrow"),
+            Era::Short => js_string!("short"),
+            Era::Long => js_string!("long"),
+            _ => return Err(js_error!(RangeError: "unknown era option")),
+        }
+        .into())
+    }
 }
 
 impl OptionType for Year {
@@ -416,24 +282,14 @@ impl OptionType for Year {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Month {
-    TwoDigit,
-    Numeric,
-    Narrow,
-    Short,
-    Long,
-}
-
-impl Month {
-    pub(crate) fn to_length(self) -> Length {
-        // NOTE (nekevss): after a brief glance, narrow does not appear to be
-        // currently supported by ICU4X ... TBD
-        match self {
-            Self::Long => Length::Long,
-            Self::Short => Length::Medium,
-            _ => Length::Short,
+impl ToJsValue for Year {
+    fn to_js_value(&self) -> JsResult<JsValue> {
+        Ok(match self {
+            Self::TwoDigit => js_string!("2-digit"),
+            Self::Numeric => js_string!("numeric"),
+            _ => return Err(js_error!(RangeError: "unknown year option")),
         }
+        .into())
     }
 }
 
@@ -450,10 +306,18 @@ impl OptionType for Month {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Day {
-    TwoDigit,
-    Numeric,
+impl ToJsValue for Month {
+    fn to_js_value(&self) -> JsResult<JsValue> {
+        Ok(match self {
+            Self::TwoDigit => js_string!("2-digit"),
+            Self::Numeric => js_string!("numeric"),
+            Self::Narrow => js_string!("narrow"),
+            Self::Short => js_string!("short"),
+            Self::Long => js_string!("long"),
+            _ => return Err(js_error!(RangeError: "unknown month option")),
+        }
+        .into())
+    }
 }
 
 impl OptionType for Day {
@@ -466,38 +330,38 @@ impl OptionType for Day {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum DayPeriod {
-    Narrow,
-    Short,
-    Long,
-}
-
-impl DayPeriod {
-    pub(crate) fn to_length(self) -> Length {
-        match self {
-            Self::Long => Length::Long,
-            Self::Short => Length::Medium,
-            Self::Narrow => Length::Short,
+impl ToJsValue for Day {
+    fn to_js_value(&self) -> JsResult<JsValue> {
+        Ok(match self {
+            Self::TwoDigit => js_string!("2-digit"),
+            Self::Numeric => js_string!("numeric"),
+            _ => return Err(js_error!(RangeError: "unknown day option")),
         }
+        .into())
     }
 }
 
 impl OptionType for DayPeriod {
     fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
-            "narrow" => Ok(Self::Narrow),
-            "short" => Ok(Self::Short),
-            "long" => Ok(Self::Long),
+            "narrow" => Ok(Self::FlexibleNarrow),
+            "short" => Ok(Self::FlexibleShort),
+            "long" => Ok(Self::FlexibleLong),
             _ => Err(js_error!(RangeError: "unknown dayPeriod option")),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Hour {
-    TwoDigit,
-    Numeric,
+impl ToJsValue for DayPeriod {
+    fn to_js_value(&self) -> JsResult<JsValue> {
+        Ok(match self {
+            Self::FlexibleNarrow => js_string!("narrow"),
+            Self::FlexibleShort => js_string!("short"),
+            Self::FlexibleLong => js_string!("long"),
+            _ => return Err(js_error!(RangeError: "unknown dayPeriod option")),
+        }
+        .into())
+    }
 }
 
 impl OptionType for Hour {
@@ -510,10 +374,15 @@ impl OptionType for Hour {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Minute {
-    TwoDigit,
-    Numeric,
+impl ToJsValue for Hour {
+    fn to_js_value(&self) -> JsResult<JsValue> {
+        Ok(match self {
+            Self::TwoDigit => js_string!("2-digit"),
+            Self::Numeric => js_string!("numeric"),
+            _ => return Err(js_error!(RangeError: "unknown hour option")),
+        }
+        .into())
+    }
 }
 
 impl OptionType for Minute {
@@ -526,10 +395,15 @@ impl OptionType for Minute {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Second {
-    TwoDigit,
-    Numeric,
+impl ToJsValue for Minute {
+    fn to_js_value(&self) -> JsResult<JsValue> {
+        Ok(match self {
+            Self::TwoDigit => js_string!("2-digit"),
+            Self::Numeric => js_string!("numeric"),
+            _ => return Err(js_error!(RangeError: "unknown minute option")),
+        }
+        .into())
+    }
 }
 
 impl OptionType for Second {
@@ -542,57 +416,22 @@ impl OptionType for Second {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum SubsecondDigits {
-    S1,
-    S2,
-    S3,
-}
-
-impl SubsecondDigits {
-    fn from_i32(i: i32) -> SubsecondDigits {
-        match i {
-            1 => SubsecondDigits::S1,
-            2 => SubsecondDigits::S2,
-            3 => SubsecondDigits::S3,
-            _ => unreachable!("subSecondDigits must be previously constrained."),
+impl ToJsValue for Second {
+    fn to_js_value(&self) -> JsResult<JsValue> {
+        Ok(match self {
+            Self::TwoDigit => js_string!("2-digit"),
+            Self::Numeric => js_string!("numeric"),
+            _ => return Err(js_error!(RangeError: "unknown second option")),
         }
+        .into())
     }
-
-    pub(super) fn digits(self) -> u8 {
-        match self {
-            SubsecondDigits::S1 => 1,
-            SubsecondDigits::S2 => 2,
-            SubsecondDigits::S3 => 3,
-        }
-    }
-}
-
-impl From<SubsecondDigits> for IcuSubsecondDigits {
-    fn from(value: SubsecondDigits) -> Self {
-        match value {
-            SubsecondDigits::S1 => IcuSubsecondDigits::S1,
-            SubsecondDigits::S2 => IcuSubsecondDigits::S2,
-            SubsecondDigits::S3 => IcuSubsecondDigits::S3,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum TimeZoneName {
-    Short,
-    Long,
-    ShortOffset,
-    LongOffset,
-    ShortGeneric,
-    LongGeneric,
 }
 
 impl OptionType for TimeZoneName {
     fn from_value(value: JsValue, context: &mut Context) -> JsResult<Self> {
         match value.to_string(context)?.to_std_string_escaped().as_ref() {
-            "short" => Ok(Self::Short),
-            "long" => Ok(Self::Long),
+            "short" => Ok(Self::ShortSpecific),
+            "long" => Ok(Self::LongSpecific),
             "shortOffset" => Ok(Self::ShortOffset),
             "longOffset" => Ok(Self::LongOffset),
             "shortGeneric" => Ok(Self::ShortGeneric),
@@ -602,16 +441,34 @@ impl OptionType for TimeZoneName {
     }
 }
 
-impl TimeZoneName {
-    fn to_zone_style(self) -> ZoneStyle {
-        match self {
-            TimeZoneName::LongGeneric => ZoneStyle::GenericLong,
-            TimeZoneName::ShortGeneric => ZoneStyle::GenericShort,
-            TimeZoneName::LongOffset => ZoneStyle::LocalizedOffsetLong,
-            TimeZoneName::ShortOffset => ZoneStyle::LocalizedOffsetShort,
-            TimeZoneName::Long => ZoneStyle::SpecificLong,
-            TimeZoneName::Short => ZoneStyle::SpecificShort,
+impl ToJsValue for TimeZoneName {
+    fn to_js_value(&self) -> JsResult<JsValue> {
+        Ok(match self {
+            Self::ShortSpecific => js_string!("short"),
+            Self::LongSpecific => js_string!("long"),
+            Self::ShortOffset => js_string!("shortOffset"),
+            Self::LongOffset => js_string!("longOffset"),
+            Self::ShortGeneric => js_string!("shortGeneric"),
+            Self::LongGeneric => js_string!("longGeneric"),
+            _ => return Err(js_error!(RangeError: "unknown timeZoneName option")),
         }
+        .into())
+    }
+}
+
+impl ToJsValue for FractionalSecondDigits {
+    fn to_js_value(&self) -> JsResult<JsValue> {
+        Ok(match self {
+            FractionalSecondDigits::F1 => 1,
+            FractionalSecondDigits::F2 => 2,
+            FractionalSecondDigits::F3 => 3,
+            _ => {
+                return Err(js_error!(RangeError:
+                    "unknown fractionalSecondDigits option",
+                ));
+            }
+        }
+        .into())
     }
 }
 
@@ -694,4 +551,91 @@ where
     };
 
     md.locale.is_none_or(|loc| !loc.is_unknown())
+}
+
+pub(crate) fn components_bag_to_datetime_fieldbag(
+    components: &components::Bag,
+) -> DateTimeFieldBag {
+    let mut format_options = DateTimeFieldBag::default();
+
+    format_options.hour_kind = match components.hour_cycle {
+        Some(IcuHourCycle::H11 | IcuHourCycle::H12) => Some(HourKind::Clock12),
+        Some(IcuHourCycle::H23) => Some(HourKind::Clock24),
+        _ => None,
+    };
+
+    format_options.era = match components.era {
+        Some(components::Text::Long) => Some(Era::Long),
+        Some(components::Text::Short) => Some(Era::Short),
+        Some(components::Text::Narrow) => Some(Era::Narrow),
+        _ => None,
+    };
+
+    format_options.year = match components.year {
+        Some(components::Year::Numeric | components::Year::NumericWeekOf) => Some(Year::Numeric),
+        Some(components::Year::TwoDigit | components::Year::TwoDigitWeekOf) => Some(Year::TwoDigit),
+        _ => None,
+    };
+
+    format_options.month = match components.month {
+        Some(components::Month::Long) => Some(Month::Long),
+        Some(components::Month::Narrow) => Some(Month::Narrow),
+        Some(components::Month::Numeric) => Some(Month::Numeric),
+        Some(components::Month::Short) => Some(Month::Short),
+        Some(components::Month::TwoDigit) => Some(Month::TwoDigit),
+        _ => None,
+    };
+
+    format_options.day = match components.day {
+        Some(components::Day::NumericDayOfMonth) => Some(Day::Numeric),
+        Some(components::Day::TwoDigitDayOfMonth) => Some(Day::TwoDigit),
+        _ => None,
+    };
+
+    // TODO: currently unused by ICU4X
+    format_options.day_period = None;
+
+    format_options.weekday = match components.weekday {
+        Some(components::Text::Long) => Some(Weekday::Long),
+        Some(components::Text::Narrow) => Some(Weekday::Narrow),
+        Some(components::Text::Short) => Some(Weekday::Short),
+        _ => None,
+    };
+
+    format_options.hour = match components.hour {
+        Some(components::Numeric::Numeric) => Some(Hour::Numeric),
+        Some(components::Numeric::TwoDigit) => Some(Hour::TwoDigit),
+        _ => None,
+    };
+
+    format_options.minute = match components.minute {
+        Some(components::Numeric::Numeric) => Some(Minute::Numeric),
+        Some(components::Numeric::TwoDigit) => Some(Minute::TwoDigit),
+        _ => None,
+    };
+
+    format_options.second = match components.second {
+        Some(components::Numeric::Numeric) => Some(Second::Numeric),
+        Some(components::Numeric::TwoDigit) => Some(Second::TwoDigit),
+        _ => None,
+    };
+
+    format_options.fractional_second_digits = match components.subsecond {
+        Some(SubsecondDigits::S1) => Some(FractionalSecondDigits::F1),
+        Some(SubsecondDigits::S2) => Some(FractionalSecondDigits::F2),
+        Some(SubsecondDigits::S3) => Some(FractionalSecondDigits::F3),
+        _ => None,
+    };
+
+    format_options.time_zone_name = match components.time_zone_name {
+        Some(components::TimeZoneName::LongGeneric) => Some(TimeZoneName::LongGeneric),
+        Some(components::TimeZoneName::LongOffset) => Some(TimeZoneName::LongOffset),
+        Some(components::TimeZoneName::LongSpecific) => Some(TimeZoneName::LongSpecific),
+        Some(components::TimeZoneName::ShortGeneric) => Some(TimeZoneName::ShortGeneric),
+        Some(components::TimeZoneName::ShortOffset) => Some(TimeZoneName::ShortOffset),
+        Some(components::TimeZoneName::ShortSpecific) => Some(TimeZoneName::ShortSpecific),
+        _ => None,
+    };
+
+    format_options
 }

@@ -281,13 +281,11 @@ where
     IntlProvider: DryDataProvider<S::LangMarker>,
 {
     for mut locale in requested_locales {
-        let id = std::mem::replace(&mut locale.id, LanguageIdentifier::UNKNOWN);
-
         // Only leave unicode extensions when returning the locale.
         locale.extensions.transform.clear();
         locale.extensions.private.clear();
 
-        let dl = &DataLocale::from(&id);
+        let dl = &DataLocale::from(&locale.id);
 
         let Ok(response) = DryDataProvider::dry_load(
             provider,
@@ -303,17 +301,14 @@ where
             continue;
         };
 
-        if id == LanguageIdentifier::UNKNOWN {
+        if locale.id == LanguageIdentifier::UNKNOWN {
             return Some(locale);
         }
 
-        if let Some(id) = response
-            .locale
-            .map(|dl| dl.into_locale().id)
-            .or(Some(id))
-            .filter(|loc| loc != &LanguageIdentifier::UNKNOWN)
-        {
-            locale.id = id;
+        if response.locale.is_none_or(|dl| !dl.is_unknown()) {
+            // Track https://github.com/tc39/ecma402/issues/830#issuecomment-7602821804,
+            // but it essentially makes this return the original locale instead
+            // of the locale returned by the data provider (which is very nice).
             return Some(locale);
         }
     }
@@ -355,10 +350,7 @@ where
     let mut found_locale = if let Some(loc) = found_locale {
         loc
     } else {
-        let default = default_locale(provider.locale_canonicalizer()?);
-        lookup_matching_locale_by_best_fit::<S>([default], provider).ok_or_else(|| {
-            JsNativeError::typ().with_message("could not find i18n data for Intl service")
-        })?
+        default_locale(provider.locale_canonicalizer()?)
     };
 
     // From here, the spec differs significantly from the implementation,
@@ -554,7 +546,7 @@ mod tests {
 
         assert_eq!(
             lookup_matching_locale_by_best_fit::<TestService>([locale!("es-ES")], icu),
-            Some(locale!("es"))
+            Some(locale!("es-ES"))
         );
 
         assert_eq!(
@@ -583,7 +575,7 @@ mod tests {
         let requested = vec![kr, gr, es.clone(), uz];
 
         let res = lookup_matching_locale_by_best_fit::<TestService>(requested, icu).unwrap();
-        assert_eq!(res.id, langid!("es"));
+        assert_eq!(res.id, langid!("es-ES-valencia"));
         assert_eq!(res.extensions, es.extensions);
     }
 }
