@@ -1,7 +1,8 @@
 //! Variable statement parsing.
 
 use crate::{
-    lexer::TokenKind,
+    Error,
+    lexer::{Token, TokenKind},
     parser::{
         AllowAwait, AllowIn, AllowYield, OrAbrupt, ParseResult, TokenParser,
         cursor::Cursor,
@@ -11,7 +12,7 @@ use crate::{
     source::ReadChar,
 };
 use boa_ast::{
-    Keyword, Punctuator,
+    Expression, Keyword, Position, Punctuator, Spanned,
     declaration::{VarDeclaration, Variable},
 };
 use boa_interner::Interner;
@@ -62,6 +63,34 @@ where
         cursor.expect_semicolon("variable statement", interner)?;
 
         Ok(decl_list)
+    }
+}
+
+/// Parses the `Initializer` of a binding pattern that starts at `pattern_start`.
+///
+/// `BindingPattern` always needs an `Initializer`, except in the head of `for-in` and `for-of` loops.
+pub(in crate::parser::statement) fn parse_pattern_initializer<R: ReadChar>(
+    cursor: &mut Cursor<R>,
+    interner: &mut Interner,
+    pattern_start: Position,
+    allow_in: AllowIn,
+    allow_yield: AllowYield,
+    allow_await: AllowAwait,
+) -> ParseResult<Option<Expression>> {
+    match cursor.peek(0, interner)?.map(Token::kind) {
+        Some(TokenKind::Punctuator(Punctuator::Assign)) => {
+            Initializer::new(allow_in, allow_yield, allow_await)
+                .parse(cursor, interner)
+                .map(Some)
+        }
+        // Only the declarations in the head of a `for` loop do not allow `in`.
+        Some(TokenKind::Keyword((Keyword::In | Keyword::Of, _))) if allow_in == AllowIn(false) => {
+            Ok(None)
+        }
+        _ => Err(Error::general(
+            "Expected initializer for destructuring declaration",
+            pattern_start,
+        )),
     }
 }
 
@@ -163,24 +192,21 @@ where
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
         let peek_token = cursor.peek(0, interner).or_abrupt()?;
+        let position = peek_token.span().start();
 
         match peek_token.kind() {
             TokenKind::Punctuator(Punctuator::OpenBlock) => {
                 let bindings = ObjectBindingPattern::new(self.allow_yield, self.allow_await)
                     .parse(cursor, interner)?;
 
-                let init = if cursor
-                    .peek(0, interner)?
-                    .as_ref()
-                    .is_some_and(|t| *t.kind() == TokenKind::Punctuator(Punctuator::Assign))
-                {
-                    Some(
-                        Initializer::new(self.allow_in, self.allow_yield, self.allow_await)
-                            .parse(cursor, interner)?,
-                    )
-                } else {
-                    None
-                };
+                let init = parse_pattern_initializer(
+                    cursor,
+                    interner,
+                    position,
+                    self.allow_in,
+                    self.allow_yield,
+                    self.allow_await,
+                )?;
 
                 Ok(Variable::from_pattern(bindings.into(), init))
             }
@@ -188,18 +214,14 @@ where
                 let bindings = ArrayBindingPattern::new(self.allow_yield, self.allow_await)
                     .parse(cursor, interner)?;
 
-                let init = if cursor
-                    .peek(0, interner)?
-                    .as_ref()
-                    .is_some_and(|t| *t.kind() == TokenKind::Punctuator(Punctuator::Assign))
-                {
-                    Some(
-                        Initializer::new(self.allow_in, self.allow_yield, self.allow_await)
-                            .parse(cursor, interner)?,
-                    )
-                } else {
-                    None
-                };
+                let init = parse_pattern_initializer(
+                    cursor,
+                    interner,
+                    position,
+                    self.allow_in,
+                    self.allow_yield,
+                    self.allow_await,
+                )?;
 
                 Ok(Variable::from_pattern(bindings.into(), init))
             }
