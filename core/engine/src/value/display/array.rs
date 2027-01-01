@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use super::MAX_ELEMENTS_TO_PRINT;
 use crate::{JsObject, JsValue, js_string, property::CompletePropertyDescriptor};
 
 pub(super) fn log_array_to(
@@ -20,7 +21,6 @@ pub(super) fn log_array_to(
 
     if print_children {
         // Cap the number of elements we iterate over to avoid hangs on very large/sparse arrays.
-        const MAX_ELEMENTS_TO_PRINT: u32 = 1000;
         let elems_to_print = len.min(MAX_ELEMENTS_TO_PRINT);
 
         if elems_to_print == 0 {
@@ -91,7 +91,8 @@ pub(super) fn log_array_compact(
 
     f.write_str("[ ")?;
     let mut first = true;
-    for i in 0..len {
+    let elems_to_print = len.min(MAX_ELEMENTS_TO_PRINT);
+    for i in 0..elems_to_print {
         if first {
             first = false;
         } else {
@@ -121,6 +122,12 @@ pub(super) fn log_array_compact(
         } else {
             f.write_str("<empty>")?;
         }
+    }
+    if len > elems_to_print {
+        if !first {
+            f.write_str(", ")?;
+        }
+        write!(f, "... {} more items", len - elems_to_print)?;
     }
     f.write_str(" ]")
 }

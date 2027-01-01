@@ -428,6 +428,22 @@ fn display_array_string() {
 }
 
 #[test]
+fn display_large_typed_array_is_capped() {
+    run_test_actions([TestAction::assert_with_op(
+        "new Uint8Array(1001)",
+        |v, _| v.display().to_string().ends_with("... 1 more items ]"),
+    )]);
+}
+
+#[test]
+fn display_sparse_array_inside_arguments_is_capped() {
+    run_test_actions([TestAction::assert_with_op(
+        "(function (array) { return (function () { return arguments; })(array); })(new Array(1001))",
+        |v, _| v.display().to_string().contains("... 1 more items"),
+    )]);
+}
+
+#[test]
 fn display_boolean_object() {
     run_test_actions([TestAction::assert_with_op(
         indoc! {r#"
