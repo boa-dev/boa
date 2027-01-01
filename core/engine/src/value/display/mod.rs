@@ -2,6 +2,8 @@ use std::fmt::{self, Display};
 
 use crate::JsValue;
 
+const MAX_ELEMENTS_TO_PRINT: u32 = 1000;
+
 mod arguments;
 mod array;
 mod map;

@@ -1,6 +1,7 @@
 use std::fmt;
 use std::sync::atomic::Ordering;
 
+use super::MAX_ELEMENTS_TO_PRINT;
 use crate::{JsObject, JsValue, builtins::typed_array::TypedArray};
 
 /// Formats a `TypedArray` object for display, e.g. `Uint8Array(3) [ 1, 2, 3 ]`.
@@ -49,7 +50,8 @@ pub(super) fn log_typed_array(
     let offset = inner.byte_offset() as usize;
     let elem_size = kind.element_size() as usize;
 
-    for i in 0..length as usize {
+    let elems_to_print = (length as usize).min(MAX_ELEMENTS_TO_PRINT as usize);
+    for i in 0..elems_to_print {
         if i > 0 {
             f.write_str(", ")?;
         }
@@ -63,6 +65,11 @@ pub(super) fn log_typed_array(
         };
         let value: JsValue = element.into();
         super::value::log_value_to(f, &value, print_internals, false)?;
+    }
+
+    if elems_to_print < length as usize {
+        f.write_str(", ")?;
+        write!(f, "... {} more items", length as usize - elems_to_print)?;
     }
 
     f.write_str(" ]")
