@@ -260,6 +260,9 @@ impl JobExecutor for Executor {
     }
 
     async fn run_jobs_async(self: Rc<Self>, context: &RefCell<&mut Context>) -> JsResult<()> {
+        // Dropping the previous run's waiting tasks skips their idle counter decrements.
+        self.idle_counter.set(0);
+
         let executor = smol::LocalExecutor::new();
         let async_task = executor.spawn(self.run_async_jobs(context));
         let generic_task = executor.spawn(self.run_generic_jobs(context));
