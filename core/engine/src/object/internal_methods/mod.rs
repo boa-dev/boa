@@ -774,8 +774,15 @@ pub(crate) fn ordinary_try_get(
                 context.slot().set_not_cacheable_if_already_prototype();
                 context.slot().attributes |= SlotAttributes::PROTOTYPE;
 
-                // c. Return ? parent.[[Get]](P, Receiver).
-                parent.__try_get__(key, receiver, context)
+                // A prototype's [[HasProperty]] can run user code that adds an
+                // own property or changes the prototype chain. Perform the
+                // subsequent [[Get]] from the original object so those
+                // mutations are visible.
+                if parent.__has_property__(key, context)? {
+                    obj.__get__(key, receiver, context).map(Some)
+                } else {
+                    Ok(None)
+                }
             }
             // b. If parent is null, return undefined.
             else {

@@ -476,6 +476,40 @@ fn map() {
 }
 
 #[test]
+fn map_observes_prototype_has_trap_mutations() {
+    run_test_actions([TestAction::assert(indoc! {r#"
+        ["own", "intermediate", "prototype", "absent"].every(mode => {
+            const obj = { length: 1 };
+            const intermediate = {};
+            let gets = 0;
+            let calls = 0;
+            const proxy = new Proxy({}, {
+                has(target, key) {
+                    if (key !== "0") return Reflect.has(target, key);
+                    if (mode === "intermediate") intermediate[0] = 42;
+                    else if (mode === "prototype") Object.setPrototypeOf(obj, { 0: 42 });
+                    else obj[0] = 42;
+                    return mode !== "absent";
+                },
+                get() {
+                    gets++;
+                    return 99;
+                }
+            });
+            Object.setPrototypeOf(intermediate, proxy);
+            Object.setPrototypeOf(obj, intermediate);
+            const result = Array.prototype.map.call(obj, value => {
+                calls++;
+                return value;
+            });
+            return gets === 0 && result.length === 1 && (mode === "absent"
+                ? calls === 0 && !(0 in result)
+                : calls === 1 && result[0] === 42);
+        })
+    "#})]);
+}
+
+#[test]
 fn slice() {
     run_test_actions([
         TestAction::run_harness(),
