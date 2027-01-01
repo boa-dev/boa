@@ -6,7 +6,7 @@ use icu_decimal::{
     CompactDecimalFormatter, DecimalFormatter, DecimalFormatterPreferences, FormattedDecimal,
     options::{DecimalFormatterOptions, GroupingStrategy},
     parts::DECIMAL,
-    preferences::NumberingSystem,
+    preferences::{CompactDecimalFormatterPreferences, NumberingSystem},
     provider::{DecimalDigitsV1, DecimalSymbolsV1},
 };
 
@@ -488,12 +488,16 @@ impl NumberFormat {
                 nu: Cell::new(None),
             };
 
+            let mut compact_prefs = CompactDecimalFormatterPreferences::default();
+            compact_prefs.locale_preferences = intl_options.preferences.locale_preferences;
+            compact_prefs.numbering_system = intl_options.preferences.numbering_system;
+
             let formatter = match (notation, compact_display) {
                 // TODO: change when scientific/engineering have their own formatters.
                 (NotationKind::Standard, _) => Formatter::Standard(
                     DecimalFormatter::try_new_with_buffer_provider(
                         &inspector,
-                        (&locale).into(),
+                        intl_options.preferences,
                         options,
                     )
                     .map_err(|err| js_error!(TypeError: "{}", err.to_string()))?,
@@ -501,7 +505,7 @@ impl NumberFormat {
                 (NotationKind::Scientific, _) => Formatter::Scientific(
                     DecimalFormatter::try_new_with_buffer_provider(
                         &inspector,
-                        (&locale).into(),
+                        intl_options.preferences,
                         options,
                     )
                     .map_err(|err| js_error!(TypeError: "{}", err.to_string()))?,
@@ -509,7 +513,7 @@ impl NumberFormat {
                 (NotationKind::Engineering, _) => Formatter::Engineering(
                     DecimalFormatter::try_new_with_buffer_provider(
                         &inspector,
-                        (&locale).into(),
+                        intl_options.preferences,
                         options,
                     )
                     .map_err(|err| js_error!(TypeError: "{}", err.to_string()))?,
@@ -517,7 +521,7 @@ impl NumberFormat {
                 (NotationKind::Compact, CompactDisplay::Long) => Formatter::Compact {
                     inner: CompactDecimalFormatter::try_new_long_with_buffer_provider(
                         &inspector,
-                        (&locale).into(),
+                        compact_prefs,
                         options.into(),
                     )
                     .map_err(|err| js_error!(TypeError: "{}", err.to_string()))?,
@@ -526,7 +530,7 @@ impl NumberFormat {
                 (NotationKind::Compact, CompactDisplay::Short) => Formatter::Compact {
                     inner: CompactDecimalFormatter::try_new_short_with_buffer_provider(
                         &inspector,
-                        (&locale).into(),
+                        compact_prefs,
                         options.into(),
                     )
                     .map_err(|err| js_error!(TypeError: "{}", err.to_string()))?,
