@@ -25,6 +25,32 @@ fn format_to_parts_preserves_group_parts() {
     );
 }
 
+#[cfg(feature = "intl_bundled")]
+#[test]
+fn numbering_system_option() {
+    let mut context = Context::default();
+
+    run_test_actions_with(
+        [
+            TestAction::run(indoc! {"
+                const nf = new Intl.NumberFormat('en-US', { numberingSystem: 'arab' });
+                const compact = new Intl.NumberFormat('en-US-u-nu-latn', {
+                    notation: 'compact',
+                    numberingSystem: 'arab',
+                });
+                const thai = new Intl.NumberFormat('th-u-nu-thai');
+            "}),
+            TestAction::assert_eq("nf.resolvedOptions().numberingSystem", js_string!("arab")),
+            TestAction::assert_eq("nf.resolvedOptions().locale", js_string!("en-US")),
+            TestAction::assert_eq("nf.format(123)", js_string!("١٢٣")),
+            TestAction::assert_eq("compact.resolvedOptions().locale", js_string!("en-US")),
+            TestAction::assert_eq("compact.format(123)", js_string!("١٢٣")),
+            TestAction::assert_eq("thai.format(123)", js_string!("๑๒๓")),
+        ],
+        &mut context,
+    );
+}
+
 #[test]
 fn u16_to_rounding_increment_sunny_day() {
     #[rustfmt::skip]
