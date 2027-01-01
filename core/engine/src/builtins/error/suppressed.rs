@@ -133,3 +133,34 @@ impl BuiltInConstructor for SuppressedError {
         Ok(o.into())
     }
 }
+
+impl SuppressedError {
+    /// Creates a new `SuppressedError` instance for `DisposeResources` without invoking user code.
+    #[cfg(feature = "experimental")]
+    pub(crate) fn create_for_disposal(
+        error: JsValue,
+        suppressed: JsValue,
+        context: &mut Context,
+    ) -> JsObject {
+        let prototype = context
+            .intrinsics()
+            .constructors()
+            .suppressed_error()
+            .prototype();
+        let o = JsObject::from_proto_and_data_with_shared_shape(
+            context.root_shape(),
+            prototype,
+            Error::with_caller_position(ErrorKind::Suppressed, context),
+        )
+        .upcast();
+
+        o.create_non_enumerable_data_property_or_throw(js_string!("error"), error, context);
+        o.create_non_enumerable_data_property_or_throw(
+            js_string!("suppressed"),
+            suppressed,
+            context,
+        );
+
+        o
+    }
+}

@@ -12,6 +12,8 @@ pub mod dataview;
 pub mod date;
 pub mod error;
 pub mod eval;
+#[cfg(feature = "experimental")]
+pub mod explicit_resource_management;
 pub mod finalization_registry;
 pub mod function;
 pub mod generator;
@@ -300,6 +302,11 @@ impl Realm {
         UriError::init(self);
         AggregateError::init(self);
         SuppressedError::init(self);
+        #[cfg(feature = "experimental")]
+        {
+            explicit_resource_management::DisposableStack::init(self);
+            explicit_resource_management::AsyncDisposableStack::init(self);
+        }
         Reflect::init(self);
         Generator::init(self);
         GeneratorFunction::init(self);
@@ -434,6 +441,11 @@ pub(crate) fn set_default_global_bindings(context: &mut Context) -> JsResult<()>
     global_binding::<UriError>(context)?;
     global_binding::<AggregateError>(context)?;
     global_binding::<SuppressedError>(context)?;
+    #[cfg(feature = "experimental")]
+    {
+        global_binding::<explicit_resource_management::DisposableStack>(context)?;
+        global_binding::<explicit_resource_management::AsyncDisposableStack>(context)?;
+    }
     global_binding::<Reflect>(context)?;
     global_binding::<Promise>(context)?;
     global_binding::<EncodeUri>(context)?;

@@ -94,8 +94,6 @@ impl Operation for DisposeResources {
 /// Helper function to create a `SuppressedError`.
 #[cfg(feature = "experimental")]
 fn create_suppressed_error(error: JsError, suppressed: &JsError, context: &mut Context) -> JsError {
-    // Create a proper SuppressedError using the builtin constructor
-    // Call SuppressedError(error, suppressed)
     let Ok(error_val) = error.into_opaque(context) else {
         // If we can't convert the error, just return it
         return suppressed.clone();
@@ -104,17 +102,8 @@ fn create_suppressed_error(error: JsError, suppressed: &JsError, context: &mut C
         return JsError::from_opaque(error_val);
     };
 
-    let args = [error_val, suppressed_val];
-
-    let suppressed_error_constructor = context
-        .intrinsics()
-        .constructors()
-        .suppressed_error()
-        .constructor();
-
-    // Call the constructor as a function
-    match suppressed_error_constructor.call(&JsValue::undefined(), &args, context) {
-        Ok(obj) => JsError::from_opaque(obj),
-        Err(e) => e, // Fallback if construction fails
-    }
+    JsError::from_opaque(
+        crate::builtins::SuppressedError::create_for_disposal(error_val, suppressed_val, context)
+            .into(),
+    )
 }

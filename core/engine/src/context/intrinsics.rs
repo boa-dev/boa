@@ -147,6 +147,10 @@ pub struct StandardConstructors {
     uri_error: StandardConstructor,
     aggregate_error: StandardConstructor,
     suppressed_error: StandardConstructor,
+    #[cfg(feature = "experimental")]
+    disposable_stack: StandardConstructor,
+    #[cfg(feature = "experimental")]
+    async_disposable_stack: StandardConstructor,
     map: StandardConstructor,
     set: StandardConstructor,
     typed_array: StandardConstructor,
@@ -244,6 +248,10 @@ impl Default for StandardConstructors {
             uri_error: StandardConstructor::default(),
             aggregate_error: StandardConstructor::default(),
             suppressed_error: StandardConstructor::default(),
+            #[cfg(feature = "experimental")]
+            disposable_stack: StandardConstructor::default(),
+            #[cfg(feature = "experimental")]
+            async_disposable_stack: StandardConstructor::default(),
             map: StandardConstructor::default(),
             set: StandardConstructor::default(),
             typed_array: StandardConstructor::default(),
@@ -581,6 +589,32 @@ impl StandardConstructors {
     #[must_use]
     pub const fn suppressed_error(&self) -> &StandardConstructor {
         &self.suppressed_error
+    }
+
+    /// Returns the `DisposableStack` constructor.
+    ///
+    /// More information:
+    ///  - [TC39 proposal][spec]
+    ///
+    /// [spec]: https://tc39.es/proposal-explicit-resource-management/#sec-disposablestack-constructor
+    #[cfg(feature = "experimental")]
+    #[inline]
+    #[must_use]
+    pub const fn disposable_stack(&self) -> &StandardConstructor {
+        &self.disposable_stack
+    }
+
+    /// Returns the `AsyncDisposableStack` constructor.
+    ///
+    /// More information:
+    ///  - [TC39 proposal][spec]
+    ///
+    /// [spec]: https://tc39.es/proposal-explicit-resource-management/#sec-asyncdisposablestack-constructor
+    #[cfg(feature = "experimental")]
+    #[inline]
+    #[must_use]
+    pub const fn async_disposable_stack(&self) -> &StandardConstructor {
+        &self.async_disposable_stack
     }
 
     /// Returns the `Map` constructor.

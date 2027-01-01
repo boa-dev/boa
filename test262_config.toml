@@ -97,10 +97,6 @@ tests = [
     "test/built-ins/AbstractModuleSource/prototype.js",
     "test/built-ins/AbstractModuleSource/throw-from-constructor.js",
     "test/language/module-code/source-phase-import/import-source.js",
-    # Explicit Resource Management built-ins deferred to follow-up PRs.
-    # TODO(#4445): Remove as each stack built-in lands.
-    "test/built-ins/DisposableStack",
-    "test/built-ins/AsyncDisposableStack",
     # Explicit Resource Management `await using` runtime disposal deferred to follow-up PR.
     # TODO(#4445): Remove once `await using` runtime semantics are implemented.
     "test/language/statements/await-using/Symbol.asyncDispose-getter.js",
@@ -143,18 +139,6 @@ tests = [
     "test/language/statements/await-using/throws-if-initializer-missing-both-Symbol.asyncDispose-and-Symbol.dispose.js",
     "test/language/statements/await-using/throws-if-initializer-not-object.js",
     "test/language/statements/await-using/throws-suppressederror-if-multiple-errors-during-disposal.js",
-    "test/staging/explicit-resource-management/async-disposable-stack-adopt-and-defer-not-callable.js",
-    "test/staging/explicit-resource-management/async-disposable-stack-adopt.js",
-    "test/staging/explicit-resource-management/async-disposable-stack-async-dispose-symbol-throws.js",
-    "test/staging/explicit-resource-management/async-disposable-stack-constructor-and-prototype.js",
-    "test/staging/explicit-resource-management/async-disposable-stack-defer.js",
-    "test/staging/explicit-resource-management/async-disposable-stack-dispose-async-resolved-by-undefined.js",
-    "test/staging/explicit-resource-management/async-disposable-stack-dispose-on-disposed-stack.js",
-    "test/staging/explicit-resource-management/async-disposable-stack-dispose-sync-calls.js",
-    "test/staging/explicit-resource-management/async-disposable-stack-dispose-throws-suppressed-error.js",
-    "test/staging/explicit-resource-management/async-disposable-stack-dispose.js",
-    "test/staging/explicit-resource-management/async-disposable-stack-move.js",
-    "test/staging/explicit-resource-management/async-disposable-stack-use.js",
     "test/staging/explicit-resource-management/async-disposal-from-sync-method-returning-a-promise.js",
     "test/staging/explicit-resource-management/await-using-dispose-method-throws-after-await.js",
     "test/staging/explicit-resource-management/await-using-dispose-method-throws.js",
@@ -174,12 +158,5 @@ tests = [
     "test/staging/explicit-resource-management/await-using-throws-suppressed-error-of-undefined.js",
     "test/staging/explicit-resource-management/await-using-with-no-async-dispose-method.js",
     "test/staging/explicit-resource-management/await-using-with-sync-dispose-method.js",
-    "test/staging/explicit-resource-management/disposable-stack-adopt-and-defer.js",
-    "test/staging/explicit-resource-management/disposable-stack-constructor-and-prototype.js",
-    "test/staging/explicit-resource-management/disposable-stack-dispose-return-undefined.js",
-    "test/staging/explicit-resource-management/disposable-stack-disposed-getter.js",
-    "test/staging/explicit-resource-management/disposable-stack-move.js",
-    "test/staging/explicit-resource-management/disposable-stack-re-entry.js",
-    "test/staging/explicit-resource-management/disposable-stack-use-and-dispose.js",
     "test/staging/explicit-resource-management/mixed-call-dispose-methods.js",
 ]
