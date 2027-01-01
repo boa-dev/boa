@@ -178,6 +178,11 @@ impl std::fmt::Debug for Context {
 
 impl Drop for Context {
     fn drop(&mut self) {
+        if self.vm.lent_depth > 0 || self.vm.in_engine_code() {
+            // A callback dropped the context it was lent: engine frames below
+            // it still point into the heap, so leak it.
+            std::mem::forget(std::mem::take(&mut self.gc));
+        }
         if !self.can_block {
             CANNOT_BLOCK_COUNTER.set(CANNOT_BLOCK_COUNTER.get() - 1);
         }
@@ -1474,6 +1479,7 @@ where
     F: FnOnce(&mut Context) + 'static,
 {
     context: &'a mut Context,
+    heap: boa_gc::HeapId,
     cleanup: Option<F>,
 }
 
@@ -1484,6 +1490,7 @@ where
     /// Creates a new `ContextCleanupGuard` from the current context and its cleanup operation.
     pub(crate) fn new(context: &'a mut Context, cleanup: F) -> Self {
         Self {
+            heap: context.heap_id(),
             context,
             cleanup: Some(cleanup),
         }
@@ -1515,7 +1522,9 @@ where
     F: FnOnce(&mut Context) + 'static,
 {
     fn drop(&mut self) {
-        if let Some(cleanup) = self.cleanup.take() {
+        if let Some(cleanup) = self.cleanup.take()
+            && self.context.heap_id() == self.heap
+        {
             cleanup(self.context);
         }
     }

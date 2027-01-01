@@ -194,7 +194,7 @@ impl SyntheticModuleInitializer {
     #[inline]
     pub(crate) fn call(&self, module: &SyntheticModule, context: &mut Context) -> JsResult<()> {
         match &self.inner {
-            Inner::Heap(callback) => callback.call(module, context),
+            Inner::Heap(callback) => context.lend(|context| callback.call(module, context)),
             Inner::Rooted(callback) => {
                 let _pin = callback.handle().pin();
                 callback.initializer().call(module, context)

@@ -1,4 +1,6 @@
-use crate::Context;
+use crate::{Context, vm::until_drop};
+use boa_gc::HeapId;
+use std::cell::RefCell;
 
 impl Context {
     #[inline]
@@ -8,6 +10,48 @@ impl Context {
         // its last field). Engine code keeps each handle in its own context,
         // and public handles check their heap.
         unsafe { self.gc.mc() }
+    }
+
+    pub(crate) fn heap_id(&self) -> HeapId {
+        self.mc().heap_id()
+    }
+
+    /// Calls embedder code, which can replace the whole `Context` behind the
+    /// `&mut` it gets. The engine's frames below hold unrooted handles into
+    /// this heap, so it must come back, and dropping it meanwhile leaks it.
+    ///
+    /// # Panics
+    ///
+    /// If `f` returns with a different context.
+    #[inline]
+    pub(crate) fn lend<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let heap = self.heap_id();
+        self.vm.lent_depth += 1;
+        let mut context = until_drop(self, |context| context.vm.lent_depth -= 1);
+        let result = f(&mut context);
+        context.assert_returned(heap);
+        result
+    }
+
+    /// [`lend`](Self::lend) for async code, whose heap its pinned job captures
+    /// keep alive.
+    pub(crate) async fn lend_async<R>(
+        context: &RefCell<&mut Self>,
+        f: impl AsyncFnOnce(&RefCell<&mut Self>) -> R,
+    ) -> R {
+        let heap = context.borrow().heap_id();
+        let result = f(context).await;
+        context.borrow().assert_returned(heap);
+        result
+    }
+
+    #[inline]
+    #[track_caller]
+    pub(crate) fn assert_returned(&self, heap: HeapId) {
+        assert!(
+            self.heap_id() == heap,
+            "a callback replaced the `Context` it was given"
+        );
     }
 
     /// # Safety

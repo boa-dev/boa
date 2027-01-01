@@ -24,7 +24,10 @@ use crate::{
 };
 use boa_gc::{Finalize, Gc, Trace, custom_trace};
 use native_frames::{NativeEntry, NativeFrames};
-use std::{future::Future, mem::DropGuard, ops::ControlFlow, pin::Pin, ptr::NonNull, task};
+use std::{
+    cell::RefCell, future::Future, mem::DropGuard, ops::ControlFlow, pin::Pin, ptr::NonNull,
+    rc::Rc, task,
+};
 
 #[cfg(feature = "trace")]
 use crate::sys::time::Instant;
@@ -95,6 +98,9 @@ pub struct Vm {
 
     run_depth: usize,
 
+    /// How many [`Context::lend`] calls are active.
+    pub(crate) lent_depth: usize,
+
     pub(crate) native_frames: NativeFrames,
 
     /// Value stacks swapped out of [`Self::stack`] while a resumed generator
@@ -109,7 +115,9 @@ pub struct Vm {
     /// Rust locals, which tracing would not reach otherwise.
     pub(crate) native_call_values: Vec<JsValue>,
 
-    pub(crate) extra_roots: Vec<NonNull<dyn Trace + 'static>>,
+    /// Shared with the guards, which must unregister a local even when a
+    /// callback moved this context away.
+    extra_roots: Rc<RefCell<Vec<NonNull<dyn Trace + 'static>>>>,
 
     pub(crate) empty_code_block: Gc<'static, CodeBlock>,
 
@@ -126,7 +134,7 @@ pub struct Vm {
 impl Finalize for Vm {}
 
 // SAFETY: traces every field that can hold a `Gc`. `runtime_limits`,
-// `host_call_depth` and `run_depth` hold no GC pointers.
+// `host_call_depth`, `run_depth` and `lent_depth` hold no GC pointers.
 unsafe impl Trace for Vm {
     fn trace(&self, tracer: &mut boa_gc::Tracer<'_>) {
         tracer.trace_child(&self.frames);
@@ -142,7 +150,7 @@ unsafe impl Trace for Vm {
         }
         tracer.trace_child(&self.native_roots);
         tracer.trace_child(&self.native_call_values);
-        for root in &self.extra_roots {
+        for root in &*self.extra_roots.borrow() {
             // SAFETY: a `root_local_until_drop` guard keeps each pointee alive
             // and in place for as long as it is registered.
             tracer.trace_child(unsafe { root.as_ref() });
@@ -161,7 +169,7 @@ pub(crate) fn root_native_call_values_until_drop<'a>(
     let restore_to = vm.native_call_values.len();
     vm.native_call_values.push(this.clone());
     vm.native_call_values.extend_from_slice(args);
-    DropGuard::new(context, move |context| {
+    until_drop(context, move |context| {
         context.vm.native_call_values.truncate(restore_to);
     })
 }
@@ -179,9 +187,10 @@ pub(crate) unsafe fn root_local_until_drop<'a, T: Trace + 'static>(
 ) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
     let erased: NonNull<dyn Trace + 'static> =
         NonNull::new(value.cast_mut()).expect("a pointer to a local");
-    context.vm.extra_roots.push(erased);
-    DropGuard::new(context, |context| {
-        context.vm.extra_roots.pop();
+    let extra_roots = Rc::clone(&context.vm.extra_roots);
+    extra_roots.borrow_mut().push(erased);
+    DropGuard::new(context, move |_| {
+        extra_roots.borrow_mut().pop();
     })
 }
 
@@ -190,7 +199,7 @@ pub(crate) fn root_object_until_drop<'a>(
     object: JsObject,
 ) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
     context.vm.native_roots.push(object);
-    DropGuard::new(context, |context| {
+    until_drop(context, |context| {
         context.vm.native_roots.pop();
     })
 }
@@ -551,18 +560,32 @@ unsafe impl Trace for internal::ActiveRunnable {
     });
 }
 
+/// Runs `cleanup` on drop, unless a callback replaced the context: `cleanup`
+/// undoes state of the original, which an unwind cannot reach.
+pub(crate) fn until_drop<'a>(
+    context: &'a mut Context,
+    cleanup: impl FnOnce(&'a mut Context),
+) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
+    let heap = context.heap_id();
+    DropGuard::new(context, move |context| {
+        if context.heap_id() == heap {
+            cleanup(context);
+        }
+    })
+}
+
 pub(crate) fn count_host_call_until_drop<'a>(
     context: &'a mut Context,
 ) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
     context.vm.host_call_depth += 1;
-    DropGuard::new(context, |context| context.vm.host_call_depth -= 1)
+    until_drop(context, |context| context.vm.host_call_depth -= 1)
 }
 
 fn count_run_until_drop<'a>(
     context: &'a mut Context,
 ) -> DropGuard<&'a mut Context, impl FnOnce(&'a mut Context)> {
     context.vm.run_depth += 1;
-    DropGuard::new(context, |context| context.vm.run_depth -= 1)
+    until_drop(context, |context| context.vm.run_depth -= 1)
 }
 
 pub(crate) fn restore_frame_depth_on_drop<'a>(
@@ -572,7 +595,7 @@ pub(crate) fn restore_frame_depth_on_drop<'a>(
     let frames = vm.frames.len();
     let native_frames = vm.native_frames.len();
     let stack = vm.stack.stack.len();
-    DropGuard::new(context, move |context| {
+    until_drop(context, move |context| {
         let vm = &mut context.vm;
         vm.frames.truncate(frames);
         vm.native_frames.truncate(native_frames);
@@ -618,11 +641,12 @@ impl Vm {
             runtime_limits: RuntimeLimits::default(),
             host_call_depth: 0,
             run_depth: 0,
+            lent_depth: 0,
             native_frames: NativeFrames::default(),
             suspended_stacks: Vec::new(),
             native_roots: Vec::new(),
             native_call_values: Vec::new(),
-            extra_roots: Vec::new(),
+            extra_roots: Rc::default(),
             empty_code_block,
             #[cfg(feature = "trace")]
             trace: false,

@@ -50,7 +50,7 @@ pub(crate) fn call_rooted_fn(
 ) -> JsResult<JsValue> {
     let this = this.root(context);
     let args = root_args(args, context);
-    let result = function(&this, &args, context);
+    let result = context.lend(|context| function(&this, &args, context));
     unroot(result, context)
 }
 
@@ -577,7 +577,7 @@ impl NativeFunction {
         match self.inner {
             Inner::PointerFn(f) => f(this, args, context),
             Inner::RootedFn(f) => call_rooted_fn(f, this, args, context),
-            Inner::Closure(ref c) => c.call(this, args, context),
+            Inner::Closure(ref c) => context.lend(|context| c.call(this, args, context)),
             Inner::Rooted(ref c) => {
                 let _pin = c.handle().pin();
                 c.function().internal_call(this, args, context)

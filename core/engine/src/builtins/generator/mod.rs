@@ -24,7 +24,10 @@ use crate::{
     string::StaticJsStrings,
     symbol::JsSymbol,
     value::internal::JsValue,
-    vm::{CallFrame, CallFrameFlags, CompletionRecord, GeneratorResumeKind, Stack, frame_layout},
+    vm::{
+        CallFrame, CallFrameFlags, CompletionRecord, GeneratorResumeKind, Stack, frame_layout,
+        until_drop,
+    },
 };
 use boa_gc::{Finalize, Trace, custom_trace};
 use std::{mem::DropGuard, ptr::NonNull};
@@ -156,7 +159,9 @@ fn swap_stack_until_drop<'a>(
     let mut stack = NonNull::from(stack);
     context.vm.suspended_stacks.push(stack);
     let frames = context.vm.frames.len();
-    DropGuard::new(context, move |context| {
+    // If a callback replaced the context, the original keeps the pointer to
+    // `stack`, but its run never ends, so it never collects again.
+    until_drop(context, move |context| {
         context.vm.suspended_stacks.pop();
         // SAFETY: the stack is borrowed for the guard's lifetime, and tracing,
         // the only other reader, is done with it.

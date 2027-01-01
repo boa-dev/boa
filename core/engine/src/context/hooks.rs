@@ -220,7 +220,7 @@ impl dyn HostHooks {
         let JobCallback {
             callback,
             host_defined,
-        } = self.make_job_callback(callback, context);
+        } = context.lend(|context| self.make_job_callback(callback, context));
         JobCallback::from_boxed(callback.raw_in(context), host_defined)
     }
 
@@ -234,7 +234,9 @@ impl dyn HostHooks {
         let callback = job.callback().clone().into_rooted(context);
         let this = this.root(context);
         let args = root_args(args, context);
-        let result = self.call_job_callback(&callback, job.host_defined(), &this, &args, context);
+        let result = context.lend(|context| {
+            self.call_job_callback(&callback, job.host_defined(), &this, &args, context)
+        });
         unroot(result, context)
     }
 
@@ -246,7 +248,7 @@ impl dyn HostHooks {
     ) {
         let context = &mut count_host_call_until_drop(context);
         let promise = promise.root(context);
-        self.promise_rejection_tracker(&promise, operation, context);
+        context.lend(|context| self.promise_rejection_tracker(&promise, operation, context));
     }
 
     pub(crate) fn internal_ensure_can_compile_strings(
@@ -259,7 +261,10 @@ impl dyn HostHooks {
     ) -> crate::error::internal::JsResult<()> {
         let context = &mut count_host_call_until_drop(context);
         let realm = realm.root(context);
-        self.ensure_can_compile_strings(realm, parameters, body, direct, context)
+        context
+            .lend(|context| {
+                self.ensure_can_compile_strings(realm, parameters, body, direct, context)
+            })
             .map_err(|err| err.raw_in(context))
     }
 
@@ -270,12 +275,13 @@ impl dyn HostHooks {
     ) -> crate::error::internal::JsResult<()> {
         let context = &mut count_host_call_until_drop(context);
         let o = o.root(context);
-        self.ensure_can_add_private_element(&o, context)
+        context
+            .lend(|context| self.ensure_can_add_private_element(&o, context))
             .map_err(|err| err.raw_in(context))
     }
 
     pub(crate) fn internal_max_buffer_size(&self, context: &mut Context) -> u64 {
         let context = &mut count_host_call_until_drop(context);
-        self.max_buffer_size(context)
+        context.lend(|context| self.max_buffer_size(context))
     }
 }

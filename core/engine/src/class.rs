@@ -431,7 +431,9 @@ impl<'ctx> ClassBuilder<'ctx> {
     }
 }
 pub(crate) fn internal_init_class<C: Class>(class: &mut ClassBuilder<'_>) -> JsResult<()> {
+    let heap = class.context().heap_id();
     let result = C::init(class);
+    class.context().assert_returned(heap);
     result.map_err(|err| err.raw_in(class.context()))
 }
 fn internal_construct_class<C: Class>(
@@ -441,7 +443,8 @@ fn internal_construct_class<C: Class>(
 ) -> JsResult<JsObject> {
     let new_target = new_target.root(context);
     let args = root_args(args, context);
-    C::construct(&new_target, &args, context)
+    context
+        .lend(|context| C::construct(&new_target, &args, context))
         .map(|object| object.raw_in(context))
         .map_err(|err| err.raw_in(context))
 }

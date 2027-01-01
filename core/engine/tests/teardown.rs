@@ -26,10 +26,10 @@ fn map_iterator_outlives_map_at_teardown() {
 /// drops, moves or swaps contexts and handles. CI also runs these under Miri,
 /// which selects tests by the name `miri`.
 mod miri {
-    use std::{mem, rc::Rc};
+    use std::{cell::RefCell, mem, rc::Rc};
 
     use boa_engine::{
-        Context, JsObject, JsValue, Module, Script, Source,
+        Context, JsObject, JsValue, Module, NativeFunction, Script, Source,
         context::{Collected, ContextBuilder},
         js_string,
         module::IdleModuleLoader,
@@ -141,5 +141,36 @@ mod miri {
         // Dropping one context leaves the other's heap alone.
         drop(b);
         assert_heap_works(&mut boxed, &from_b, 2);
+    }
+
+    thread_local!(static OTHER: RefCell<Option<Context>> = const { RefCell::new(None) });
+
+    fn swap(context: &mut Context) {
+        OTHER.with_borrow_mut(|other| mem::swap(context, other.as_mut().expect("a context")));
+    }
+
+    /// A callback may use another context in place of the one it was given, if
+    /// it puts the original back; `replaced_context.rs` has the other cases.
+    #[test]
+    fn a_callback_may_swap_its_context_and_swap_it_back() {
+        let mut context = context();
+        OTHER.set(Some(self::context()));
+        let function = NativeFunction::from_fn_ptr(|_, _, context| {
+            swap(context);
+            let held = object(context, 7);
+            assert_heap_works(context, &held, 7);
+            swap(context);
+            Ok(JsValue::from(5))
+        });
+        context
+            .register_global_callable(js_string!("swap"), 0, function)
+            .expect("the global is extensible");
+        let held = object(&mut context, 1);
+
+        let result = context.eval(Source::from_bytes("const o = { x: 1 }; swap() + o.x"));
+
+        assert_eq!(result.expect("the script runs"), JsValue::from(6));
+        assert_heap_works(&mut context, &held, 1);
+        drop(OTHER.take());
     }
 }

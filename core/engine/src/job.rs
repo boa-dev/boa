@@ -38,7 +38,7 @@ use crate::context::time::{JsDuration, JsInstant};
 use crate::handles::{IntoRooted, unroot};
 use crate::{
     Context, error::internal::JsResult, object::NativeObject, realm::internal::Realm,
-    value::internal::JsValue,
+    value::internal::JsValue, vm::count_host_call_until_drop,
 };
 use boa_gc::{Finalize, Gc, Root, Trace};
 use futures_concurrency::future::FutureGroup;
@@ -182,7 +182,7 @@ impl NativeJob {
     pub(crate) fn internal_call(self, context: &mut Context) -> JsResult<JsValue> {
         let Self { f, realm } = self;
         let Some(realm) = realm else {
-            return f(context);
+            return context.lend(f);
         };
 
         // If realm is not null, each time job is invoked the implementation must perform
@@ -193,7 +193,7 @@ impl NativeJob {
         // invoked. If realm is not null, each time job is invoked the implementation must
         // perform implementation-defined steps such that scriptOrModule is the active script or
         // module at the time of job's invocation.
-        let result = f(context);
+        let result = context.lend(f);
         context.internal_enter_realm(displaced.raw());
         result
     }
@@ -300,7 +300,7 @@ impl NativeJobFn {
     /// context to the realm's before calling the inner closure, and resets it after execution.
     pub(crate) fn internal_call(&self, context: &mut Context) -> JsResult<JsValue> {
         let Some(realm) = &self.realm else {
-            return (self.f)(context);
+            return context.lend(&self.f);
         };
 
         // If realm is not null, each time job is invoked the implementation must perform
@@ -311,7 +311,7 @@ impl NativeJobFn {
         // invoked. If realm is not null, each time job is invoked the implementation must
         // perform implementation-defined steps such that scriptOrModule is the active script or
         // module at the time of job's invocation.
-        let result = (self.f)(context);
+        let result = context.lend(&self.f);
         context.internal_enter_realm(displaced.raw());
         result
     }
@@ -354,7 +354,7 @@ impl CancellationToken {
     /// Cancels the [`TimeoutJob`] or [`IntervalJob`] associated with this cancellation token.
     pub fn cancel(&self, context: &mut Context) {
         for job in self.0.take() {
-            job(context);
+            context.lend(job);
         }
     }
 
@@ -793,10 +793,12 @@ impl NativeAsyncJob {
         // need pin at all.
     ) -> impl Future<Output = JsResult<JsValue>> + Unpin + use<'a, 'b> {
         let Self { f, realm } = self;
+        let heap = context.borrow().heap_id();
         let future = f(context);
         InFlightJob {
             future,
             context,
+            heap,
             realm,
         }
     }
@@ -805,6 +807,7 @@ impl NativeAsyncJob {
 struct InFlightJob<'a, 'b> {
     future: BoxedFuture<'a>,
     context: &'a RefCell<&'b mut Context>,
+    heap: boa_gc::HeapId,
     realm: Option<crate::Realm>,
 }
 
@@ -813,8 +816,11 @@ impl Future for InFlightJob<'_, '_> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
+        this.context.borrow().assert_returned(this.heap);
         let Some(realm) = &this.realm else {
-            return this.future.as_mut().poll(cx);
+            let poll = this.future.as_mut().poll(cx);
+            this.context.borrow().assert_returned(this.heap);
+            return poll;
         };
 
         // If realm is not null, each time job is invoked the implementation must perform
@@ -823,6 +829,7 @@ impl Future for InFlightJob<'_, '_> {
         // that realm after each await.
         let displaced = enter_job_realm(&mut this.context.borrow_mut(), realm);
         let poll = this.future.as_mut().poll(cx);
+        this.context.borrow().assert_returned(this.heap);
         this.context
             .borrow_mut()
             .internal_enter_realm(displaced.raw());
@@ -1436,11 +1443,15 @@ impl JobExecutor for SimpleJobExecutor {
 
 impl dyn JobExecutor {
     pub(crate) fn internal_enqueue_job(self: Rc<Self>, job: Job, context: &mut Context) {
-        self.enqueue_job(job, context);
+        // The caller may hold unrooted handles, so a collection the executor
+        // reaches must defer, as in a host call.
+        count_host_call_until_drop(context).lend(|context| self.enqueue_job(job, context));
     }
 
     pub(crate) fn internal_run_jobs(self: Rc<Self>, context: &mut Context) -> JsResult<()> {
-        self.run_jobs(context).map_err(|err| err.raw_in(context))
+        context
+            .lend(|context| self.run_jobs(context))
+            .map_err(|err| err.raw_in(context))
     }
 }
 

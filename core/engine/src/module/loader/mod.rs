@@ -323,10 +323,12 @@ impl dyn DynModuleLoader {
         async move {
             let mut stack = [MaybeUninit::<u8>::uninit(); 16];
             let mut heap = Vec::<MaybeUninit<u8>>::new();
-            let module = self
-                .load_imported_module(referrer, request, context)
-                .init2(&mut stack, &mut heap)
-                .await;
+            let module = Context::lend_async(context, async |context| {
+                self.load_imported_module(referrer, request, context)
+                    .init2(&mut stack, &mut heap)
+                    .await
+            })
+            .await;
             let context = context.borrow();
             module
                 .map(|module| module.raw_in(&context))
@@ -342,7 +344,7 @@ impl dyn DynModuleLoader {
     ) {
         let import_meta = import_meta.root(context);
         let module = module.root(context);
-        self.init_import_meta(&import_meta, &module, context);
+        context.lend(|context| self.init_import_meta(&import_meta, &module, context));
     }
 }
 

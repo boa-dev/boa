@@ -12,6 +12,7 @@ use crate::{
     job::NativeAsyncJob,
     object::internal::JsObject,
     value::{TryFromJs, internal::JsValue},
+    vm::count_host_call_until_drop,
 };
 #[cfg(feature = "experimental")]
 use crate::{JsArgs, NativeFunction};
@@ -62,7 +63,11 @@ impl JsPromise {
         );
         let resolvers = Promise::create_resolving_functions(&promise, context);
 
-        if let Err(e) = executor(&resolvers, context) {
+        // `promise` and `resolvers` are unrooted, so a collection the executor
+        // reaches must defer, as in a host call.
+        let result =
+            count_host_call_until_drop(context).lend(|context| executor(&resolvers, context));
+        if let Err(e) = result {
             let e = e.into_opaque(context)?;
             resolvers
                 .reject
@@ -119,7 +124,7 @@ impl JsPromise {
             context,
             resolvers,
             async move |context, resolvers| {
-                let result = f(context).await;
+                let result = Context::lend_async(context, f).await;
 
                 let context = &mut context.borrow_mut();
                 match result {
