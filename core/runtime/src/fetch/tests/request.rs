@@ -521,3 +521,79 @@ fn request_getters() {
         }),
     ]);
 }
+
+#[test]
+fn request_constructor_body_without_method_throws() {
+    run_test_actions([
+        TestAction::inspect_context(|ctx| {
+            let fetcher = TestFetcher::default();
+            crate::fetch::register(fetcher, None, ctx).expect("failed to register fetch");
+        }),
+        TestAction::run(indoc! {r#"
+            const get = new Request("http://unit.test");
+            for (const input of ["http://unit.test", get]) {
+                try {
+                    new Request(input, { body: "x" });
+                    throw Error("expected the call above to throw");
+                } catch (e) {
+                    if (!(e instanceof TypeError)) {
+                        throw e;
+                    }
+                }
+            }
+        "#}),
+    ]);
+}
+
+#[test]
+fn request_constructor_null_body() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(|ctx| {
+            let fetcher = TestFetcher::default();
+            crate::fetch::register(fetcher, None, ctx).expect("failed to register fetch");
+        }),
+        TestAction::run(indoc! {r#"
+            new Request("http://unit.test", { body: null });
+            new Request("http://unit.test", { method: "GET", body: null });
+            globalThis.request = new Request("http://unit.test", { method: "POST", body: null });
+        "#}),
+        TestAction::inspect_context(|ctx| {
+            let request = ctx.global_object().get(js_str!("request"), ctx).unwrap();
+            let request_obj = request.as_object().unwrap();
+            let request = request_obj.downcast_ref::<JsRequest>().unwrap();
+            assert_eq!(request.inner().body().as_deref(), None);
+        }),
+    ]);
+}
+
+#[test]
+fn request_headers_are_live() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(|ctx| {
+            let fetcher = TestFetcher::default();
+            crate::fetch::register(fetcher, None, ctx).expect("failed to register fetch");
+        }),
+        TestAction::run(indoc! {r#"
+            globalThis.request = new Request("http://unit.test");
+            request.headers.set("x-test", "1");
+            assertEq(request.headers.get("x-test"), "1");
+
+            // Copies get the current headers, but don't share them.
+            const cloned = request.clone();
+            const copied = new Request(request);
+            cloned.headers.set("x-test", "2");
+            copied.headers.set("x-test", "3");
+            assertEq(cloned.headers.get("x-test"), "2");
+            assertEq(copied.headers.get("x-test"), "3");
+            assertEq(request.headers.get("x-test"), "1");
+        "#}),
+        TestAction::inspect_context(|ctx| {
+            let request = ctx.global_object().get(js_str!("request"), ctx).unwrap();
+            let request_obj = request.as_object().unwrap();
+            let request = request_obj.downcast_ref::<JsRequest>().unwrap();
+            assert_eq!(request.inner().headers()["x-test"], "1");
+        }),
+    ]);
+}
