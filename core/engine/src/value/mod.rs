@@ -28,7 +28,7 @@ use crate::object::{JsFunction, JsPromise, JsRegExp};
 use crate::{
     Context, JsBigInt, JsResult, JsString,
     builtins::{
-        Number, Promise,
+        Json, Number, Promise,
         number::{f64_to_int32, f64_to_uint32},
     },
     error::JsNativeError,
@@ -989,6 +989,22 @@ impl JsValue {
                 .to_primitive(context, PreferredType::String)?
                 .to_string(context),
         }
+    }
+
+    /// Serializes the value using the built-in `JSON.stringify` algorithm without a replacer
+    /// or indentation, regardless of any changes to the JavaScript `JSON` object.
+    ///
+    /// Returns `None` if serialization produces `undefined`. Unlike [`Self::to_json`],
+    /// this returns JSON text and observes JavaScript serialization behavior, including
+    /// calls to `toJSON` methods.
+    ///
+    /// # Errors
+    ///
+    /// Propagates exceptions from serialization, including those thrown by a getter or
+    /// `toJSON` method, or when serializing a cyclic object.
+    pub fn to_json_string(&self, context: &mut Context) -> JsResult<Option<JsString>> {
+        let result = Json::stringify(&Self::undefined(), std::slice::from_ref(self), context)?;
+        Ok(result.as_string())
     }
 
     /// Converts the value to an Object.

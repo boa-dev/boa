@@ -387,12 +387,18 @@ impl JsResponse {
     #[boa(static)]
     #[boa(rename = "json")]
     fn json_static(data: JsValue, init: JsValue, context: &mut Context) -> JsResult<Self> {
+        // Convert the Web IDL dictionary before serialization can run user code.
+        let options = if init.is_null_or_undefined() {
+            JsResponseOptions::default()
+        } else {
+            JsResponseOptions::try_from_js(&init, context)?
+        };
+
         // Step 1: Let bytes be the result of running serialize a JavaScript value to JSON bytes on data.
-        let json_val = data.to_json(context)?.ok_or_else(|| {
+        let json = data.to_json_string(context)?.ok_or_else(|| {
             JsNativeError::typ().with_message("value cannot be serialized to JSON")
         })?;
-        let json_bytes = serde_json::to_vec(&json_val)
-            .map_err(|e| JsNativeError::error().with_message(e.to_string()))?;
+        let json_bytes = json.to_std_string_lossy().into_bytes();
 
         // Step 2: Let body be the result of extracting bytes.
         // The MIME type for JSON is "application/json".
@@ -400,12 +406,6 @@ impl JsResponse {
 
         // Step 3: Let responseObject be the result of creating a Response object.
         // Step 4: Perform initialize a response given responseObject, init, and (body, "application/json").
-        let options = if init.is_null_or_undefined() {
-            JsResponseOptions::default()
-        } else {
-            JsResponseOptions::try_from_js(&init, context)?
-        };
-
         initialize_response(&options, Some(body_with_type))
     }
 
