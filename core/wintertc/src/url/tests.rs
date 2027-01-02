@@ -342,6 +342,36 @@ fn url_search_params_iterators() {
 }
 
 #[test]
+fn url_search_params_required_arguments() {
+    run_test_actions([
+        TestAction::run(TEST_HARNESS),
+        TestAction::run(
+            r#"
+                const url = new URL("https://example.com/?undefined=1");
+                const params = url.searchParams;
+                for (const method of ["get", "getAll", "has", "delete", "append", "set"]) {
+                    let threw = false;
+                    try { params[method](); } catch (e) { threw = e instanceof TypeError; }
+                    assert(threw, method);
+                }
+                for (const method of ["append", "set"]) {
+                    let converted = false;
+                    let threw = false;
+                    try {
+                        params[method]({ toString() { converted = true; return "a"; } });
+                    } catch (e) { threw = e instanceof TypeError; }
+                    assert(threw && !converted, method);
+                }
+                assert_eq(url.search, "?undefined=1");
+                assert_eq(params.get(undefined), "1");
+                params.append("a", undefined);
+                assert_eq(params.get("a"), "undefined");
+            "#,
+        ),
+    ]);
+}
+
+#[test]
 fn url_search_params_optional_value_argument() {
     run_test_actions([
         TestAction::run(TEST_HARNESS),

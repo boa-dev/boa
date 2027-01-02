@@ -165,6 +165,24 @@ impl UrlSearchParamsCache {
     }
 }
 
+/// Check Web IDL arity before coercing the first argument, which may run user code.
+struct ParamName<const REQUIRED: usize>(JsString);
+
+impl<'a, const REQUIRED: usize> TryFromJsArgument<'a> for ParamName<REQUIRED> {
+    fn try_from_js_argument(
+        _: &'a JsValue,
+        rest: &'a [JsValue],
+        context: &mut Context,
+    ) -> JsResult<(Self, &'a [JsValue])> {
+        if rest.len() < REQUIRED {
+            return Err(
+                js_error!(TypeError: "URLSearchParams method requires {} argument(s)", REQUIRED),
+            );
+        }
+        Ok((Self(rest[0].to_string(context)?), &rest[1..]))
+    }
+}
+
 /// Captures whether an optional argument was actually supplied.
 ///
 /// This is used for overloads where an explicit `undefined` must not be treated
@@ -480,7 +498,7 @@ impl UrlSearchParams {
         self.pairs().len()
     }
 
-    fn append(&mut self, name: Convert<JsString>, value: Convert<JsString>) {
+    fn append(&mut self, name: ParamName<2>, value: Convert<JsString>) {
         let mut pairs = self.pairs();
         pairs.push((to_usv_string(&name.0), to_usv_string(&value.0)));
         self.update(pairs);
@@ -488,7 +506,7 @@ impl UrlSearchParams {
 
     fn delete(
         &mut self,
-        name: Convert<JsString>,
+        name: ParamName<1>,
         value: OptionalArg,
         context: &mut Context,
     ) -> JsResult<()> {
@@ -553,7 +571,7 @@ impl UrlSearchParams {
         Ok(())
     }
 
-    fn get(&self, name: Convert<JsString>) -> JsValue {
+    fn get(&self, name: ParamName<1>) -> JsValue {
         let name = to_usv_string(&name.0);
         self.pairs()
             .into_iter()
@@ -561,7 +579,7 @@ impl UrlSearchParams {
             .unwrap_or_else(JsValue::null)
     }
 
-    fn get_all(&self, name: Convert<JsString>) -> Vec<JsString> {
+    fn get_all(&self, name: ParamName<1>) -> Vec<JsString> {
         let name = to_usv_string(&name.0);
         self.pairs()
             .into_iter()
@@ -569,12 +587,7 @@ impl UrlSearchParams {
             .collect()
     }
 
-    fn has(
-        &self,
-        name: Convert<JsString>,
-        value: OptionalArg,
-        context: &mut Context,
-    ) -> JsResult<bool> {
+    fn has(&self, name: ParamName<1>, value: OptionalArg, context: &mut Context) -> JsResult<bool> {
         // WHATWG URL: <https://url.spec.whatwg.org/#dom-urlsearchparams-has>
         // The second argument only participates when it was actually supplied.
         let name = to_usv_string(&name.0);
@@ -608,7 +621,7 @@ impl UrlSearchParams {
         UrlSearchParamsIterator::create(this.inner(), UrlSearchParamsIteratorKind::Key, context)
     }
 
-    fn set(&mut self, name: Convert<JsString>, value: Convert<JsString>) {
+    fn set(&mut self, name: ParamName<2>, value: Convert<JsString>) {
         let name = to_usv_string(&name.0);
         let value = to_usv_string(&value.0);
         let mut found = false;
