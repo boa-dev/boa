@@ -115,34 +115,11 @@ impl BuiltinUint8Array {
         // 1. Let into be the this value.
         // 2. Perform ? ValidateUint8Array(into).
         let uint8array = this.require_internal_slot::<TypedArray>()?;
-
-        let uint8array_borrow = uint8array.borrow();
-        let uint8array_data = uint8array_borrow.data();
-
-        // Verify it's a Uint8Array
-        if uint8array_data.kind() != TypedArrayKind::Uint8 {
+        if uint8array.borrow().data().kind() != TypedArrayKind::Uint8 {
             return Err(JsNativeError::typ()
                 .with_message("Value is not a Uint8Array object")
                 .into());
         }
-
-        // Check if detached
-        let buffer = uint8array_data.viewed_array_buffer();
-        let Some(buf_len) = buffer.as_buffer().bytes(Ordering::SeqCst).map(|s| s.len()) else {
-            return Err(JsNativeError::typ()
-                .with_message("TypedArray is detached")
-                .into());
-        };
-
-        if uint8array_data.is_out_of_bounds(buf_len) {
-            return Err(JsNativeError::typ()
-                .with_message("TypedArray is out of bounds")
-                .into());
-        }
-
-        let array_length = uint8array_data.array_length(buf_len);
-        let byte_offset = uint8array_data.byte_offset() as usize;
-        drop(uint8array_borrow);
 
         // 3. If string is not a String, throw a TypeError exception.
         let input = args.get_or_undefined(0);
@@ -154,10 +131,42 @@ impl BuiltinUint8Array {
         };
 
         // 4. Let opts be ? GetOptionsObject(options).
+        // 5. Let alphabet be ? Get(opts, "alphabet").
+        // 6. If alphabet is undefined, set alphabet to "base64".
+        // 7. If alphabet is neither "base64" nor "base64url", throw a TypeError exception.
+        // 8. Let lastChunkHandling be ? Get(opts, "lastChunkHandling").
+        // 9. If lastChunkHandling is undefined, set lastChunkHandling to "loose".
+        // 10. If lastChunkHandling is not one of "loose", "strict", or "stop-before-partial", throw a TypeError exception.
         let options = args.get_or_undefined(1);
         let (alphabet, last_chunk_handling) = Self::get_base64_options(options, context)?;
 
-        // If array length is 0, return early
+        // 11. Let taRecord be MakeTypedArrayWithBufferWitnessRecord(into, seq-cst).
+        // 12. If IsTypedArrayOutOfBounds(taRecord) is true, throw a TypeError exception.
+        // 13. Let byteLength be TypedArrayLength(taRecord).
+        let (array_length, byte_offset) = {
+            let uint8array_borrow = uint8array.borrow();
+            let uint8array_data = uint8array_borrow.data();
+            let buffer = uint8array_data.viewed_array_buffer();
+            let Some(buf_len) = buffer.as_buffer().bytes(Ordering::SeqCst).map(|s| s.len()) else {
+                return Err(JsNativeError::typ()
+                    .with_message("TypedArray is detached")
+                    .into());
+            };
+
+            if uint8array_data.is_out_of_bounds(buf_len) {
+                return Err(JsNativeError::typ()
+                    .with_message("TypedArray is out of bounds")
+                    .into());
+            }
+
+            (
+                uint8array_data.array_length(buf_len),
+                uint8array_data.byte_offset() as usize,
+            )
+        };
+
+        // 14. Let result be FromBase64(string, alphabet, lastChunkHandling, byteLength).
+        // If byteLength is 0, FromBase64 returns { [[Read]]: 0, [[Bytes]]: « », [[Error]]: none }.
         if array_length == 0 {
             let read = JsValue::from(0);
             let written = JsValue::from(0);
@@ -174,8 +183,11 @@ impl BuiltinUint8Array {
             Some(array_length as usize),
         );
 
-        // FromBase64 does not invoke user code, so the backing buffer cannot be detached or shrunk
-        // between the bounds check above and the copy below.
+        // 15. Let bytes be result.[[Bytes]].
+        // 16. Let written be the length of bytes.
+        // 17. NOTE: FromBase64 does not invoke any user code, so the ArrayBuffer backing into cannot have been detached or shrunk.
+        // 18. Assert: written ≤ byteLength.
+        // 19. Perform SetUint8ArrayBytes(into, bytes).
         {
             let uint8array_mut = uint8array.borrow_mut();
             let uint8array_data = uint8array_mut.data();
@@ -199,12 +211,18 @@ impl BuiltinUint8Array {
             }
         }
 
+        // 20. If result.[[Error]] is not none, then
+        //     a. Throw result.[[Error]].
         if result.error.is_some() {
             return Err(JsNativeError::syntax()
                 .with_message("Invalid base64 string")
                 .into());
         }
 
+        // 21. Let resultObject be OrdinaryObjectCreate(%Object.prototype%).
+        // 22. Perform ! CreateDataPropertyOrThrow(resultObject, "read", 𝔽(result.[[Read]])).
+        // 23. Perform ! CreateDataPropertyOrThrow(resultObject, "written", 𝔽(written)).
+        // 24. Return resultObject.
         let read = JsValue::from(result.read as u64);
         let written = JsValue::from(result.written as u64);
         Self::create_set_from_result(read, written, context)
@@ -561,47 +579,55 @@ impl BuiltinUint8Array {
         let mut alphabet = Base64Alphabet::Base64;
         let mut last_chunk_handling = Base64LastChunkHandling::Loose;
 
-        if let Some(options_obj) = options.as_object() {
-            // Get alphabet option
-            let alphabet_value = options_obj.get(js_string!("alphabet"), context)?;
-            if !alphabet_value.is_undefined() {
-                // Check if it's a string (not a string object)
-                let Some(alphabet_str) = alphabet_value.as_string() else {
-                    return Err(JsNativeError::typ()
-                        .with_message("Invalid alphabet option")
-                        .into());
-                };
-                if alphabet_str == js_string!("base64") {
-                    alphabet = Base64Alphabet::Base64;
-                } else if alphabet_str == js_string!("base64url") {
-                    alphabet = Base64Alphabet::Base64Url;
-                } else {
-                    return Err(JsNativeError::typ()
-                        .with_message("Invalid alphabet option")
-                        .into());
-                }
-            }
+        if options.is_undefined() {
+            return Ok((alphabet, last_chunk_handling));
+        }
 
-            // Get lastChunkHandling option
-            let last_chunk_value = options_obj.get(js_string!("lastChunkHandling"), context)?;
-            if !last_chunk_value.is_undefined() {
-                // Check if it's a string (not a string object) - match V8's behavior
-                let Some(last_chunk_str) = last_chunk_value.as_string() else {
-                    return Err(JsNativeError::typ()
-                        .with_message("Invalid lastChunkHandling option")
-                        .into());
-                };
-                if last_chunk_str == js_string!("loose") {
-                    last_chunk_handling = Base64LastChunkHandling::Loose;
-                } else if last_chunk_str == js_string!("strict") {
-                    last_chunk_handling = Base64LastChunkHandling::Strict;
-                } else if last_chunk_str == js_string!("stop-before-partial") {
-                    last_chunk_handling = Base64LastChunkHandling::StopBeforePartial;
-                } else {
-                    return Err(JsNativeError::typ()
-                        .with_message("Invalid lastChunkHandling option")
-                        .into());
-                }
+        let Some(options_obj) = options.as_object() else {
+            return Err(JsNativeError::typ()
+                .with_message("GetOptionsObject: provided options is not an object")
+                .into());
+        };
+
+        // Get alphabet option
+        let alphabet_value = options_obj.get(js_string!("alphabet"), context)?;
+        if !alphabet_value.is_undefined() {
+            // Check if it's a string (not a string object)
+            let Some(alphabet_str) = alphabet_value.as_string() else {
+                return Err(JsNativeError::typ()
+                    .with_message("Invalid alphabet option")
+                    .into());
+            };
+            if alphabet_str == js_string!("base64") {
+                alphabet = Base64Alphabet::Base64;
+            } else if alphabet_str == js_string!("base64url") {
+                alphabet = Base64Alphabet::Base64Url;
+            } else {
+                return Err(JsNativeError::typ()
+                    .with_message("Invalid alphabet option")
+                    .into());
+            }
+        }
+
+        // Get lastChunkHandling option
+        let last_chunk_value = options_obj.get(js_string!("lastChunkHandling"), context)?;
+        if !last_chunk_value.is_undefined() {
+            // Check if it's a string (not a string object) - match V8's behavior
+            let Some(last_chunk_str) = last_chunk_value.as_string() else {
+                return Err(JsNativeError::typ()
+                    .with_message("Invalid lastChunkHandling option")
+                    .into());
+            };
+            if last_chunk_str == js_string!("loose") {
+                last_chunk_handling = Base64LastChunkHandling::Loose;
+            } else if last_chunk_str == js_string!("strict") {
+                last_chunk_handling = Base64LastChunkHandling::Strict;
+            } else if last_chunk_str == js_string!("stop-before-partial") {
+                last_chunk_handling = Base64LastChunkHandling::StopBeforePartial;
+            } else {
+                return Err(JsNativeError::typ()
+                    .with_message("Invalid lastChunkHandling option")
+                    .into());
             }
         }
 
