@@ -25,14 +25,22 @@ fn computed_class_name_inference() {
         TestAction::run(indoc! {r#"
             let calls = 0;
             const sym = Symbol("key");
+            const noDescription = Symbol();
+            const emptyDescription = Symbol("");
             const key = { [Symbol.toPrimitive]() { calls++; return sym; } };
-            const obj = { [key]: (class { static { this.seen = this.name; } }) };
+            const obj = {
+                [key]: (class { static { this.seen = this.name; } }),
+                [noDescription]: class { static seen = this.name },
+                [emptyDescription]: class { static seen = this.name },
+            };
             class Holder {
                 [key] = class { static seen = this.name };
                 static [key] = class { static seen = this.name };
             }
         "#}),
         TestAction::assert_eq("obj[sym].seen", js_str!("[key]")),
+        TestAction::assert_eq("obj[noDescription].seen", js_str!("")),
+        TestAction::assert_eq("obj[emptyDescription].seen", js_str!("[]")),
         TestAction::assert_eq("Holder[sym].seen", js_str!("[key]")),
         TestAction::assert_eq("new Holder()[sym].seen", js_str!("[key]")),
         TestAction::assert_eq("new Holder()[sym].name", js_str!("[key]")),
