@@ -152,9 +152,20 @@ fn clone_typed_array(
     context: &mut Context,
 ) -> JsResult<JsValueStore> {
     let kind = buffer.kind().ok_or_else(unsupported_type)?;
+    // `at` throws if the view is out of bounds or its buffer is detached, while the getters
+    // below would just return 0.
+    buffer.at(0, context).map_err(|_| unsupported_type())?;
+    // Read these before the buffer, since transferring the buffer detaches it.
+    let byte_offset = buffer.byte_offset(context)? as u64;
+    let length = buffer.length(context)? as u64;
     let buffer = buffer.buffer(context)?;
     let buffer = try_from_js_value(&buffer, transfer, seen, context)?;
-    let dolly = JsValueStore::new(ValueStoreInner::TypedArray { kind, buffer });
+    let dolly = JsValueStore::new(ValueStoreInner::TypedArray {
+        kind,
+        buffer,
+        byte_offset,
+        length,
+    });
     seen.insert(original, dolly.clone());
     Ok(dolly)
 }

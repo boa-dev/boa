@@ -144,10 +144,13 @@ enum ValueStoreInner {
         byte_offset: u64,
     },
 
-    /// Typed Array, including its kind and data.
+    /// Typed Array, including its kind, its data and the part of the buffer it views.
+    /// The `length` is in elements.
     TypedArray {
         kind: TypedArrayKind,
         buffer: JsValueStore,
+        byte_offset: u64,
+        length: u64,
     },
 }
 

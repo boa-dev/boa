@@ -1345,6 +1345,32 @@ pub fn js_typed_array_from_kind(
     }
 }
 
+/// Create a [`JsTypedArray`] from a [`TypedArrayKind`] that views `length` elements of a
+/// [`JsArrayBuffer`], starting at `byte_offset`.
+///
+/// # Errors
+///
+/// Returns an error if the buffer is detached, if `byte_offset` is not aligned to the element
+/// size, or if the view doesn't fit inside the buffer.
+#[inline]
+pub fn js_typed_array_view_from_kind(
+    kind: TypedArrayKind,
+    inner: JsArrayBuffer,
+    byte_offset: u64,
+    length: u64,
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let constructor =
+        kind.standard_constructor()(context.intrinsics().constructors()).constructor();
+    constructor
+        .construct(
+            &[inner.into(), byte_offset.into(), length.into()],
+            None,
+            context,
+        )
+        .map(Into::into)
+}
+
 #[test]
 fn typed_iterators_uint8() {
     let context = &mut Context::default();

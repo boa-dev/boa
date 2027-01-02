@@ -8,7 +8,7 @@ use boa_engine::builtins::error::{Error, ErrorKind};
 use boa_engine::builtins::typed_array::TypedArrayKind;
 use boa_engine::object::builtins::{
     JsArray, JsArrayBuffer, JsDataView, JsDate, JsMap, JsRegExp, JsSet, JsSharedArrayBuffer,
-    js_typed_array_from_kind,
+    js_typed_array_view_from_kind,
 };
 use boa_engine::property::CompletePropertyDescriptor;
 use boa_engine::{Context, JsBigInt, JsObject, JsResult, JsString, JsValue, js_string};
@@ -106,6 +106,8 @@ fn try_into_js_typed_array(
     store: &JsValueStore,
     kind: TypedArrayKind,
     buffer: &JsValueStore,
+    byte_offset: u64,
+    length: u64,
     seen: &mut ReverseSeenMap,
     context: &mut Context,
 ) -> JsResult<JsValue> {
@@ -114,7 +116,7 @@ fn try_into_js_typed_array(
         return Err(unsupported_type());
     };
     let buffer = JsArrayBuffer::from_object(buffer)?;
-    let array = js_typed_array_from_kind(kind, buffer, context)?;
+    let array = js_typed_array_view_from_kind(kind, buffer, byte_offset, length, context)?;
     if let Some(o) = array.as_object() {
         seen.insert(store, o);
     }
@@ -300,8 +302,11 @@ fn try_value_into_js_inner(
             byte_length,
             byte_offset,
         } => try_into_data_view(store, buffer, *byte_length, *byte_offset, seen, context),
-        ValueStoreInner::TypedArray { kind, buffer } => {
-            try_into_js_typed_array(store, *kind, buffer, seen, context)
-        }
+        ValueStoreInner::TypedArray {
+            kind,
+            buffer,
+            byte_offset,
+            length,
+        } => try_into_js_typed_array(store, *kind, buffer, *byte_offset, *length, seen, context),
     }
 }
