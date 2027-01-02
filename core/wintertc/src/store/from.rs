@@ -6,6 +6,7 @@ use crate::store::{
 };
 use boa_engine::builtins::array_buffer::{AlignedVec, ArrayBuffer};
 use boa_engine::builtins::error::{Error, ErrorKind};
+use boa_engine::builtins::typed_array::TypedArray;
 use boa_engine::object::builtins::{
     JsArray, JsArrayBuffer, JsDataView, JsDate, JsMap, JsRegExp, JsSet, JsSharedArrayBuffer,
     JsTypedArray,
@@ -82,7 +83,10 @@ fn try_from_js_object_transfer(
         let data = buffer.detach(&JsValue::undefined())?;
         let data = data.ok_or_else(unsupported_type)?;
 
-        Ok(JsValueStore::new(ValueStoreInner::ArrayBuffer(data)))
+        Ok(JsValueStore::new(ValueStoreInner::ArrayBuffer {
+            data,
+            max_byte_length: buffer.max_byte_length(),
+        }))
     } else {
         Err(unsupported_type())
     }
@@ -128,7 +132,10 @@ fn try_from_array_buffer_clone(
 ) -> JsResult<JsValueStore> {
     let data = buffer.data().ok_or_else(unsupported_type)?;
     let data = AlignedVec::from_slice(0, &data);
-    let new_value = JsValueStore::new(ValueStoreInner::ArrayBuffer(data));
+    let new_value = JsValueStore::new(ValueStoreInner::ArrayBuffer {
+        data,
+        max_byte_length: buffer.borrow().data().max_byte_length(),
+    });
     seen.insert(original, new_value.clone());
 
     Ok(new_value)
@@ -157,7 +164,14 @@ fn clone_typed_array(
     buffer.at(0, context).map_err(|_| unsupported_type())?;
     // Read these before the buffer, since transferring the buffer detaches it.
     let byte_offset = buffer.byte_offset(context)? as u64;
-    let length = buffer.length(context)? as u64;
+    let is_auto_length = original
+        .downcast_ref::<TypedArray>()
+        .is_some_and(|array| array.is_auto_length());
+    let length = if is_auto_length {
+        None
+    } else {
+        Some(buffer.length(context)? as u64)
+    };
     let buffer = buffer.buffer(context)?;
     let buffer = try_from_js_value(&buffer, transfer, seen, context)?;
     let dolly = JsValueStore::new(ValueStoreInner::TypedArray {

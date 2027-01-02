@@ -79,8 +79,10 @@ impl TypedArray {
         }
     }
 
-    /// Returns `true` if the typed array has an automatic array length.
-    pub(crate) fn is_auto_length(&self) -> bool {
+    /// Returns `true` if the typed array has an automatic array length, which means that it
+    /// follows the length of its resizable buffer.
+    #[must_use]
+    pub fn is_auto_length(&self) -> bool {
         self.array_length.is_none()
     }
 

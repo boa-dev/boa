@@ -144,6 +144,79 @@ fn typed_array_length_tracking_view() {
 }
 
 #[test]
+fn typed_array_length_tracking_clone_follows_its_buffer() {
+    run(indoc! {r#"
+        const buffer = new ArrayBuffer(4, { maxByteLength: 8 });
+        new Uint8Array(buffer).set([1, 2, 3, 4]);
+
+        // Both look the same until their buffer is resized.
+        const tracking = structuredClone(new Uint8Array(buffer, 1));
+        const fixed = structuredClone(new Uint8Array(buffer, 1, 3));
+        assertView(tracking, 1, [2, 3, 4], 4);
+        assertView(fixed, 1, [2, 3, 4], 4);
+
+        tracking.buffer.resize(6);
+        fixed.buffer.resize(6);
+        assertView(tracking, 1, [2, 3, 4, 0, 0], 6);
+        assertView(fixed, 1, [2, 3, 4], 6);
+
+        tracking.buffer.resize(2);
+        fixed.buffer.resize(2);
+        assertView(tracking, 1, [2], 2);
+        assertEq(fixed.length, 0, "fixed view out of bounds");
+
+        assertEq(buffer.byteLength, 4, "original buffer length");
+    "#});
+}
+
+#[test]
+fn typed_array_length_tracking_clone_edge_cases() {
+    run(indoc! {r#"
+        // The buffer isn't a whole number of elements.
+        const unaligned = structuredClone(new Uint16Array(new ArrayBuffer(5, { maxByteLength: 8 })));
+        assertView(unaligned, 0, [0, 0], 5);
+        unaligned.buffer.resize(8);
+        assertView(unaligned, 0, [0, 0, 0, 0], 8);
+
+        // Empty, but in bounds.
+        const buffer = new ArrayBuffer(1, { maxByteLength: 8 });
+        const empty = structuredClone(new Uint8Array(buffer, 1));
+        assertView(empty, 1, [], 1);
+        empty.buffer.resize(3);
+        assertView(empty, 1, [0, 0], 3);
+
+        // Transferred buffer.
+        const view = new Uint8Array(buffer);
+        view[0] = 7;
+        const transferred = structuredClone(view, { transfer: [buffer] });
+        assertEq(buffer.byteLength, 0, "original buffer length");
+        assertEq(transferred.buffer.maxByteLength, 8, "transferred maxByteLength");
+        transferred.buffer.resize(2);
+        assertView(transferred, 0, [7, 0], 2);
+    "#});
+}
+
+#[test]
+fn array_buffer_keeps_max_byte_length() {
+    run(indoc! {r#"
+        const buffer = new ArrayBuffer(4, { maxByteLength: 8 });
+        // The clone must not read properties added by the user.
+        Object.defineProperty(buffer, "maxByteLength", { value: 100 });
+
+        for (const options of [undefined, { transfer: [buffer] }]) {
+            const clone = structuredClone(buffer, options);
+            assertEq(clone.resizable, true, "resizable");
+            assertEq(clone.byteLength, 4, "byteLength");
+            assertEq(clone.maxByteLength, 8, "maxByteLength");
+        }
+
+        const fixed = structuredClone(new ArrayBuffer(4));
+        assertEq(fixed.resizable, false, "fixed-length buffer");
+        assertEq(fixed.maxByteLength, 4, "fixed-length buffer maxByteLength");
+    "#});
+}
+
+#[test]
 fn typed_array_out_of_bounds_or_detached_view() {
     run(indoc! {r#"
         const buffer = new ArrayBuffer(8, { maxByteLength: 8 });
