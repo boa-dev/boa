@@ -268,6 +268,50 @@ fn response_redirect_default_status() {
 }
 
 #[test]
+fn response_redirect_serializes_absolute_url() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(|ctx| register(&[], ctx)),
+        TestAction::run(
+            r#"
+                assertEq(
+                    Response.redirect("https://example.com").headers.get("location"),
+                    "https://example.com/"
+                );
+                assertEq(
+                    Response.redirect("https://example.com?x=1#part").headers.get("location"),
+                    "https://example.com/?x=1#part"
+                );
+                assertEq(
+                    Response.redirect("HTTPS://EXAMPLE.COM:443/a?b=1#frag").headers.get("location"),
+                    "https://example.com/a?b=1#frag"
+                );
+                assertEq(
+                    Response.redirect("https://example.com/a b").headers.get("location"),
+                    "https://example.com/a%20b"
+                );
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn response_redirect_coerces_url_to_string() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(|ctx| register(&[], ctx)),
+        TestAction::run(
+            r#"
+                const response = Response.redirect({
+                    toString() { return "https://example.com"; }
+                });
+                assertEq(response.headers.get("location"), "https://example.com/");
+            "#,
+        ),
+    ]);
+}
+
+#[test]
 fn response_redirect_type_default() {
     run_test_actions([
         TestAction::harness(),
@@ -291,9 +335,8 @@ fn response_redirect_custom_status_and_coercion() {
                 const response = Response.redirect("http://example.com/", 301);
                 assertEq(response.status, 301);
 
-                // Tests Web IDL coercion of the URL parameter
-                const response2 = Response.redirect(12345);
-                assertEq(response2.headers.get("location"), "12345");
+                // Numeric input becomes a relative URL without a base.
+                assertThrows(() => Response.redirect(12345));
             "#,
         ),
     ]);
@@ -321,6 +364,90 @@ fn response_redirect_invalid_status() {
             "#,
         ),
     ]);
+}
+
+#[test]
+fn response_redirect_invalid_url() {
+    run_test_actions([
+        TestAction::harness(),
+        TestAction::inspect_context(|ctx| register(&[], ctx)),
+        TestAction::run(
+            r#"
+                // The default fetcher supplies no base URL for relative inputs.
+                for (const input of ["https://[", "/other", 12345]) {
+                    let error;
+                    try {
+                        Response.redirect(input);
+                    } catch (caught) {
+                        error = caught;
+                    }
+                    assertEq(error instanceof TypeError, true);
+                }
+            "#,
+        ),
+    ]);
+}
+
+#[test]
+fn response_redirect_resolves_relative_url_with_fetcher() {
+    use crate::fetch::Fetcher;
+    use crate::fetch::request::JsRequest;
+    use crate::fetch::response::JsResponse;
+    use boa_engine::{Finalize, JsData, JsObject, JsResult, Trace, js_error};
+    use std::cell::RefCell;
+    use std::future;
+    use std::rc::Rc;
+
+    #[derive(Debug, Trace, Finalize, JsData)]
+    struct BaseUrlFetcher;
+
+    impl Fetcher for BaseUrlFetcher {
+        fn resolve_uri(&self, uri: String, _context: &mut Context) -> JsResult<String> {
+            if uri.starts_with('/') {
+                Ok(format!("http://unit.test{uri}"))
+            } else {
+                Ok(uri)
+            }
+        }
+
+        fn fetch(
+            self: Rc<Self>,
+            _request: JsRequest,
+            _signal: Option<JsObject>,
+            _context: &RefCell<&mut Context>,
+        ) -> impl Future<Output = JsResult<JsResponse>> {
+            future::ready(Err(js_error!("fetch is not used by this test")))
+        }
+    }
+
+    for register_in_realm in [false, true] {
+        run_test_actions([
+            TestAction::harness(),
+            TestAction::inspect_context(move |ctx| {
+                let realm = register_in_realm.then(|| ctx.realm().clone());
+                crate::fetch::register(BaseUrlFetcher, realm, ctx)
+                    .expect("failed to register BaseUrlFetcher");
+                if register_in_realm {
+                    // Realm registration stores the class without exposing a global.
+                    let constructor = ctx.realm().get_class::<JsResponse>().unwrap().constructor();
+                    ctx.register_global_property(
+                        js_str!("Response"),
+                        constructor,
+                        boa_engine::property::Attribute::all(),
+                    )
+                    .unwrap();
+                }
+            }),
+            TestAction::run(
+                r#"
+                assertEq(
+                    Response.redirect("/other?x=1#frag").headers.get("location"),
+                    "http://unit.test/other?x=1#frag"
+                );
+            "#,
+            ),
+        ]);
+    }
 }
 
 #[test]
