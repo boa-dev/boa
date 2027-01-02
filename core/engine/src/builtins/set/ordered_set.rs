@@ -1,6 +1,10 @@
 //! Implements a set type that preserves insertion order.
 
-use crate::{JsData, JsValue, NativeObject, builtins::map::ordered_map::MapKey, object::JsObject};
+use crate::{
+    JsData, JsValue, NativeObject,
+    builtins::map::ordered_map::{MAX_SHIFTED_ENTRIES, MapKey},
+    object::JsObject,
+};
 use boa_gc::{Finalize, Trace, custom_trace};
 use indexmap::IndexSet;
 use std::fmt::Debug;
@@ -78,26 +82,39 @@ impl OrderedSet {
     /// If no equivalent value existed in the set, returns `true` and inserts
     /// the new value at the end of the set.
     ///
+    /// If the set is not locked and has more empty elements than values, the
+    /// empty elements are removed first.
+    /// **This perturbs the index of the values that follow them!**
+    ///
     /// Computes in **O(1)** time (amortized average).
     pub fn add(&mut self, value: JsValue) -> bool {
+        if self.lock == 0 && self.empty_count > self.len() {
+            self.remove_empty();
+        }
         self.inner.insert(MapKey::Key(value))
     }
 
     /// Delete the `value` from the set and return true if successful
     ///
+    /// The relative order of the values that follow it is preserved.
+    /// **Their index can change if the set is not locked!**
+    ///
     /// Return `false` if `value` is not in set.
     ///
-    /// Computes in **O(n)** time (average).
+    /// Computes in **O(1)** time (amortized average).
     pub fn delete(&mut self, value: &JsValue) -> bool {
-        if self.lock == 0 {
-            self.inner.shift_remove(value)
-        } else if self.inner.contains(value) {
+        let Some(index) = self.inner.get_index_of(value) else {
+            return false;
+        };
+        let following = self.inner.len() - index - 1;
+        if self.lock == 0 && following <= MAX_SHIFTED_ENTRIES {
+            self.inner.shift_remove_index(index);
+        } else {
             self.inner.insert(MapKey::Empty(self.empty_count));
             self.empty_count += 1;
-            self.inner.swap_remove(value)
-        } else {
-            false
+            self.inner.swap_remove_index(index);
         }
+        true
     }
 
     /// Removes all elements in the set, while preserving its capacity.
@@ -126,8 +143,8 @@ impl OrderedSet {
         self.inner.contains(value)
     }
 
-    /// Get a key-value pair by index
-    /// Valid indices are 0 <= `index` < `self.len()`
+    /// Get a value by index, or `None` if the element is empty
+    /// Valid indices are 0 <= `index` < `self.full_len()`
     /// Computes in O(1) time.
     #[must_use]
     pub fn get_index(&self, index: usize) -> Option<&JsValue> {
@@ -153,6 +170,10 @@ impl OrderedSet {
     ///
     /// This allows objects to be removed from the set during iteration without affecting the indexes until the iteration has completed.
     pub(crate) fn lock(&mut self) {
+        if self.lock == 0 {
+            // No iteration is in progress, so don't make this one go through old empty elements.
+            self.remove_empty();
+        }
         self.lock += 1;
     }
 
@@ -160,9 +181,21 @@ impl OrderedSet {
     pub(crate) fn unlock(&mut self) {
         self.lock -= 1;
         if self.lock == 0 {
-            self.inner.retain(|k| matches!(k, MapKey::Key(_)));
-            self.empty_count = 0;
+            self.remove_empty();
         }
+    }
+
+    /// Removes all empty elements.
+    fn remove_empty(&mut self) {
+        match self.empty_count {
+            0 => return,
+            // `retain` rebuilds the whole set, which is slower than shifting the elements once.
+            1 => {
+                self.inner.shift_remove(&MapKey::Empty(0));
+            }
+            _ => self.inner.retain(|k| matches!(k, MapKey::Key(_))),
+        }
+        self.empty_count = 0;
     }
 }
 

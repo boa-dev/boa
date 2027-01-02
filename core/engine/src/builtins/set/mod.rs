@@ -987,8 +987,12 @@ impl Set {
 
         // 5. If SetDataSize(O.[[SetData]]) ≤ otherRec.[[Size]], then
         if result_set.len() <= other_rec.size {
+            // Lock the result so deleted entries are replaced by empty ones and the remaining
+            // entries keep their indices.
+            result_set.lock();
+
             // a. Let thisSize be the number of elements in O.[[SetData]].
-            let this_size = this.borrow().data().0.full_len();
+            let this_size = result_set.full_len();
             // b. Let index be 0.
             let mut index = 0;
 
@@ -1008,16 +1012,14 @@ impl Set {
                     if in_other {
                         // a. Set resultSetData[index] to empty.
                         result_set.delete(&e);
-
-                        // No need to increment the index, after deletion we're
-                        // in the correct next position.
-                        continue;
                     }
                 }
 
                 // iii. Set index to index + 1.
                 index += 1;
             }
+
+            result_set.unlock();
         }
         // 6. Else,
         else {

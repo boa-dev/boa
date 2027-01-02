@@ -635,3 +635,46 @@ fn is_disjoint_from_receiver_mutated_by_has() {
         TestAction::assert_eq("set.size", 0),
     ]);
 }
+
+#[test]
+fn insertion_order_after_many_deletes() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run(indoc! {r#"
+            const set = new Set(Array.from({ length: 40 }, (_, i) => i));
+            for (let i = 0; i < 90; i++) {
+                set.add(i + 40);
+                set.delete(i);
+            }
+            const values = Array.from({ length: 40 }, (_, i) => i + 90);
+        "#}),
+        TestAction::assert_eq("set.size", 40),
+        TestAction::assert("arrayEquals([...set], values)"),
+    ]);
+}
+
+#[test]
+fn difference_after_delete() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run(indoc! {r#"
+            const values = Array.from({ length: 40 }, (_, i) => i);
+            const set = new Set(values);
+            set.delete(0);
+            const visited = [];
+            const result = set.difference({
+                size: 40,
+                has(v) {
+                    visited.push(v);
+                    return v !== 5 && v !== 35;
+                },
+                keys() {
+                    throw new Error("unexpected call to `keys`");
+                },
+            });
+        "#}),
+        TestAction::assert("arrayEquals(visited, values.slice(1))"),
+        TestAction::assert_eq("result.size", 2),
+        TestAction::assert("arrayEquals([...result], [5, 35])"),
+    ]);
+}
