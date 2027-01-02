@@ -328,7 +328,20 @@ pub(super) fn utc_t(t: f64, hooks: &dyn HostHooks) -> f64 {
         return f64::NAN;
     }
 
-    t - f64::from(local_timezone_offset_seconds(t, hooks)) * MS_PER_SECOND
+    // The host can only give the offset for a UTC time. Offsets are always shorter than a day, so
+    // the offsets one day before and after `t` are the ones on both sides of a nearby transition.
+    let before = local_timezone_offset_seconds(t - MS_PER_DAY, hooks);
+    let after = local_timezone_offset_seconds(t + MS_PER_DAY, hooks);
+    let to_utc = |offset| t - f64::from(offset) * MS_PER_SECOND;
+    let is_valid = |offset| local_timezone_offset_seconds(to_utc(offset), hooks) == offset;
+
+    // Local times that are repeated or skipped by a transition use the offset before it, so the
+    // offset after it is only used if it is the only one that matches.
+    if before != after && !is_valid(before) && is_valid(after) {
+        to_utc(after)
+    } else {
+        to_utc(before)
+    }
 }
 
 /// Abstract operation `MakeTime ( hour, min, sec, ms )`
