@@ -111,6 +111,7 @@ impl JsValue {
             // Fast path:
             (JsVariant::Integer32(x), JsVariant::Integer32(y)) => x
                 .checked_div(y)
+                .filter(|_| x != 0 || y >= 0)
                 .filter(|div| y * div == x)
                 .map_or_else(|| Self::new(f64::from(x) / f64::from(y)), Self::new),
             (JsVariant::Float64(x), JsVariant::Float64(y)) => Self::new(x / y),
@@ -739,6 +740,8 @@ impl JsValue {
         if let (Some(x), Some(y)) = (self.0.as_integer32(), other.0.as_integer32()) {
             return Some(
                 x.checked_div(y)
+                    // Integer zero cannot represent the sign of `0 / -N`.
+                    .filter(|_| x != 0 || y >= 0)
                     .filter(|div| y * div == x)
                     .map_or_else(|| Self::new(f64::from(x) / f64::from(y)), Self::new),
             );
