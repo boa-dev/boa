@@ -615,6 +615,12 @@ impl BuiltinUint8Array {
         let mut alphabet = Base64Alphabet::Base64;
         let mut omit_padding = false;
 
+        if !options.is_undefined() && !options.is_object() {
+            return Err(JsNativeError::typ()
+                .with_message("options must be an object")
+                .into());
+        }
+
         if let Some(options_obj) = options.as_object() {
             // Get alphabet option
             let alphabet_value = options_obj.get(js_string!("alphabet"), context)?;
