@@ -476,3 +476,111 @@ fn decoder_handle_data_view_offset_and_length() {
         context,
     );
 }
+
+#[test_case("utf-16le", &[0x99, 0x41, 0x00, 0x42, 0x00], 1, 4, "AB"; "utf16le odd offset")]
+#[test_case("utf-16be", &[0x99, 0x00, 0x41, 0x00, 0x42], 1, 4, "AB"; "utf16be odd offset")]
+#[test_case(
+    "utf-16le",
+    &[0x99, 0xFF, 0xFE, 0x41, 0x00, 0x42, 0x00],
+    1,
+    6,
+    "AB";
+    "utf16le odd offset bom"
+)]
+#[test_case(
+    "utf-16be",
+    &[0x99, 0xFE, 0xFF, 0x00, 0x41, 0x00, 0x42],
+    1,
+    6,
+    "AB";
+    "utf16be odd offset bom"
+)]
+#[test_case(
+    "utf-16le",
+    &[0x99, 0x41, 0x00, 0x42],
+    1,
+    3,
+    "A\u{FFFD}";
+    "utf16le odd offset dangling"
+)]
+#[test_case(
+    "utf-16be",
+    &[0x99, 0x00, 0x41, 0x42],
+    1,
+    3,
+    "A\u{FFFD}";
+    "utf16be odd offset dangling"
+)]
+#[test_case("utf-16le", &[0x99, 0x41, 0x00], 1, 0, ""; "utf16le odd offset empty")]
+#[test_case("utf-16be", &[0x99, 0x00, 0x41], 1, 0, ""; "utf16be odd offset empty")]
+fn decoder_handle_utf16_unaligned_views(
+    encoding_name: &'static str,
+    bytes: &'static [u8],
+    offset: usize,
+    length: usize,
+    expected: &'static str,
+) {
+    let context = &mut Context::default();
+    encoding::register(None, context).unwrap();
+
+    let input = JsUint8Array::from_iter(bytes.iter().copied(), context).unwrap();
+    context
+        .register_global_property(js_str!("input"), input, Attribute::default())
+        .unwrap();
+
+    run_test_actions_with(
+        [
+            TestAction::run(format!(
+                r#"
+                const decoder = new TextDecoder({encoding_name:?});
+                const typedView = new Uint8Array(input.buffer, {offset}, {length});
+                const dataView = new DataView(input.buffer, {offset}, {length});
+                decodedTyped = decoder.decode(typedView);
+                decodedDataView = decoder.decode(dataView);
+            "#
+            )),
+            TestAction::inspect_context(move |context| {
+                let decoded_typed = context
+                    .global_object()
+                    .get(js_str!("decodedTyped"), context)
+                    .unwrap();
+                let decoded_data_view = context
+                    .global_object()
+                    .get(js_str!("decodedDataView"), context)
+                    .unwrap();
+                assert_eq!(decoded_typed.as_string(), Some(JsString::from(expected)));
+                assert_eq!(
+                    decoded_data_view.as_string(),
+                    Some(JsString::from(expected))
+                );
+            }),
+        ],
+        context,
+    );
+}
+
+#[test_case("utf-16le"; "utf16le empty buffer")]
+#[test_case("utf-16be"; "utf16be empty buffer")]
+fn decoder_handle_utf16_empty_array_buffer(encoding_name: &'static str) {
+    let context = &mut Context::default();
+    encoding::register(None, context).unwrap();
+
+    run_test_actions_with(
+        [
+            TestAction::run(format!(
+                r#"
+                const decoder = new TextDecoder({encoding_name:?});
+                decoded = decoder.decode(new ArrayBuffer(0));
+            "#
+            )),
+            TestAction::inspect_context(|context| {
+                let decoded = context
+                    .global_object()
+                    .get(js_str!("decoded"), context)
+                    .unwrap();
+                assert_eq!(decoded.as_string(), Some(js_string!("")));
+            }),
+        ],
+        context,
+    );
+}

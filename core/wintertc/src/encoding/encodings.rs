@@ -1,3 +1,5 @@
+use boa_engine::JsString;
+
 pub(crate) mod utf8 {
     use boa_engine::JsString;
     use boa_engine::string::CodePoint;
@@ -21,61 +23,40 @@ pub(crate) mod utf8 {
     }
 }
 
+/// Decodes a UTF-16 byte slice without requiring 2-byte pointer alignment.
+fn decode_utf16(
+    mut input: &[u8],
+    bom: [u8; 2],
+    strip_bom: bool,
+    from_bytes: fn([u8; 2]) -> u16,
+) -> JsString {
+    if strip_bom {
+        input = input.strip_prefix(&bom).unwrap_or(input);
+    }
+
+    let (chunks, remainder) = input.as_chunks::<2>();
+    let has_dangling = !remainder.is_empty();
+    let mut code_units = Vec::with_capacity(chunks.len() + usize::from(has_dangling));
+    code_units.extend(chunks.iter().copied().map(from_bytes));
+    if has_dangling {
+        code_units.push(0xFFFD);
+    }
+
+    JsString::from(code_units.as_slice())
+}
+
 pub(crate) mod utf16le {
-    use boa_engine::{JsString, js_string};
+    use boa_engine::JsString;
 
-    pub(crate) fn decode(mut input: &[u8], strip_bom: bool) -> JsString {
-        if strip_bom {
-            input = input.strip_prefix(&[0xFF, 0xFE]).unwrap_or(input);
-        }
-
-        // After this point, input is of even length.
-        let dangling = if input.len().is_multiple_of(2) {
-            false
-        } else {
-            input = &input[0..input.len() - 1];
-            true
-        };
-
-        let input: &[u16] = bytemuck::cast_slice(input);
-
-        if dangling {
-            JsString::from(&[JsString::from(input), js_string!("\u{FFFD}")])
-        } else {
-            JsString::from(input)
-        }
+    pub(crate) fn decode(input: &[u8], strip_bom: bool) -> JsString {
+        super::decode_utf16(input, [0xFF, 0xFE], strip_bom, u16::from_le_bytes)
     }
 }
 
 pub(crate) mod utf16be {
-    use boa_engine::{JsString, js_string};
+    use boa_engine::JsString;
 
-    pub(crate) fn decode(mut input: Vec<u8>, strip_bom: bool) -> JsString {
-        if strip_bom && input.starts_with(&[0xFE, 0xFF]) {
-            input.drain(..2);
-        }
-
-        let mut input = input.as_mut_slice();
-        // After this point, input is of even length.
-        let dangling = if input.len().is_multiple_of(2) {
-            false
-        } else {
-            let new_len = input.len() - 1;
-            input = &mut input[0..new_len];
-            true
-        };
-
-        let input: &mut [u16] = bytemuck::cast_slice_mut(input);
-
-        // Swap the bytes.
-        for b in &mut *input {
-            *b = b.swap_bytes();
-        }
-
-        if dangling {
-            JsString::from(&[JsString::from(&*input), js_string!("\u{FFFD}")])
-        } else {
-            JsString::from(&*input)
-        }
+    pub(crate) fn decode(input: &[u8], strip_bom: bool) -> JsString {
+        super::decode_utf16(input, [0xFE, 0xFF], strip_bom, u16::from_be_bytes)
     }
 }
