@@ -508,6 +508,52 @@ fn bigger_switch_example() {
 }
 
 #[test]
+fn switch_expressions_do_not_declare_names() {
+    run_test_actions([
+        // The parameter of the arrow function is not a declaration next to `let p`.
+        TestAction::assert_eq("{ let p = 1; switch (2) { case ((p) => p)(2): p; } }", 1),
+        // `p` in the body of the case is the one of the outer function.
+        TestAction::assert_eq(
+            indoc! {r#"
+                (() => {
+                    var p = 1;
+                    switch (2) {
+                        case (() => { let p = 2; return p; })():
+                            return p;
+                    }
+                })()
+            "#},
+            1,
+        ),
+        TestAction::assert_eq(
+            indoc! {r#"
+                (() => {
+                    var p = 1;
+                    switch ((() => { let p = 2; return p; })()) {
+                        case 2:
+                            return p;
+                    }
+                })()
+            "#},
+            1,
+        ),
+        // Annex B only hoists functions in the blocks of the script itself.
+        TestAction::assert_eq(
+            indoc! {r#"
+                switch (1) {
+                    case (function () {
+                        { function inBlock() {} }
+                        return 1;
+                    })():
+                }
+                "inBlock" in globalThis
+            "#},
+            false,
+        ),
+    ]);
+}
+
+#[test]
 fn break_labelled_if_statement() {
     run_test_actions([TestAction::assert_eq(
         indoc! {r#"
