@@ -612,18 +612,6 @@ impl JsObject {
 
     /// Converts an object to a primitive.
     ///
-    /// Diverges from the spec to prevent a stack overflow when the object is recursive.
-    /// For example,
-    /// ```javascript
-    /// let a = [1];
-    /// a[1] = a;
-    /// console.log(a.toString()); // We print "1,"
-    /// ```
-    /// The spec doesn't mention what to do in this situation, but a naive implementation
-    /// would overflow the stack recursively calling `toString()`. We follow v8 and SpiderMonkey
-    /// instead by returning a default value for the given `hint` -- either `0.` or `""`.
-    /// Example in v8: <https://repl.it/repls/IvoryCircularCertification#index.js>
-    ///
     /// More information:
     ///  - [ECMAScript][spec]
     ///
@@ -638,20 +626,34 @@ impl JsObject {
         // 2. Assert: Type(hint) is String and its value is either "string" or "number".
         debug_assert!(hint == PreferredType::String || hint == PreferredType::Number);
 
-        // Diverge from the spec here to make sure we aren't going to overflow the stack by converting
-        // a recursive structure
-        // We can follow v8 & SpiderMonkey's lead and return a default value for the hint in this situation
-        // (see https://repl.it/repls/IvoryCircularCertification#index.js)
+        // The object is already being converted further up the stack, so this could go on forever.
+        // Built-in methods use a lot of native stack for a single frame, so count these calls
+        // like nested host calls to reach the recursion limit before the stack overflows.
         let recursion_limiter = RecursionLimiter::new(self.as_ref());
         if recursion_limiter.live {
-            // we're in a recursive object, bail
-            return Ok(match hint {
-                PreferredType::Number => JsValue::new(0),
-                PreferredType::String => JsValue::new(js_string!()),
-                PreferredType::Default => unreachable!("checked type hint in step 2"),
-            });
+            context.vm.host_call_depth += Self::REENTRANT_CONVERSION_DEPTH;
+            let result = context
+                .check_runtime_limits()
+                .and_then(|()| self.call_conversion_methods(context, hint));
+            context.vm.host_call_depth = context
+                .vm
+                .host_call_depth
+                .saturating_sub(Self::REENTRANT_CONVERSION_DEPTH);
+            return result;
         }
 
+        self.call_conversion_methods(context, hint)
+    }
+
+    /// How much a reentrant [`JsObject::ordinary_to_primitive`] adds to the recursion depth.
+    const REENTRANT_CONVERSION_DEPTH: usize = 2;
+
+    /// Steps 3 to 6 of [`JsObject::ordinary_to_primitive`].
+    fn call_conversion_methods(
+        &self,
+        context: &mut Context,
+        hint: PreferredType,
+    ) -> JsResult<JsValue> {
         // 3. If hint is "string", then
         //    a. Let methodNames be « "toString", "valueOf" ».
         // 4. Else,

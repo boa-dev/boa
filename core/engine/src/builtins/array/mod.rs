@@ -1010,29 +1010,55 @@ impl Array {
             separator.to_string(context)?
         };
 
-        // 5. Let R be the empty String.
-        let mut r = Vec::with_capacity(len as usize + len.saturating_sub(1) as usize);
-        // 6. Let k be 0.
-        // 7. Repeat, while k < len,
-        for k in 0..len {
-            // a. If k > 0, set R to the string-concatenation of R and sep.
-            if k > 0 {
-                r.push(separator.clone());
+        Self::join_acyclic(&o, context, |context| {
+            // 5. Let R be the empty String.
+            let mut r = Vec::with_capacity(len as usize + len.saturating_sub(1) as usize);
+            // 6. Let k be 0.
+            // 7. Repeat, while k < len,
+            for k in 0..len {
+                // a. If k > 0, set R to the string-concatenation of R and sep.
+                if k > 0 {
+                    r.push(separator.clone());
+                }
+                // b. Let element be ? Get(O, ! ToString(𝔽(k))).
+                let element = o.get(k, context)?;
+                // c. If element is neither undefined nor null, then
+                if !element.is_null_or_undefined() {
+                    // i. Let S be ? ToString(element).
+                    // ii. Set R to the string-concatenation of R and S.
+                    r.push(element.to_string(context)?);
+                }
+                // d. Set k to k + 1.
             }
-            // b. Let element be ? Get(O, ! ToString(𝔽(k))).
-            let element = o.get(k, context)?;
-            // c. If element is undefined, null or the array itself, let next be the empty String; otherwise, let next be ? ToString(element).
-            let next = if element.is_null_or_undefined() || &element == this {
-                js_string!()
-            } else {
-                element.to_string(context)?
-            };
-            // d. Set R to the string-concatenation of R and next.
-            r.push(next.clone());
-            // e. Set k to k + 1.
+            // 8. Return R.
+            Ok(js_string!(&r[..]))
+        })
+    }
+
+    /// Runs `join` for `array`, or returns the empty string if `array` is already being joined.
+    ///
+    /// The spec recurses forever on a cyclic array. Every major engine returns the empty string
+    /// for the inner occurrence instead:
+    ///
+    /// ```javascript
+    /// let a = [1];
+    /// a[1] = a;
+    /// a.toString(); // "1,"
+    /// ```
+    fn join_acyclic(
+        array: &JsObject,
+        context: &mut Context,
+        join: impl FnOnce(&mut Context) -> JsResult<JsString>,
+    ) -> JsResult<JsValue> {
+        if context.join_stack.contains(array) {
+            return Ok(js_string!().into());
         }
-        // 8. Return R.
-        Ok(js_string!(&r[..]).into())
+
+        context.join_stack.push(array.clone());
+        let result = join(context);
+        context.join_stack.pop();
+
+        result.map(JsValue::from)
     }
 
     /// `Array.prototype.toString( separator )`
@@ -2225,39 +2251,41 @@ impl Array {
             }
         };
 
-        // 4. Let R be the empty String.
-        let mut r = Vec::with_capacity(len as usize + len.saturating_sub(1) as usize);
+        Self::join_acyclic(&array, context, |context| {
+            // 4. Let R be the empty String.
+            let mut r = Vec::with_capacity(len as usize + len.saturating_sub(1) as usize);
 
-        // 5. Let k be 0.
-        // 6. Repeat, while k < len,
-        for k in 0..len {
-            // a. If k > 0, then
-            if k > 0 {
-                // i. Set R to the string-concatenation of R and separator.
-                r.extend(separator.iter());
+            // 5. Let k be 0.
+            // 6. Repeat, while k < len,
+            for k in 0..len {
+                // a. If k > 0, then
+                if k > 0 {
+                    // i. Set R to the string-concatenation of R and separator.
+                    r.extend(separator.iter());
+                }
+
+                // b. Let nextElement be ? Get(array, ! ToString(k)).
+                let next = array.get(k, context)?;
+
+                // c. If nextElement is not undefined or null, then
+                if !next.is_null_or_undefined() {
+                    // i. Let S be ? ToString(? Invoke(nextElement, "toLocaleString", « locales, options »)).
+                    let s = next
+                        .invoke(
+                            js_string!("toLocaleString"),
+                            &[locales.clone(), options.clone()],
+                            context,
+                        )?
+                        .to_string(context)?;
+
+                    // ii. Set R to the string-concatenation of R and S.
+                    r.extend(s.iter());
+                }
+                //     d. Increase k by 1.
             }
-
-            // b. Let nextElement be ? Get(array, ! ToString(k)).
-            let next = array.get(k, context)?;
-
-            // c. If nextElement is not undefined or null, then
-            if !next.is_null_or_undefined() {
-                // i. Let S be ? ToString(? Invoke(nextElement, "toLocaleString", « locales, options »)).
-                let s = next
-                    .invoke(
-                        js_string!("toLocaleString"),
-                        &[locales.clone(), options.clone()],
-                        context,
-                    )?
-                    .to_string(context)?;
-
-                // ii. Set R to the string-concatenation of R and S.
-                r.extend(s.iter());
-            }
-            //     d. Increase k by 1.
-        }
-        // 7. Return R.
-        Ok(js_string!(&r[..]).into())
+            // 7. Return R.
+            Ok(js_string!(&r[..]))
+        })
     }
 
     /// Gets the delete count of a splice operation.
