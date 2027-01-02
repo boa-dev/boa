@@ -1,7 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
-    mem,
+    mem::{self, DropGuard},
     pin::{Pin, pin},
     rc::Rc,
 };
@@ -260,13 +260,14 @@ impl JobExecutor for Executor {
     }
 
     async fn run_jobs_async(self: Rc<Self>, context: &RefCell<&mut Context>) -> JsResult<()> {
-        // Dropping the previous run's waiting tasks skips their idle counter decrements.
-        self.idle_counter.set(0);
+        let this = DropGuard::new(self, |s| {
+            s.idle_counter.set(0);
+        });
 
         let executor = smol::LocalExecutor::new();
-        let async_task = executor.spawn(self.run_async_jobs(context));
-        let generic_task = executor.spawn(self.run_generic_jobs(context));
-        let promise_task = executor.spawn(self.run_promise_jobs(context));
+        let async_task = executor.spawn(this.run_async_jobs(context));
+        let generic_task = executor.spawn(this.run_generic_jobs(context));
+        let promise_task = executor.spawn(this.run_promise_jobs(context));
 
         let foreground = async {
             async_task.await;
@@ -275,10 +276,10 @@ impl JobExecutor for Executor {
         };
 
         let background = async {
-            let mut listener = pin!(EventListener::new(&self.idle_event));
-            let mut run_fr_jobs = pin!(self.run_finalization_registry_jobs(context));
+            let mut listener = pin!(EventListener::new(&this.idle_event));
+            let mut run_fr_jobs = pin!(this.run_finalization_registry_jobs(context));
             loop {
-                let idle_tasks = self.idle_counter.get();
+                let idle_tasks = this.idle_counter.get();
                 // We need to have all 3 tasks idle to exit from the event loop.
                 if idle_tasks >= 3 {
                     return;
@@ -304,7 +305,7 @@ impl JobExecutor for Executor {
         };
 
         // Stop signal has priority over everything else.
-        EventListener::new(&self.stop_event)
+        EventListener::new(&this.stop_event)
             .or(executor.run(foreground))
             .or(background)
             .await;
