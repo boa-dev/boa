@@ -975,6 +975,11 @@ impl<'ast> Visitor<'ast> for VarDeclaredNamesVisitor<'_> {
         ControlFlow::Continue(())
     }
 
+    fn visit_case(&mut self, node: &'ast crate::statement::Case) -> ControlFlow<Self::BreakTy> {
+        // The condition is an expression, which can't declare names outside of its own functions.
+        self.visit(node.body())
+    }
+
     fn visit_labelled_item(&mut self, node: &'ast LabelledItem) -> ControlFlow<Self::BreakTy> {
         match node {
             LabelledItem::FunctionDeclaration(_) => ControlFlow::Continue(()),
@@ -1896,6 +1901,10 @@ impl<'ast> Visitor<'ast> for LexicallyScopedDeclarationsVisitor<'_, 'ast> {
         ControlFlow::Continue(())
     }
 
+    fn visit_expression(&mut self, _: &'ast Expression) -> ControlFlow<Self::BreakTy> {
+        ControlFlow::Continue(())
+    }
+
     fn visit_statement_list_item(
         &mut self,
         node: &'ast StatementListItem,
@@ -2402,6 +2411,11 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
             .retain(|name| !lexically_declared_names.contains(&(*name, false)));
 
         ControlFlow::Continue(())
+    }
+
+    fn visit_case(&mut self, node: &'ast crate::statement::Case) -> ControlFlow<Self::BreakTy> {
+        // The condition is an expression, which can't declare names outside of its own functions.
+        self.visit(node.body())
     }
 
     fn visit_try(&mut self, node: &'ast crate::statement::Try) -> ControlFlow<Self::BreakTy> {

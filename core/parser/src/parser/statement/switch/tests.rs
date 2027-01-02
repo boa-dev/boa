@@ -58,6 +58,13 @@ fn check_switch_two_default() {
     );
 }
 
+/// Checks that the bodies of all cases declare names in the same scope.
+#[test]
+fn check_switch_duplicate_lexical_name() {
+    check_invalid_script("switch (0) { case 0: let p; break; default: let p; }");
+    check_invalid_script("switch (0) { case 0: let p; break; case 1: var p; }");
+}
+
 /// Checks parsing malformed switch with no expression.
 #[test]
 fn check_switch_no_expr() {
