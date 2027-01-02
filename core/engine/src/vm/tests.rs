@@ -791,6 +791,153 @@ fn uncaught_throws_truncate_the_stack() {
     ]);
 }
 
+#[test]
+fn caught_throws_truncate_the_stack() {
+    run_test_actions([
+        TestAction::inspect_context(|context| {
+            context.runtime_limits_mut().set_stack_size_limit(256);
+        }),
+        TestAction::run(indoc! {r#"
+            function thrower() { throw "thrown"; }
+            function nested(a, b) { return thrower(a, b); }
+            function join(...args) { return args.join(); }
+            function repeat(body) {
+                let caught = 0;
+                for (let i = 0; i < 500; i++) {
+                    try { body(); } catch { caught++; }
+                }
+                return caught;
+            }
+        "#}),
+        // The frames between the throw and the handler.
+        TestAction::assert_eq("repeat(() => nested(1, 2))", 500),
+        TestAction::assert_eq(
+            "repeat(() => new (class { constructor() { nested(); } }))",
+            500,
+        ),
+        // The operands of a call that never started, in the frame of the handler.
+        TestAction::assert_eq(
+            indoc! {r#"
+                (() => {
+                    let caught = 0;
+                    for (let i = 0; i < 500; i++) {
+                        try { undefined(1, 2); } catch { caught++; }
+                        try { join(1, 2, nested()); } catch { caught++; }
+                        try { let a; join(1, ([a] = [nested()])); } catch { caught++; }
+                    }
+                    return caught;
+                })()
+            "#},
+            1500,
+        ),
+        // A generator keeps its stack between resumptions.
+        TestAction::assert_eq(
+            indoc! {r#"
+                (() => {
+                    function* generator() {
+                        for (let i = 0; i < 500; i++) {
+                            try { join(1, yield i, nested()); } catch (e) { yield join(e, i); }
+                        }
+                    }
+                    return [...generator()].at(-1);
+                })()
+            "#},
+            js_str!("thrown,499"),
+        ),
+        // Operands that are pending in the caller of the handling frame are kept.
+        TestAction::assert_eq(
+            "join(1, (() => { try { join(2, nested()); } catch (e) { return e; } })(), 3)",
+            js_str!("1,thrown,3"),
+        ),
+        TestAction::inspect_context(assert_vm_unwound),
+    ]);
+}
+
+#[test]
+fn caught_throws_truncate_the_stack_of_async_functions() {
+    run_test_actions([
+        TestAction::inspect_context(|context| {
+            context.runtime_limits_mut().set_stack_size_limit(256);
+        }),
+        TestAction::run(indoc! {r#"
+            function thrower() { throw "thrown"; }
+            var caught = 0;
+            (async () => {
+                for (let i = 0; i < 500; i++) {
+                    try { await null; Math.max(1, thrower()); } catch { caught++; }
+                }
+            })();
+        "#}),
+        TestAction::inspect_context(|context| context.run_jobs().expect("jobs should run")),
+        TestAction::assert_eq("caught", 500),
+    ]);
+}
+
+#[test]
+fn delegated_return_value_survives_catch_in_finally() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            function* inner() { yield 1; }
+            function thrower() { throw "thrown"; }
+            function returned(generator) {
+                generator.next();
+                const { value, done } = generator.return(42);
+                return `${value},${done}`;
+            }
+        "#}),
+        TestAction::assert_eq(
+            indoc! {r#"
+                returned((function* () {
+                    try { yield* inner(); } finally { try { thrower(); } catch {} }
+                })())
+            "#},
+            js_str!("42,true"),
+        ),
+        TestAction::assert_eq(
+            indoc! {r#"
+                returned((function* () {
+                    try { yield* inner(); } finally { try { undefined(1); } catch {} }
+                })())
+            "#},
+            js_str!("42,true"),
+        ),
+        TestAction::assert_eq(
+            indoc! {r#"
+                returned((function* () {
+                    try {
+                        try { yield* inner(); } finally { try { thrower(); } catch {} }
+                    } finally {
+                        try { yield* (function* () { return 7; })(); thrower(); } catch {}
+                    }
+                })())
+            "#},
+            js_str!("42,true"),
+        ),
+        // A `return` inside of `finally` still overrides the value.
+        TestAction::assert_eq(
+            indoc! {r#"
+                returned((function* () {
+                    try { yield* inner(); } finally { try { thrower(); } catch { return 7; } }
+                })())
+            "#},
+            js_str!("7,true"),
+        ),
+        TestAction::run(indoc! {r#"
+            var asyncResult;
+            (async () => {
+                const generator = (async function* () {
+                    try { yield* inner(); } finally { try { thrower(); } catch {} }
+                })();
+                await generator.next();
+                const { value, done } = await generator.return(42);
+                asyncResult = `${value},${done}`;
+            })();
+        "#}),
+        TestAction::inspect_context(|context| context.run_jobs().expect("jobs should run")),
+        TestAction::assert_eq("asyncResult", js_str!("42,true")),
+    ]);
+}
+
 fn panicking_native_context() -> Context {
     let mut context = Context::default();
     context

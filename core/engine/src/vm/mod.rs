@@ -151,6 +151,12 @@ impl Stack {
         self.stack.truncate(frame.frame_pointer());
     }
 
+    /// Truncate the stack to the end of the given frame's registers, dropping its temporary values.
+    pub(crate) fn truncate_to_registers(&mut self, frame: &CallFrame) {
+        self.stack
+            .truncate((frame.rp + frame.code_block().register_count) as usize);
+    }
+
     /// Split the stack at the given frame.
     pub(crate) fn split_off_frame(&mut self, frame: &CallFrame) -> Self {
         let frame_pointer = frame.frame_pointer();
@@ -678,9 +684,12 @@ impl Vm {
         // Go to handler location.
         frame.pc = u32::from(catch_address);
 
-        self.frame_mut()
-            .environments
-            .truncate(environment_sp as usize);
+        frame.environments.truncate(environment_sp as usize);
+
+        // Drop the values of any frames unwound to get here, and the operands of the expression
+        // that threw. The compiler must not keep values on the stack across a handler.
+        let frame = self.frames.last().expect("frame must exist");
+        self.stack.truncate_to_registers(frame);
 
         true
     }

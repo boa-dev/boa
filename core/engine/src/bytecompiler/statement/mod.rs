@@ -67,19 +67,7 @@ impl ByteCompiler<'_> {
                 self.compile_switch(switch, use_expr);
             }
             Statement::Return(ret) => {
-                // If the `return` passes through a `finally` block, keep the value in
-                // a dedicated register instead of the value stack, so that abrupt
-                // completions inside `finally` (e.g. `break`) cannot leave a stale
-                // value behind for an outer pending `return` to read.
-                let slot = if self
-                    .jump_info
-                    .iter()
-                    .any(JumpControlInfo::is_try_with_finally_block)
-                {
-                    Some(self.pending_return_slot())
-                } else {
-                    None
-                };
+                let slot = self.return_value_slot();
                 if let Some(expr) = ret.target() {
                     if self.is_async_generator() {
                         let value = self.register_allocator.alloc();
@@ -131,6 +119,18 @@ impl ByteCompiler<'_> {
             Statement::With(with) => self.compile_with(with, use_expr),
             Statement::Empty | Statement::Debugger => {}
         }
+    }
+
+    /// Returns the register for the value of a `return` that passes through a `finally` block.
+    ///
+    /// The value can't stay on the value stack in that case, since abrupt completions inside
+    /// `finally` could leave a stale value behind for an outer pending `return` to read, and
+    /// catching an exception there drops the values on the stack.
+    pub(crate) fn return_value_slot(&mut self) -> Option<u32> {
+        self.jump_info
+            .iter()
+            .any(JumpControlInfo::is_try_with_finally_block)
+            .then(|| self.pending_return_slot())
     }
 
     pub(crate) fn r#return(&mut self, value_location: ReturnValueLocation) {
