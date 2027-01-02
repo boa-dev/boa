@@ -256,6 +256,56 @@ fn finally_with_loop_break() {
 }
 
 #[test]
+fn nested_finally_jumps_keep_distinct_targets() {
+    // See: https://github.com/boa-dev/boa/issues/5947
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            function breakOrReturn(mode) {
+                var r = 2;
+                lab: {
+                    try {
+                        try {
+                            r = r + 8;
+                            if (mode === 0) return "R" + r;
+                            if (mode === 2) break lab;
+                        } finally { r = r + 1; }
+                    } finally { r = r + 2; }
+                    r = r + 6;
+                }
+                return r;
+            }
+
+            function allJumps(mode) {
+                let log = "";
+                outer: for (let i = 0; i < 2; i++) {
+                    log += i;
+                    try {
+                        if (mode === 3) break outer;
+                        try {
+                            try {
+                                if (mode === 0) return log + "r";
+                                if (mode === 1) break outer;
+                                if (mode === 2) continue outer;
+                            } finally { log += "a"; }
+                        } finally { log += "b"; }
+                    } finally { log += "c"; }
+                    log += "d";
+                }
+                return log;
+            }
+        "#}),
+        TestAction::assert_eq("breakOrReturn(0)", js_str!("R10")),
+        TestAction::assert_eq("breakOrReturn(1)", 19),
+        TestAction::assert_eq("breakOrReturn(2)", 13),
+        TestAction::assert_eq("allJumps(0)", js_str!("0r")),
+        TestAction::assert_eq("allJumps(1)", js_str!("0abc")),
+        TestAction::assert_eq("allJumps(2)", js_str!("0abc1abc")),
+        TestAction::assert_eq("allJumps(3)", js_str!("0c")),
+        TestAction::assert_eq("allJumps(4)", js_str!("0abcd1abcd")),
+    ]);
+}
+
+#[test]
 fn nested_finally_break_discards_inner_return() {
     run_test_actions([
         TestAction::assert_eq(

@@ -58,7 +58,9 @@ pub(crate) enum JumpRecordAction {
     /// and the `break` goes to the end of the loop, this is solved by having a jump table (See [`crate::vm::bytecode::Opcode::JumpTable`])
     /// at the end of finally (It is constructed in [`ByteCompiler::pop_try_with_finally_control_info()`]).
     HandleFinally {
-        /// Jump table index.
+        /// [`JumpControlInfo`] index of the try statement.
+        ///
+        /// Must be followed by a [`JumpRecordAction::Transfer`] to the same index.
         index: u32,
         /// Register for the flag that indicated if the finally block needs to re throw.
         finally_throw_flag: u32,
@@ -135,13 +137,16 @@ impl JumpRecord {
                     }
                 }
                 JumpRecordAction::HandleFinally {
-                    index: value,
+                    index,
                     finally_throw_flag,
                     finally_throw_index,
                 } => {
+                    // Read the length here, not when the actions are created. Other jumps may
+                    // be registered in an outer `finally` before this one gets there.
+                    //
                     // Note: +1 because 0 is reserved for the fallthrough entry of the
                     // jump table emitted in `pop_try_with_finally_control_info`.
-                    let index = value as i32 + 1;
+                    let index = compiler.jump_info[index as usize].jumps.len() as i32 + 1;
                     compiler
                         .bytecode
                         .emit_store_false(finally_throw_flag.into());
