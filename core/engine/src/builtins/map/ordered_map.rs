@@ -34,6 +34,11 @@ impl Equivalent<MapKey> for JsValue {
     }
 }
 
+/// Maximum number of entries to shift when removing an entry from an unlocked collection.
+///
+/// If more entries need to be shifted, the removed entry is replaced by an empty one instead.
+pub(crate) const MAX_SHIFTED_ENTRIES: usize = 16;
+
 /// A structure wrapping `indexmap::IndexMap`.
 #[derive(Clone, Finalize, JsData)]
 pub struct OrderedMap<V> {
@@ -119,31 +124,38 @@ impl<V> OrderedMap<V> {
     /// If no equivalent key existed in the map: the new key-value pair is
     /// inserted, last in order, and `None` is returned.
     ///
+    /// If the map is not locked and has more empty entries than key-value pairs,
+    /// the empty entries are removed first.
+    /// **This perturbs the index of the elements that follow them!**
+    ///
     /// Computes in **O(1)** time (amortized average).
     pub fn insert(&mut self, key: JsValue, value: V) -> Option<V> {
+        if self.lock == 0 && self.empty_count > self.len() {
+            self.remove_empty();
+        }
         self.map.insert(MapKey::Key(key), Some(value)).flatten()
     }
 
     /// Remove the key-value pair equivalent to `key` and return
     /// its value.
     ///
-    /// Like `Vec::remove`, the pair is removed by shifting all of the
-    /// elements that follow it, preserving their relative order.
-    /// **This perturbs the index of all of those elements!**
+    /// The relative order of the elements that follow the pair is preserved.
+    /// **Their index can change if the map is not locked!**
     ///
     /// Return `None` if `key` is not in map.
     ///
-    /// Computes in **O(n)** time (average).
+    /// Computes in **O(1)** time (amortized average).
     pub fn remove(&mut self, key: &JsValue) -> Option<V> {
-        if self.lock == 0 {
-            self.map.shift_remove(key).flatten()
-        } else if self.map.contains_key(key) {
+        let index = self.map.get_index_of(key)?;
+        let following = self.map.len() - index - 1;
+        let (_, value) = if self.lock == 0 && following <= MAX_SHIFTED_ENTRIES {
+            self.map.shift_remove_index(index)?
+        } else {
             self.map.insert(MapKey::Empty(self.empty_count), None);
             self.empty_count += 1;
-            self.map.swap_remove(key).flatten()
-        } else {
-            None
-        }
+            self.map.swap_remove_index(index)?
+        };
+        value
     }
 
     /// Removes all elements from the map and resets the counter of
@@ -171,7 +183,7 @@ impl<V> OrderedMap<V> {
         self.map.get(key).and_then(Option::as_ref)
     }
 
-    /// Get a key-value pair by index.
+    /// Get a key-value pair by index, or `None` if the entry is empty.
     ///
     /// Valid indices are `0 <= index < self.full_len()`.
     ///
@@ -208,6 +220,10 @@ impl<V> OrderedMap<V> {
     ///
     /// This allows objects to be removed from the map during iteration without affecting the indexes until the iteration has completed.
     pub(crate) fn lock(&mut self) {
+        if self.lock == 0 {
+            // No iteration is in progress, so don't make this one go through old empty entries.
+            self.remove_empty();
+        }
         self.lock += 1;
     }
 
@@ -215,9 +231,21 @@ impl<V> OrderedMap<V> {
     pub(crate) fn unlock(&mut self) {
         self.lock -= 1;
         if self.lock == 0 {
-            self.map.retain(|k, _| matches!(k, MapKey::Key(_)));
-            self.empty_count = 0;
+            self.remove_empty();
         }
+    }
+
+    /// Removes all empty entries.
+    fn remove_empty(&mut self) {
+        match self.empty_count {
+            0 => return,
+            // `retain` rebuilds the whole map, which is slower than shifting the entries once.
+            1 => {
+                self.map.shift_remove(&MapKey::Empty(0));
+            }
+            _ => self.map.retain(|k, _| matches!(k, MapKey::Key(_))),
+        }
+        self.empty_count = 0;
     }
 }
 

@@ -432,3 +432,24 @@ fn group_by_returns_a_usable_map() {
         TestAction::assert("grouped.has('odd')"),
     ]);
 }
+
+#[test]
+fn insertion_order_after_many_deletes() {
+    run_test_actions([
+        TestAction::run_harness(),
+        TestAction::run(indoc! {r#"
+            const map = new Map(Array.from({ length: 40 }, (_, i) => [i, `${i}`]));
+            // Moves the oldest key to the end, as an LRU cache does.
+            for (let i = 0; i < 90; i++) {
+                const key = i % 40;
+                const value = map.get(key);
+                map.delete(key);
+                map.set(key, value);
+            }
+            const keys = Array.from({ length: 40 }, (_, i) => (i + 10) % 40);
+        "#}),
+        TestAction::assert_eq("map.size", 40),
+        TestAction::assert("arrayEquals([...map.keys()], keys)"),
+        TestAction::assert("arrayEquals([...map.values()], keys.map(String))"),
+    ]);
+}
