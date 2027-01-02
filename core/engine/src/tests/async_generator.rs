@@ -194,3 +194,85 @@ fn cross_realm_async_generator_yield() {
         "iter result prototype should be generator realm's Object.prototype"
     );
 }
+
+#[test]
+fn yield_delegate_return_rejected_value_throws() {
+    // `yield*` awaits the value of the inner `return()` result, so a rejected
+    // promise has to be thrown inside the generator.
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            let caught = "pending";
+            let outcome = "pending";
+            async function* gen() {
+                try {
+                    yield* {
+                        [Symbol.asyncIterator]() { return this; },
+                        async next() { return { value: 1, done: false }; },
+                        return() { return { value: Promise.reject("boom"), done: true }; },
+                    };
+                } catch (e) {
+                    caught = e;
+                    throw e;
+                }
+            }
+            const it = gen();
+            it.next()
+                .then(() => it.return("x"))
+                .then(r => { outcome = "resolved:" + r.value; }, e => { outcome = "rejected:" + e; });
+        "#}),
+        TestAction::inspect_context(|ctx| ctx.run_jobs().unwrap()),
+        TestAction::assert_eq("caught", js_str!("boom")),
+        TestAction::assert_eq("outcome", js_str!("rejected:boom")),
+    ]);
+}
+
+#[test]
+fn yield_delegate_without_return_method_throws_rejected_value() {
+    // Without a `return` method the received value is awaited a second time.
+    // The `then` getter is absent on the first await and rejects on the second.
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            let outcome = "pending";
+            let reads = 0;
+            const value = {
+                get then() {
+                    return reads++ === 0 ? undefined : (_, reject) => reject("again");
+                },
+            };
+            async function* gen() {
+                yield* {
+                    [Symbol.asyncIterator]() { return this; },
+                    async next() { return { value: 1, done: false }; },
+                };
+            }
+            const it = gen();
+            it.next()
+                .then(() => it.return(value))
+                .then(() => { outcome = "resolved"; }, e => { outcome = "rejected:" + e; });
+        "#}),
+        TestAction::inspect_context(|ctx| ctx.run_jobs().unwrap()),
+        TestAction::assert_eq("outcome", js_str!("rejected:again")),
+    ]);
+}
+
+#[test]
+fn yield_delegate_return_fulfilled_value_resolves() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            let outcome = "pending";
+            async function* gen() {
+                yield* {
+                    [Symbol.asyncIterator]() { return this; },
+                    async next() { return { value: 1, done: false }; },
+                    return() { return { value: Promise.resolve("ok"), done: true }; },
+                };
+            }
+            const it = gen();
+            it.next()
+                .then(() => it.return("x"))
+                .then(r => { outcome = "resolved:" + r.value + ":" + r.done; });
+        "#}),
+        TestAction::inspect_context(|ctx| ctx.run_jobs().unwrap()),
+        TestAction::assert_eq("outcome", js_str!("resolved:ok:true")),
+    ]);
+}
