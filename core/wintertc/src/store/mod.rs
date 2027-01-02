@@ -1,7 +1,7 @@
 //! Module containing the types related to the [`JsValueStore`].
 use boa_engine::bigint::RawBigInt;
 use boa_engine::builtins::array_buffer::{AlignedVec, SharedArrayBuffer};
-use boa_engine::builtins::error::ErrorKind;
+use boa_engine::builtins::error::{ErrorKind, ErrorStack};
 use boa_engine::builtins::typed_array::TypedArrayKind;
 use boa_engine::value::TryIntoJs;
 use boa_engine::{Context, JsError, JsResult, JsString, JsValue, JsVariant, js_error};
@@ -72,8 +72,8 @@ struct ErrorStore {
     /// The own `message` property, if any.
     message: Option<StringStore>,
 
-    /// The stack trace, if it is available.
-    stack: Option<StringStore>,
+    /// The internal captured stack trace.
+    stack: ErrorStack,
 
     /// The own `cause` property, if any.
     cause: Option<JsValueStore>,

@@ -183,8 +183,11 @@ fn try_into_js_error(
         ErrorKind::Uri => constructors.uri_error(),
         _ => constructors.error(),
     };
-    let dolly =
-        JsObject::from_proto_and_data(constructor.prototype(), Error::new(error.kind)).upcast();
+    let dolly = JsObject::from_proto_and_data(
+        constructor.prototype(),
+        Error::with_stack(error.kind, error.stack.clone()),
+    )
+    .upcast();
     seen.insert(store, dolly.clone());
 
     let define = |key: JsString, value: JsValue| {
@@ -199,9 +202,6 @@ fn try_into_js_error(
         );
     };
 
-    if let Some(stack) = &error.stack {
-        define(js_string!("stack"), stack.to_js_string().into());
-    }
     if let Some(message) = &error.message {
         define(js_string!("message"), message.to_js_string().into());
     }

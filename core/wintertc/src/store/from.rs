@@ -217,9 +217,9 @@ fn clone_error(
         .transpose()?
         .map(StringStore::from);
     let stack = original
-        .get(js_string!("stack"), context)?
-        .as_string()
-        .map(StringStore::from);
+        .downcast_ref::<Error>()
+        .ok_or_else(unsupported_type)?
+        .stack();
     let cause = own_data_property(original, js_string!("cause"))
         .map(|cause| try_from_js_value(&cause, transfer, seen, context))
         .transpose()?;
