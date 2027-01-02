@@ -722,9 +722,14 @@ pub(crate) fn create_date_time_format(
 
     // 16. If timeZone is undefined, then
     let time_zone = if time_zone.is_undefined() {
-        // TODO (nekevss): Resolve system time zone
         // a. Set timeZone to SystemTimeZoneIdentifier().
-        JsString::from("Etc/UTC")
+        let zone = context.host_hooks().system_time_zone_identifier();
+        let zone = if context.timezone_provider().get(zone.as_bytes()).is_ok() {
+            zone.as_ref()
+        } else {
+            "Etc/UTC"
+        };
+        JsString::from(zone)
     // 17. Else,
     } else {
         // a. Set timeZone to ? ToString(timeZone).

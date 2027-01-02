@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::{
     Context, JsResult, JsString, JsValue,
     builtins::{Promise, promise::OperationType},
@@ -195,6 +197,25 @@ pub trait HostHooks {
     fn utc_now(&self) -> i64 {
         let now = OffsetDateTime::now_utc();
         now.unix_timestamp() * 1000 + i64::from(now.millisecond())
+    }
+
+    /// Returns the host's default IANA time zone identifier.
+    ///
+    /// The default uses the system time zone with the `system-time-zone` feature
+    /// and falls back to `Etc/UTC` when unavailable. Embedders can override this
+    /// to select a time zone supported by the configured time zone provider.
+    /// Intl falls back to `Etc/UTC` for an unsupported identifier.
+    fn system_time_zone_identifier(&self) -> Cow<'static, str> {
+        #[cfg(feature = "system-time-zone")]
+        {
+            iana_time_zone::get_timezone()
+                .map(Cow::Owned)
+                .unwrap_or(Cow::Borrowed("Etc/UTC"))
+        }
+        #[cfg(not(feature = "system-time-zone"))]
+        {
+            Cow::Borrowed("Etc/UTC")
+        }
     }
 
     /// Returns the offset of the local timezone to the `utc` timezone in seconds.
