@@ -17,6 +17,7 @@ use boa_engine::{
 use boa_gc::{Finalize, Trace};
 use http::{HeaderName, HeaderValue, StatusCode};
 use std::rc::Rc;
+use url::Url;
 
 /// The type read-only property of the Response interface contains the type of the
 /// response. The type determines whether scripts are able to access the response body
@@ -357,9 +358,12 @@ impl JsResponse {
         if !matches!(status, 301 | 302 | 303 | 307 | 308) {
             return Err(js_error!(RangeError: "Invalid redirect status: {}", status));
         }
-        let url_str = url.to_string(context)?.to_std_string_escaped();
-        http::Uri::try_from(url_str.as_str())
-            .map_err(|_| js_error!(TypeError: "Invalid URL: {}", url_str))?;
+
+        let url = url.to_string(context)?.to_std_string_lossy();
+        let resolved_url = super::resolve_uri(url, context)?;
+        let serialized_url = Url::parse(&resolved_url)
+            .map_err(|e| js_error!(TypeError: "Invalid URL: {}", e))?
+            .to_string();
 
         let status_code = StatusCode::from_u16(status)
             .map_err(|_| js_error!(RangeError: "Invalid status code: {}", status))?;
@@ -367,7 +371,7 @@ impl JsResponse {
         let mut headers = http::header::HeaderMap::new();
         headers.insert(
             HeaderName::from_static("location"),
-            HeaderValue::try_from(url_str)
+            HeaderValue::try_from(serialized_url)
                 .map_err(|_| js_error!(TypeError: "Invalid URL for header value"))?,
         );
 

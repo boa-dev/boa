@@ -69,6 +69,24 @@ pub trait Fetcher: NativeObject {
 #[derive(Debug, Trace, Finalize, JsData)]
 struct FetcherRc<T: Fetcher>(#[unsafe_ignore_trace] pub Rc<T>);
 
+/// Gives non-generic classes access to the registered fetcher's URL resolver.
+#[derive(Clone, Debug, Trace, Finalize, JsData)]
+struct UriResolver {
+    #[unsafe_ignore_trace]
+    resolve: fn(String, &mut Context) -> JsResult<String>,
+}
+
+fn resolve_uri(uri: String, context: &mut Context) -> JsResult<String> {
+    let resolver = context
+        .get_data::<UriResolver>()
+        .cloned()
+        .or_else(|| context.realm().host_defined().get::<UriResolver>().cloned());
+    match resolver {
+        Some(resolver) => (resolver.resolve)(uri, context),
+        None => Ok(uri),
+    }
+}
+
 impl<T: Fetcher> Clone for FetcherRc<T> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
@@ -227,10 +245,15 @@ pub fn register<F: Fetcher>(
     realm: Option<Realm>,
     context: &mut Context,
 ) -> JsResult<()> {
+    let resolver = UriResolver {
+        resolve: |uri, context| get_fetcher::<F>(context)?.resolve_uri(uri, context),
+    };
     if let Some(ref realm) = realm {
         realm.host_defined_mut().insert(FetcherRc(Rc::new(fetcher)));
+        realm.host_defined_mut().insert(resolver);
     } else {
         context.insert_data(FetcherRc(Rc::new(fetcher)));
+        context.insert_data(resolver);
     }
     js_module::boa_register::<F>(realm.clone(), context)?;
 
