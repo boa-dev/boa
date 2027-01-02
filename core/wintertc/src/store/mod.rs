@@ -130,8 +130,11 @@ enum ValueStoreInner {
     /// [`StringStore`] type.
     RegExp { source: String, flags: String },
 
-    /// Array Buffer.
-    ArrayBuffer(AlignedVec<u8>),
+    /// Array Buffer. The `max_byte_length` is only set if the buffer is resizable.
+    ArrayBuffer {
+        data: AlignedVec<u8>,
+        max_byte_length: Option<u64>,
+    },
 
     /// Shared Array Buffer.
     SharedArrayBuffer(SharedArrayBuffer),
@@ -144,10 +147,13 @@ enum ValueStoreInner {
         byte_offset: u64,
     },
 
-    /// Typed Array, including its kind and data.
+    /// Typed Array, including its kind, its data and the part of the buffer it views.
+    /// The `length` is in elements, and `None` if it follows the length of the buffer.
     TypedArray {
         kind: TypedArrayKind,
         buffer: JsValueStore,
+        byte_offset: u64,
+        length: Option<u64>,
     },
 }
 
@@ -335,5 +341,31 @@ mod tests {
         let view = JsUint8Array::from_array_buffer(backing, sender).unwrap();
         let store = JsValueStore::try_from_js(&JsValue::from(view), sender, Vec::new()).unwrap();
         assert_max_buffer_range_error(&store.try_into_js(receiver).unwrap_err(), receiver);
+    }
+
+    #[test]
+    fn resizable_array_buffer_respects_max_buffer_size() {
+        let sender = &mut context_with_max_buffer_size(64);
+
+        // The maximum length counts, even if the current length is below the limit.
+        let src = JsArrayBuffer::new(2, sender)
+            .unwrap()
+            .with_max_byte_length(8);
+        let store = JsValueStore::try_from_js(&JsValue::from(src), sender, Vec::new()).unwrap();
+        let receiver = &mut context_with_max_buffer_size(7);
+        assert_max_buffer_range_error(&store.try_into_js(receiver).unwrap_err(), receiver);
+        let receiver = &mut context_with_max_buffer_size(8);
+        store.try_into_js(receiver).unwrap();
+
+        // Maximum lengths that the constructor would reject are a clean error too.
+        for max in [1, 1 << 53, u64::MAX] {
+            let src = JsArrayBuffer::new(2, sender)
+                .unwrap()
+                .with_max_byte_length(max);
+            let store = JsValueStore::try_from_js(&JsValue::from(src), sender, Vec::new()).unwrap();
+            let err = store.try_into_js(sender).unwrap_err();
+            let err = err.try_native(sender).unwrap();
+            assert_eq!(err.kind(), &JsNativeErrorKind::Range);
+        }
     }
 }

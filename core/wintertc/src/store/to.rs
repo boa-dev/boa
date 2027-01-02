@@ -8,7 +8,7 @@ use boa_engine::builtins::error::{Error, ErrorKind};
 use boa_engine::builtins::typed_array::TypedArrayKind;
 use boa_engine::object::builtins::{
     JsArray, JsArrayBuffer, JsDataView, JsDate, JsMap, JsRegExp, JsSet, JsSharedArrayBuffer,
-    js_typed_array_from_kind,
+    js_typed_array_view_from_kind,
 };
 use boa_engine::property::CompletePropertyDescriptor;
 use boa_engine::{Context, JsBigInt, JsObject, JsResult, JsString, JsValue, js_string};
@@ -74,13 +74,27 @@ fn try_items_into_js_array(
 fn try_into_js_array_buffer(
     store: &JsValueStore,
     data: &[u8],
+    max_byte_length: Option<u64>,
     seen: &mut ReverseSeenMap,
     context: &mut Context,
 ) -> JsResult<JsValue> {
-    // Use `JsArrayBuffer::new` rather than `from_byte_block` so deserialization
-    // goes through `CreateByteDataBlock`, enforcing `HostHooks::max_buffer_size`
-    // and using fallible allocation.
-    let buffer = JsArrayBuffer::new(data.len(), context)?;
+    // Use `JsArrayBuffer::new` or the constructor rather than `from_byte_block` so
+    // deserialization goes through `CreateByteDataBlock`, enforcing
+    // `HostHooks::max_buffer_size` and using fallible allocation.
+    let buffer = if let Some(max_byte_length) = max_byte_length {
+        // `with_max_byte_length` would skip those checks for the maximum length.
+        let options = JsObject::with_null_proto();
+        options.set(js_string!("maxByteLength"), max_byte_length, true, context)?;
+        let constructor = context.intrinsics().constructors().array_buffer();
+        let buffer = constructor.constructor().construct(
+            &[data.len().into(), options.into()],
+            None,
+            context,
+        )?;
+        JsArrayBuffer::from_object(buffer)?
+    } else {
+        JsArrayBuffer::new(data.len(), context)?
+    };
     buffer
         .data_mut()
         .expect("newly allocated ArrayBuffer is not detached")
@@ -106,6 +120,8 @@ fn try_into_js_typed_array(
     store: &JsValueStore,
     kind: TypedArrayKind,
     buffer: &JsValueStore,
+    byte_offset: u64,
+    length: Option<u64>,
     seen: &mut ReverseSeenMap,
     context: &mut Context,
 ) -> JsResult<JsValue> {
@@ -114,7 +130,7 @@ fn try_into_js_typed_array(
         return Err(unsupported_type());
     };
     let buffer = JsArrayBuffer::from_object(buffer)?;
-    let array = js_typed_array_from_kind(kind, buffer, context)?;
+    let array = js_typed_array_view_from_kind(kind, buffer, byte_offset, length, context)?;
     if let Some(o) = array.as_object() {
         seen.insert(store, o);
     }
@@ -291,7 +307,10 @@ fn try_value_into_js_inner(
         ValueStoreInner::RegExp { source, flags } => {
             try_into_regexp(store, source, flags, seen, context)
         }
-        ValueStoreInner::ArrayBuffer(data) => try_into_js_array_buffer(store, data, seen, context),
+        ValueStoreInner::ArrayBuffer {
+            data,
+            max_byte_length,
+        } => try_into_js_array_buffer(store, data, *max_byte_length, seen, context),
         ValueStoreInner::SharedArrayBuffer(inner) => {
             Ok(try_into_js_shared_array_buffer(store, inner, seen, context))
         }
@@ -300,8 +319,11 @@ fn try_value_into_js_inner(
             byte_length,
             byte_offset,
         } => try_into_data_view(store, buffer, *byte_length, *byte_offset, seen, context),
-        ValueStoreInner::TypedArray { kind, buffer } => {
-            try_into_js_typed_array(store, *kind, buffer, seen, context)
-        }
+        ValueStoreInner::TypedArray {
+            kind,
+            buffer,
+            byte_offset,
+            length,
+        } => try_into_js_typed_array(store, *kind, buffer, *byte_offset, *length, seen, context),
     }
 }

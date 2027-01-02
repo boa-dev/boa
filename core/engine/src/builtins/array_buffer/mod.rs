@@ -241,6 +241,12 @@ impl ArrayBuffer {
         self.max_byte_len.replace(max_byte_len)
     }
 
+    /// Gets the maximum byte length of the buffer, or `None` if the buffer is not resizable.
+    #[must_use]
+    pub const fn max_byte_length(&self) -> Option<u64> {
+        self.max_byte_len
+    }
+
     /// Gets the inner bytes of the buffer without accessing the current atomic length.
     #[track_caller]
     pub(crate) fn bytes_with_len(&self, len: usize) -> Option<&[u8]> {
