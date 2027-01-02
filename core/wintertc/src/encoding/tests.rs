@@ -825,11 +825,11 @@ fn decoder_utf16_error_sequences(input: &[u8], expected: &str, invalid: bool) {
         let little = super::encodings::utf16le::decode(input, true, fatal);
         let big = super::encodings::utf16be::decode(&big_endian, true, fatal);
         if fatal && invalid {
-            assert!(little.is_err());
-            assert!(big.is_err());
+            assert!(little.is_none());
+            assert!(big.is_none());
         } else {
-            assert_eq!(little.unwrap(), JsString::from(expected));
-            assert_eq!(big.unwrap(), JsString::from(expected));
+            assert_eq!(little, Some(JsString::from(expected)));
+            assert_eq!(big, Some(JsString::from(expected)));
         }
     }
 }

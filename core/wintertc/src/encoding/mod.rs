@@ -252,7 +252,7 @@ impl TextDecoder {
             Encoding::Utf16Be => encodings::utf16be::decode(data, strip_bom, self.fatal),
         };
 
-        decoded.map_err(|()| js_error!(TypeError: "The encoded data was not valid."))
+        decoded.ok_or_else(|| js_error!(TypeError: "The encoded data was not valid."))
     }
 }
 
