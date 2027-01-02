@@ -3,10 +3,11 @@
 use std::process::Command;
 
 #[test]
-fn timer_in_second_script_runs_before_exit() {
+fn timers_in_later_scripts_run_before_exit() {
     let output = Command::new(env!("CARGO_BIN_EXE_boa"))
         .args([
             "tests/fixtures/define_timer.js",
+            "tests/fixtures/call_timer.js",
             "tests/fixtures/call_timer.js",
         ])
         .output()
@@ -14,5 +15,5 @@ fn timer_in_second_script_runs_before_exit() {
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    assert_eq!(output.stdout, b"fired\n");
+    assert_eq!(output.stdout, b"fired\nfired\n");
 }
