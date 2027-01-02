@@ -326,6 +326,47 @@ fn div_by_zero() {
 }
 
 #[test]
+fn division_integer_fast_paths() {
+    let mut context = Context::default();
+    for (x, y, expected) in [
+        (0, -3, -0.0_f64),
+        (0, i32::MIN, -0.0),
+        (0, 3, 0.0),
+        (6, -3, -2.0),
+        (1, 2, 0.5),
+        (i32::MIN, -1, 2_147_483_648.0),
+        (1, 0, f64::INFINITY),
+        (-1, 0, f64::NEG_INFINITY),
+        (0, 0, f64::NAN),
+    ] {
+        let lhs = JsValue::from(x);
+        let rhs = JsValue::from(y);
+        for (path, result) in [
+            ("div", lhs.div(&rhs, &mut context).unwrap()),
+            ("div_fast", lhs.div_fast(&rhs).unwrap()),
+        ] {
+            let actual = result.as_number().unwrap();
+            if expected.is_nan() {
+                assert!(actual.is_nan(), "{path}: {x} / {y}");
+            } else {
+                assert_eq!(actual.to_bits(), expected.to_bits(), "{path}: {x} / {y}");
+            }
+        }
+    }
+}
+
+#[test]
+fn division_preserves_negative_zero() {
+    run_test_actions([
+        TestAction::assert("Object.is(0 / (0 - 3), -0)"),
+        TestAction::assert("Object.is(0 / ~2, -0)"),
+        TestAction::assert_eq("1 / (0 / (0 - 3))", f64::NEG_INFINITY),
+        TestAction::assert("Object.is(-0 / -3, 0)"),
+        TestAction::assert("Object.is(-0 / 3, -0)"),
+    ]);
+}
+
+#[test]
 fn rem_by_zero() {
     run_test_actions([TestAction::assert_eq("1 % 0", f64::NAN)]);
 }
