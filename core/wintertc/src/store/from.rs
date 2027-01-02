@@ -11,9 +11,7 @@ use boa_engine::object::builtins::{
     JsTypedArray,
 };
 use boa_engine::property::PropertyKey;
-use boa_engine::{
-    Context, JsError, JsObject, JsResult, JsString, JsValue, JsVariant, js_error, js_string,
-};
+use boa_engine::{Context, JsObject, JsResult, JsString, JsValue, JsVariant, js_error, js_string};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A Map of seen objects when walking through the value. We use the address
@@ -101,23 +99,42 @@ fn try_from_array_clone(
     seen.insert(&JsObject::from(array.clone()), dolly.clone());
 
     let length = array.length(context)?;
-    let length = usize::try_from(length).map_err(JsError::from_rust)?;
-    let mut inner = Vec::with_capacity(length);
-    for i in 0..length {
-        let v = array
-            .borrow()
-            .properties()
-            .get(&i.into())
-            .and_then(|x| x.value().cloned());
-        if let Some(v) = v {
-            let v = try_from_js_value(&v, transfer, seen, context)?;
-            inner.push(Some(v));
-        } else {
-            inner.push(None);
+    let keys = array.own_property_keys(context)?;
+    let mut items = Vec::new();
+    let mut properties = Vec::new();
+
+    for k in keys {
+        if matches!(k, PropertyKey::Symbol(_)) {
+            continue;
+        }
+
+        // Re-check the own descriptor right before `get` in case a prior getter
+        // deleted or hid this property, and drop the borrow before `get` runs JS.
+        let is_enumerable = {
+            let borrowed = array.borrow();
+            borrowed
+                .properties()
+                .get(&k)
+                .is_some_and(|desc| desc.enumerable())
+        };
+        if !is_enumerable {
+            continue;
+        }
+
+        let value = array.get(k.clone(), context)?;
+        let value = try_from_js_value(&value, transfer, seen, context)?;
+        match k {
+            PropertyKey::Index(i) => items.push((i.get(), value)),
+            PropertyKey::String(s) => properties.push((s.into(), value)),
+            PropertyKey::Symbol(_) => {}
         }
     }
 
-    dolly.replace(ValueStoreInner::Array(inner));
+    dolly.replace(ValueStoreInner::Array {
+        length,
+        items,
+        properties,
+    });
     Ok(dolly)
 }
 
