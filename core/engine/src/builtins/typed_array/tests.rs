@@ -5,6 +5,31 @@ use crate::{
 use indoc::indoc;
 
 #[test]
+fn uint8array_set_from_base64_observes_growth_in_options_getters() {
+    for property in ["alphabet", "lastChunkHandling"] {
+        for initial_length in [0, 3] {
+            run_test_actions([
+                TestAction::run(format!(
+                    r#"
+                    const buffer = new ArrayBuffer({initial_length}, {{ maxByteLength: 6 }});
+                    const bytes = new Uint8Array(buffer);
+                    const result = bytes.setFromBase64("AQIDBAUG", {{
+                        get {property}() {{
+                            buffer.resize(6);
+                            return undefined;
+                        }}
+                    }});
+                    "#
+                )),
+                TestAction::assert_eq("result.read", 8),
+                TestAction::assert_eq("result.written", 6),
+                TestAction::assert_eq("bytes.join(',')", js_string!("1,2,3,4,5,6")),
+            ]);
+        }
+    }
+}
+
+#[test]
 fn uint8array_constructor_length() {
     run_test_actions([
         TestAction::run("let a = new Uint8Array(4);"),
