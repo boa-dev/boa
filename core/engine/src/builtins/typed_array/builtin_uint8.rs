@@ -126,8 +126,26 @@ impl BuiltinUint8Array {
                 .into());
         }
 
-        // Check if detached
+        drop(uint8array_borrow);
+
+        // 3. If string is not a String, throw a TypeError exception.
+        let input = args.get_or_undefined(0);
+        let Some(input_string) = input.as_string() else {
+            return Err(JsNativeError::typ()
+                .with_message("input must be a string")
+                .into());
+        };
+
+        // 4–10. Read and validate the options before checking the buffer's current length.
+        let options = args.get_or_undefined(1);
+        let (alphabet, last_chunk_handling) = Self::get_base64_options(options, context)?;
+
+        // 11. Let taRecord be MakeTypedArrayWithBufferWitnessRecord(into, seq-cst).
+        // Options getters can resize or detach the backing buffer.
+        let uint8array_borrow = uint8array.borrow();
+        let uint8array_data = uint8array_borrow.data();
         let buffer = uint8array_data.viewed_array_buffer();
+        // 12. If IsTypedArrayOutOfBounds(taRecord) is true, throw a TypeError exception.
         let Some(buf_len) = buffer.as_buffer().bytes(Ordering::SeqCst).map(|s| s.len()) else {
             return Err(JsNativeError::typ()
                 .with_message("TypedArray is detached")
@@ -140,22 +158,10 @@ impl BuiltinUint8Array {
                 .into());
         }
 
+        // 13. Let byteLength be TypedArrayLength(taRecord).
         let array_length = uint8array_data.array_length(buf_len);
         let byte_offset = uint8array_data.byte_offset() as usize;
         drop(uint8array_borrow);
-
-        // 3. If string is not a String, throw a TypeError exception.
-        let input = args.get_or_undefined(0);
-        // Check if input is a string (not a string object) - match V8's behavior
-        let Some(input_string) = input.as_string() else {
-            return Err(JsNativeError::typ()
-                .with_message("input must be a string")
-                .into());
-        };
-
-        // 4. Let opts be ? GetOptionsObject(options).
-        let options = args.get_or_undefined(1);
-        let (alphabet, last_chunk_handling) = Self::get_base64_options(options, context)?;
 
         // If array length is 0, return early
         if array_length == 0 {
