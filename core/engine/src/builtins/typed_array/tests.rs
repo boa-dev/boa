@@ -296,3 +296,189 @@ fn typedarray_to_locale_string_skips_elements_after_detach() {
         TestAction::assert_eq("calls", 1),
     ]);
 }
+
+#[test]
+fn uint8array_set_from_base64_grows_buffer_in_options_getter() {
+    run_test_actions([
+        // Grow from 0 to 4 inside `alphabet` getter
+        TestAction::run(indoc! {r#"
+            const rab1 = new ArrayBuffer(0, { maxByteLength: 8 });
+            const ta1 = new Uint8Array(rab1);
+            const res1 = ta1.setFromBase64("AQIDBA==", {
+                get alphabet() {
+                    rab1.resize(4);
+                    return "base64";
+                },
+            });
+        "#}),
+        TestAction::assert_eq("res1.read", 8),
+        TestAction::assert_eq("res1.written", 4),
+        TestAction::assert_eq("ta1.length", 4),
+        TestAction::assert("ta1[0] === 1 && ta1[1] === 2 && ta1[2] === 3 && ta1[3] === 4"),
+        // Grow from 2 to 6 inside `lastChunkHandling` getter
+        TestAction::run(indoc! {r#"
+            const rab2 = new ArrayBuffer(2, { maxByteLength: 8 });
+            const ta2 = new Uint8Array(rab2);
+            const res2 = ta2.setFromBase64("AQIDBAUG", {
+                get lastChunkHandling() {
+                    rab2.resize(6);
+                    return "loose";
+                },
+            });
+        "#}),
+        TestAction::assert_eq("res2.read", 8),
+        TestAction::assert_eq("res2.written", 6),
+        TestAction::assert_eq("ta2.length", 6),
+        TestAction::assert(
+            "ta2[0] === 1 && ta2[1] === 2 && ta2[2] === 3 && ta2[3] === 4 && ta2[4] === 5 && ta2[5] === 6",
+        ),
+        // Grow SharedArrayBuffer from 0 to 3 inside `alphabet` getter
+        TestAction::run(indoc! {r#"
+            const gsab = new SharedArrayBuffer(0, { maxByteLength: 8 });
+            const ta3 = new Uint8Array(gsab);
+            const res3 = ta3.setFromBase64("AQID", {
+                get alphabet() {
+                    gsab.grow(3);
+                    return "base64";
+                },
+            });
+        "#}),
+        TestAction::assert_eq("res3.read", 4),
+        TestAction::assert_eq("res3.written", 3),
+        TestAction::assert_eq("ta3.length", 3),
+        TestAction::assert("ta3[0] === 1 && ta3[1] === 2 && ta3[2] === 3"),
+    ]);
+}
+
+#[test]
+fn uint8array_set_from_base64_shrinks_buffer_in_options_getter() {
+    run_test_actions([
+        // Shrink auto-length Uint8Array from 6 to 3 inside `alphabet` getter
+        TestAction::run(indoc! {r#"
+            const rab1 = new ArrayBuffer(6, { maxByteLength: 8 });
+            const ta1 = new Uint8Array(rab1);
+            const res1 = ta1.setFromBase64("AQIDBAUG", {
+                get alphabet() {
+                    rab1.resize(3);
+                    return "base64";
+                },
+            });
+        "#}),
+        TestAction::assert_eq("res1.read", 4),
+        TestAction::assert_eq("res1.written", 3),
+        TestAction::assert_eq("ta1.length", 3),
+        TestAction::assert("ta1[0] === 1 && ta1[1] === 2 && ta1[2] === 3"),
+        // Shrink auto-length Uint8Array from 4 to 0 inside `lastChunkHandling` getter
+        TestAction::run(indoc! {r#"
+            const rab2 = new ArrayBuffer(4, { maxByteLength: 8 });
+            const ta2 = new Uint8Array(rab2);
+            const res2 = ta2.setFromBase64("AQIDBA==", {
+                get lastChunkHandling() {
+                    rab2.resize(0);
+                    return "loose";
+                },
+            });
+        "#}),
+        TestAction::assert_eq("res2.read", 0),
+        TestAction::assert_eq("res2.written", 0),
+        TestAction::assert_eq("ta2.length", 0),
+        // Shrink fixed-length Uint8Array out of bounds inside options getter -> TypeError
+        TestAction::run(indoc! {r#"
+            const rab3 = new ArrayBuffer(4, { maxByteLength: 8 });
+            const ta3 = new Uint8Array(rab3, 0, 4);
+        "#}),
+        TestAction::assert_native_error(
+            indoc! {r#"
+                ta3.setFromBase64("AQIDBA==", {
+                    get lastChunkHandling() {
+                        rab3.resize(2);
+                        return "loose";
+                    },
+                })
+            "#},
+            JsNativeErrorKind::Type,
+            "TypedArray is out of bounds",
+        ),
+        // Grow an initially out-of-bounds fixed-length Uint8Array back in-bounds inside options getter
+        TestAction::run(indoc! {r#"
+            const rab4 = new ArrayBuffer(4, { maxByteLength: 8 });
+            const ta4 = new Uint8Array(rab4, 0, 4);
+            rab4.resize(2);
+            const res4 = ta4.setFromBase64("AQIDBA==", {
+                get alphabet() {
+                    rab4.resize(4);
+                    return "base64";
+                },
+            });
+        "#}),
+        TestAction::assert_eq("res4.read", 8),
+        TestAction::assert_eq("res4.written", 4),
+        TestAction::assert("ta4[0] === 1 && ta4[1] === 2 && ta4[2] === 3 && ta4[3] === 4"),
+    ]);
+}
+
+#[test]
+fn uint8array_set_from_base64_detaches_buffer_in_options_getter() {
+    run_test_actions([
+        TestAction::inspect_context(|context| {
+            context
+                .register_global_callable(
+                    js_string!("detach"),
+                    1,
+                    NativeFunction::from_fn_ptr(|_, args, _| {
+                        let buffer = args.get_or_undefined(0).as_object().unwrap().clone();
+                        JsArrayBuffer::from_object(buffer)?.detach(&JsValue::undefined())?;
+                        Ok(JsValue::undefined())
+                    }),
+                )
+                .unwrap();
+        }),
+        // Detaching non-empty buffer in options getter throws TypeError
+        TestAction::run("const ta1 = new Uint8Array(4);"),
+        TestAction::assert_native_error(
+            indoc! {r#"
+                ta1.setFromBase64("AQIDBA==", {
+                    get alphabet() {
+                        detach(ta1.buffer);
+                        return "base64";
+                    },
+                })
+            "#},
+            JsNativeErrorKind::Type,
+            "TypedArray is detached",
+        ),
+        // Detaching initially 0-length buffer in options getter throws TypeError instead of returning { read: 0, written: 0 }
+        TestAction::run("const ta2 = new Uint8Array(0);"),
+        TestAction::assert_native_error(
+            indoc! {r#"
+                ta2.setFromBase64("", {
+                    get lastChunkHandling() {
+                        detach(ta2.buffer);
+                        return "loose";
+                    },
+                })
+            "#},
+            JsNativeErrorKind::Type,
+            "TypedArray is detached",
+        ),
+        // Options getter runs before detached/out-of-bounds check (steps 4-10 before 11-12)
+        TestAction::run("const ta3 = new Uint8Array(4); detach(ta3.buffer);"),
+        TestAction::assert_native_error(
+            indoc! {r#"
+                ta3.setFromBase64("AQID", {
+                    get alphabet() {
+                        throw new RangeError("options getter ran");
+                    },
+                })
+            "#},
+            JsNativeErrorKind::Range,
+            "options getter ran",
+        ),
+        // Non-object options throws TypeError per GetOptionsObject
+        TestAction::assert_native_error(
+            "ta3.setFromBase64('AQID', null)",
+            JsNativeErrorKind::Type,
+            "GetOptionsObject: provided options is not an object",
+        ),
+    ]);
+}
