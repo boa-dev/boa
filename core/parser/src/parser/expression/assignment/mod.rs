@@ -248,11 +248,16 @@ where
                     };
 
                     if let Some(target) = AssignTarget::from_expression(&lhs, cursor.strict()) {
+                        let is_binding = lhs.only_binds_names();
                         let mut expr = self.parse(cursor, interner)?;
                         if let Some(ident) = lhs_name {
                             expr.set_anonymous_function_definition_name(&ident);
                         }
-                        lhs = Assign::new(AssignOp::Assign, target, expr).into();
+                        let mut assign = Assign::new(AssignOp::Assign, target, expr);
+                        if !is_binding {
+                            assign = assign.without_binding();
+                        }
+                        lhs = assign.into();
                     } else {
                         return Err(Error::lex(LexError::Syntax(
                             "Invalid left-hand side in assignment".into(),

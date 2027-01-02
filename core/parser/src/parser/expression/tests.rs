@@ -1248,3 +1248,93 @@ fn check_non_reserved_identifiers() {
     check_non_reserved_identifier!("set");
     check_non_reserved_identifier!("target");
 }
+
+#[test]
+fn destructuring_assignment_invalid_targets() {
+    for js in [
+        "[([a])] = 1",
+        "[({a})] = 1",
+        "[...([a])] = []",
+        "({x: ([a])} = 1)",
+        "({x: ({a})} = 1)",
+        "({...({a})} = 1)",
+        "({...{a}} = 1)",
+        "({...[a]} = 1)",
+        "({(a)} = 1)",
+        "[(a = 1)] = 1",
+        "[(a, b)] = 1",
+        "[f()] = 1",
+        "[(f())] = 1",
+        "({x: f()} = 1)",
+        "({['x']: f()} = 1)",
+        "({['x']: a += 1} = 1)",
+        "[...a, b] = 1",
+        "({...a, b} = 1)",
+    ] {
+        check_invalid_script(js);
+    }
+}
+
+#[test]
+fn destructuring_assignment_strict_targets() {
+    for name in ["eval", "arguments"] {
+        for assignment in [
+            format!("[{name}] = []"),
+            format!("[{name} = 1] = []"),
+            format!("[...{name}] = []"),
+            format!("[[{name}]] = [[]]"),
+            format!("[({name})] = []"),
+            format!("({{{name}}} = {{}})"),
+            format!("({{{name} = 1}} = {{}})"),
+            format!("({{x: {name}}} = {{}})"),
+            format!("({{x: {name} = 1}} = {{}})"),
+            format!("({{x: ({name})}} = {{}})"),
+            format!("({{['x']: {name}}} = {{}})"),
+            format!("({{['x']: {name} = 1}} = {{}})"),
+            format!("({{x: [{name}]}} = {{}})"),
+            format!("({{...{name}}} = {{}})"),
+        ] {
+            check_invalid_script(&format!("'use strict'; {assignment};"));
+        }
+    }
+}
+
+#[test]
+fn arrow_function_parameters_only_bind_names() {
+    for params in [
+        "[a.b]",
+        "[a.b = 1]",
+        "[...a.b]",
+        "[(a)]",
+        "[...(a)]",
+        "[[a.b]]",
+        "[[a.b] = []]",
+        "[{x: a.b}]",
+        "[a.b] = []",
+        "{x: a.b}",
+        "{x: (a)}",
+        "{x: a.b = 1}",
+        "{['x']: a.b}",
+        "{...a.b}",
+        "{...(a)}",
+        "{x: a.b} = {}",
+        "c, [a.b]",
+        // The parentheses of these are gone in the converted target.
+        "(a) = 1",
+        "c, (a) = 1",
+        "[(a) = 1]",
+        "{x: (a) = 1}",
+        "{['x']: (a) = 1}",
+        "[(a)] = []",
+        "[(a) = 1] = []",
+        "[...(a)] = []",
+        "{x: (a)} = {}",
+        "{...(a)} = {}",
+        "[[(a)] = []]",
+        "[[(a)] = []] = []",
+        "{x: {y: (a)} = {}}",
+        "a += 1",
+    ] {
+        check_invalid_script(&format!("({params}) => 1"));
+    }
+}

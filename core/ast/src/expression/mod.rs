@@ -225,6 +225,42 @@ impl Expression {
         }
     }
 
+    /// Returns `true` if all the targets of this expression are names, once it's converted to an
+    /// assignment target or a pattern.
+    ///
+    /// The parameters of an arrow function are parsed as an expression, but they can only contain
+    /// names. Property accesses and parenthesized names, like `[a.b]` and `[(a)]`, are only valid in
+    /// an assignment.
+    ///
+    /// More information:
+    ///  - [`ArrowFormalParameters`][params], which uses [`BindingPattern`][binding]
+    ///  - [`AssignmentPattern`][assignment]
+    ///
+    /// [params]: https://tc39.es/ecma262/#prod-ArrowFormalParameters
+    /// [binding]: https://tc39.es/ecma262/#prod-BindingPattern
+    /// [assignment]: https://tc39.es/ecma262/#prod-AssignmentPattern
+    #[must_use]
+    pub fn only_binds_names(&self) -> bool {
+        match self {
+            Self::Identifier(_) => true,
+            Self::Assign(assign) => assign.is_binding(),
+            Self::Spread(spread) => spread.target().only_binds_names(),
+            Self::ArrayLiteral(array) => {
+                array.as_ref().iter().flatten().all(Self::only_binds_names)
+            }
+            Self::ObjectLiteral(object) => {
+                object.properties().iter().all(|property| match property {
+                    literal::PropertyDefinition::IdentifierReference(_)
+                    | literal::PropertyDefinition::CoverInitializedName(..) => true,
+                    literal::PropertyDefinition::Property(_, value)
+                    | literal::PropertyDefinition::SpreadObject(value) => value.only_binds_names(),
+                    literal::PropertyDefinition::MethodDefinition(_) => false,
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// Returns if the expression is a function definition without a name.
     ///
     /// More information:

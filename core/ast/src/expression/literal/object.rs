@@ -3,8 +3,8 @@
 use crate::{
     LinearPosition, LinearSpan, LinearSpanIgnoreEq, Span, Spanned, block_to_string,
     expression::{
-        Expression, Identifier, RESERVED_IDENTIFIERS_STRICT,
-        operator::assign::{AssignOp, AssignTarget},
+        Expression, Identifier, RESERVED_IDENTIFIERS_STRICT, literal::split_initializer,
+        operator::assign::AssignTarget,
     },
     function::{FormalParameterList, FunctionBody},
     join_nodes,
@@ -85,7 +85,9 @@ impl ObjectLiteral {
         let mut bindings = Vec::new();
         for (i, property) in self.properties.iter().enumerate() {
             match property {
-                PropertyDefinition::IdentifierReference(ident) if strict && *ident == Sym::EVAL => {
+                PropertyDefinition::IdentifierReference(ident)
+                    if strict && [Sym::EVAL, Sym::ARGUMENTS].contains(&ident.sym()) =>
+                {
                     return None;
                 }
                 PropertyDefinition::IdentifierReference(ident) => {
@@ -99,116 +101,44 @@ impl ObjectLiteral {
                         default_init: None,
                     });
                 }
-                PropertyDefinition::Property(name, expr) => match (name, expr) {
-                    (PropertyName::Literal(name), Expression::Identifier(ident))
-                        if name.sym() == ident.sym() =>
-                    {
-                        if strict && *name == Sym::EVAL {
-                            return None;
+                PropertyDefinition::Property(name, expr) => {
+                    let name = name.clone();
+                    let (target, default_init) = split_initializer(expr, strict)?;
+                    bindings.push(match target {
+                        AssignTarget::Identifier(ident) => ObjectPatternElement::SingleName {
+                            name,
+                            ident,
+                            default_init,
+                        },
+                        AssignTarget::Access(access) => {
+                            ObjectPatternElement::AssignmentPropertyAccess {
+                                name,
+                                access,
+                                default_init,
+                            }
                         }
-                        if strict && RESERVED_IDENTIFIERS_STRICT.contains(&name.sym()) {
-                            return None;
-                        }
-
-                        bindings.push(ObjectPatternElement::SingleName {
-                            ident: *ident,
-                            name: PropertyName::Literal(*name),
-                            default_init: None,
-                        });
-                    }
-                    (PropertyName::Literal(name), Expression::Identifier(ident)) => {
-                        bindings.push(ObjectPatternElement::SingleName {
-                            ident: *ident,
-                            name: PropertyName::Literal(*name),
-                            default_init: None,
-                        });
-                    }
-                    (PropertyName::Literal(name), Expression::ObjectLiteral(object)) => {
-                        let pattern = object.to_pattern(strict)?.into();
-                        bindings.push(ObjectPatternElement::Pattern {
-                            name: PropertyName::Literal(*name),
+                        AssignTarget::Pattern(pattern) => ObjectPatternElement::Pattern {
+                            name,
                             pattern,
-                            default_init: None,
-                        });
-                    }
-                    (PropertyName::Literal(name), Expression::ArrayLiteral(array)) => {
-                        let pattern = array.to_pattern(strict)?.into();
-                        bindings.push(ObjectPatternElement::Pattern {
-                            name: PropertyName::Literal(*name),
-                            pattern,
-                            default_init: None,
-                        });
-                    }
-                    (_, Expression::Assign(assign)) => {
-                        if assign.op() != AssignOp::Assign {
-                            return None;
-                        }
-                        match assign.lhs() {
-                            AssignTarget::Identifier(ident) => {
-                                let name = name.literal()?;
-                                if name.sym() == ident.sym() {
-                                    if strict && name == Sym::EVAL {
-                                        return None;
-                                    }
-                                    if strict && RESERVED_IDENTIFIERS_STRICT.contains(&name.sym()) {
-                                        return None;
-                                    }
-                                }
-                                let mut init = assign.rhs().clone();
-                                init.set_anonymous_function_definition_name(ident);
-                                bindings.push(ObjectPatternElement::SingleName {
-                                    ident: *ident,
-                                    name: PropertyName::Literal(name),
-                                    default_init: Some(init),
-                                });
-                            }
-                            AssignTarget::Pattern(pattern) => {
-                                bindings.push(ObjectPatternElement::Pattern {
-                                    name: name.clone(),
-                                    pattern: pattern.clone(),
-                                    default_init: Some(assign.rhs().clone()),
-                                });
-                            }
-                            AssignTarget::Access(access) => {
-                                bindings.push(ObjectPatternElement::AssignmentPropertyAccess {
-                                    name: name.clone(),
-                                    access: access.clone(),
-                                    default_init: Some(assign.rhs().clone()),
-                                });
-                            }
-                            AssignTarget::Call(_) => return None,
-                        }
-                    }
-                    (_, Expression::PropertyAccess(access)) => {
-                        bindings.push(ObjectPatternElement::AssignmentPropertyAccess {
-                            name: name.clone(),
-                            access: access.clone(),
-                            default_init: None,
-                        });
-                    }
-                    (PropertyName::Computed(name), Expression::Identifier(ident)) => {
-                        bindings.push(ObjectPatternElement::SingleName {
-                            ident: *ident,
-                            name: PropertyName::Computed(name.clone()),
-                            default_init: None,
-                        });
-                    }
-                    _ => return None,
-                },
+                            default_init,
+                        },
+                        AssignTarget::Call(_) => return None,
+                    });
+                }
                 PropertyDefinition::SpreadObject(spread) => {
-                    match spread {
-                        Expression::Identifier(ident) => {
-                            bindings.push(ObjectPatternElement::RestProperty { ident: *ident });
-                        }
-                        Expression::PropertyAccess(access) => {
-                            bindings.push(ObjectPatternElement::AssignmentRestPropertyAccess {
-                                access: access.clone(),
-                            });
-                        }
-                        _ => return None,
-                    }
                     if i + 1 != self.properties.len() {
                         return None;
+                    }
+                    match AssignTarget::from_pattern_element(spread, strict)? {
+                        AssignTarget::Identifier(ident) => {
+                            bindings.push(ObjectPatternElement::RestProperty { ident });
+                        }
+                        AssignTarget::Access(access) => {
+                            bindings.push(ObjectPatternElement::AssignmentRestPropertyAccess {
+                                access,
+                            });
+                        }
+                        AssignTarget::Pattern(_) | AssignTarget::Call(_) => return None,
                     }
                 }
                 PropertyDefinition::MethodDefinition(_) => return None,
