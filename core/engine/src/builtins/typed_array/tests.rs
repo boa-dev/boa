@@ -305,6 +305,23 @@ fn uint8array_to_base64_rejects_non_object_options() {
             JsNativeErrorKind::Type,
             "options must be an object",
         ),
+        TestAction::assert_native_error(
+            "new Uint8Array([1]).toBase64(false)",
+            JsNativeErrorKind::Type,
+            "options must be an object",
+        ),
+        TestAction::assert_native_error(
+            "new Uint8Array([1]).toBase64(0)",
+            JsNativeErrorKind::Type,
+            "options must be an object",
+        ),
+        TestAction::assert_native_error(
+            "new Uint8Array([1]).toBase64('')",
+            JsNativeErrorKind::Type,
+            "options must be an object",
+        ),
         TestAction::assert("new Uint8Array([1]).toBase64() === 'AQ=='"),
+        TestAction::assert("new Uint8Array([1]).toBase64(undefined) === 'AQ=='"),
+        TestAction::assert("new Uint8Array([1]).toBase64(() => {}) === 'AQ=='"),
     ]);
 }
