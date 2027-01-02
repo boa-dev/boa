@@ -222,18 +222,20 @@ impl ByteCompiler<'_> {
                 }
                 self.bytecode.emit_jump(start_address);
 
-                self.register_allocator.dealloc(resume_kind);
                 self.register_allocator.dealloc(is_return);
 
                 self.patch_jump(return_method_undefined);
                 self.patch_jump(resume_return);
 
                 if self.is_async() {
+                    // A rejected value is thrown here instead of returned.
                     self.bytecode.emit_await(dst.variable());
-                    self.bytecode.emit_pop();
-                } else {
-                    self.push_from_register(dst);
+                    self.pop_into_register(&resume_kind);
+                    self.pop_into_register(dst);
+                    self.generator_next(dst, &resume_kind);
                 }
+                self.register_allocator.dealloc(resume_kind);
+                self.push_from_register(dst);
                 self.close_active_iterators();
 
                 self.r#return(ReturnValueLocation::OnStack);
