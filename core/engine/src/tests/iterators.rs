@@ -362,3 +362,56 @@ fn array_rest_iterator_already_done_before_rest() {
         TestAction::assert("arrayEquals(rest, [])"),
     ]);
 }
+
+#[test]
+fn destructuring_does_not_call_next_after_done() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            let calls = 0;
+            const iterable = {
+                [Symbol.iterator]() {
+                    return {
+                        next() {
+                            calls++;
+                            return { done: true };
+                        },
+                    };
+                },
+            };
+        "#}),
+        TestAction::run("const [a, , b = 1, [c] = [2], ...d] = iterable;"),
+        TestAction::assert_eq("calls", 1),
+        TestAction::assert("a === undefined && b === 1 && c === 2 && d.length === 0"),
+        TestAction::run("calls = 0; let o = {}; [o.x, , o.y] = iterable;"),
+        TestAction::assert_eq("calls", 1),
+        TestAction::assert("o.x === undefined && o.y === undefined"),
+    ]);
+}
+
+#[test]
+fn destructuring_stops_calling_next_once_done_midway() {
+    run_test_actions([
+        TestAction::run(indoc! {r#"
+            let calls = 0;
+            let returns = 0;
+            const iterable = {
+                [Symbol.iterator]() {
+                    return {
+                        next() {
+                            calls++;
+                            return { done: calls > 1, value: calls };
+                        },
+                        return() {
+                            returns++;
+                            return {};
+                        },
+                    };
+                },
+            };
+            const [a, b, c] = iterable;
+        "#}),
+        TestAction::assert_eq("calls", 2),
+        TestAction::assert_eq("returns", 0),
+        TestAction::assert("a === 1 && b === undefined && c === undefined"),
+    ]);
+}

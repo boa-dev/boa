@@ -122,6 +122,7 @@ impl Operation for IteratorUpdateResult {
 ///
 /// Operation:
 ///  - Calls the `next` method of `iterator`, updating its record with the next value.
+///    Does nothing if the iterator is already done.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct IteratorNext;
 
@@ -135,7 +136,11 @@ impl IteratorNext {
             .pop()
             .js_expect("iterator stack should have at least an iterator")?;
 
-        if let Err(err) = iterator.step(context) {
+        // Array destructuring emits one `IteratorNext` per element, but the spec stops calling
+        // `next` once the iterator is done.
+        if !iterator.done()
+            && let Err(err) = iterator.step(context)
+        {
             context.vm.pending_exception = Some(err);
         }
 
