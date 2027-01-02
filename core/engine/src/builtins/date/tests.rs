@@ -1,11 +1,16 @@
 use crate::{
-    JsNativeErrorKind, TestAction,
+    Context, JsNativeErrorKind, TestAction,
     builtins::date::utils::fast_atoi::{process_4, process_8},
-    js_string, run_test_actions,
+    context::HostHooks,
+    js_string, run_test_actions, run_test_actions_with,
 };
 use boa_macros::js_str;
 use indoc::indoc;
-use time::{OffsetDateTime, macros::format_description};
+use std::rc::Rc;
+use time::{
+    OffsetDateTime,
+    macros::{datetime, format_description},
+};
 
 // NOTE: Javascript Uses 0-based months, where time uses 1-based months.
 // Many of the assertions look wrong because of this.
@@ -1061,4 +1066,176 @@ fn local_time_at_the_start_of_the_range_uses_the_local_offset() {
         TestAction::assert("!Number.isNaN(inside.getTime())"),
         TestAction::assert("inside.toISOString().endsWith('Z')"),
     ]);
+}
+
+/// A timezone whose offset changes from `before` to `after` minutes at the UTC time `at`.
+struct Transition {
+    at: OffsetDateTime,
+    before: i32,
+    after: i32,
+}
+
+impl HostHooks for Transition {
+    fn local_timezone_offset_seconds(&self, unix_time_seconds: i64) -> i32 {
+        if unix_time_seconds < self.at.unix_timestamp() {
+            self.before * 60
+        } else {
+            self.after * 60
+        }
+    }
+}
+
+/// Checks the UTC time of each local time in a timezone with a single transition.
+#[track_caller]
+fn assert_local_to_utc(at: OffsetDateTime, before: i32, after: i32, cases: &[(&str, &str)]) {
+    let mut context = Context::builder()
+        .host_hooks(Rc::new(Transition { at, before, after }))
+        .build()
+        .unwrap();
+    run_test_actions_with(
+        cases.iter().map(|(local, utc)| {
+            TestAction::assert_eq(
+                format!("new Date('{local}').toISOString()"),
+                js_string!(*utc),
+            )
+        }),
+        &mut context,
+    );
+}
+
+#[test]
+fn local_time_around_a_skipped_hour() {
+    // America/Chicago, 02:00 to 03:00 is skipped.
+    assert_local_to_utc(
+        datetime!(2024-03-10 08:00 UTC),
+        -6 * 60,
+        -5 * 60,
+        &[
+            ("2024-03-10T01:59:59.999", "2024-03-10T07:59:59.999Z"),
+            ("2024-03-10T02:00", "2024-03-10T08:00:00.000Z"),
+            ("2024-03-10T02:30", "2024-03-10T08:30:00.000Z"),
+            ("2024-03-10T03:00", "2024-03-10T08:00:00.000Z"),
+            ("2024-03-10T07:30", "2024-03-10T12:30:00.000Z"),
+            ("2024-03-10T12:00", "2024-03-10T17:00:00.000Z"),
+        ],
+    );
+    // Europe/Berlin, 02:00 to 03:00 is skipped.
+    assert_local_to_utc(
+        datetime!(2024-03-31 01:00 UTC),
+        60,
+        2 * 60,
+        &[
+            ("2024-03-31T01:30", "2024-03-31T00:30:00.000Z"),
+            ("2024-03-31T02:30", "2024-03-31T01:30:00.000Z"),
+            ("2024-03-31T03:00", "2024-03-31T01:00:00.000Z"),
+        ],
+    );
+}
+
+#[test]
+fn local_time_around_a_repeated_hour() {
+    // America/Chicago, 01:00 to 02:00 happens twice.
+    assert_local_to_utc(
+        datetime!(2024-11-03 07:00 UTC),
+        -5 * 60,
+        -6 * 60,
+        &[
+            ("2024-11-03T00:59", "2024-11-03T05:59:00.000Z"),
+            ("2024-11-03T01:00", "2024-11-03T06:00:00.000Z"),
+            ("2024-11-03T01:59:59.999", "2024-11-03T06:59:59.999Z"),
+            ("2024-11-03T02:00", "2024-11-03T08:00:00.000Z"),
+            ("2024-11-03T05:00", "2024-11-03T11:00:00.000Z"),
+        ],
+    );
+    // Europe/Berlin, 02:00 to 03:00 happens twice.
+    assert_local_to_utc(
+        datetime!(2024-10-27 01:00 UTC),
+        2 * 60,
+        60,
+        &[
+            ("2024-10-27T01:30", "2024-10-26T23:30:00.000Z"),
+            ("2024-10-27T02:30", "2024-10-27T00:30:00.000Z"),
+            ("2024-10-27T03:00", "2024-10-27T02:00:00.000Z"),
+        ],
+    );
+}
+
+#[test]
+fn local_time_around_unusual_transitions() {
+    // Australia/Lord_Howe only moves by half an hour.
+    assert_local_to_utc(
+        datetime!(2024-04-06 15:00 UTC),
+        11 * 60,
+        10 * 60 + 30,
+        &[
+            ("2024-04-07T01:45", "2024-04-06T14:45:00.000Z"),
+            ("2024-04-07T02:00", "2024-04-06T15:30:00.000Z"),
+        ],
+    );
+    // Pacific/Apia skipped 2011-12-30.
+    assert_local_to_utc(
+        datetime!(2011-12-30 10:00 UTC),
+        -10 * 60,
+        14 * 60,
+        &[
+            ("2011-12-29T23:59", "2011-12-30T09:59:00.000Z"),
+            ("2011-12-30T12:00", "2011-12-30T22:00:00.000Z"),
+            ("2011-12-31T00:00", "2011-12-30T10:00:00.000Z"),
+        ],
+    );
+}
+
+#[test]
+fn local_time_around_a_transition_at_the_epoch() {
+    // The millisecond before the transition is a negative fraction of a second.
+    assert_local_to_utc(
+        datetime!(1970-01-01 00:00 UTC),
+        0,
+        60,
+        &[
+            ("1969-12-31T23:59:59.999", "1969-12-31T23:59:59.999Z"),
+            ("1970-01-01T00:00", "1970-01-01T00:00:00.000Z"),
+            ("1970-01-01T00:59:59.999", "1970-01-01T00:59:59.999Z"),
+            ("1970-01-01T01:00", "1970-01-01T00:00:00.000Z"),
+        ],
+    );
+
+    // Back to local time
+    let mut context = Context::builder()
+        .host_hooks(Rc::new(Transition {
+            at: datetime!(1970-01-01 00:00 UTC),
+            before: 0,
+            after: 60,
+        }))
+        .build()
+        .unwrap();
+    run_test_actions_with(
+        [
+            TestAction::assert_eq("new Date(-1).getHours()", 23),
+            TestAction::assert_eq("new Date(0).getHours()", 1),
+        ],
+        &mut context,
+    );
+}
+
+#[test]
+fn constructor_and_setters_after_a_transition() {
+    let mut context = Context::builder()
+        .host_hooks(Rc::new(Transition {
+            at: datetime!(2024-03-10 08:00 UTC),
+            before: -6 * 60,
+            after: -5 * 60,
+        }))
+        .build()
+        .unwrap();
+    run_test_actions_with(
+        [
+            TestAction::run("const date = new Date(2024, 2, 10, 7, 30);"),
+            TestAction::assert_eq("date.getHours()", 7),
+            TestAction::assert_eq("date.getTime()", 1_710_073_800_000_i64),
+            TestAction::assert_eq("date.setHours(5)", 1_710_066_600_000_i64),
+            TestAction::assert_eq("date.getHours()", 5),
+        ],
+        &mut context,
+    );
 }
