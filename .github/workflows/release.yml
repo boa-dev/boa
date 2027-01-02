@@ -129,6 +129,10 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      - name: Set commit info
+        shell: bash
+        run: TZ=UTC0 git log -1 --format='BOA_COMMIT_HASH=%H%nBOA_COMMIT_TIMESTAMP=%ct' >> "$GITHUB_ENV"
+
       - name: Build
         run: cargo build --target ${{ matrix.target }} --verbose --release --locked --bin boa
 

@@ -44,6 +44,8 @@ use std::{
     rc::Rc,
     thread,
 };
+use temporal_rs::options::ToStringRoundingOptions;
+use timezone_provider::experimental_tzif::ZeroCompiledTzdbProvider;
 
 // ----
 
@@ -83,11 +85,45 @@ static ALLOC: dhat::Alloc = dhat::Alloc;
 /// CLI configuration for Boa.
 static CLI_HISTORY: &str = ".boa_history";
 
+/// Returns the version of the CLI.
+///
+/// Our CI sets the `BOA_*` variables when building the published binaries. Any other build only
+/// has the package version.
+fn version() -> String {
+    let mut version = env!("CARGO_PKG_VERSION").to_owned();
+    if option_env!("BOA_NIGHTLY") == Some("true") {
+        version.push_str("-nightly");
+    }
+    if let (Some(hash), Some(timestamp)) = (
+        option_env!("BOA_COMMIT_HASH"),
+        option_env!("BOA_COMMIT_TIMESTAMP"),
+    ) {
+        let hash = hash.get(..9).unwrap_or(hash);
+        // Show the raw value if it is invalid, to make mistakes in our CI visible.
+        let timestamp = format_timestamp(timestamp).unwrap_or_else(|| timestamp.to_owned());
+        version = format!("{version} ({hash} {timestamp})");
+    }
+    version
+}
+
+/// Formats a Unix timestamp in seconds with the default ISO 8601 format of `temporal`, in UTC.
+fn format_timestamp(timestamp: &str) -> Option<String> {
+    let seconds = timestamp.parse::<i64>().ok()?;
+    temporal_rs::Instant::from_epoch_milliseconds(seconds.checked_mul(1000)?)
+        .ok()?
+        .to_ixdtf_string_with_provider(
+            None,
+            ToStringRoundingOptions::default(),
+            &ZeroCompiledTzdbProvider::default(),
+        )
+        .ok()
+}
+
 // Added #[allow(clippy::option_option)] because to StructOpt an Option<Option<T>>
 // is an optional argument that optionally takes a value ([--opt=[val]]).
 // https://docs.rs/structopt/0.3.11/structopt/#type-magic
 #[derive(Debug, Parser)]
-#[command(author, version, about, name = "boa")]
+#[command(author, version = version(), about, name = "boa")]
 #[allow(clippy::struct_excessive_bools)] // NOTE: Allow having more than 3 bools in struct
 struct Opt {
     /// The JavaScript file(s) to be evaluated.
@@ -838,4 +874,24 @@ fn add_runtime(printer: SharedExternalPrinterLogger, context: &mut Context) {
         context,
     )
     .expect("should not fail while registering the runtime");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_timestamp;
+
+    #[test]
+    fn format_timestamp_in_utc() {
+        assert_eq!(
+            format_timestamp("1798659010").as_deref(),
+            Some("2026-12-30T19:30:10Z")
+        );
+    }
+
+    #[test]
+    fn format_invalid_timestamp() {
+        for timestamp in ["", "2026-12-30T19:30:10Z", "9223372036854775807", "invalid"] {
+            assert_eq!(format_timestamp(timestamp), None);
+        }
+    }
 }

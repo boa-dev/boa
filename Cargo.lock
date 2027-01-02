@@ -456,7 +456,9 @@ dependencies = [
  "rustyline",
  "serde_json",
  "smol",
+ "temporal_rs",
  "tikv-jemallocator",
+ "timezone_provider",
  "unsend",
 ]
 
