@@ -63,10 +63,11 @@ pub struct CallFrame {
     // Iterators and their `[[Done]]` flags that must be closed when an abrupt completion is thrown.
     pub(crate) iterators: ThinVec<IteratorRecord>,
 
-    // The stack of bindings being updated.
+    // The stack of bindings being updated, along with the index of the binding in
+    // the code block (used to address its binding cache).
     // SAFETY: Nothing in `BindingLocator` requires tracing, so this is safe.
     #[unsafe_ignore_trace]
-    pub(crate) binding_stack: ThinVec<BindingLocator>,
+    pub(crate) binding_stack: ThinVec<(BindingLocator, u32)>,
 
     /// Stack of synchronous disposable resources `(value, dispose_method)` for this frame.
     #[cfg(feature = "experimental")]

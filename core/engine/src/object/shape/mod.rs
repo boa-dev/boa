@@ -203,6 +203,19 @@ impl Shape {
         }
     }
 
+    /// Returns the mutation revision of the [`Shape`].
+    ///
+    /// Shared shapes are immutable, so their revision is always `0`. Unique shapes
+    /// increment it whenever they are mutated in place.
+    #[inline]
+    #[must_use]
+    pub(crate) fn revision(&self) -> u64 {
+        match &self.inner {
+            Inner::Shared(_) => 0,
+            Inner::Unique(shape) => shape.revision(),
+        }
+    }
+
     /// Return location in memory of the [`Shape`].
     #[inline]
     #[must_use]
