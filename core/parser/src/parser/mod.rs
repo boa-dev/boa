@@ -284,6 +284,17 @@ impl<R> Parser<'_, R> {
         self.cursor.set_json_parse(true);
     }
 
+    /// Sets the source text that comes before the input.
+    ///
+    /// Linear positions continue from the end of `source`, so the spans of the parsed nodes index
+    /// into the concatenation of `source` and the input. Must be called before parsing.
+    pub fn set_preceding_source(&mut self, source: boa_ast::SourceText)
+    where
+        R: ReadChar,
+    {
+        self.cursor.set_preceding_source(source);
+    }
+
     /// Set the unique identifier for the parser.
     pub fn set_identifier(&mut self, identifier: u32)
     where

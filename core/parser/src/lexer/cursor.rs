@@ -34,6 +34,11 @@ impl<R> Cursor<R> {
         self.source_collector.cur_linear_position()
     }
 
+    /// Sets the source text that comes before the input.
+    pub(super) fn set_preceding_source(&mut self, source: SourceText) {
+        self.source_collector = source;
+    }
+
     pub(super) fn take_source(&mut self) -> SourceText {
         let replace_with = SourceText::with_capacity(0);
         std::mem::replace(&mut self.source_collector, replace_with)

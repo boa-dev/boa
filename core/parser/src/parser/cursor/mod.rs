@@ -309,6 +309,11 @@ where
         self.buffered_lexer.linear_pos()
     }
 
+    /// Sets the source text that comes before the input.
+    pub(super) fn set_preceding_source(&mut self, source: boa_ast::SourceText) {
+        self.buffered_lexer.set_preceding_source(source);
+    }
+
     pub(super) fn take_source(&mut self) -> boa_ast::SourceText {
         self.buffered_lexer.take_source()
     }

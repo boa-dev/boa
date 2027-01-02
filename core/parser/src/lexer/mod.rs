@@ -394,6 +394,11 @@ impl<R> Lexer<R> {
         TemplateLiteral.lex(&mut self.cursor, start, interner)
     }
 
+    /// Sets the source text that comes before the input.
+    pub(super) fn set_preceding_source(&mut self, source: boa_ast::SourceText) {
+        self.cursor.set_preceding_source(source);
+    }
+
     pub(super) fn take_source(&mut self) -> boa_ast::SourceText {
         self.cursor.take_source()
     }
