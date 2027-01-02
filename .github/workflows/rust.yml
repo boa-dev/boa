@@ -193,7 +193,7 @@ jobs:
         run: cargo tarpaulin --workspace --features annex-b,intl_bundled,experimental --ignore-tests --engine llvm --timeout 180 --out xml
 
       - name: Upload to codecov.io
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v5
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v5
 
   tests:
     name: Test
