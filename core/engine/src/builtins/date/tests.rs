@@ -1186,6 +1186,39 @@ fn local_time_around_unusual_transitions() {
 }
 
 #[test]
+fn local_time_around_a_transition_at_the_epoch() {
+    // The millisecond before the transition is a negative fraction of a second.
+    assert_local_to_utc(
+        datetime!(1970-01-01 00:00 UTC),
+        0,
+        60,
+        &[
+            ("1969-12-31T23:59:59.999", "1969-12-31T23:59:59.999Z"),
+            ("1970-01-01T00:00", "1970-01-01T00:00:00.000Z"),
+            ("1970-01-01T00:59:59.999", "1970-01-01T00:59:59.999Z"),
+            ("1970-01-01T01:00", "1970-01-01T00:00:00.000Z"),
+        ],
+    );
+
+    // Back to local time
+    let mut context = Context::builder()
+        .host_hooks(Rc::new(Transition {
+            at: datetime!(1970-01-01 00:00 UTC),
+            before: 0,
+            after: 60,
+        }))
+        .build()
+        .unwrap();
+    run_test_actions_with(
+        [
+            TestAction::assert_eq("new Date(-1).getHours()", 23),
+            TestAction::assert_eq("new Date(0).getHours()", 1),
+        ],
+        &mut context,
+    );
+}
+
+#[test]
 fn constructor_and_setters_after_a_transition() {
     let mut context = Context::builder()
         .host_hooks(Rc::new(Transition {
